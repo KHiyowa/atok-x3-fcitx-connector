@@ -1,0 +1,43 @@
+#ifndef ATOK_ADAPTER_H
+#define ATOK_ADAPTER_H
+
+#include <stdint.h>
+#include <stddef.h>
+typedef uint32_t CARD32BIT;
+#include "iml/SunIM.h"
+
+/* Local prototype, not a wire protocol. All offsets/lengths are UTF16 units.
+ * One object per input session; no global state and no ATOK internal calls.
+ * Cached text is owned; emitted commit/key data is borrowed during callback.
+ */
+typedef struct { UTFCHAR *data; size_t length; } atok_text;
+typedef enum { ATOK_COMMIT, ATOK_FORWARD_KEY } atok_output_kind;
+typedef void (*atok_output_fn)(void *user, atok_output_kind kind, const void *data);
+typedef struct {
+    int focused, visible, total, ordinal, page_ordinal, page_count, page_start;
+    atok_text candidates[9];
+    atok_text preedit;
+    int caret;
+    atok_output_fn output;
+    void *user;
+} atok_adapter;
+typedef struct {
+    int values[6];
+    IMAuxDrawCallbackStruct aux;
+    IMInputEvent event;
+} atok_request;
+
+void atok_adapter_init(atok_adapter *, atok_output_fn, void *user);
+void atok_adapter_destroy(atok_adapter *);
+void atok_adapter_focus(atok_adapter *, int focused);
+/* 1 handled, 0 unrelated opcode/message, -1 malformed/unsupported/allocation.
+ * Operand must already be a valid in-process ABI object, NOT untrusted bytes.
+ */
+int atok_adapter_instruction(atok_adapter *, unsigned opcode, const void *operand);
+/* Requests live at a stable address until synchronous SendEvent returns.
+ * Identity: GenericAux -> register BasicAux. Lookup: actions 1/2/4/5/6/7.
+ */
+void atok_adapter_identity(atok_request *);
+int atok_adapter_lookup(const atok_adapter *, int action, int ordinal, atok_request *);
+
+#endif

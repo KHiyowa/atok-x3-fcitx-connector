@@ -1,0 +1,125 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen OK
+GetIfInfo attribute=1 value=0xeb2c739e
+GetIfInfo attribute=2 value=0xeb2e0e60
+GetIfInfo attribute=3 value=0xeb2e1374
+GetIfInfo attribute=4 value=0xeb2e1364
+GetIfInfo attribute=5 value=0x5782c5e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+calling OpenIF (incomplete callback table; diagnostic only)
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffc0ca44
+fop_open path=/etc/opt/atokx3/atokx3server.cf flags=0 fd=3 errno=0
+OpenIF result=1
+calling OpenDesktop
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffc0ca44
+fopc_create le=atokx3 type=1 owner=0xffc0c984
+fop_open path=/opt/atokx3/share/original/atok20p.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20n.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20msime.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20canna.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20wnn.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20scimanthy.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=ATOK20:DOS/V ATOK9互換,1,atok20p.sty flags=0 fd=-1 errno=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=40 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=40 fd=3 errno=0
+OpenDesktop result=1 specific_data=0x5782f730
+calling CreateSC
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tk.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+CreateSC result=1 specific_data=0x5784c710
+DestroySC result=1
+CloseDesktop result=1
+signal=11 address=0xf7d8a937 pc=0xeb553c16 library=/lib32/ld-linux.so.2 offset=0x22c16 symbol=?
+/work/investigation/probe/le_probe(+0x2ab5)[0xeb51fab5]
+linux-gate.so.1(__kernel_rt_sigreturn+0x0)[0xeb530220]
+/lib32/ld-linux.so.2(+0x22c16)[0xeb553c16]
+/lib32/ld-linux.so.2(_dl_exception_create+0x2e)[0xeb53490e]
+/lib32/ld-linux.so.2(_dl_signal_error+0x45)[0xeb532275]
+/lib32/ld-linux.so.2(+0x2685)[0xeb533685]
+/lib32/ld-linux.so.2(_dl_catch_exception+0x81)[0xeb5324e1]
+/lib32/ld-linux.so.2(+0x1605)[0xeb532605]
+/lib32/libc.so.6(+0x85e07)[0xeb36ce07]
+/lib32/libc.so.6(dlclose+0x3f)[0xeb36cb3f]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(Cmdl_AllForceClose+0x4f)[0xeb2c5b6b]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(_ZN7CLoadedD1Ev+0x16)[0xeb27529e]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(+0x32a12)[0xeb275a12]
+/lib32/libc.so.6(+0x3e3c6)[0xeb3253c6]
+
+exit_status=139

@@ -1,0 +1,730 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+loader_open path=/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so handle=0x580901e0 refs=1
+dlopen OK
+GetIfInfo attribute=1 value=0xee5da39e
+GetIfInfo attribute=2 value=0xee5f3e60
+GetIfInfo attribute=3 value=0xee5f4374
+GetIfInfo attribute=4 value=0xee5f4364
+GetIfInfo attribute=5 value=0x580965e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+calling OpenIF (reference IML callbacks, local diagnostic backend)
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffc915e4
+fop_open path=/etc/opt/atokx3/atokx3server.cf flags=0 fd=3 errno=0
+loader_open path=/opt/atokx3/lib/server/atokx3core.so handle=0x580967b0 refs=1
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=1
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=1
+loader_open path=/opt/atokx3/lib/server/atokx3config.so handle=0x58098720 refs=1
+loader_open path=/opt/atokx3/lib/server/atokx3te.so handle=0x58098b80 refs=1
+loader_open path=/opt/atokx3/lib/server/atokx3rt.so handle=0x58098fd0 refs=1
+OpenIF result=1
+calling OpenDesktop
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffc915e4
+fopc_create le=atokx3 type=1 owner=0xffc91524
+fop_open path=/opt/atokx3/share/original/atok20p.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20n.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20msime.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20canna.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20wnn.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20scimanthy.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=ATOK20:DOS/V ATOK9互換,1,atok20p.sty flags=0 fd=-1 errno=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=40 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=40 fd=3 errno=0
+OpenDesktop result=1 specific_data=0x58099730
+calling CreateSC
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=-1 errno=2
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tk.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+CreateSC result=1 specific_data=0x580b6710
+calling SetSCFocus
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=20 reply_required=0
+instruction opcode=4 reply_required=0
+instruction opcode=5 reply_required=0
+preedit caret=0 change=0,0
+preedit encoding=0 length=0 text=
+instruction opcode=14 reply_required=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=ＡＴＯＫ (c2de2ec6bec7)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=ＡＴＯＫ (c2de2ec6bec7)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=3 reply_required=0
+conversion_status=1
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=あ連Ｒ漢 (c2de2ec6bec7)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=あ連Ｒ漢 (c2de2ec6bec7)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+TriggerOn result=1
+send_key code=78 char=110
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=4 reply_required=0
+instruction opcode=5 reply_required=0
+preedit caret=1 change=0,0
+preedit encoding=0 length=1 text=ｎ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+send_key code=73 char=105
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=1 change=0,1
+preedit encoding=0 length=1 text=に
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+send_key code=72 char=104
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokau.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokkh.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoken.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokeb.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokci.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dar flags=0 fd=4 errno=0
+loader_close handle=0x580982c0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=2 change=1,0
+preedit encoding=0 length=1 text=ｈ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+send_key code=79 char=111
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=2 change=1,1
+preedit encoding=0 length=1 text=ほ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+send_key code=78 char=110
+instruction opcode=5 reply_required=0
+preedit caret=3 change=2,0
+preedit encoding=0 length=1 text=ｎ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+send_key code=71 char=103
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokau.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokkh.dar flags=0 fd=5 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoken.dar flags=0 fd=6 errno=0
+loader_close handle=0x580982c0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=4 change=2,1
+preedit encoding=0 length=2 text=んｇ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=7 errno=0
+send_key code=79 char=111
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=4 change=3,1
+preedit encoding=0 length=1 text=ご
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=7 errno=0
+send_key code=32 char=32
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=15 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=16 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=17 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=18 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=15 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=16 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=17 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=18 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=5 reply_required=0
+preedit caret=3 change=0,4
+preedit encoding=0 length=3 text=日本語
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=19 errno=0
+send_key code=10 char=10
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_close handle=0x580982c0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=2 fd=4 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=5 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=6 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=15 errno=0
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+instruction opcode=2 reply_required=0
+commit encoding=0 length=3 text=日本語
+instruction opcode=5 reply_required=0
+preedit caret=0 change=0,3
+preedit encoding=0 length=0 text=
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3ae.so handle=0x580982c0 refs=2
+loader_open path=/opt/atokx3/lib/server/atokx3de.so handle=0x58097ef0 refs=2
+loader_close handle=0x58097ef0 tracked_refs=2
+DestroySC result=1
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=41 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=41 fd=4 errno=0
+CloseDesktop result=1
+CloseIF result=1
+loader_close handle=0x580967b0 tracked_refs=1
+loader_close handle=0x580967b0 tracked_refs=0
+signal=11 address=0x5474b90b pc=0xee867c16 library=/lib32/ld-linux.so.2 offset=0x22c16 symbol=?
+/work/investigation/probe/le_probe(+0x3498)[0xee833498]
+linux-gate.so.1(__kernel_rt_sigreturn+0x0)[0xee844220]
+/lib32/ld-linux.so.2(+0x22c16)[0xee867c16]
+/lib32/ld-linux.so.2(_dl_exception_create+0x2e)[0xee84890e]
+/lib32/ld-linux.so.2(_dl_signal_error+0x45)[0xee846275]
+/lib32/ld-linux.so.2(+0x2685)[0xee847685]
+/lib32/ld-linux.so.2(_dl_catch_exception+0x81)[0xee8464e1]
+/lib32/ld-linux.so.2(+0x1605)[0xee846605]
+/lib32/libc.so.6(+0x85e07)[0xee67fe07]
+/lib32/libc.so.6(dlclose+0x3f)[0xee67fb3f]
+/work/investigation/probe/le_probe(dlclose+0xff)[0xee832a67]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(Cmdl_AllForceClose+0x4f)[0xee5d8b6b]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(_ZN7CLoadedD1Ev+0x16)[0xee58829e]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(+0x32a12)[0xee588a12]
+/lib32/libc.so.6(+0x3e3c6)[0xee6383c6]
+
+exit_status=139

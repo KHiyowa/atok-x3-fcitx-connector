@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+: "${IIIMF_SOURCE_DIR:?Set IIIMF_SOURCE_DIR to an external IIIMF source tree}"
+mkdir -p build/unit
+gcc -m32 -std=c11 -Wall -Wextra -Werror -g \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_adapter.c -o build/unit/test_adapter
+build/unit/test_adapter
+gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_adapter.c -o build/unit/test_adapter_sanitized
+build/unit/test_adapter_sanitized

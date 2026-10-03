@@ -1,0 +1,14 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen OK
+GetIfInfo attribute=1 value=0xeb0eb39e
+GetIfInfo attribute=2 value=0xeb104e60
+GetIfInfo attribute=3 value=0xeb105374
+GetIfInfo attribute=4 value=0xeb105364
+GetIfInfo attribute=5 value=0x568cf5e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+
+exit_status=0

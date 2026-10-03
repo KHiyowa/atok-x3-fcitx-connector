@@ -1,0 +1,5 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen failed: /work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so: undefined symbol: _ZN16CAtokAapBasicMng22GRP_Homonym_GetDicDataEP24_IMAuxDrawCallbackStructS1_
+
+exit_status=3

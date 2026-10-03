@@ -1,0 +1,67 @@
+# ATOK X3 Fcitx Connector
+
+Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
+現在は **CのAUXアダプターとローカル診断ホスト** まで。Fcitx5アドオン、IPC、
+インストーラーはまだありません。
+
+## 構成
+
+- `src/host/`: 実環境向け実装の基礎となるCアダプター。
+- `tests/unit/`: 製品コードを実行しない単体試験。
+- `tools/probe/`: 32bit LE診断ホストと再現試験。実運用コードではありません。
+- `docs/evidence/`: これまでの報告・176件の実行ログ・取込元のhash。
+- `docs/architecture.md`: 境界と未実装部分。
+
+**ATOKバイナリ、辞書、製品設定、ユーザーデータ、配布アーカイブ、同梱IIIMF
+ソース／ヘッダは収録していません。** 逆アセンブル全文とシンボル表も未収録です。
+必要な資産は利用者が別途用意し、リポジトリ外に置きます。
+
+## ビルド・検証
+
+既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
+IIIMF ABIヘッダは外部ソースtreeから参照します。
+
+```sh
+export IIIMF_SOURCE_DIR=/absolute/external/iiimf/trunk
+make test
+```
+
+実LE試験には、これまでの調査と同じ展開済みtreeをリポジトリ外に用意します。
+
+```sh
+export ATOK_EXTERNAL_DIR=/absolute/external/investigation
+# root/opt/atokx3, root/etc/opt/atokx3, root/usr/lib/iiim/le/atokx3,
+# update/opt/atokx3/lib/server, source/trunk が必要。
+export IIIMF_SOURCE_DIR="$ATOK_EXTERNAL_DIR/source/trunk"
+make probe
+make check-probe
+```
+
+Dockerの既存 `python:3.11-slim` イメージとホストの `/lib32`, `/usr/lib32` を使います。
+network無効、製品mount読取専用、新規ユーザーデータの隔離環境です。
+runtimeライブラリのコピー先は外部treeの `connector-runtime/`。
+`ATOK_RUNTIME_DIR` で別の**リポジトリ外**ディレクトリを指定できます。
+コンパイル結果のみ `build/`、再実行ログは `tools/probe/*.log` に出力し、Git対象外です。
+`--store` の永続試験データは外部treeの `connector-stores/` に置きます。
+
+## 現状
+
+分離前と同じ選択24例・AUX交渉14例・反復20回に加え、実LEの2入力sessionの
+focus往復／状態保持／確定先を確認しています。単体試験は32bitとnative
+ASan/UBSanで実施。現在のcheckoutでの再検証記録は `docs/verification.md`。
+
+BasicAux所有先はfocus切替時に明示的に再登録する方式です。完全なGUI互換、
+候補属性、汎用reset、並行処理、長時間安定性は未完成。
+終了・入力中クラッシュの調査は保留中です。
+
+将来のFcitx5側は64bit C++アドオン、LE workerは32bit Cとし、IPCで分離する予定です。
+まだKubuntuでの入力確認を済ませたという意味ではありません。
+
+## 証跡と配布
+
+`docs/evidence/REPORT.md` は時系列の調査記録です。旧workspace相対パスと
+無効試験の記述もそのまま保存しています。対応関係は `docs/evidence/README.md`。
+外部資産なしで読めますが、製品を含まないため実LE試験は単独で再現できません。
+
+公開ライセンスはまだ指定していません。外部IIIMFソースを将来同梱する場合は、
+そのライセンスと通知義務を別途確認してください。ATOK資産は今後も同梱しません。

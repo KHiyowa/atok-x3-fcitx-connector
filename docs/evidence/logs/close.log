@@ -1,0 +1,37 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen OK
+GetIfInfo attribute=1 value=0xf3fc639e
+GetIfInfo attribute=2 value=0xf3fdfe60
+GetIfInfo attribute=3 value=0xf3fe0374
+GetIfInfo attribute=4 value=0xf3fe0364
+GetIfInfo attribute=5 value=0x56b635e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+calling OpenIF (incomplete callback table; diagnostic only)
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffd77b44
+fop_open path=/etc/opt/atokx3/atokx3server.cf flags=0 fd=-1 errno=2
+OpenIF result=1
+CloseIF result=1
+signal=11 address=0xf135ae8c pc=0xf424dc21 library=/lib32/ld-linux.so.2 offset=0x22c21 symbol=?
+/work/investigation/probe/le_probe(+0x15ab)[0xf421d5ab]
+linux-gate.so.1(__kernel_rt_sigreturn+0x0)[0xf422a220]
+/lib32/ld-linux.so.2(+0x22c21)[0xf424dc21]
+/lib32/ld-linux.so.2(_dl_exception_create+0x2e)[0xf422e90e]
+/lib32/ld-linux.so.2(_dl_signal_error+0x45)[0xf422c275]
+/lib32/ld-linux.so.2(+0x2685)[0xf422d685]
+/lib32/ld-linux.so.2(_dl_catch_exception+0x81)[0xf422c4e1]
+/lib32/ld-linux.so.2(+0x1605)[0xf422c605]
+/lib32/libc.so.6(+0x85e07)[0xf406be07]
+/lib32/libc.so.6(dlclose+0x3f)[0xf406bb3f]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(Cmdl_AllForceClose+0x4f)[0xf3fc4b6b]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(_ZN7CLoadedD1Ev+0x16)[0xf3f7429e]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(+0x32a12)[0xf3f74a12]
+/lib32/libc.so.6(+0x3e3c6)[0xf40243c6]
+
+exit_status=139

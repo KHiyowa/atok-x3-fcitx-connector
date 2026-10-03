@@ -1,0 +1,47 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen OK
+GetIfInfo attribute=1 value=0xf6af439e
+GetIfInfo attribute=2 value=0xf6b0de60
+GetIfInfo attribute=3 value=0xf6b0e374
+GetIfInfo attribute=4 value=0xf6b0e364
+GetIfInfo attribute=5 value=0x5848a5e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+calling OpenIF (incomplete callback table; diagnostic only)
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffe3b2dc
+fop_open path=/etc/opt/atokx3/atokx3server.cf flags=0 fd=3 errno=0
+OpenIF result=1
+calling OpenDesktop
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffe3b2dc
+fopc_create le=atokx3 type=1 owner=0xffe3b260
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=-1 errno=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=40 fd=-1 errno=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=40 fd=-1 errno=2
+OpenDesktop result=1 specific_data=0x5848d730
+CloseDesktop result=1
+signal=11 address=0x1a35a662 pc=0xf6d7bbff library=/lib32/ld-linux.so.2 offset=0x22bff symbol=?
+/work/investigation/probe/le_probe(+0x15ab)[0xf6d4b5ab]
+linux-gate.so.1(__kernel_rt_sigreturn+0x0)[0xf6d58220]
+/lib32/ld-linux.so.2(+0x22bff)[0xf6d7bbff]
+/lib32/ld-linux.so.2(_dl_exception_create+0x2e)[0xf6d5c90e]
+/lib32/ld-linux.so.2(_dl_signal_error+0x45)[0xf6d5a275]
+/lib32/ld-linux.so.2(+0x2685)[0xf6d5b685]
+/lib32/ld-linux.so.2(_dl_catch_exception+0x81)[0xf6d5a4e1]
+/lib32/ld-linux.so.2(+0x1605)[0xf6d5a605]
+/lib32/libc.so.6(+0x85e07)[0xf6b99e07]
+/lib32/libc.so.6(dlclose+0x3f)[0xf6b99b3f]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(Cmdl_AllForceClose+0x4f)[0xf6af2b6b]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(_ZN7CLoadedD1Ev+0x16)[0xf6aa229e]
+/work/investigation/root/usr/lib/iiim/le/atokx3/atokx3.so(+0x32a12)[0xf6aa2a12]
+/lib32/libc.so.6(+0x3e3c6)[0xf6b523c6]
+
+exit_status=139

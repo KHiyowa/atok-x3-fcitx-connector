@@ -1,0 +1,952 @@
+[
+  {
+    "original": "investigation/REPORT.md",
+    "repository": "docs/evidence/REPORT.md",
+    "sha256_at_import": "c4c139cfa1ccb94f4ea2fdb0b70aa6b42cfab26a06f62ff603703d54b763414c"
+  },
+  {
+    "original": "investigation/host/README.md",
+    "repository": "docs/evidence/host-prototype-original.md",
+    "sha256_at_import": "e98a3065f7360f947774c5a8dbdad7bcc32a6dd1623285bffc2d5a12c7a8b174"
+  },
+  {
+    "original": "investigation/host/atok_adapter.c",
+    "repository": "src/host/atok_adapter.c",
+    "sha256_at_import": "3394da291eb5c0802c971f2fe1b9f35a5b5894324e372b2cf1b3d90fc9aa4eb1"
+  },
+  {
+    "original": "investigation/host/atok_adapter.h",
+    "repository": "src/host/atok_adapter.h",
+    "sha256_at_import": "03f0677ef9db0160de15a96266c89063e9e3fff20279302c2821c13fb675c101"
+  },
+  {
+    "original": "investigation/host/test_adapter.c",
+    "repository": "tests/unit/test_adapter.c",
+    "sha256_at_import": "8d4727069a2d58eb69dc630bdba99344c09a034c32c0888e3ffe6cf3813f813d"
+  },
+  {
+    "original": "investigation/probe/README.md",
+    "repository": "docs/evidence/probe-original.md",
+    "sha256_at_import": "940e217d5c7de69a03187615f3500900cb88befa6831e26ea110b38a895195e5"
+  },
+  {
+    "original": "investigation/probe/adapter-two.log",
+    "repository": "docs/evidence/logs/adapter-two.log",
+    "sha256_at_import": "d3ff27838ad082a41d5dafa037d83659edfcac4423c91648a42652ca05750497"
+  },
+  {
+    "original": "investigation/probe/aux-commit1.log",
+    "repository": "docs/evidence/logs/aux-commit1.log",
+    "sha256_at_import": "ff05b922d799141a812140db99a1049fd776d4750d2150528d9f2ef75fc8b2ae"
+  },
+  {
+    "original": "investigation/probe/aux-commit2.log",
+    "repository": "docs/evidence/logs/aux-commit2.log",
+    "sha256_at_import": "5d648fdd34b1c665cb1dc8b7cb56aad54f86d241d01c63e615986c85704a7e1c"
+  },
+  {
+    "original": "investigation/probe/aux-select-ex1.log",
+    "repository": "docs/evidence/logs/aux-select-ex1.log",
+    "sha256_at_import": "d53ae08d3958952779ad6c77b5d41378f014cfd5e0c33ce59f149501d22575ee"
+  },
+  {
+    "original": "investigation/probe/aux-select-ex2.log",
+    "repository": "docs/evidence/logs/aux-select-ex2.log",
+    "sha256_at_import": "465820cd322604bbf821076007529480801068d65084501d6af0696479a04fa6"
+  },
+  {
+    "original": "investigation/probe/aux-select-hashi-ex.log",
+    "repository": "docs/evidence/logs/aux-select-hashi-ex.log",
+    "sha256_at_import": "688657f873a83473f270b82847bc7f716d6f400bc27b189a20951ec60fc48ec0"
+  },
+  {
+    "original": "investigation/probe/aux-select-hashi.log",
+    "repository": "docs/evidence/logs/aux-select-hashi.log",
+    "sha256_at_import": "639321d9b17c21196af7f990311b4553f3ec863bdbb708584717d23dc33257ff"
+  },
+  {
+    "original": "investigation/probe/aux-select-kanji.log",
+    "repository": "docs/evidence/logs/aux-select-kanji.log",
+    "sha256_at_import": "a2e46c9359b180bc722ec778f67f8e7b11ad9309775048b336ba3456f26e1eb7"
+  },
+  {
+    "original": "investigation/probe/aux-select-toggle.log",
+    "repository": "docs/evidence/logs/aux-select-toggle.log",
+    "sha256_at_import": "673ddc52806c5b075ec6f5ec7166a9d13af5ded13ac7543b1be8df5cb1efd7df"
+  },
+  {
+    "original": "investigation/probe/aux-select1.log",
+    "repository": "docs/evidence/logs/aux-select1.log",
+    "sha256_at_import": "2373a0c35b09a697855a7775c100b6d821e28019845d898a65c6b5dab970bfad"
+  },
+  {
+    "original": "investigation/probe/aux-select2.log",
+    "repository": "docs/evidence/logs/aux-select2.log",
+    "sha256_at_import": "2f1c6347dc159ce12df0617b9c4f7ccbcb72a0f2e34c0654019a88900ec0a9f6"
+  },
+  {
+    "original": "investigation/probe/bridge-cycle.log",
+    "repository": "docs/evidence/logs/bridge-cycle.log",
+    "sha256_at_import": "92d8adb1d40c619ff44882e21cd61117eede5abc3e4d6db59be393904350ab09"
+  },
+  {
+    "original": "investigation/probe/bridge-down.log",
+    "repository": "docs/evidence/logs/bridge-down.log",
+    "sha256_at_import": "0e5f1003161c22267e8432869cef319318b593fdf7a0bf1f6e05d1a049f05843"
+  },
+  {
+    "original": "investigation/probe/bridge-number1-results.log",
+    "repository": "docs/evidence/logs/bridge-number1-results.log",
+    "sha256_at_import": "48233b1642b1010ce2c5621fd44c15a758002a6f78383f51e7c31cfc120154bb"
+  },
+  {
+    "original": "investigation/probe/bridge-number1.log",
+    "repository": "docs/evidence/logs/bridge-number1.log",
+    "sha256_at_import": "7458c749670d9ac0e830aab1cf3ca53e91e8d434a4629d49647ff7f6fa710886"
+  },
+  {
+    "original": "investigation/probe/bridge-number2.log",
+    "repository": "docs/evidence/logs/bridge-number2.log",
+    "sha256_at_import": "76e68aa593629cfe6197646ea61f6aab5f01911ecb4de81bd005cbc0df9f9de8"
+  },
+  {
+    "original": "investigation/probe/bridge-up.log",
+    "repository": "docs/evidence/logs/bridge-up.log",
+    "sha256_at_import": "de8533aeeced0da4060949a65512fb9e455b4420963be281192af99536190d97"
+  },
+  {
+    "original": "investigation/probe/check_aux_handshake.py",
+    "repository": "tools/probe/check_aux_handshake.py",
+    "sha256_at_import": "5e79d0b013639498d1c10e5e19d049f14d467fbc97ab5bf56f2cbb30f4f7b685"
+  },
+  {
+    "original": "investigation/probe/check_repeated_selection.py",
+    "repository": "tools/probe/check_repeated_selection.py",
+    "sha256_at_import": "5a3844398dfddd189bdd276de00e334127848a559041513593a9699e9db57ac5"
+  },
+  {
+    "original": "investigation/probe/check_selection.py",
+    "repository": "tools/probe/check_selection.py",
+    "sha256_at_import": "34dfb5014e701a1847661c58af6c1e4a8861247ff06a8c86e4c80eb1eeece51f"
+  },
+  {
+    "original": "investigation/probe/check_two_sessions.py",
+    "repository": "tools/probe/check_two_sessions.py",
+    "sha256_at_import": "19a493d4d14e5400879e3afb30b2f6298b1a118d8f52910f9f6f2bf882fb7f88"
+  },
+  {
+    "original": "investigation/probe/close.log",
+    "repository": "docs/evidence/logs/close.log",
+    "sha256_at_import": "cbb3ce9d744b1592eac5a9221c755e745b8d49229d91e2e9b29d36ba4ff08103"
+  },
+  {
+    "original": "investigation/probe/convert-basic.log",
+    "repository": "docs/evidence/logs/convert-basic.log",
+    "sha256_at_import": "618de3a1eb395c7be985826d5f5eb645c7ad3ed49416cf7ac59f1e7500b8efa4"
+  },
+  {
+    "original": "investigation/probe/convert-cycle.log",
+    "repository": "docs/evidence/logs/convert-cycle.log",
+    "sha256_at_import": "7818ceca6e34db484a520ae205f5320bc07bbc9e292e9b0d7044a4b9f37c3670"
+  },
+  {
+    "original": "investigation/probe/convert-select.log",
+    "repository": "docs/evidence/logs/convert-select.log",
+    "sha256_at_import": "65f0878934d06b087bb8f98f0fa8c9994dd004aff1b36419fa14473fc8248eaa"
+  },
+  {
+    "original": "investigation/probe/convert.log",
+    "repository": "docs/evidence/logs/convert.log",
+    "sha256_at_import": "8f335bf36a56b8cea15c18f3e92454edc972c5cf7ec405e234d0a82916cac13b"
+  },
+  {
+    "original": "investigation/probe/core-mode-hashi.log",
+    "repository": "docs/evidence/logs/core-mode-hashi.log",
+    "sha256_at_import": "1a2ea78f1d7ee9e3abd306c330f8aa22ce3409421aa31eecc2897e398d168988"
+  },
+  {
+    "original": "investigation/probe/core-mode-kanji.log",
+    "repository": "docs/evidence/logs/core-mode-kanji.log",
+    "sha256_at_import": "f96416f2b80e292e2f8438390ba8ff4b19503c0eeeb0e73e8d6993a89cad7b8f"
+  },
+  {
+    "original": "investigation/probe/core-mode-nihongo.log",
+    "repository": "docs/evidence/logs/core-mode-nihongo.log",
+    "sha256_at_import": "5f3973bc98c95702caa67c9785d71e9cbb473d35f62ce9a6bc364429d4078455"
+  },
+  {
+    "original": "investigation/probe/core-state-cycle.log",
+    "repository": "docs/evidence/logs/core-state-cycle.log",
+    "sha256_at_import": "bd11786a0a7c8d3f8ce0cef94ea38750cb66db79087fcb7d2b000997fb1dc07a"
+  },
+  {
+    "original": "investigation/probe/cycle-hashi.log",
+    "repository": "docs/evidence/logs/cycle-hashi.log",
+    "sha256_at_import": "0ddc388e87200760c3afe78883a5fda11c306aa77d8c81249b822c1e516a5d18"
+  },
+  {
+    "original": "investigation/probe/cycle-kanji.log",
+    "repository": "docs/evidence/logs/cycle-kanji.log",
+    "sha256_at_import": "88de46ab74973aa21b5578dc5bd18de0802b203e3afef00295c5d372ef42782c"
+  },
+  {
+    "original": "investigation/probe/desktop.log",
+    "repository": "docs/evidence/logs/desktop.log",
+    "sha256_at_import": "1a29a136ba17e18c83a2d29bdb7e1a1f8cb9253ac4688425bfc9d6180099dda7"
+  },
+  {
+    "original": "investigation/probe/handshake-basic-negotiate0.log",
+    "repository": "docs/evidence/logs/handshake-basic-negotiate0.log",
+    "sha256_at_import": "fbac65ee2fbc84d4813d20259e13028fa74da0f786193babdde8813b07f42f75"
+  },
+  {
+    "original": "investigation/probe/handshake-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-basic-negotiate1.log",
+    "sha256_at_import": "c1ac6a91d1eaaa68926864e2251708d43d9f3628d307da3697679d79d0737614"
+  },
+  {
+    "original": "investigation/probe/handshake-basic.log",
+    "repository": "docs/evidence/logs/handshake-basic.log",
+    "sha256_at_import": "28e8c3ccad264d0bcec2d13bd36b4d87554c1b1497bf2e8ffe2eb45d1c37f336"
+  },
+  {
+    "original": "investigation/probe/handshake-generic-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-generic-basic-negotiate1.log",
+    "sha256_at_import": "c5adbc804d92cd4fa348c18987715a2fe7e54a642b7123c38a9e5ebe2919e3d5"
+  },
+  {
+    "original": "investigation/probe/handshake-generic.log",
+    "repository": "docs/evidence/logs/handshake-generic.log",
+    "sha256_at_import": "1d0c9fb9e7157bee2ec4c21bc93485c798365a521282e15a1916a02698a28ebd"
+  },
+  {
+    "original": "investigation/probe/handshake-list-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-list-basic-negotiate1.log",
+    "sha256_at_import": "fc1756a239c1863a09fe3df2d00fd6b102fd01e1131b6a1ce74e2510e0ecb56d"
+  },
+  {
+    "original": "investigation/probe/handshake-list-basic.log",
+    "repository": "docs/evidence/logs/handshake-list-basic.log",
+    "sha256_at_import": "2122f7c6de42cabdc816761f6c28e84062a90323b81f1ec6bb4e102ec60c30cf"
+  },
+  {
+    "original": "investigation/probe/handshake-list.log",
+    "repository": "docs/evidence/logs/handshake-list.log",
+    "sha256_at_import": "07ab7f87165ccf0284dcafe6148040690b756645ea60338e9f66f161ea91e0cf"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-basic-negotiate0.log",
+    "repository": "docs/evidence/logs/handshake-meta-basic-negotiate0.log",
+    "sha256_at_import": "590171c044348fdabcd409320ea414f5a6dcea018866f36388f3a44f17c1ed1f"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-meta-basic-negotiate1.log",
+    "sha256_at_import": "21fb2f58c8794e9e6078ab10f1e100afdb95e66dff1e001ac816bb1973a80e9c"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-basic.log",
+    "repository": "docs/evidence/logs/handshake-meta-basic.log",
+    "sha256_at_import": "b634635a4cd9990ea639c5b1efe885ae03a9229eb23f10bdebbf1d871d0afeb0"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-generic-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-meta-generic-basic-negotiate1.log",
+    "sha256_at_import": "59530d747e25e24949c8bb9a537755d342a0bd4bb33b98866323a3ba9fe6eae7"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-list-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-meta-list-basic-negotiate1.log",
+    "sha256_at_import": "2c53bd685cf3dbecaa3506833d796a7997e9208ea6a6c750d5795d928e34afd2"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-list.log",
+    "repository": "docs/evidence/logs/handshake-meta-list.log",
+    "sha256_at_import": "7ee17b7b15d9dd8bfa47f9d4762f84f8f06b8913b2be12e9288b3d3e4268d118"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-negotiate1-basic.log",
+    "repository": "docs/evidence/logs/handshake-meta-negotiate1-basic.log",
+    "sha256_at_import": "ea6f030df65c5ed3ebd84ca86d0900a5aae3777de4eaae1143870df1c12d9d95"
+  },
+  {
+    "original": "investigation/probe/handshake-meta-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-meta-negotiate1.log",
+    "sha256_at_import": "316b9c013c07a5f43a0401a86f80f78db4d468d332eb39cbedbd8cdebe1e7352"
+  },
+  {
+    "original": "investigation/probe/handshake-negotiate0.log",
+    "repository": "docs/evidence/logs/handshake-negotiate0.log",
+    "sha256_at_import": "3cc2679ef10031bb6ddcd943a54a509d347f8c9201e73142a989bff155ef6b35"
+  },
+  {
+    "original": "investigation/probe/handshake-negotiate1-basic.log",
+    "repository": "docs/evidence/logs/handshake-negotiate1-basic.log",
+    "sha256_at_import": "275e9ad66118be049bbf6d237c7ad1b2e3203657663a57d86bd9e5049cd4ab75"
+  },
+  {
+    "original": "investigation/probe/handshake-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-negotiate1.log",
+    "sha256_at_import": "c333a2d9094a35ec29f1c7656c43c953cdd5d96ddc32b7aa0a34db9d7dbbc6b9"
+  },
+  {
+    "original": "investigation/probe/handshake-v2-basic-list-negotiate0.log",
+    "repository": "docs/evidence/logs/handshake-v2-basic-list-negotiate0.log",
+    "sha256_at_import": "8be61062768587a034700db5ab67dec727078db9fdc8c98f0c0fef6717708aed"
+  },
+  {
+    "original": "investigation/probe/handshake-v2-list-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/handshake-v2-list-basic-negotiate1.log",
+    "sha256_at_import": "8470d540297b5dd21d71a3d4e73ed0dddb64ad96d1cec4460ead0ca6115c7e03"
+  },
+  {
+    "original": "investigation/probe/handshake-v2-list-basic.log",
+    "repository": "docs/evidence/logs/handshake-v2-list-basic.log",
+    "sha256_at_import": "aa497049a9490f537cf979f96401d087424e9e963bb267a2860ea4de09f68390"
+  },
+  {
+    "original": "investigation/probe/handshake-v2-list-negotiate1-basic.log",
+    "repository": "docs/evidence/logs/handshake-v2-list-negotiate1-basic.log",
+    "sha256_at_import": "21bae3b469f37804462a7d475674c01965720cda08469481d4d152090ba1ec66"
+  },
+  {
+    "original": "investigation/probe/handshake-v2-list.log",
+    "repository": "docs/evidence/logs/handshake-v2-list.log",
+    "sha256_at_import": "c36cd74547f8aba84a518e759c428c9877f410d6c16fe58653a0b27d971a37f8"
+  },
+  {
+    "original": "investigation/probe/identity-kanji-v2.log",
+    "repository": "docs/evidence/logs/identity-kanji-v2.log",
+    "sha256_at_import": "fb0087fdd1e0fe604eed67877f3bb7b27aa924a76b3d5d23518800220ea3b56a"
+  },
+  {
+    "original": "investigation/probe/identity-kanji.log",
+    "repository": "docs/evidence/logs/identity-kanji.log",
+    "sha256_at_import": "14b677f600410404779f002d3a0ce7d9f895677760c0ba535e30ff9b95ee4055"
+  },
+  {
+    "original": "investigation/probe/identity-nihongo-v2.log",
+    "repository": "docs/evidence/logs/identity-nihongo-v2.log",
+    "sha256_at_import": "0ffe755a346e571416ff1ae3d76ca91864444374bb32941f93874f0950917565"
+  },
+  {
+    "original": "investigation/probe/identity-nihongo.log",
+    "repository": "docs/evidence/logs/identity-nihongo.log",
+    "sha256_at_import": "8c7073404eb5c5091d3457a2da4d747eea9ac4837ebdcb18ae61cbf3283bfddb"
+  },
+  {
+    "original": "investigation/probe/lazy.log",
+    "repository": "docs/evidence/logs/lazy.log",
+    "sha256_at_import": "ef19e12c12dea008f43ff5314a468762af11066b4746fcdc38ccfa1ab11184c4"
+  },
+  {
+    "original": "investigation/probe/le_probe.c",
+    "repository": "tools/probe/le_probe.c",
+    "sha256_at_import": "7ac53b6bb544383e57cacda5be8cf08e2bbcbc0009156a5af328388ecfb1e629"
+  },
+  {
+    "original": "investigation/probe/loader-guarded-v2.log",
+    "repository": "docs/evidence/logs/loader-guarded-v2.log",
+    "sha256_at_import": "97169fb15bd258a0247b91b12c16d43e5a6b48a83a33d0606a1da836e5ed5eaa"
+  },
+  {
+    "original": "investigation/probe/loader-guarded.log",
+    "repository": "docs/evidence/logs/loader-guarded.log",
+    "sha256_at_import": "3a4692812c90c0ed02432dee38ce97c7ae4dd1879213e79f875dd9d519a7a852"
+  },
+  {
+    "original": "investigation/probe/loader-unguarded.log",
+    "repository": "docs/evidence/logs/loader-unguarded.log",
+    "sha256_at_import": "f752210664d2d66e3c672f9a9c7b11495ff54b01b6114328425a669b7fea05ee"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-next-v2.log",
+    "repository": "docs/evidence/logs/lookup-aux-next-v2.log",
+    "sha256_at_import": "e8f25875648d7b57ec4f5696826592ba669da91a7325d55d4ba4f5a7472659fd"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-next.log",
+    "repository": "docs/evidence/logs/lookup-aux-next.log",
+    "sha256_at_import": "47642fb73d23fae2e3624e91d10e7b5f6013f0e2e9bd9d9b1c73b26ce937899a"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-pagedown-v2.log",
+    "repository": "docs/evidence/logs/lookup-aux-pagedown-v2.log",
+    "sha256_at_import": "008807e528350c366fcd6805d9add27e9a284935cd435bd9367d64b247aefb83"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-pagedown.log",
+    "repository": "docs/evidence/logs/lookup-aux-pagedown.log",
+    "sha256_at_import": "25732060a2f75000f9f25410fc1b61782b7ef9e72003a2ef72e32c4730a745e6"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-pageup-v2.log",
+    "repository": "docs/evidence/logs/lookup-aux-pageup-v2.log",
+    "sha256_at_import": "740140943d5f9a941f7f899c47c4af72922680d7e9c14166056d96e38ff3df26"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-pageup.log",
+    "repository": "docs/evidence/logs/lookup-aux-pageup.log",
+    "sha256_at_import": "546c28f10402d10efb97bf35b99b19609c760c1ff64ca6f8c843eb13b741b4d0"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-prev-v2.log",
+    "repository": "docs/evidence/logs/lookup-aux-prev-v2.log",
+    "sha256_at_import": "a4c652032c70892d0db3056956afb9d8dc2c5b91c8906323924341a6482427cb"
+  },
+  {
+    "original": "investigation/probe/lookup-aux-prev.log",
+    "repository": "docs/evidence/logs/lookup-aux-prev.log",
+    "sha256_at_import": "ed600ed561a6886885dcdfff7c78ae90e1220bcb5e7ebff414b13efb2a8e8098"
+  },
+  {
+    "original": "investigation/probe/lookup-escape-newword.log",
+    "repository": "docs/evidence/logs/lookup-escape-newword.log",
+    "sha256_at_import": "b3d10ac5b2392b2030b13463d6970233a7ebda6a1c0a06f9f90c28f5af825b33"
+  },
+  {
+    "original": "investigation/probe/lookup-escape-trace.log",
+    "repository": "docs/evidence/logs/lookup-escape-trace.log",
+    "sha256_at_import": "88b2ca507b7abb6cd4fd78afc6aab383be02496c2a5e5c12c283d22e36d832c7"
+  },
+  {
+    "original": "investigation/probe/lookup-escape.log",
+    "repository": "docs/evidence/logs/lookup-escape.log",
+    "sha256_at_import": "16a192c75de58a6136d376628a7f3a13d494fbcc5fe45ad868f3948c52a775f8"
+  },
+  {
+    "original": "investigation/probe/lookup-last-page.log",
+    "repository": "docs/evidence/logs/lookup-last-page.log",
+    "sha256_at_import": "9c96b25f8a062280305b3984ea6d072dee5889d079ddd370c69dfd33fcccf2b7"
+  },
+  {
+    "original": "investigation/probe/lookup-page-down.log",
+    "repository": "docs/evidence/logs/lookup-page-down.log",
+    "sha256_at_import": "8c1b62406c231cf03fd927f09a90b3d3ce54353139df2ef97b53e1b5a193567e"
+  },
+  {
+    "original": "investigation/probe/lookup-page-hidden.log",
+    "repository": "docs/evidence/logs/lookup-page-hidden.log",
+    "sha256_at_import": "79dd39e29850d059d132be4a3bde2c863d6891c4c53012fbfc6c894f34382b01"
+  },
+  {
+    "original": "investigation/probe/lookup-page-up.log",
+    "repository": "docs/evidence/logs/lookup-page-up.log",
+    "sha256_at_import": "bf32515c224658335854f44c3a54743e8718498c257e48417fdb1e08e8efaea5"
+  },
+  {
+    "original": "investigation/probe/lookup-page-wrap.log",
+    "repository": "docs/evidence/logs/lookup-page-wrap.log",
+    "sha256_at_import": "33b5a450fc4854c169f917e709d4944b0a7db27a39b96b224972384ab1990e8c"
+  },
+  {
+    "original": "investigation/probe/lookup-refocus.log",
+    "repository": "docs/evidence/logs/lookup-refocus.log",
+    "sha256_at_import": "caf26d0a0551bb5f44d6c38637232f5b49581fcb379344adc7de62b53595a612"
+  },
+  {
+    "original": "investigation/probe/lookup-repeat.log",
+    "repository": "docs/evidence/logs/lookup-repeat.log",
+    "sha256_at_import": "eb0be75bc55af8d37af16036a9d5330bafe296ba1d6d0e8ceb5ce9616f188b80"
+  },
+  {
+    "original": "investigation/probe/lookup-reset-confirm.log",
+    "repository": "docs/evidence/logs/lookup-reset-confirm.log",
+    "sha256_at_import": "d0925a763d98c5ae10648b2db4260ed38ea361453d6fecd0a1c3dd91187851b9"
+  },
+  {
+    "original": "investigation/probe/lookup-reset.log",
+    "repository": "docs/evidence/logs/lookup-reset.log",
+    "sha256_at_import": "4b9addb3e942a5ae0c8c1e9f5ef18b610b677e6f11e076a68dd5f3bb5517e333"
+  },
+  {
+    "original": "investigation/probe/natural-hashi-down.log",
+    "repository": "docs/evidence/logs/natural-hashi-down.log",
+    "sha256_at_import": "c861ead1c191f751db108c1289b767cb72afb99ffe7c3a085c5afd32b8967384"
+  },
+  {
+    "original": "investigation/probe/natural-hashi-up.log",
+    "repository": "docs/evidence/logs/natural-hashi-up.log",
+    "sha256_at_import": "afa3073b723b8a9b20f3cd9115db5d4c9535cc9c55bddfa474b3aa85c22a853e"
+  },
+  {
+    "original": "investigation/probe/natural-kanji-commit3.log",
+    "repository": "docs/evidence/logs/natural-kanji-commit3.log",
+    "sha256_at_import": "d5c1771095757f6de1d17f8539cb25af438333892e93e847cb8ba8cb117bb71e"
+  },
+  {
+    "original": "investigation/probe/natural-kanji-number1.log",
+    "repository": "docs/evidence/logs/natural-kanji-number1.log",
+    "sha256_at_import": "50b40608588ac07fd703442d664aa5f0c55f9e7fc498d3fd85209b7b52637635"
+  },
+  {
+    "original": "investigation/probe/natural-kanji-number3.log",
+    "repository": "docs/evidence/logs/natural-kanji-number3.log",
+    "sha256_at_import": "f85b0b44c0050feb34a1148fc1e9249ed6ab3936f29ca66c23b1ec64dd9048a6"
+  },
+  {
+    "original": "investigation/probe/nihongo-spaces-4.log",
+    "repository": "docs/evidence/logs/nihongo-spaces-4.log",
+    "sha256_at_import": "0742bac591284b3a358c646653a80115499c3470f6d62b947b72df9e6bacc445"
+  },
+  {
+    "original": "investigation/probe/nihongo-spaces-5.log",
+    "repository": "docs/evidence/logs/nihongo-spaces-5.log",
+    "sha256_at_import": "c57132dad8dedd6753de58c5c3a1e66b9c440d85a792d0dfc52a673a8f4f635a"
+  },
+  {
+    "original": "investigation/probe/nihongo-spaces-6.log",
+    "repository": "docs/evidence/logs/nihongo-spaces-6.log",
+    "sha256_at_import": "d30e0925bd16f000b184552b915554900d52a86fe81b243ceb10985c14de0360"
+  },
+  {
+    "original": "investigation/probe/nihongo-spaces-7.log",
+    "repository": "docs/evidence/logs/nihongo-spaces-7.log",
+    "sha256_at_import": "f1d8620a9797943ef4a7cc87ecc27517ff6ec210beffc2939389ec9bbb2fbe3d"
+  },
+  {
+    "original": "investigation/probe/nihongo-spaces-8.log",
+    "repository": "docs/evidence/logs/nihongo-spaces-8.log",
+    "sha256_at_import": "a10e11864cf448243a519ee8063cefdfbbb46634bf6080f3dd64cd5d4730c39c"
+  },
+  {
+    "original": "investigation/probe/now.log",
+    "repository": "docs/evidence/logs/now.log",
+    "sha256_at_import": "b4a56cb4443604d44d29fc86130bed7f110f74004a2afea825800fdad0265ad9"
+  },
+  {
+    "original": "investigation/probe/open.log",
+    "repository": "docs/evidence/logs/open.log",
+    "sha256_at_import": "be16682d4a089c7a95b9eac2cdc958542a5ccdbba85073b7704e8e49b0818c0a"
+  },
+  {
+    "original": "investigation/probe/passwd",
+    "repository": "tools/probe/passwd",
+    "sha256_at_import": "385e83b56b902c3eb6e7c95143ec1e6fcd88a18b4b6d5597676a39f157e8be5a"
+  },
+  {
+    "original": "investigation/probe/persist-callback-kill-1.log",
+    "repository": "docs/evidence/logs/persist-callback-kill-1.log",
+    "sha256_at_import": "ada0c3b68cff2d52ca14601a4f505b8dd63c6b0e5386810a25603604346a3cc9"
+  },
+  {
+    "original": "investigation/probe/persist-callback-kill-2.log",
+    "repository": "docs/evidence/logs/persist-callback-kill-2.log",
+    "sha256_at_import": "47f079daadbb368581950648d828ac03cea03664aa2e038050c0d584a4131c61"
+  },
+  {
+    "original": "investigation/probe/persist-guard-1.log",
+    "repository": "docs/evidence/logs/persist-guard-1.log",
+    "sha256_at_import": "23c9171cb7657ce3ac3f99c5efebb5ec04fe839784a98208b0d52850909b7ea4"
+  },
+  {
+    "original": "investigation/probe/persist-guard-2.log",
+    "repository": "docs/evidence/logs/persist-guard-2.log",
+    "sha256_at_import": "333a6f45d183d782ac8b24e306bde864a4526fafffd6b6ab9ea0ccc52b25ce98"
+  },
+  {
+    "original": "investigation/probe/persist-kill-1.log",
+    "repository": "docs/evidence/logs/persist-kill-1.log",
+    "sha256_at_import": "1bc2a6b0bcebcce81a797208d52021e498c0a97ca2476e8ae2573b09a1d1d806"
+  },
+  {
+    "original": "investigation/probe/persist-kill-2.log",
+    "repository": "docs/evidence/logs/persist-kill-2.log",
+    "sha256_at_import": "707136f7a96aaa398b615451c38edac68d9fc31eceedd0a3686ae6d4de2fd816"
+  },
+  {
+    "original": "investigation/probe/persist-kill-v2-1.log",
+    "repository": "docs/evidence/logs/persist-kill-v2-1.log",
+    "sha256_at_import": "399f4fdc4861fe6ca356c33b6c6b080992bf1b69da8c8e8f22efec8902c81114"
+  },
+  {
+    "original": "investigation/probe/persist-kill-v2-2.log",
+    "repository": "docs/evidence/logs/persist-kill-v2-2.log",
+    "sha256_at_import": "779522d8621b40bacc856ed5413a6213356830899c6447923d7e46ffce49c966"
+  },
+  {
+    "original": "investigation/probe/persist-learn-1.log",
+    "repository": "docs/evidence/logs/persist-learn-1.log",
+    "sha256_at_import": "d1a41a8e8d567dc7211b7d6b958d8092dbb7d11ae5dd31f70ba082cd9bab7682"
+  },
+  {
+    "original": "investigation/probe/persist-learn-2.log",
+    "repository": "docs/evidence/logs/persist-learn-2.log",
+    "sha256_at_import": "89e249a3d1d90ec6c08f59b0b0f45bbd407c6cfe11b284d5cad3fc7be14e4e08"
+  },
+  {
+    "original": "investigation/probe/regression-adapter-two.log",
+    "repository": "docs/evidence/logs/regression-adapter-two.log",
+    "sha256_at_import": "0c975389f4498ad1c8a64ccf6a871f1b01ee307bfacf6768b50ed209e914f4ad"
+  },
+  {
+    "original": "investigation/probe/regression-aux-escape-newword.log",
+    "repository": "docs/evidence/logs/regression-aux-escape-newword.log",
+    "sha256_at_import": "95b942f322dc5309c9d80dcea79b38fa030bde6f9ffc9bfb318eb593e0ea7492"
+  },
+  {
+    "original": "investigation/probe/regression-aux-escape.log",
+    "repository": "docs/evidence/logs/regression-aux-escape.log",
+    "sha256_at_import": "1fc20ffac897fa5434d6150d3617de3fd26ee42bcc61411799f4afd3b7c16d99"
+  },
+  {
+    "original": "investigation/probe/regression-aux-kanji-commit3.log",
+    "repository": "docs/evidence/logs/regression-aux-kanji-commit3.log",
+    "sha256_at_import": "1b29a18e80dd74b9afb7b1a4f539a509ac43325ab1e80f727240969fefcf9579"
+  },
+  {
+    "original": "investigation/probe/regression-aux-kanji-range.log",
+    "repository": "docs/evidence/logs/regression-aux-kanji-range.log",
+    "sha256_at_import": "65de2778c753dbcf4df460a4a89997eb022a0476d91192b450639ce67a3ed58c"
+  },
+  {
+    "original": "investigation/probe/regression-aux-kanji-select10.log",
+    "repository": "docs/evidence/logs/regression-aux-kanji-select10.log",
+    "sha256_at_import": "c4fb934e32a1707e172e37a4be8cabf2e70d81f87caa743b18f15ab4386ab683"
+  },
+  {
+    "original": "investigation/probe/regression-aux-kanji-select3.log",
+    "repository": "docs/evidence/logs/regression-aux-kanji-select3.log",
+    "sha256_at_import": "73289291d41551a06ac6254ae813131b0febb9a436a536aa624aaaaabf359d12"
+  },
+  {
+    "original": "investigation/probe/regression-aux-kanji-toggle.log",
+    "repository": "docs/evidence/logs/regression-aux-kanji-toggle.log",
+    "sha256_at_import": "84efb1013ad3bc8a66b57d615ea90d4ea02512d445909dc897a66149f44d6088"
+  },
+  {
+    "original": "investigation/probe/regression-aux-last-page.log",
+    "repository": "docs/evidence/logs/regression-aux-last-page.log",
+    "sha256_at_import": "5e629054e199c42f4e436cd98ccd0c0a07e17a6916446ef14b0956fb9389b15f"
+  },
+  {
+    "original": "investigation/probe/regression-aux-next.log",
+    "repository": "docs/evidence/logs/regression-aux-next.log",
+    "sha256_at_import": "00461f01dc99033f4cf055e0b9c372c0859c6a64cfb9952a734fcc4a61913cf0"
+  },
+  {
+    "original": "investigation/probe/regression-aux-nihongo-cache.log",
+    "repository": "docs/evidence/logs/regression-aux-nihongo-cache.log",
+    "sha256_at_import": "381c5bd3845bfe47a6e79201425b968d1708cadb694f6dae41d7980b8e23062a"
+  },
+  {
+    "original": "investigation/probe/regression-aux-page-hidden.log",
+    "repository": "docs/evidence/logs/regression-aux-page-hidden.log",
+    "sha256_at_import": "fc2a97804d64f9e6d73c47748304f5cd42f8ffe2add0acaf87d328d2611c7242"
+  },
+  {
+    "original": "investigation/probe/regression-aux-page-next.log",
+    "repository": "docs/evidence/logs/regression-aux-page-next.log",
+    "sha256_at_import": "1de92263044f208b31954feec155dd5aa05c4296f292c1d6209c098290096c50"
+  },
+  {
+    "original": "investigation/probe/regression-aux-page-prev.log",
+    "repository": "docs/evidence/logs/regression-aux-page-prev.log",
+    "sha256_at_import": "4967110f614ce3eda167e7abf735a7359a3ec2ef3aebac17076964e8d1987fad"
+  },
+  {
+    "original": "investigation/probe/regression-aux-page-wrap.log",
+    "repository": "docs/evidence/logs/regression-aux-page-wrap.log",
+    "sha256_at_import": "2e789235647607618775755a17406527b805bf4d12a28d58a2d4cf433d96abeb"
+  },
+  {
+    "original": "investigation/probe/regression-aux-prev.log",
+    "repository": "docs/evidence/logs/regression-aux-prev.log",
+    "sha256_at_import": "27a8421ac8ceaee688a8bda2425013cd67e814ba32d524adb20403ff9bcec9fb"
+  },
+  {
+    "original": "investigation/probe/regression-aux-refocus.log",
+    "repository": "docs/evidence/logs/regression-aux-refocus.log",
+    "sha256_at_import": "ed48be48dc053863c6338a7902a30f36c826a2a1fb217bc40f9ae9c00ea456a2"
+  },
+  {
+    "original": "investigation/probe/regression-aux-repeat-learn.log",
+    "repository": "docs/evidence/logs/regression-aux-repeat-learn.log",
+    "sha256_at_import": "cdd9bfb0d5d7d58e056682e1a0cdc619754f2facc68b8bbaf37a9711430259d2"
+  },
+  {
+    "original": "investigation/probe/regression-aux-reset-noop.log",
+    "repository": "docs/evidence/logs/regression-aux-reset-noop.log",
+    "sha256_at_import": "c9e3638f5acf14c281b8088e0063628d36fe0d2e2277b208586fcc1928300d0c"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-basic-negotiate0.log",
+    "repository": "docs/evidence/logs/regression-handshake-basic-negotiate0.log",
+    "sha256_at_import": "7e46f654111139715824cdf17acd4913a0042454e31e0cb70274a7691454471e"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-basic-negotiate1.log",
+    "sha256_at_import": "ab507f24cefdde2f9053c0161d1eca68626bf278ac01c075f0ec285d286e626d"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-basic.log",
+    "repository": "docs/evidence/logs/regression-handshake-basic.log",
+    "sha256_at_import": "7537b1d8fdc3c871e6d1b31f7436de29939c7f303244cbd574170fe3ba0eedd5"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-generic-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-generic-basic-negotiate1.log",
+    "sha256_at_import": "36d10d49967cae2d43cafed58baca7d568d11ea93d1eca5669bc14b7df7c39e7"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-generic-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-generic-negotiate1.log",
+    "sha256_at_import": "3ddbc746fdf3e26e8992735b1e3bcf3b7616be6c84b4dca411bbc2900b7544ce"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-generic.log",
+    "repository": "docs/evidence/logs/regression-handshake-generic.log",
+    "sha256_at_import": "dcfd8d6ae5496bb849cccfff0e3dfb55e70ecab215e6a3dde66869c949565563"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-list-basic-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-list-basic-negotiate1.log",
+    "sha256_at_import": "410f08df4a9fc3859aca85b3116cf6629586d4a9af427159e95bf55ed459f831"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-list-basic.log",
+    "repository": "docs/evidence/logs/regression-handshake-list-basic.log",
+    "sha256_at_import": "6d8acbe7aeccc09998540670da4e7ab335948c1bcbb9594ecf5c792833aa8aeb"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-list-negotiate1-basic.log",
+    "repository": "docs/evidence/logs/regression-handshake-list-negotiate1-basic.log",
+    "sha256_at_import": "85bb7ea2d48d46b29f95215054d80af8558abf8ec1f16eac93a9b97a3d7f6143"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-list-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-list-negotiate1.log",
+    "sha256_at_import": "0a1568fdebed1c994f3fb89840ff802542225272ed50fa80fe02730e9538d968"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-list.log",
+    "repository": "docs/evidence/logs/regression-handshake-list.log",
+    "sha256_at_import": "36f1c1f6d2dec6924cb0c4bde8c4878241360c268c3496bf49d3e96dff56d815"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-negotiate0.log",
+    "repository": "docs/evidence/logs/regression-handshake-negotiate0.log",
+    "sha256_at_import": "c51fe0ad120b4d11102d02fa4d228a2f5302a1c062396daa800f5568dea9c9ae"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-negotiate1-basic.log",
+    "repository": "docs/evidence/logs/regression-handshake-negotiate1-basic.log",
+    "sha256_at_import": "5d32f6c5b568a8cfff9482f10770830ac2cc9176b4b78a8ed378a10bc28d86ed"
+  },
+  {
+    "original": "investigation/probe/regression-handshake-negotiate1.log",
+    "repository": "docs/evidence/logs/regression-handshake-negotiate1.log",
+    "sha256_at_import": "f886944cd4f4ca37b307bedf337a65ec44c84dad3535d775304e14207b55757f"
+  },
+  {
+    "original": "investigation/probe/regression-hashi-cycle.log",
+    "repository": "docs/evidence/logs/regression-hashi-cycle.log",
+    "sha256_at_import": "a8a4ae550b4d70910acc5e1dadb86041fae639c39876d514315484e8f1aaba89"
+  },
+  {
+    "original": "investigation/probe/regression-hashi-up.log",
+    "repository": "docs/evidence/logs/regression-hashi-up.log",
+    "sha256_at_import": "07328e2a103ce6cea518d4bf203881b04a6a94ed1cdb3b110b5e3493762d2fba"
+  },
+  {
+    "original": "investigation/probe/regression-kanji-digit1.log",
+    "repository": "docs/evidence/logs/regression-kanji-digit1.log",
+    "sha256_at_import": "16c81ebae8acc9ad6d40bc3cfbc26bc0f8ef63af326ae1094a8d3b6358bb71b0"
+  },
+  {
+    "original": "investigation/probe/regression-kanji-digit3.log",
+    "repository": "docs/evidence/logs/regression-kanji-digit3.log",
+    "sha256_at_import": "7bbbf0732ca462d771be8b05a716909890a043b129a2f50cfff204dfa4dd5f09"
+  },
+  {
+    "original": "investigation/probe/regression-nihongo-reading-control.log",
+    "repository": "docs/evidence/logs/regression-nihongo-reading-control.log",
+    "sha256_at_import": "8cc0acb5fdc70bc2bd565e8f28588087172d7db365f3bf83a3d0b96ddfec9736"
+  },
+  {
+    "original": "investigation/probe/regression-nihongo-return-control.log",
+    "repository": "docs/evidence/logs/regression-nihongo-return-control.log",
+    "sha256_at_import": "8cb0db26b19fadae4f9d63a9f212320bfa155303900aaad39b819f4839594572"
+  },
+  {
+    "original": "investigation/probe/regression-repeat20.log",
+    "repository": "docs/evidence/logs/regression-repeat20.log",
+    "sha256_at_import": "a4300904db50f8e5b3658e7846239f7ddd234245c80104f7364e555734d808b3"
+  },
+  {
+    "original": "investigation/probe/run_probe.py",
+    "repository": "tools/probe/run_probe.py",
+    "sha256_at_import": "b25eaa467da68aa3f8cc409b5c6f870405ecca0537305b6333b986ce4f0562d4"
+  },
+  {
+    "original": "investigation/probe/runtime-libraries.sha256",
+    "repository": "docs/evidence/runtime-libraries.sha256",
+    "sha256_at_import": "b67f03f2f373319fa9e6db8cefbd6524a042e0d959c7dda87f1e3cfac865cdba"
+  },
+  {
+    "original": "investigation/probe/sel-hashi-1.log",
+    "repository": "docs/evidence/logs/sel-hashi-1.log",
+    "sha256_at_import": "45103010eba78f45b3eec8fd0bd72c7deccbf606c925cb317619ee821893dc35"
+  },
+  {
+    "original": "investigation/probe/sel-hashi-2.log",
+    "repository": "docs/evidence/logs/sel-hashi-2.log",
+    "sha256_at_import": "13edbb6d4463af05930ffd2ed4b57b84fb89af8e54c22a27ae5de3d69c28d5a3"
+  },
+  {
+    "original": "investigation/probe/sel-hashi-3.log",
+    "repository": "docs/evidence/logs/sel-hashi-3.log",
+    "sha256_at_import": "470e37d6934b056b64b4535ad56f556401aa724a0151ebd6bcb28c47a0bc53f4"
+  },
+  {
+    "original": "investigation/probe/sel-hashi-yomi-back.log",
+    "repository": "docs/evidence/logs/sel-hashi-yomi-back.log",
+    "sha256_at_import": "a2e7eeda2857b289f34fce9998d238ca2943d916dc5de01f62a73f1c1f178c0a"
+  },
+  {
+    "original": "investigation/probe/sel-hashi-yomi.log",
+    "repository": "docs/evidence/logs/sel-hashi-yomi.log",
+    "sha256_at_import": "f2e2923598d67d59157fbbbb9f926bd2a61e0edba4219bceadd7a1751bcfdef2"
+  },
+  {
+    "original": "investigation/probe/sel-kanji-1.log",
+    "repository": "docs/evidence/logs/sel-kanji-1.log",
+    "sha256_at_import": "24fa6f90131767a628f3a8c266c369bae256c9ac5be86fb593e11f39473e6f70"
+  },
+  {
+    "original": "investigation/probe/sel-kanji-2.log",
+    "repository": "docs/evidence/logs/sel-kanji-2.log",
+    "sha256_at_import": "d34ee08ee7a6825b9623dff461dc31c0034ceb483f1fa94ba4ec4c25d8c45c92"
+  },
+  {
+    "original": "investigation/probe/sel-kanji-3.log",
+    "repository": "docs/evidence/logs/sel-kanji-3.log",
+    "sha256_at_import": "7ad1d4102716b17d4924ddae9ed158c33328e3bdb90e4a6a2a6e2a0ba8d76af3"
+  },
+  {
+    "original": "investigation/probe/sel-nihongo-1.log",
+    "repository": "docs/evidence/logs/sel-nihongo-1.log",
+    "sha256_at_import": "a6daedbeb42c59617ee32dca8f6703449e50960284d33d8d7949e22e0ea678ee"
+  },
+  {
+    "original": "investigation/probe/sel-nihongo-2.log",
+    "repository": "docs/evidence/logs/sel-nihongo-2.log",
+    "sha256_at_import": "54245d69f5df266bb01ca13d6c2a60e8b66a35ff4c9cd069e782aa5f50142eb0"
+  },
+  {
+    "original": "investigation/probe/sel-nihongo-3.log",
+    "repository": "docs/evidence/logs/sel-nihongo-3.log",
+    "sha256_at_import": "1f9affbe59865ad26bc6d027794f1aec78adf67e269857f558a729d20eb48e44"
+  },
+  {
+    "original": "investigation/probe/select-cycle-enter.log",
+    "repository": "docs/evidence/logs/select-cycle-enter.log",
+    "sha256_at_import": "7a51d8669ccfcaf80108fd676ae0ee905d893c11012b95378517594aec415b8f"
+  },
+  {
+    "original": "investigation/probe/select-cycle-reset.log",
+    "repository": "docs/evidence/logs/select-cycle-reset.log",
+    "sha256_at_import": "0021b436b5c7b24be7a8c6886abaf116eb648fb486e5f01b8334978a02305deb"
+  },
+  {
+    "original": "investigation/probe/select-down.log",
+    "repository": "docs/evidence/logs/select-down.log",
+    "sha256_at_import": "919a52f1780fa87ff45f0105fe24d1f5c88563e502bd8de013eab44b23998b32"
+  },
+  {
+    "original": "investigation/probe/select-number1.log",
+    "repository": "docs/evidence/logs/select-number1.log",
+    "sha256_at_import": "6b0b5a2b528fa3404f718bd6ada3e621c7651098d9d9c8f9ba164e4e217866c0"
+  },
+  {
+    "original": "investigation/probe/select-number2.log",
+    "repository": "docs/evidence/logs/select-number2.log",
+    "sha256_at_import": "1f88dfc8878d21260bdab8c3bd38f6bed35870d6c045d48da3ce35d8c4b6386b"
+  },
+  {
+    "original": "investigation/probe/select-upchar.log",
+    "repository": "docs/evidence/logs/select-upchar.log",
+    "sha256_at_import": "295e2b5bdee0e4d6f28e3f8a22c91300d0e2f84a8ea66e875760ba6bb59e8b5d"
+  },
+  {
+    "original": "investigation/probe/selection-cycle-final.log",
+    "repository": "docs/evidence/logs/selection-cycle-final.log",
+    "sha256_at_import": "038c117d83257222f3ee1c4a3c5496aa2f35fef96d5c7316780b85c34b0ec009"
+  },
+  {
+    "original": "investigation/probe/selection-fresh-control.log",
+    "repository": "docs/evidence/logs/selection-fresh-control.log",
+    "sha256_at_import": "11c8682fb66c46d691fb47836a1523764d88ef9eb88c0cc1e5da1073a8fd42c8"
+  },
+  {
+    "original": "investigation/probe/session.log",
+    "repository": "docs/evidence/logs/session.log",
+    "sha256_at_import": "98299bdb9e9e72c2a6bc5c7e544a10cee162f74df6df725bcf7655b2b5b31825"
+  },
+  {
+    "original": "investigation/probe/trace-cycle.log",
+    "repository": "docs/evidence/logs/trace-cycle.log",
+    "sha256_at_import": "0a1a3e3ad5dcc1d674bb1731a23609c866ebc715cc9cb14214e29c50322a2f01"
+  },
+  {
+    "original": "investigation/probe/trace-down-symbol.log",
+    "repository": "docs/evidence/logs/trace-down-symbol.log",
+    "sha256_at_import": "867c5bea2e91ab41fcaeb60532cf67ea21cbaa71df63361dc56e766661f1505f"
+  },
+  {
+    "original": "investigation/probe/trace-number1-v2.log",
+    "repository": "docs/evidence/logs/trace-number1-v2.log",
+    "sha256_at_import": "4d5da99a033a61d6d25f038d3282f2da4b7b85692c5d41a441e9effd67ae594d"
+  },
+  {
+    "original": "investigation/probe/trace-number1-v3.log",
+    "repository": "docs/evidence/logs/trace-number1-v3.log",
+    "sha256_at_import": "0019179b98ad74a83aec63c3622dd79dcb2477bcfcefc67d77eb2c8df5caaf4a"
+  },
+  {
+    "original": "investigation/probe/trace-number1.log",
+    "repository": "docs/evidence/logs/trace-number1.log",
+    "sha256_at_import": "7d47b9d952123bdab0aa716ed4425c6532fc7aa53d28e7362f722eae0bd5bd47"
+  },
+  {
+    "original": "investigation/probe/trace-up-symbol.log",
+    "repository": "docs/evidence/logs/trace-up-symbol.log",
+    "sha256_at_import": "b88dbe0a373b62e63109b846f5a72bf636fe69cc2edf13e4f9356c389c9c46e4"
+  },
+  {
+    "original": "investigation/probe/trace-up.log",
+    "repository": "docs/evidence/logs/trace-up.log",
+    "sha256_at_import": "f17a7479eb04193deddf83251410eab6ce7de14575d88761ef9412b723552004"
+  },
+  {
+    "original": "investigation/probe/visible-kanji-commit3.log",
+    "repository": "docs/evidence/logs/visible-kanji-commit3.log",
+    "sha256_at_import": "a17137dd3ce0243379efd5b61a5bb3d553c02dc952f6989683c812f6e8b677be"
+  },
+  {
+    "original": "investigation/probe/visible-kanji-range.log",
+    "repository": "docs/evidence/logs/visible-kanji-range.log",
+    "sha256_at_import": "8762361eae22afb1de210bb1e5787dec4887706bd081bf936fc933e9c7364495"
+  },
+  {
+    "original": "investigation/probe/visible-kanji-select10.log",
+    "repository": "docs/evidence/logs/visible-kanji-select10.log",
+    "sha256_at_import": "27ac1d91cda8898ec53c6f67bcb4e4af1cd9078181704c32da22da20cc926e30"
+  },
+  {
+    "original": "investigation/probe/visible-kanji-select3.log",
+    "repository": "docs/evidence/logs/visible-kanji-select3.log",
+    "sha256_at_import": "e059834f2d789e7f4b9b85ceeb423f9d2347d34d1ac30a6467f0a779bdb9f170"
+  },
+  {
+    "original": "investigation/probe/visible-kanji-toggle.log",
+    "repository": "docs/evidence/logs/visible-kanji-toggle.log",
+    "sha256_at_import": "51d996d0cb6171906b9ae99315f04cff41c3ba0d4aa40b67740dcc126762ddcc"
+  },
+  {
+    "original": "investigation/probe/visible-nihongo-reject.log",
+    "repository": "docs/evidence/logs/visible-nihongo-reject.log",
+    "sha256_at_import": "cc88c0ee45d861cd81ebcc07ffce7c7326448bbb984f170f3863a48134fd85aa"
+  }
+]

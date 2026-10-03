@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Audit Git's index, not .gitignore assumptions, before committing/publishing."""
+import pathlib
+import subprocess
+
+root = pathlib.Path(__file__).resolve().parents[1]
+names = subprocess.check_output(["git", "ls-files", "--cached", "-z"], cwd=root).split(b"\0")
+allowed = {".c", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
+special = {".gitignore", "Makefile", "tools/probe/passwd"}
+errors = []
+count = 0
+for raw in names:
+    if not raw:
+        continue
+    name = raw.decode("utf-8")
+    count += 1
+    path = pathlib.PurePosixPath(name)
+    if name not in special and path.suffix not in allowed:
+        errors.append(f"Unapproved file type: {name}")
+    if any(part in {"build", "runtime", "stores", "external", "media", "root", "update", "source"} for part in path.parts):
+        errors.append(f"Excluded asset/output directory: {name}")
+    mode = subprocess.check_output(["git", "ls-files", "--stage", "--", name], cwd=root).decode().split()[0]
+    if mode not in {"100644", "100755"}:
+        errors.append(f"Non-regular Git entry: {name}")
+    data = subprocess.check_output(["git", "show", ":" + name], cwd=root)
+    if b"\0" in data or data.startswith((b"\x7fELF", b"PK\x03\x04", b"!<arch>\n", b"\x1f\x8b")):
+        errors.append(f"Binary/archive data: {name}")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        errors.append(f"Not UTF8 text: {name}")
+    if any(line.startswith(b"-----BEGIN ") and line.endswith(b"PRIVATE KEY-----") for line in data.splitlines()):
+        errors.append(f"Private key: {name}")
+if not count:
+    errors.append("Empty index; stage the explicit source/document paths first")
+if errors:
+    raise SystemExit("\n".join(errors))
+print(f"PASS: {count} indexed files are approved regular UTF8 text; no binaries, archives or asset trees")

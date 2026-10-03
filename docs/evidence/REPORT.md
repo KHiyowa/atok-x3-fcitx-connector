@@ -1,0 +1,652 @@
+# ATOK X3 の現代 IM framework 接続可能性：予備調査
+
+調査日: 2026-10-03。提供されたアーカイブを展開し、同梱ソース、ELF動的シンボル、依存ライブラリ、限定的な逆アセンブルを確認した。インストーラや製品バイナリは実行していない。ホストは Darwin arm64 なので Linux i386 バイナリの起動・変換結果は未検証。
+
+## 判断
+
+基本的な日本語入力を IBus/Fcitx5 へ接続する可能性は高め。公開 LE ABI による明確な境界と、標準の preedit/commit/lookup 経路が実在する。ただし「簡単な shim で全機能が動く」ことまでは確認できない。
+
+初期調査では iiimd を残すブリッジを提案したが、ユーザーから現代 Ubuntu で IIIMF がクラッシュし、復旧に再ログインを要するとの報告があった。これを踏まえ、現在の実装方針は既存 ATOK LE をロードする新しい32bitホスト。Linuxへ持ち込み、まずCLIで初期化・変換を検証する。クラッシュログ自体は今回確認していない。
+
+| 目標 | 静的調査からの評価 |
+|---|---|
+| iiimd を残して基本入力を新 framework へ接続 | 有望。公開クライアントAPIとサンプルがある |
+| 小さな32bit LEホストで iiimd を置換 | 実現余地あり。ただしセッション・メモリ・辞書アクセス等も必要 |
+| core.so を直接呼んで IIIMF 全撤去 | 境界の型定義が不足し、現段階では優先度低い |
+| 設定・単語登録・電子辞典・パレットも完全統合 | 追加作業が大きい。独自 AUX UI の解析／置換が必要 |
+| 64bit/ARM のプロセスにエンジンを直接ロード | 提供バイナリのままでは不可。i386 の別プロセスが必要 |
+
+確率や工数の数値は、起動・一往復の変換を確認するまでは出せない。
+
+## 展開内容
+
+- `media/ATOKX3/`: 本体メディア。
+- `media/atokx3up2/`: アップデータ。
+- `source/`: ソース配布パッケージと、その内部の `trunk/`。
+- `root/`: 本体の ATOK i386、ATOK x86_64補助パッケージ、IIIMF server を作業用に展開したもの。
+- `update/`: updater の ATOK と IIIMF server。root には上書きしていない。
+- `gtk216/`, `dpkg1158/`: 追加配布物。前者は jsgtkext.so、後者は Debian 向け IIIMF パッケージとインストーラ。
+- `evidence/`: シンボル表・逆アセンブル。
+
+元のアーカイブと既存の opt/ は変更していない。辞書更新は今回の境界調査には必要ないため適用していない。
+
+## 実際に見つかった構造
+
+```text
+IIIMF client (libiiimcf + libiiimp)
+    │ IIIMP / Unix socket または TCP
+    ▼
+iiimd (i386)
+    │ LE ABI: if_GetIfInfo → if_methods_t
+    ▼
+/usr/lib/iiim/le/atokx3/atokx3.so (i386)
+    │ dlopen/dlsym、ATOK固有の型・関数
+    ▼
+/opt/atokx3/lib/server/atokx3core.so 他 (i386)
+    │
+    ▼
+辞書・スタイル・ユーザー設定
+```
+
+別系統に `atokx3aux.so → atokx3auxd → xaux/BasicAux, PropertyAux, RegWordAux ...` の補助UIがある。全体の各通信詳細はまだ追っていない。
+
+### LE 境界は実在する
+
+`root/usr/lib/iiim/le/atokx3/atokx3.so` は `if_GetIfInfo` を動的シンボルとして export している。IIIMF のローダーも同名を `dlsym` してメソッド表を受け取る。
+
+確認先:
+
+- `evidence/atokx3-demangled.txt`: `if_GetIfInfo`, `CAtokIfMng`, `CAtokDesktopMng`, `CAtokSessionMng`。
+- `source/trunk/iiimsf/lib/iml/SunIMConf.c`: `dlopen`, `get_ifinfo`, `_iml_dup_iml_methods`, `if_OpenIF`。
+- `source/trunk/include/iml/SunIMMthd.h`: `if_methods_t`, `iml_methods_t`, desktop と namespace の構造。
+
+入力側は OpenIF/OpenDesktop/CreateSC/SendEvent/SetSCFocus/ResetSC 等。出力側は preedit、commit、lookup、status、aux のコールバック／命令生成を渡す構成。つまりホスト再実装に必要な標準の型・構造体配置は同梱ソースにある。
+
+ただしリンク時の import 数だけで shim の小ささは判断できない。LE は構造体内の関数ポインタ経由でホストを呼ぶので、動的シンボル表に IIIMF import が少なくても必要なホスト処理は多い。
+
+### 変換コアも別ライブラリ
+
+LE 内に `dlopen`, `dlsym` と `atokx3core.so`, `atokx3config.so`, `atokx3de.so`, `atokx3ae.so`, `atokx3te.so`, `atokx3rt.so`, `atokx3dr.so`, `atokdr*.so` の文字列がある。
+
+core 側には `JS_SetCommonFuncTable`, `ATOKCtxtCreate`, `ATOKCtxtDestroy` 等のシンボルが残っている。一方、`ATOKOPENPARM`, `ATOKCEPACKET`, `NSIO_MNG` 等の ATOK 固有型を使う。これらの完全な定義を同梱 IIIMF の公開ヘッダから得られることは確認できなかった。直接 core を呼ぶより既存 LE を使う方が解析範囲を小さくできる。
+
+本体LEのシンボル表に ATOK の C++ 関数一つが未定義として残る点も見つかった。実際に必要となる条件／解決元は未確認。これだけでロード不能とは判断できず、実機ロード時に検証する。
+
+### 標準の候補表示へフォールバックできる兆候
+
+`CUILookupMng::Show(int,int)` を逆アセンブルすると、`IsEnableAtokAux()` が偽の場合に `CIMLLookupMng` を生成し、候補文字列とラベルを集め、`Start` と `Draw` を呼ぶ経路がある。独自 AUX 側へ進む経路は `DRW_Lookup_Show()` を呼ぶ。
+
+これは単なる関数名の推測より強い根拠で、ATOK 独自候補ウィンドウなしで通常候補を取り出せる可能性を示す。ただし AUX 無効時の初期化、全変換モード、注釈、候補選択イベントは未検証。
+
+同じLEには `CIMLPreeditMng`, `CCommitMng::CommitString`, `CIMLStatusMng` もある。基本入力と豊富な専用UIを分けて段階的に実装できそう。
+
+### 32bit依存は確定
+
+LE と `opt/atokx3/lib/server/*.so` はすべて ELF32 / Intel 80386。x86_64 パッケージは `usr/lib/iiim/le/atokx3/64/atokx3aux.so` を提供するが、64bit変換エンジンではない。既存製品も64bitクライアントと32bitサーバを分離する方向の構成。
+
+LE の DT_NEEDED は libdl, libpthread, libstdc++, libm, libc, libgcc_s。要求する版には GLIBC_2.0〜2.3.2、GLIBCXX_3.4、CXXABI_1.3 がある。依存名・版が古いことだけでは現代 Linux での可否は確定しない。
+
+iiimd はさらに libcrypt.so.1, libpam.so.0, libwrap.so.0, libnsl.so.1, libxml2.so.2, libiiimp.so.1, libiiimutils.so.0 等に依存する。まず32bit実行環境でここを解決する必要がある。
+
+### shim はキー入力だけでは済まない
+
+server.cf には `[FileAccess] NameSpaceIO=1` があり、LEには `Nsio_GetNsioCfFile`, `NSIO_MNG` 等のシンボルがある。公開ヘッダにも namespace の open/read/write/stat と desktop listener がある。shim では少なくとも以下を調べる必要がある。
+
+- IF/desktop/session のライフサイクルとユーザー情報。
+- 正確な32bit構造体配置、命令生成、メモリの寿命。
+- 辞書・学習・設定のファイルアクセスと保存先。
+- focus/reset、キーの消費／アプリへの返却、UTF-16 と表示属性。
+- AUX の能力通知と標準 lookup への切り替え。
+
+## 現在の方針：新しい32bit LEホスト
+
+```text
+IBus engine / Fcitx5 addon (64bit)
+    │ IPC
+    ▼
+新LEホスト (32bit Linux)
+    │ 同梱ヘッダの LE ABI
+    ▼
+atokx3.so → ATOK core
+```
+
+同梱 IIIMF ソースを ABI 定義と必要な処理の参考実装として使う。既存 LE を再利用し、ATOK core の独自 ABI を直接再実装する範囲を避ける。必要なホスト機能の範囲は未確定であり、極小の shim で済むとは見積もらない。
+
+最初はGUIやIPCを付けず、キー列を受け取り preedit・lookup・commit をログに出すCLIを作る。
+
+1. Linux i386 実行環境で依存を解決し、ATOK LEをロードする。up2 の core/de 更新を反映した構成を使う。
+2. `if_GetIfInfo` からメソッド表を取得し、IF → desktop → session を初期化する。
+3. メモリ管理、辞書・設定のファイルアクセス、出力命令の処理を実装する。
+4. 「nihongo → Space → Enter」を送り、未確定文字列・候補・確定文字列を取得する。AUXなしの標準候補経路を確認する。
+5. 候補移動、focus/reset、複数セッション、学習保存・再起動を確認する。
+6. 一往復の変換が安定したら、IPCと IBus/Fcitx5 側を実装する。
+
+### クラッシュの切り分けと復旧
+
+iiimd は同じプロセス内で ATOK LE と変換ライブラリをロードする。そのため、ログに iiimd のクラッシュと記録されても、原因が IIIMF 本体か ATOK バイナリかはプロセス名だけでは区別できない。コアダンプのバックトレース、命令位置とロード済みライブラリを確認する必要がある。再ログインが必要となる理由も未確認。
+
+新ホストでも ATOK 側の不具合は残り得るが、ホストをフロントエンドから別プロセスに分離すれば、障害検出と復旧を制御できる。クラッシュ原因がホストか ATOK かにかかわらず、フロントエンドを存続させて次の処理を行う設計とする。
+
+- プロセス終了・IPC切断を検出する。ハングには応答タイムアウトを設ける。
+- 未確定文字列・候補表示をクリアし、旧セッションと処理中の要求を破棄する。
+- ホストを再起動して新しいセッションを作り、次の入力から再開する。
+- 頻繁に落ちる場合は再試行間隔と回数を制限し、無限再起動を防ぐ。
+
+変換途中の状態は失われる。落ちる直前のキーや未完了要求は自動再送しない。確定通知の送達状況が不明な場合、再送で文字が二重入力になる可能性がある。IPCには要求IDとホスト起動世代を持たせ、再起動前の応答が新しいセッションへ混ざらないようにする。
+
+学習・辞書への書き込み途中のクラッシュによる影響は別途検証する。再起動できることと、保存データが無傷であることは別の検証項目。異常終了後の再起動・再接続も試作の確認対象に含める。
+
+## 比較・診断用の代替案：iiimd を残すブリッジ
+
+```text
+IBus engine / Fcitx5 addon (64bit)
+    │ libiiimcf (64bitでソースからビルド) + IIIMP
+    ▼
+iiimd + atokx3.so + ATOK core (32bit Linux)
+```
+
+IIIMF の GTK モジュールや iiimx は新しいアプリ側には不要。古いサーバを裏側に残せばよい。別途独自の32/64bit IPCを発明する必要も、初回から LE ホスト全体を再実装する必要もない。libiiimcf の近代環境でのビルドは未検証なので、必要ならクライアントも32bit helper に分ける。
+
+公開クライアントAPIは `source/trunk/include/iiimcf.h` にあり、キー送信、focus、変換ON/OFF、preedit、lookup、commit、AUX を扱える。`lib/iiimcf/test/check/sendkey1.c` と `common.c` にGUIなしでキーを送り表示状態を取得する例もある。
+
+Fcitx5側ではキー処理・preedit・候補一覧を input method addon に実装する形になる。公式資料: https://fcitx-im.org/wiki/Develop_an_simple_input_method
+
+次の検証は Linux i386 実行環境で行う。
+
+1. 同梱 iiimd と ATOK LE をロードできるか確認する。up2 の core/de と server 更新を反映した構成で進める。
+2. libiiimcf のサンプルをベースに、ATOKを明示選択して「nihongo → Space → Enter」を送り、preedit・候補・commit をログへ出す。
+3. ATOK AUX をロードしないクライアントで標準候補が得られるか、候補の移動と確定ができるか確認する。
+4. 学習保存・再起動・複数コンテキスト・focus 切り替えを確認する。
+5. この一往復が通ってから IBus/Fcitx5 の UI/API へ接続する。
+
+これは現在の本命ではなく、既存サーバを安定して動かせる環境がある場合の比較・診断手段として残す。新ホストと同じキー列に対する出力を比較できれば、互換実装の確認に役立つ。
+
+## アップデータの位置づけ
+
+本体に含まれるソースは `iiimf-trunk_r3104-js3.src.tar.gz`。引用された js1 より新しい。ソース配布は upstream tarball と JustSystems のパッチ、32/64bit の spec からなる。makeだけで製品全体がソースからビルドできるわけではなく、ATOKはバイナリ。
+
+up2 の ATOK tarball は core/de と一部 AUX UI 等を更新し、LE `atokx3.so` 自体は含まない。IIIMF server更新と `permitotheruser.patch`, `unload_aux.patch` もある。README の更新日は2009-03-03。GTK周りの差分と、サーバ／エンジン境界の調査は分けて扱える。
+
+## この調査が示していないこと
+
+実際の文字変換、現在のディストリビューションでの実行可否、全機能の互換性は未確認。個人利用でのライセンス上の可否は本調査の判定対象外。構造的な実現余地と、実装着手時の最短の検証経路を確認した段階。
+
+## 追加調査：LinuxでのLEロード・IF初期化（2026-10-03）
+
+この節以降はLinux実測。冒頭のDarwin／未実行という記述は予備調査時点のもの。
+
+### 実行環境と検証方法
+
+- 現在のホストは Ubuntu 24.04.4 LTS、Linux x86_64。`gcc -m32` でコンパイルと実行ができ、ポインタ幅4byteを確認した。32bitローダー・libc・libstdc++が既にあるため、追加インストールはしていない。
+- `probe/le_probe.c` は同梱 `include/iml/SunIM.h` と `iml_fop.h` を使う診断プログラム。`probe/run_probe.py` で既存の `python:3.11-slim` イメージを使った使い捨てコンテナ内で実行。ネットワークなし、非root、capabilityなし、ワークスペースと製品ファイルはread-only、書き込みは一時領域のみ。製品インストーラ、既存iiimd、既存デスクトップIM設定は変更・起動していない。
+- `probe/runtime/opt/atokx3/lib/server/` に本体のserverライブラリをコピーし、up2のcore/deのみ重ねた。原本の `root/`、`update/`、既存 `opt/` は変更していない。新LEホストの検証なのでup2のiiimdは使用しない。
+
+### ロード可否：遅延解決では成功、即時解決では失敗
+
+`probe/lazy.log`：`dlopen(RTLD_LAZY)` → `dlsym("if_GetIfInfo")` → メソッド表取得まで成功。IF versionは `1.2`、`IF_NEED_THREAD_LOCK=1`。構造体サイズは `IMArg=8`、`iml_if_t=96`、`iml_desktop_t=60`、`iml_methods_t=116`。`iml_if_t` の `m`、`nsc_get_function`、`m_wrapper` のoffsetはそれぞれ12、60、92byte（今回のヘッダ・ビルド条件）。全構造体のABI一致をこれだけで保証するものではない。
+
+`probe/now.log`：`dlopen(RTLD_NOW)` は以下のシンボルが未解決で失敗（終了コード3）。
+
+```text
+_ZN16CAtokAapBasicMng22GRP_Homonym_GetDicDataEP24_IMAuxDrawCallbackStructS1_
+CAtokAapBasicMng::GRP_Homonym_GetDicData(_IMAuxDrawCallbackStruct*, _IMAuxDrawCallbackStruct*)
+```
+
+元のIIIMFローダーも `RTLD_LAZY` を使う。したがって即時解決の失敗は基本入力の不可能を意味しないが、該当AUX経路が実行されれば問題になり得る。解決元と呼び出し条件は引き続き未確認。
+
+### IF初期化に必要なのは新しいFOP表
+
+LEの `Nsio_GetNsioCfFile` を逆アセンブルすると、`iml_if_t.nsc_get_function`（offset60）から `_fopc_create`、`_fopc_free`、`_fop_basicfopset` を取得する。実測ログでも同じ3件を確認した。必要な表の型は **`include/iml/iml_fop.h` の `iml_fop_basic_fopset_t`**。`SunIMMthd.h` 内の古い `iml_nsc_basic_fioset_t` とは順序・型が違うため、そちらだけを実装しても互換にならない。
+
+参考実装は `iiimsf/lib/iml/fop.c:2092–2215`、ローカルファイルbackendは `fop_file.c`。新FOPのcontext typeはLE=0、desktop=1で、旧ヘッダのenumとは異なる。診断プログラムでは公開FOP型に沿ったローカルPOSIX操作表と、簡易contextを用意した（本番用のnamespace制御ではない）。
+
+### OpenIFは成功。ただしプロセス終了時にクラッシュ
+
+初回の `probe/open.log`、`probe/close.log` では、server.cf未配置でも `OpenIF=1` を取得し、明示的な `CloseIF` も1を返した。これはIF段階のみの結果であり、desktop/sessionや辞書を使った変換成功を意味しない。
+
+どちらもその後のプロセス終了時にSIGSEGV（終了コード139）になった。バックトレースは以下の経路を示す。
+
+```text
+LEの終了処理 → CLoaded::~CLoaded → Cmdl_AllForceClose → dlclose → glibcローダー
+```
+
+`Cmdl_AllForceClose`（LE offset `0x82b1c`）は、同じライブラリハンドルに対し `dlclose` が0を返す間、繰り返し `dlclose` する命令列を持つ（`0x82b60–0x82b70`）。参照数を使い切った後も無効になったハンドルを渡す構造で、現代glibcでの終了時クラッシュの有力な原因候補。これは新しい診断ホストで再現した **ATOK LE内の終了経路** の問題であり、ユーザー報告の入力中のiiimdクラッシュと同一原因とはまだ言えない。`CloseIF` を呼ばない場合にも再現した。
+
+この終了処理を避けることと、辞書・学習を正常保存することは別問題。今後、通常のdesktop/session終了と保存処理を確認したうえで、LEをアンロードしない別プロセス設計などを検討する。現段階で安易な `dlclose` stubやバイナリ書き換えはしていない。
+
+### desktop/session初期化と辞書アクセスも成功
+
+その後、コンテナに本体の `/opt/atokx3` と `/etc/opt/atokx3` をread-onlyで配置し、serverライブラリだけをup2適用コピーで置換した。コンテナ専用の `probe` ユーザー（uid1000、home=/tmp）を定義し、`/var/lib/iiim/le/atokx3` にuid1000所有の使い捨てtmpfsを用意した。これはホストのユーザー辞書や設定を使わない完全に新規の検証データ。
+
+- `probe/desktop.log`：書き込み用var領域をまだ用意していない段階でも `OpenDesktop=1`、`CloseDesktop=1` を取得。ただし設定・履歴のopenはENOENTだったため、これだけで十分な初期化とは判断しなかった。
+- `probe/session.log`：書き込み用var領域を配置した後、`OpenIF=1` → `OpenDesktop=1` → `CreateSC=1` → `DestroySC=1` → `CloseDesktop=1` を取得。標準辞書 `atok20.dic` 等、スタイル `atok20.sty`、電子辞典関連ファイルのopen成功も確認した。
+- 初回desktop作成時、LE自身が `/opt/atokx3/share/original/` の設定・スタイルを読み込み、`/var/lib/iiim/le/atokx3/users/probe/` にユーザー設定・辞書類を生成した。ユーザー情報と書き込み可能なvar領域が必要で、`HOME` だけでは保存先を切り替えられない。
+
+命令生成・メモリ管理・wrapperは同梱の `SunIMSubr.c`、`SunIMSubr2.c`、`IMUtil.c` をそのままコンパイルして利用した。診断ホスト側はFOP、命令のログ出力、lookup-startへの簡易応答を担当する。remote listenerは無効、getvalueはNULL、setvalueはログのみ。全ホスト機能を実装したわけではない。sessionのpreedit/statusキャッシュ初期化は `SunIM.c:576–626` を参照した。
+
+### 実際の基本変換と標準候補取得を確認
+
+**基本変換は実測で成功した。** 以下はすべて既存iiimd・libiiimcfを使わず、新しい32bit診断ホストからLE ABI経由で行った。
+
+| 検証ログ | キー列 | 観測した出力 |
+|---|---|---|
+| `probe/convert-basic.log` | `nihongo → Space → Enter` | preeditが「日本語」、commitが「日本語」 |
+| `probe/convert.log` | `nihongo → Space → Space → Enter` | 標準lookupに「日本語」「にほんご」、ラベル1/2、current=1。commitは「にほんご」 |
+| `probe/convert-select.log` | 上記2回Spaceの後に `Up → Enter` | Up（keyCode=38, keyChar=0）でcurrentは1のまま、commitは「にほんご」。矢印での選択は未成立 |
+| `probe/convert-cycle.log` | `nihongo → Space → Space → Space → Enter` | 3回目のSpaceでlookup currentは1→0へ変化するが、commitは「にほんご」のまま。不一致の原因は未解明 |
+
+実行手順は、`SetSCFocus` → `SetSCValues(SC_TRIGGER_ON_NOTIFY)` → `SendEvent(IM_EventKeyList)`。英字は `IM_VK_*` の大文字keyCodeと小文字keyChar、Spaceは32/32、Enterは10/10を送信した。`SC_TRIGGER_ON_NOTIFY` で `IMM_SET_STATUS` の変換ON（1）を受け取った。
+
+preeditは **全文ではなく変更範囲つきの差分** として出る。「nihongo」入力中は `ｎ`、`に`、`ｈ`、`ほ`、`ｎ`、`んｇ`、`ご` という変更文字列と `chg_first`／`chg_length` を受信した。将来のフロントエンドはこれを蓄積して全文を再構成する必要がある。
+
+2回目のSpaceで `IMM_LOOKUP_START`（reply required）と `IMM_LOOKUP_DRAW` を受け取った。候補文字列・ラベル・現在位置を公開型から読み取れる。診断側のlookup-start応答は `whoIsMaster=IMIsMaster`、`CBPreference=IMPreference` とした。これは最小の試験応答であり、候補選択の互換性まで確認したものではない。
+
+ATOKのAUXクライアント／UIはロードせず、AUXイベントも送信していない。この条件で標準候補が実際に出ることを確認した。一方でfocus時に `IMM_AUX_START_2` 自体は出るため、「AUX命令が一切出ない」という意味ではない。静的には `SetEnableAtokAux` の呼び出しが `CAtokAapGenericMng::SVL_IAm` にあることも確認した（`evidence/atokx3-disassembly.txt:38914–38959`）。
+
+全変換試験はcommit取得・`DestroySC`・`CloseDesktop` まで進んだ後、前述の終了処理でSIGSEGV／終了コード139になった。**変換出力の成功と、プログラム全体が正常終了・安定動作することは区別する。** 未定義AUXシンボルによる実行時エラーは今回の基本入力経路では出なかった。
+
+### 再現方法と保存物
+
+ワークスペース直下で実行する。既存の32bit開発環境、Docker、およびローカルにある `python:3.11-slim` イメージが必要。イメージpullやシステムパッケージ追加は行わない。
+
+```sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/run_probe.py lazy
+python3 investigation/probe/run_probe.py now
+python3 investigation/probe/run_probe.py session
+python3 investigation/probe/run_probe.py convert-basic
+python3 investigation/probe/run_probe.py convert
+python3 investigation/probe/run_probe.py convert-select
+python3 investigation/probe/run_probe.py convert-cycle
+```
+
+`now` の終了コード3、IF初期化後の試験の終了コード139は現在の未解決問題をそのまま残したもの。実行ごとの全文ログは `probe/<mode>.log` に保存し、同じmodeの再実行ではそのログを置換する。生成するユーザーデータはコンテナ削除とともに消えるため、現段階では学習の永続性を評価していない。
+
+- `probe/prepare_runtime.py`：本体serverライブラリのコピーとup2 core/de overlay。
+- `probe/runtime-libraries.sha256`：コピー元の選択とSHA-256。LEは本体のものをそのまま使う。
+- `probe/build_probe.sh`：公開ヘッダ・同梱IML実装と診断ホストの32bitビルド。
+- `probe/le_probe.c`、`probe/run_probe.py`、`probe/passwd`：診断ホスト、隔離実行、コンテナ専用ユーザー定義。
+- `probe/force-close-disassembly.txt`、`probe/create-sc-disassembly.txt`：終了処理とsession初期化の追加逆アセンブル。
+
+### 次の優先調査（今回の実測を受けた更新）
+
+1. **候補選択の整合性**：標準lookupのカーソル移動が実際のcommitへ反映される仕組みを調べる。まず元のIIIMFのlookup応答・キー処理と、LEの `CAtokEventKeyListMng`／`CIMLLookupMng` を比較する。UpのkeyCharやmodifierの仕様も確認する。「一覧を取得できる」だけでは候補選択完成としない。
+2. **終了時クラッシュの切り分けと安全な終了**：`Cmdl_AllForceClose` の重複 `dlclose` を詳細に確認し、session/desktop終了・保存と、ライブラリの終了処理を分離する方法を検討する。別プロセスだから許容するとせず、保存データの整合性を別に試験する。
+3. **反復・reset・複数session・学習保存**：変換の反復、focus切替、取消し、未消費キーの返却、保存データを残した再起動と異常終了試験。現状は1session・短い固定キー列のみで、長時間安定性は未確認。
+4. これらが通ってからIPC／IBus／Fcitx5へ接続する。今回、core直接呼び出しやiiimd再利用を本命に戻す必要は見つからなかった。
+
+## 追加調査：候補選択の整合性、終了・学習保存（2026-10-03）
+
+前節の未解決事項を32bit診断ホストで追試した。以下は追記時点の結果であり、前節の「保存未検証」「回避策未適用」は前回時点の記録。製品バイナリは変更していない。今回は診断ホストに限定したELFシンボル介入、終了回避、専用データの永続化を追加した。
+
+### 候補選択：標準IML表示とLEの内部表示状態の差を確認
+
+- 新規データの対照試験 `probe/selection-fresh-control.log` では、`nihongo → Space → Enter` が引き続き「日本語」を確定する。
+- `probe/selection-cycle-final.log` では、2回Spaceでcurrent=1、3回Spaceでcurrent=0になるが、Enterのcommitは「にほんご」。通常の終了処理とは無関係に再現する（明示的CloseIF後の `_Exit` で終了コード0）。
+- `probe/select-number1.log`／`select-number2.log`：候補表示後の数字1/2はいずれも「にほんご」をcommitする。`trace-number1-v3.log` では数字1が新しいpreedit「１」になっており、候補ラベル1の選択ではなく通常文字入力として扱われた。
+- `probe/trace-up.log`：Up=38/0はAAJ値 `0xffff` へ変換される。したがって前回のUp試験は適切な特殊キー表現ではなかった。
+- `probe/trace-up-symbol.log`／`trace-down-symbol.log`：keyCharにX11 keysym `0xff52`／`0xff54` を渡すとAAJ値 `0x165`／`0x168` を取得する。しかし今回の標準lookup条件では、これでも希望する候補移動・commitの整合は成立しない。特殊キー翻訳の修正だけでは解消しない。
+- `probe/select-cycle-reset.log`：3回Space後のResetSCはNULLを返した。「日本語」のcommit取得に代わる手段とは確認できなかった。
+
+逆アセンブルとC++メソッドの診断ログから、以下を切り分けた。
+
+1. `CUILookupMng::SetDataFinished(int)`（`0x5c194`）はAUX sessionがない分岐で `CIMLLookupMng::Start`／`Draw` を呼び、標準IML候補を直接生成する。この経路はオブジェクトoffset `0x68` に1を格納する（`0x5c311`）。
+2. 一方 `CUILookupMng::IsShowing()`（`0x5ad70`）が読むのはoffset **`0x64`**。`Show(int,int)` の別経路にはそこへ1を書き込む命令がある（`0x5af65`）。診断ログでは標準候補が実際に表示された後も `IsShowing=0`、`Show(int,int)` の呼び出しは観測されない。
+3. `CAtokEventKeyListMng::FeedKey`（追加逆アセンブル `probe/feed-key-disassembly.txt`）には `IsShowing` による分岐がある。今回の候補表示中のキーでもその値は0で、engine operation `0x160` に進む。`Process_KRS_CHANGED`（`0x3fdb4`）はengine packetの文字列と長さを `CCommitMng::CommitString` に渡す。少なくともホストがlookupのcurrentからcommit文字列を勝手に合成しているわけではない。
+
+これは **標準lookupの表示状態と、候補キー処理が参照する内部状態の不一致を示す具体的な手がかり**。ただし、これだけでoffset `0x64` を強制変更すれば正しくなるとは言えない。AUXからの選択通知、callback応答、モード依存の条件などが未実装・未確認で、完成した修正はまだない。内部オブジェクト書き換えや候補文字列の直接commitは行っていない。
+
+元のIIIMF `IIIMP_ICState.cpp:978–1044` はlookup drawのfirst/last/currentをプロトコルへ転送して応答を待ち、lookup processもindex/pageを転送する。この表示転送自体はATOKコアへの候補確定処理ではない。今回のホストは簡易lookup-start応答だけであり、元IIIMF相当の全callback往復を再現したとは主張しない。
+
+### 終了クラッシュ：解放後の再度のdlcloseを実測
+
+`--trace-loader` を使って公開 `dlopen`／`dlclose` を記録した。`probe/loader-unguarded.log` では、`DestroySC=1 → CloseDesktop=1 → CloseIF=1` の後、coreハンドルへのcloseが記録上の参照数 **1→0** に達し、同じハンドルへの次のcloseでglibcローダー内SIGSEGV／139となった。前回の逆アセンブルで見つけた `Cmdl_AllForceClose` の反復closeと一致する。
+
+診断用 `--guard-dlclose` は、観測した参照数が0のハンドル（およびNULL）を実際のローダーへ渡さず **-1** を返す。正当なcloseは実行するため、全closeを成功扱いで無視するstubとは異なる。`probe/loader-guarded.log` と、NULL判定・Docker initを修正して再試験した `loader-guarded-v2.log` はどちらも終了0。core/de/config/te/rt/ae各ハンドルについて、解放済みの追加closeを拒否してループが終了した。最後のNULL closeも拒否した。
+
+この介入結果は、今回の終了クラッシュに重複closeが関与していることを強く裏付ける。ただしこの表は公開API呼び出しの観測数にすぎず、ローダー内部の参照・依存関係を完全にモデル化していない。ハンドル再利用、未観測呼び出し、スレッド安全性、アンロード時の他オブジェクト破棄順序も未保証。**本番用の汎用dlclose修正として採用しない。** ユーザーの以前の入力中iiimdクラッシュとの同一性も未証明。
+
+別の終了試験として、`--exit-style quick` は `UnsetSCFocus → DestroySC → CloseDesktop → CloseIF` を実行した後、LEを明示的にアンロードせず `_Exit(0)` でプロセスを終える。ELF/C++ destructorをスキップして今回の変換試験を終了0にできる。保存できるかは次項で別途確認した。これは隔離workerの候補設計であり、完全な通常終了・全資源解放を実証したものではない。
+
+### 専用ストアで学習保存と再起動を確認
+
+`--store NAME` により、書き込み先を **`probe/stores/NAME/` の新規検証用データ** に限定してbind mountした。実ユーザーの辞書・設定は使用していない。`probe/persistence-results.json` に各試験直後のファイルサイズ・SHA-256・結果を保存した。各ストアに38ファイル（ユーザー辞書、履歴、設定、辞書のplnk等）が生成された。
+
+| 初回ログ → 再起動ログ | 初回の終了 | 次の起動で `nihongo → Space → Enter` |
+|---|---|---|
+| `persist-learn-1` → `persist-learn-2` | 2回Spaceで「にほんご」を確定、明示的lifecycle後に `_Exit`、0 | 「にほんご」をcommit、0 |
+| `persist-guard-1` → `persist-guard-2` | 同じ確定、検証用closeガードで通常return、0 | 「にほんご」をcommit、0 |
+| `persist-kill-v2-1` → `persist-kill-v2-2` | 同じ確定、キー列完了直後にSIGKILL、137（DestroySC前） | 「にほんご」をcommit、0 |
+| `persist-callback-kill-1` → `persist-callback-kill-2` | 「にほんご」のcommit callback内でSIGKILL、137 | 「にほんご」をcommit、0 |
+
+新規ストアの対照では最初の候補が「日本語」なので、上記は候補順位の学習が次のプロセスへ持ち越されたという行動上の証拠。ユーザー辞書 `users/probe/atok20u1.dic` は150,784byteで、各組の再起動前後で同じSHA-256を維持した。kill試験後の再起動では `atokrh.bin`／`atokch.bin` が変化したため、「全ファイルが保存済み／不変」とはしない。
+
+注意：最初の `persist-kill-1` はDockerのnamespace PID 1がSIGKILLで終了せず、その後通常cleanupまで進んで139になった **無効な異常終了試験**。記録は残したがkill耐性の根拠に含めない。runnerに `--init` を追加してprobeをPID 1から外し、新しい別ストアで `persist-kill-v2-1`／callback試験をやり直した。実際の137と、終了APIへ進まないログを確認した。
+
+今回言えるのは短い1単語の学習が、明示的な終了後だけでなく確定直後のプロセスkillでも残ったことまで。電源断、fsyncによる耐久性、保存write途中の中断、学習辞書全体の構造検査、長時間・大量入力、全設定の保存、複数workerによる同時アクセスは未検証。SIGKILL後に読み込めることは、任意の中断で破損しない保証ではない。
+
+### 再現コマンド・次の焦点
+
+ワークスペース直下で実行する。既存ログを保持したい場合は新しい `--tag` を使用し、学習試験には未使用の `--store` 名を使う（既存ストアを自動初期化しない）。
+
+```sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/run_probe.py convert --keys SPACE,SPACE,SPACE,ENTER --trace-engine --exit-style quick --tag my-cycle
+python3 investigation/probe/run_probe.py convert-basic --trace-loader --exit-style normal --tag my-shutdown
+python3 investigation/probe/run_probe.py convert-basic --guard-dlclose --exit-style normal --tag my-guard
+python3 investigation/probe/run_probe.py convert --keys SPACE,SPACE,ENTER --exit-style quick --store my-learn --tag my-learn-first
+python3 investigation/probe/run_probe.py convert --keys SPACE,ENTER --exit-style quick --store my-learn --tag my-learn-restart
+python3 investigation/probe/run_probe.py convert --keys SPACE,SPACE,ENTER --abort-at after-keys --store my-kill --tag my-kill-first
+python3 investigation/probe/run_probe.py convert --keys SPACE,ENTER --exit-style quick --store my-kill --tag my-kill-restart
+```
+
+次は標準lookup経路の状態（offset0x68）とShow経路の表示状態（0x64）の意味・通知経路を追い、正式なABIイベントでコアへ選択を反映できるか確認する。候補currentの変更だけを成功扱いにしない。終了方法は、今回学習を保持できた明示的lifecycle＋worker終了を有力候補としつつ、保存途中の中断・反復・reset・複数sessionと資源使用を追加検証する。IPC／IBus／Fcitx5統合は引き続き後段。
+
+## 追加調査：実際に開いた候補一覧への選択反映（2026-10-03、続報）
+
+ユーザーの方針に従い終了処理の調査は保留し、選択通知に集中した。入力中のIIIMFクラッシュがIIIMF起因かATOK起因かは依然未確定。またユーザーから「通常GUIでは選択文字列と確定文字列がずれた経験はない」「IIIMFからXIMへのフォールバックが影響するか」という情報を受け、最小診断ホストと通常GUIの条件差を優先して比較した。
+
+**今回の重要な訂正：前節で見つけた0x64／0x68の差を、単純な表示フラグのバグと扱ってはいけない。候補データの取得・保持と、実際に選択可能な候補一覧を開くことは別だった。実際に開いた一覧では、既存のキー経路とAUXイベント経路の双方で、コアの選択とcommitが一致する例を確認した。**
+
+### コアへの選択経路を特定
+
+`CAtokAapBasicMng::SetValues`（LE `0x4b830`）はinteger_values[2]の **`0x81001001`** を `SVL_Lookup_SendEvent` に振り分ける。後者（`0x48a44`）の分岐表と命令列を確認し、次を特定した。
+
+- AUX名：`jp.co.justsystem.atokx3.BasicAux`。
+- 6個の整数：`[6, 0, 0x81001001, 0, action, ordinal]`。整数・文字列数のヘッダを含むATOK独自payload。
+- `ordinal` は **全候補の通算1始まり**（ページ内の番号ではない）。LE内で1を引いてコアへ渡す。
+- `action=2`：選択のみ。LEの `CommunicateEngineSC(0x336, index)` を呼び、応答を `AfterFeedKey` へ通してpreedit／候補を更新する。
+- `action=1`：選択後にvirtual key `0x31b` を送って確定する。選択はpacket offset `0x100` の16bit indexを使う。
+
+診断ホストの `AUXSELECT<N>`／`AUXCOMMIT<N>` は、公開 `IMAuxDrawCallbackStruct`／`IMInputEvent` を構築し **`if_SendEvent(IM_EventAuxSet)`** から送る。コアの関数を直接呼ばず、ATOK GUIライブラリをロードせず、LE内部のオブジェクトも書き換えない。ただしpayloadの意味は公開IIIMF ABIではなく、今回のATOKバイナリから調べた独自プロトコルである。
+
+`probe/selection-feed-disassembly.txt` では通常数字キーも、候補一覧が開いている場合に `0x336` で選択した後 `0x31b` で確定する経路を持つ。コア側の `EngSelectCand` も `0x336`、`EngSelectCandEx` は `0x338` を使用する（`probe/core-select-disassembly.txt`）。
+
+### 「日本語」の不一致は、開いていない候補一覧を扱っていた条件で発生
+
+初期の追加試験では「日本語」の候補位置が0へ変わっても「にほんご」をcommitした。しかし、語を増やすと以下の差が出た（全て新規ユーザーデータ）。
+
+| 入力と選択 | 結果 |
+|---|---|
+| `kanji → Space×2 → 数字1` | 「感じ」をcommit |
+| `kanji → Space×2 → 数字3` | 「幹事」をcommit |
+| `hashi → Space×2 → Up`（keyChar=0xff52） | 候補current=1→0、「橋」をcommit |
+| `hashi → Space×3 → Enter` | current=2、「箸」をcommit |
+| `kanji → Space×2 → AUXSELECT1/2/3 → Enter` | それぞれ「感じ」「漢字」「幹事」 |
+| `hashi → Space×2 → AUXSELECT1/2/3 → Enter` | それぞれ「橋」「端」「箸」 |
+
+「漢字」「箸」ではLEの `CUILookupMng::Show` が実際に呼ばれ、offset0x64が1になる。**追加の表示フラグ介入なしに通常の数字選択が機能する。** 前回の矢印問題についても、一覧が本当に開いている場合のUpは適切なX11 keysymで正常に選択できた。Downは今回希望する次候補移動を確認できておらず、全矢印の対応が完成したという意味ではない。
+
+読み取り専用の診断ログでは、AUXSELECT1時のコア状態が「日本語」ではmode=2/submode=2、「漢字」「箸」ではmode=2/submode=7だった。`SetKohoNoExtMlData`（up2 core `0x29dec8`）は候補位置を変更して `reDispProc` を呼び、`reDispProc`（`0x29d060`）はmode/submodeが2/7のとき `JikohoDsp`、それ以外は別の再表示経路へ進む。候補位置の値だけで、どのモードでも同じ変換文字列更新が起こるわけではない。
+
+「日本語」のSpace連打も2候補を単純に循環するものではなかった。3回Spaceではcore submode=3となり、候補current=0でもpreedit／commitは読み「にほんご」。4回目でsubmode=2に戻り、preedit／commitが「日本語」になる。この条件でlookupのcurrentだけを見て確定文字列を予測することはできない（`core-state-cycle.log`、`nihongo-spaces-4.log` 等）。モードの正式名称は断定せず、観測値として扱う。
+
+### AUX登録で「候補データ」と「表示」の区別を実測
+
+`--aux-identity` はGenericAuxへ最小のidentity message `[5,0,1,0,1]` を送る。LEの `SVL_IAm` がBasicAuxのsessionを登録し、AUX有効の経路へ切り替える。外部GUIを立ち上げず、必要な通知だけを観測した。完全なGUIのversion交渉、機能一覧通知、別session構成は再現していない。
+
+BasicAuxが返す以下のメッセージは、静的な `DRW_Lookup_Show/Hide/SetPage/SetCurrent` と照合した。
+
+| integer_values[2] | 意味 |
+|---|---|
+| `0x81101001` | lookupを表示 |
+| `0x81101002` | lookupを非表示 |
+| `0x81101003` | 候補ページデータ。**この通知自体は表示指示ではない** |
+| `0x81101004` | 現在の通算ordinal／ページ内ordinalを更新 |
+
+SetPage payloadは43 integers／19 strings。整数[4]は全候補数、[5]は通算現在位置（1始まり）、[6]は当該ページ候補数、[7]はページ内現在位置（1始まり）。strings[0..8]はページ候補、[9..17]はコメント、[18]は省略関連文字列。試験ホストは候補文字列と位置をログに出すだけで、全表示機能を実装していない。
+
+- `probe/identity-nihongo-v2.log`：Space×2で2候補の **SetPageだけ** が来る。lookup-showは来ない。
+- `probe/identity-kanji-v2.log`：39候補・9件のSetPage後に **lookup-show** が来る。候補選択後、更新と「感じ」のcommitを取得した。
+- 初期の `identity-nihongo.log`／`identity-kanji.log` はビルドエラー後に旧実行ファイルを使ってしまった無効試験。identity比較の根拠は修正・ビルド成功後の `*-v2.log` と後述のregressionログに限定する。
+
+この差は、ユーザーの「GUIで不一致を見たことがない」という情報と整合する。GUI経路では、受け取った候補データを保管することと、選択可能なウィンドウを開くことを区別する。今回の最小ホストが標準IMLの候補データを常に選択可能とみなすと、本来一覧が開いていないモードでも候補選択を送ってしまう。GUIの不具合を再現したと判断するのは早計だった。
+
+`--lookup-bridge` でoffset0x68をIsShowingにORする試験は、まさにこの区別を失わせる。数字からコア `0x336` への通知は出せるが「日本語」のcommit不一致は直らない。`--select-ex` で `0x336→0x338` に置換する試験も直らなかった。両方とも診断用の否定例として保存し、**解決策として採用しない**。
+
+### 実際の一覧に限って、選択・ページまたぎ・確定を確認
+
+`--aux-visible-only` はAUXのshow/hideを独立して記録し、showを受信していない場合とhide後には選択を送らない。範囲外ordinalもホスト側で拒否する。これはsingle-sessionの診断用stateで、本番の複数session管理ではない。
+
+- `visible-kanji-select3.log`：表示中の通算ordinal3へ選択、current通知も3、Enterで「幹事」。
+- `visible-kanji-select10.log`：通算ordinal10を送ると第2ページへ移り、ページ内ordinal1が「完二」。Enterも「完二」。ページ内番号1と通算番号10を混同しない。
+- `visible-kanji-toggle.log`：3→1→2の選択を繰り返し、最後に「漢字」を確定。
+- `visible-kanji-commit3.log`：action1で「幹事」を選択・確定。hide後の追加選択は拒否。
+- `visible-kanji-range.log`：ordinal999を拒否し、元の「漢字」を確定。
+- `visible-nihongo-reject.log`：SetPageは来るがshowがないため選択を拒否。その後のEnterは表示中preeditどおり「にほんご」。無理に「日本語」をcommitさせない。
+
+`probe/check_selection.py` に12件の新規データ回帰試験を追加し、**12/12成功**。この回帰試験は表示フラグbridge、operation置換、engine traceを使用しない。終了は前項の `_Exit` 経路を試験補助として使うだけで、終了問題の再調査はしていない。`probe/regression-*.log` に結果を保存した。
+
+### XIMとの関係と現時点の判断
+
+今回の一覧・確定の差は、XIMを起動せず、同じLE／同じcoreで、候補数・モードとBasicAux登録条件の違いだけで観測された。したがって **今回の診断ホストの現象を説明するためにXIMへのフォールバックを仮定する必要はない**。一方、ユーザーの実際のアプリでどの経路が選ばれているかは記録していないので、XIMの影響が一般に無いとも断定しない。
+
+同梱ソースにも `iiimxcf/htt_xbe/src/main.cpp` の「IIIMX XIM Server」など、XIMフロントエンドがある。「XIM経由」というだけで、独立した別ATOKコアへ切り替わったことやIIIMFサーバーを使わなくなったことを意味するとは限らない。経路差を実証するには実アプリの使用モジュール、XMODIFIERS等、接続先・AUX通知を比較する必要がある。今回はGUI通常動作の故障や、入力中クラッシュの原因について結論を出していない。
+
+### 更新した方針と再現方法
+
+コアへの選択反映は、**実際に開いた候補一覧＋既存のAUX選択イベント** の条件では成立する。新ホストは候補キャッシュ／表示／現在位置を別管理し、候補文字列をホストで勝手にcommitしない。標準IMLのみの最小経路を唯一の正解とせず、GUIライブラリに依存しない小さなATOK AUXアダプターを有力な互換経路とする。
+
+```sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/run_probe.py convert --word kanji --keys SPACE,SPACE,3 --exit-style quick --tag my-kanji-number3
+python3 investigation/probe/run_probe.py convert --word kanji --keys SPACE,SPACE,AUXSELECT10,ENTER --aux-identity --aux-visible-only --exit-style quick --tag my-aux-page2
+python3 investigation/probe/run_probe.py convert --keys SPACE,SPACE,AUXSELECT1,ENTER --aux-identity --aux-visible-only --exit-style quick --tag my-cache-only
+python3 investigation/probe/check_selection.py
+```
+
+残る選択関連の焦点は、完全なAUX交渉の最小要件、cancel/reset/focus変更時の一覧状態、候補属性・省略／同音語、ページ移動キー、学習後の候補順位、複数session間の状態分離。今回の12例だけで全語・全操作の完成とはしない。終了と入力中クラッシュは別課題として保留する。
+
+## 追加調査：取消し・focus復帰・ページ移動・同一session反復（2026-10-03、続報）
+
+終了・クラッシュはユーザー指示どおり保留し、候補操作の状態遷移を検証した。既存の隔離環境、最小BasicAux登録、表示／候補データの分離、`SendEvent` 経由の通知を引き続き使用する。内部表示フラグの変更やoperation置換は使用していない。
+
+### 取消しは成立するが、ResetSCは空実装
+
+- `probe/lookup-escape-trace.log`：Escape（keyCode=27、keyChar=0xff1b）はAAJ `0x11b` に翻訳される。候補一覧を開いた状態から送ると、preeditが空になり、lookup-hideが来る。次のEnterはcommitではなく `IMM_KEYPRESS` としてホストへ返却された。今回のスタイルでは **Escが変換全体を取消す**。
+- `probe/lookup-escape-newword.log`／`regression-aux-escape-newword.log`：取消し後の古いAUXSELECT3を拒否し、同じsessionで `hashi` を新しく入力・変換して「箸」を確定できた。
+- 一方 `probe/reset-sc-disassembly.txt` の `CAtokSessionMng::ResetSC`（LE `0x38280`）は、単にEAXを0にしてreturnする7byteの関数。**コアへのreset操作はない。**
+- `lookup-reset-confirm.log`／`regression-aux-reset-noop.log` でも、ResetSCの返り値はNULL、候補一覧は表示中のまま。その後のAUXSELECT3とEnterで、reset前の変換に対する「幹事」をcommitした。前の調査でNULLを取得したのは「文字列がなく、変換が消えた」証拠ではなかった。
+
+新ホストでResetSC=NULLを成功した取消しと解釈してUIだけ消すと、見えないコアの変換状態が残る。試験で確認できたEsc取消しと、汎用フロントエンドのreset要求の意味（未確定文字列を捨てるのか返すのか）は区別して設計する。今回LEのResetSC実装は変更していない。
+
+### focus喪失は一覧を閉じるが、変換状態は復帰する
+
+`probe/lookup-refocus.log`／`regression-aux-refocus.log`：
+
+1. `kanji → Space×2` で一覧を表示。
+2. `UnsetSCFocus` を呼ぶとAUX lookup-hideが来る。非表示中のAUXSELECT3はホストが拒否する。
+3. `SetSCFocus` で39候補のページデータとlookup-showが再通知され、同じ一覧が復帰する。
+4. 復帰後のAUXSELECT3／Enterが「幹事」をcommitする。
+
+したがって、今回のfocus喪失は「変換を取消す」操作ではない。UIは非表示にしつつ、再focus時のページデータ・現在位置・showを処理する必要がある。`regression-aux-page-hidden.log` では非表示中のページ移動も拒否し、復帰後のページ移動を受け付けた。複数session間のfocus切替はまだ未検証で、単一sessionの往復結果に限定する。
+
+### 明示的なAUX前後移動・ページ移動を確認
+
+`SVL_Lookup_SendEvent` の分岐表を引き続き調べ、次のactionを実測と照合した。payloadは前節と同じ `[6,0,0x81001001,0,action,0]`。対象は表示中の一覧だけとする。
+
+| action | 操作 | LEのvirtual key | `kanji` 初回一覧での実測 |
+|---|---|---|---|
+| 4 | 次候補 | `0x308` | 通算ordinal2→3、commit「幹事」 |
+| 5 | 前候補 | `0x309` | ordinal2→1、commit「感じ」 |
+| 6 | 次ページ | `0x33e` | ordinal10／ページ内1へ移り、数字1で「完二」 |
+| 7 | 前ページ | `0x33f` | 第2ページからordinal1へ戻り、数字1で「感じ」 |
+
+診断トークンは `AUXNEXT`、`AUXPREV`、`AUXPAGEDOWN`、`AUXPAGEUP`。通常の `IM_EventAuxSet` で送信し、core直接呼び出しはしていない。
+
+- `lookup-page-wrap.log`／`regression-aux-page-wrap.log`：最初のページから前ページへ移ると、最終ページ（通算ordinal37、3候補）へ折り返す。そこから次ページでordinal1へ戻る。
+- `lookup-last-page.log`／`regression-aux-last-page.log`：最終ページの通算ordinal39を選択・確定し、「観じ」を取得した。最終ページは9件ではないため、候補数を固定せずpayloadのpage_countを使う。
+- 初期の `lookup-aux-next.log`／`lookup-aux-prev.log`／`lookup-aux-pageup.log`／`lookup-aux-pagedown.log` はトークン名の前後割当を仮置きした試験。実測で逆方向と分かったため修正した。正しい割当の根拠は **`*-v2.log` とregressionログ**。古いログは調査経過として保持する。
+
+生のPageDown（keyCode=34、keyChar=0xff56）、PageUp（33／0xff55）も送ったが、今回のATOKスタイルでは候補ページ移動にならなかった。`lookup-page-down.log` は後続数字1で「漢」だけ、`lookup-page-up.log` は「二」だけをcommitした。数字1はその時点の候補ページの1番を選ぶ操作として一律に扱えない。既定スタイルの特殊キー機能割当を尊重し、フロントエンドの候補UIでページ移動したい場合は、確認できたAUX action6/7を使うのが現在の有力な経路。全アプリのPageUp/PageDownを無条件に置き換える方針ではない。
+
+### 学習による候補順変更を含む同一session反復
+
+`probe/lookup-repeat.log`／`regression-aux-repeat-learn.log` は同じsessionで次を実施した。
+
+```text
+kanji → 候補3を確定「幹事」
+hashi → 候補3を確定「箸」
+kanji → 候補1を確定「幹事」
+```
+
+初期の `kanji` の候補1は「感じ」だったが、学習後の候補1は「幹事」。一覧を再び開くたびに最新の候補データを使う必要があり、「ordinal1＝感じ」のような固定対応は成立しない。各確定後にhideを受け、次の変換でSetPage／showを再取得できた。
+
+さらに **`probe/check_repeated_selection.py`** を追加し、`kanji`／`hashi` を交互に20回、同じsessionで変換・候補3を確定した。各回の現在のAUXページから選択対象文字列を取得し、commitと比較する（期待文字列を固定しない）。**20/20一致**。`probe/regression-repeat20.log` に全文を保存した。
+
+観測したcommitは「幹事、箸、漢字、端、感じ、橋、…」と学習に応じて変わった。20回の一致は、単なる固定語列の再現ではなく、更新された候補ページとコア確定の対応を確認した結果。ただし長時間安定性、メモリ増加、複数session・並行アクセスの検査ではない。
+
+### 回帰試験と現時点の設計上の要件
+
+`probe/check_selection.py` を12→**24例**へ拡張し、全例成功。追加した試験はEsc取消しと未消費Enter返却、取消し後の再入力、ResetSCのno-op検出、focus往復、学習後の再変換、前後候補移動、前後ページ・折り返し、最終ページ、非表示中のページ操作拒否。ResetSCの試験がPASSなのは、空実装という観測を回帰チェックできたためであり、reset機能の完成を意味しない。
+
+```sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/check_selection.py
+python3 investigation/probe/check_repeated_selection.py
+python3 investigation/probe/run_probe.py convert --word kanji --keys SPACE,SPACE,UNFOCUS,AUXPAGEDOWN,FOCUS,AUXPAGEDOWN,1 --aux-identity --aux-visible-only --exit-style quick --tag my-refocus-page
+```
+
+新ホストに必要な状態管理は、少なくとも (a) 変換中のpreedit、(b) 候補キャッシュと通算／ページ内位置、(c) 一覧の表示状態、(d) focus、を分離すること。hideは取消し・focus喪失・確定のどれでも来るので、hideだけをコアresetと扱わない。選択・ページ移動の拒否条件と、学習後のキャッシュ更新も必要。
+
+次の候補操作関連の課題は、最小AUX交渉の要件を固定すること、複数sessionへの状態分離、候補属性／同音語・省略関連payload、汎用フロントエンドreset要求への意味の対応付け。今回の診断cacheは引き続きsingle-session用で、本番アダプターとして完成してはいない。終了・入力中クラッシュは調査対象に戻していない。
+
+## 追加調査：AUX登録とversion交渉の最小要件（2026-10-03、続報）
+
+候補操作で必要だったBasicAux登録を、GenericAux登録、AUX一覧通知、version／機能flag交渉から切り分けた。終了・クラッシュの調査は保留のまま。隔離した新規ユーザーデータで、公開 `IM_EventAuxSet`／`IM_EventAuxGet` を使用した。
+
+**今回の範囲での最小条件は、既存のfocus／TriggerOnに加え、BasicAuxのidentityを現在のsessionから送ること。AUX一覧通知とversion／flag交渉を省略しても、一覧表示、選択、ページ移動、確定は成立した。** ただし、通常GUI全機能や別versionの製品について不要と断定したものではない。
+
+### 3種類のメッセージは役割が違う
+
+送信先名は全て `jp.co.justsystem.atokx3.GenericAux`、aux_index=0とした。
+
+| 操作 | イベント／integer payload | 設定するもの |
+|---|---|---|
+| BasicAux identity | AuxSet `[5,0,1,0,1]` | AUX有効化、desktopのAUX slot1に現在のsessionを登録、BasicAux開始 |
+| GenericAux identity | AuxSet `[5,0,1,0,0]` | AUX有効化、slot0のsession登録。**slot1は登録しない** |
+| AUX一覧通知（2件） | AuxSet `[7,2,2,0,2,0x11006,0x11006]`＋GenericAux/BasicAuxのUTF16文字列 | slot0/1の一覧version・domain名。session登録はしない |
+| 交渉要求 | AuxGet `[7,0,0xff200000,42,0,0x11006,flag]`、文字列なし | 要求元sessionへ既に登録済みのAUX slotにversion／flagを記録、応答を返す |
+
+各ヘッダの先頭はinteger数、2番目はstring数。identityの最後の値はAUX slot indexで、versionではない。slot1を指定したidentityをGenericAuxへ送る構造であり、「BasicAux宛てに何か送れば登録できる」という意味ではない。
+
+静的根拠は `probe/aux-generic-identity-disassembly.txt`、`aux-negotiate-disassembly.txt`、`aux-version-disassembly.txt`、`aux-routing-disassembly.txt`。
+
+- `SVL_IAm`（LE `0x4764c`）はsession／desktopを確認し、`SetEnableAtokAux`、指定slotの `SetSession`、`Start(slot)` を呼ぶ。BasicAux slot1ではdestroy状態の解除も行う。version情報を登録条件として読まない。
+- `SVL_PutAuxList`（`0x47550`）は件数（最大32）を読み、先頭から各slotのversion／domain名を設定する。今回の2件リストはGenericAuxとBasicAuxだけを扱い、通常GUIの全AUXカタログを再現していない。
+- `CAtokAapMng::Draw`（`0x43184`）はAUX有効状態と、対象slotに登録されたsessionの有無を確認する。今回の通常lookup通知に必要なのはこの登録で、確認した分岐では交渉version／flagを表示の条件にしていない。強制通知用引数による別分岐もあり、全AUX通知に同じ条件が必須とは断定しない。
+- version setterは値0を保存せずreturn0、非0値を保存する。flag setterは0も保存する。この実装だけから「version値0が許可された互換version」と解釈してはいけない。
+
+### 交渉はGetValues応答で、応答と状態更新を区別する
+
+`GRQ_Negotiate` はinteger数7／string数0とpayloadヘッダ7／0を確認する。`GetValues` はcommand `0xff200000` をこの処理に振り分ける。診断ホストは `IMInputEvent.auxget.fromaux` に要求を置き、`if_SendEvent` 後にLEが設定した **`auxget.toaux` を読み、sessionのiml_delete前にログへ写す**。非同期AUX drawと同一視しない。
+
+実測応答は次だった。
+
+```text
+integers: [7,2,0xff300000,42,0,0x11006,1]
+strings:  server host name, user name
+```
+
+42は要求で指定した相関用の値で、応答へコピーされる。server側versionは0x11006、flagは1で固定して構築される。要求flagを0にしても同じ応答だった。**応答flag1は、クライアントflagとの積集合を計算した結果ではない。** bit0のGUI機能上の意味は未確定で、今回は生の0／1として比較しただけ。応答成功を「全機能の互換性を確認済み」と扱わない。
+
+`GRP_Negotiate` はdesktopの32個のAUX slotを走査し、`GetSession()==要求元session` のものだけに `SetVersion_Negotiate` と `SetFuncFlag` を呼ぶ。一覧に名前があるだけの未登録slotには保存しない。**未登録でも応答は作る**ため、応答を受け取った事実だけではBasicAuxの交渉済みを保証しない。
+
+この違いを、元setterを変更せず呼び通す診断traceで確認した。
+
+| 送信順 | 保存先slot数 | 候補操作 |
+|---|---:|---|
+| negotiate1だけ | 0 | BasicAux表示通知なし |
+| negotiate1→basic | 0（交渉した時点） | BasicAux登録後は候補操作可能だが、交渉metadataは保存されていない |
+| basic→negotiate0/1 | 1 | version／flagをBasicAuxへ保存、候補操作可能 |
+| generic→negotiate1 | 1 | GenericAuxにだけ保存。BasicAux表示通知なし |
+| generic→basic→negotiate1 | 2 | 両方のslotに保存、候補操作可能 |
+| list→negotiate1→basic | 0（交渉した時点） | 一覧通知はsession登録の代わりにならない |
+
+したがって、候補だけの最小アダプターはBasicAux登録のみで成立するが、交渉結果も保持したい場合は **登録→交渉** の順にする。これは確認できたLEの状態更新順であり、通常GUIの実際の送信順を採取した結果ではない。
+
+### 省略・順序比較14例の結果
+
+`probe/check_aux_handshake.py` を追加。各例で新規データを使い、`kanji → Space×2 → AUXPAGEDOWN → 数字1` を送り、候補通知、metadata setterの呼出し数、commitを比較した。
+
+- BasicAux登録あり：次ページの通算ordinal10へ移動し、ページ内1の「完二」をcommit。
+- BasicAux登録なし：AUX showが届かないのでページ移動をホストが拒否。通常数字経路で「感じ」をcommit。これは変換不能ではなく、BasicAux経路が成立していない対照例。
+- `basic` 単独、`basic,negotiate0/1`、`list,basic`、一覧・交渉の順を変えた組合せ、GenericAuxのみ等、**14/14例が期待した通知／保存／確定と一致**。
+- 既存の選択・状態遷移回帰24/24、同一session反復20/20も再実行して一致を確認した。
+
+主な結果は `probe/regression-handshake-*.log`。metadata traceは `--trace-engine` 時のみ出力し、setterの挙動は変更しない。既存のbridge／operation remapは使っていない。
+
+注意：初期の `handshake-list.log`、`handshake-list-basic.log`、`handshake-list-basic-negotiate1.log` では一覧commandを誤って3としたため、domain文字列がcommitされた。GenericAuxの一覧commandは **2**（3は別機能）。この3つは無効な一覧交渉試験として保持し、一覧通知の根拠には使わない。修正・再ビルド後の `handshake-v2-*`、`handshake-meta-*`、`regression-handshake-*` を採用する。
+
+### 再現と残る範囲
+
+```sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/check_aux_handshake.py
+python3 investigation/probe/run_probe.py convert --word kanji --keys SPACE,SPACE,AUXPAGEDOWN,1 --aux-handshake list,basic,negotiate1 --aux-visible-only --trace-engine --exit-style quick --tag my-handshake
+```
+
+`--aux-handshake` は指定順に `basic,generic,list,negotiate0,negotiate1` を送る診断オプション。`--aux-identity` は従来どおりBasicAux identityのみ。今回の比較はfocus→TriggerOn後、文字入力前の同一sessionで実施した。入力途中でのAUXの後付け、別session上のGUI AUX所有、desktop間の分離、全version間互換、flag bitの意味、全AUX機能は未検証。
+
+現在の結論は「通常GUIを丸ごとロードしなくても、候補操作に必要な最小登録を公開イベントで再現できる」。ただし独自payloadの境界検証、sessionごとの候補／表示状態、resetの意味付け等は本番ホストに必要。LEの各SetValuesは入力長を一律に厳格検証するわけではないため、将来のアダプターでは今回の固定長を安易に可変入力へ一般化しない。次はこの最小条件を前提に、AUX所有sessionと入力sessionの分離を調べる余地がある。終了・クラッシュは引き続き保留。
+
+## CによるローカルAUXアダプター試作（2026-10-03）
+
+ユーザーの承認を受け、調査コード内にあったAUX処理をCモジュールとして分離した。**`investigation/host/atok_adapter.c`／`.h`** が独立した状態管理・イベント変換部分で、既存32bit診断ホストから利用する。まだ単独workerやIPCサービスではなく、IBus/Fcitx5接続も含まない。製品LE/coreは変更せず、終了・入力中クラッシュの調査も再開していない。
+
+### 実装した境界
+
+- 入力sessionごとに caller-owned `atok_adapter` を持ち、focus、候補表示、通算／ページ内位置、候補文字列、preeditを分離する。モジュール自体にglobalなUI状態はない。
+- 候補／preeditのUTF16文字列をコピーして所有する。LEのinstruction領域を `iml_delete` した後も参照可能。ページ置換は全候補を検証・コピーできた後に行う。
+- `IMM_PREEDIT_DRAW` の `chg_first/chg_length` に従う差分適用でpreedit全体を復元する。`IMM_PREEDIT_DONE` はpreeditを空にする。
+- BasicAuxのshow/hide、ページ43 integers／19 strings、current通知について固定長と範囲を検証する。候補最大9件、1文字列最大32768 UTF16単位、総候補数65535を試作の上限とした。別形式は推測せずエラー。
+- 最小identityと選択／前後候補／ページ移動の `IM_EventAuxSet` を構築する。選択にはfocus・show・ページ取得・有効ordinalを要求する。
+- **LEが返した `IMM_COMMIT` だけ** を出力callbackへ渡す。未消費キーも別のcallback種別で返す。候補文字列からcommitを生成しない。
+
+要求オブジェクトは自身のinteger配列／aux構造体へのポインタを持つため、構築後に移動・コピーせず、同期 `SendEvent` 終了まで保持する。commit/key callbackのoperandは呼出し中だけ有効な借用値で、将来IPCへ非同期送信するならcallback内でコピーする必要がある。モジュールは信頼済みのローカルABIオブジェクトを受け取り、不正ポインタを含む外部wireデータを直接解析するものではない。
+
+診断ホスト `probe/le_probe.c` はsessionポインタごとのadapterを登録するよう変更し、strict AUX要求・commit／未消費キー出力を新モジュールへ接続した。focus設定はLEのfocus呼出しより先にadapterへ伝える。session破棄後にadapterが所有する文字列を解放し登録を外す。診断registryは最大16slot・同期処理で、並行server実装ではない。非strictオプションには過去の診断用イベント経路を残してあるが、本モジュールの正式なlookup APIは非表示選択を許可しない。
+
+### 単体試験
+
+`host/test_adapter.c`／`test_adapter.sh` を追加し、32bit実行とnative ASan/UBSan実行の双方で成功した。
+
+- 元の候補bufferを書き換えてもcacheが保持されること。
+- 2つのadapterの候補／preedit／出力先が混ざらないこと。
+- データ取得だけでは表示／選択可能にならないこと。
+- focus喪失で非表示になるが変換cacheは保持され、focus復帰だけでは勝手に表示されないこと。
+- header不一致、候補数超過、範囲外ordinal、不正preedit差分を拒否すること。
+- 失敗したページ更新で既存cacheを部分的に上書きしないこと。
+- 選択要求ではcommitが出ず、実際のcommit命令だけが出力されること。
+
+sanitizerの検査対象は新しい純Cアダプターであり、ATOK製品コードや全ホストの安全性を保証する結果ではない。feedback／候補属性／コメント／省略文字列はまだ保存・描画していない。
+
+### 実LEの2入力sessionで状態分離を確認
+
+`convert-two` シナリオと **`probe/check_two_sessions.py`** を追加。1desktop上に2つの実LE sessionを作り、次を確認した（新規ユーザーデータ）。
+
+1. Aで `kanji` の候補3を選択し「幹事」を未確定で保持、その後unfocus。
+2. Bをfocus・TriggerOnし、BasicAuxをBへ登録。`hashi` の候補3を選択して「箸」を未確定で保持。
+3. Aのcacheは非表示・39候補・ordinal3・preedit「幹事」。Bは表示中・9候補・ordinal3・preedit「箸」。
+4. Bをunfocusし、AへfocusとBasicAux再登録。Aの一覧とpreeditが復帰し、Enterで **Aから「幹事」** をcommit。
+5. Bへ戻しBasicAux再登録。Bの一覧とpreeditが復帰し、Enterで **Bから「箸」** をcommit。
+6. 最後は両方のpreeditが空で、候補は非表示。
+
+出力callbackへ渡したsessionポインタを `commit_session` として記録し、どちらのcommitかも検証した。**実LEの2session試験成功**。全文は `probe/regression-adapter-two.log`（探索時の結果は `adapter-two.log`）。
+
+これは **shared desktop上のBasicAux所有先をfocus切替時に明示的に再登録した条件** の結果。独立した第3のAUX所有sessionから別入力sessionへ自動routingできること、複数desktopや並行アクセスの安全性を確立したものではない。汎用的なAUX所有session分離には引き続き検証の余地がある。
+
+### 既存回帰と次の段階
+
+新モジュールをリンクした状態で、選択・状態遷移 **24/24**、AUX登録・交渉 **14/14**、同一sessionの学習込み反復 **20/20** を再実行して成功。表示フラグbridge／operation remapは使用していない。保存済み `regression-*.log` は今回の実行結果に更新した。
+
+```sh
+sh investigation/host/test_adapter.sh
+sh investigation/probe/build_probe.sh
+python3 investigation/probe/check_selection.py
+python3 investigation/probe/check_aux_handshake.py
+python3 investigation/probe/check_repeated_selection.py
+python3 investigation/probe/check_two_sessions.py
+```
+
+利用方法と制約は `host/README.md`。次に進めるなら、今回のmodule境界を維持し、LE初期化／呼出し部分を診断ログから分けたworkerと、小さなローカルIPCを作る。IPCはUTF16／UTF8の扱い、session ID、focus、候補page/current/show、commit、未消費キー、エラーを明示し、LE callbackの借用ポインタを外へ出さない設計が必要。reset要求の意味付け、候補属性、追加AUX通知、長時間運用は未完成。終了・入力中クラッシュは別課題として保留する。

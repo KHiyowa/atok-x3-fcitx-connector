@@ -1,0 +1,317 @@
+ABI pointer=4 IMArg=8 iml_if=96 desktop=60 methods=116
+ABI offsets m=12 nsc_get_function=60 m_wrapper=92
+dlopen OK
+GetIfInfo attribute=1 value=0xe9bd239e
+GetIfInfo attribute=2 value=0xe9bebe60
+GetIfInfo attribute=3 value=0xe9bec374
+GetIfInfo attribute=4 value=0xe9bec364
+GetIfInfo attribute=5 value=0x57f415e0
+GetIfInfo attribute=6 value=0x1
+GetIfInfo attribute=257 value=(nil)
+version=1.2
+method table OK
+calling OpenIF (reference IML callbacks, local diagnostic backend)
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffe12724
+fop_open path=/etc/opt/atokx3/atokx3server.cf flags=0 fd=3 errno=0
+OpenIF result=1
+calling OpenDesktop
+nsc_get_function name=_fopc_create
+nsc_get_function name=_fopc_free
+nsc_get_function name=_fop_basicfopset
+fopc_create le=atokx3 type=0 owner=0xffe12724
+fopc_create le=atokx3 type=1 owner=0xffe12664
+fop_open path=/opt/atokx3/share/original/atok20p.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20n.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20msime.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20canna.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20wnn.sty flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/original/a20scimanthy.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=ATOK20:DOS/V ATOK9互換,1,atok20p.sty flags=0 fd=-1 errno=2
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=40 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=40 fd=3 errno=0
+OpenDesktop result=1 specific_data=0x57f44730
+calling CreateSC
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=3 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=-1 errno=2
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20nm.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tk.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoky7.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokyc.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokac.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ke.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kg.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facemi20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/facem20.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dic flags=0 fd=3 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokki.drt flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20.sty flags=0 fd=5 errno=0
+CreateSC result=1 specific_data=0x57f61710
+calling SetSCFocus
+instruction opcode=20 reply_required=0
+instruction opcode=4 reply_required=0
+instruction opcode=5 reply_required=0
+preedit caret=0 change=0,0
+preedit encoding=0 length=0 text=
+instruction opcode=14 reply_required=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=ＡＴＯＫ (dec514caf705)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=ＡＴＯＫ (dec514caf705)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=3 reply_required=0
+conversion_status=1
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=あ連Ｒ漢 (dec514caf705)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=15 reply_required=0
+status encoding=0 length=19 text=あ連Ｒ漢 (dec514caf705)
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+TriggerOn result=1
+send_aux_handshake step=basic
+instruction opcode=20 reply_required=0
+send_key code=75 char=107
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x2,0x1
+instruction opcode=4 reply_required=0
+instruction opcode=5 reply_required=0
+preedit caret=1 change=0,0
+preedit encoding=0 length=1 text=ｋ
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=65 char=97
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokau.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokkh.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoken.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokeb.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokci.dar flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/j_ekimei.dar flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x2,0x1
+instruction opcode=5 reply_required=0
+preedit caret=1 change=0,1
+preedit encoding=0 length=1 text=か
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=78 char=110
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x2,0x1
+instruction opcode=5 reply_required=0
+preedit caret=2 change=1,0
+preedit encoding=0 length=1 text=ｎ
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=74 char=106
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x2,0x1
+instruction opcode=5 reply_required=0
+preedit caret=3 change=1,1
+preedit encoding=0 length=2 text=んｊ
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=73 char=105
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x2,0x1
+instruction opcode=5 reply_required=0
+preedit caret=3 change=2,1
+preedit encoding=0 length=1 text=じ
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=32 char=32
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=5 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=6 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=15 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=5 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=6 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=15 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x4,0x1
+instruction opcode=5 reply_required=0
+preedit caret=2 change=0,3
+preedit encoding=0 length=2 text=感じ
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=16 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+send_key code=32 char=32
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokau.dar flags=0 fd=16 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atokkh.dar flags=0 fd=17 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atoken.dar flags=0 fd=18 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x8,0x1
+instruction opcode=5 reply_required=0
+preedit caret=2 change=0,2
+preedit encoding=0 length=2 text=漢字
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=19 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=43 values=0x2b,0x13,0x81101003,0,0x27,0x2,0x9,0x2,0,0x1,0,0
+aux_lookup_page total=39 ordinal=2 page_count=9 page_ordinal=2 visible=0
+aux_candidate encoding=0 length=2 text=感じ
+aux_candidate encoding=0 length=2 text=漢字
+aux_candidate encoding=0 length=2 text=幹事
+aux_candidate encoding=0 length=2 text=監事
+aux_candidate encoding=0 length=2 text=完治
+aux_candidate encoding=0 length=2 text=寛二
+aux_candidate encoding=0 length=2 text=寛次
+aux_candidate encoding=0 length=2 text=寛司
+aux_candidate encoding=0 length=2 text=寛治
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x81101001,0
+aux_lookup_visible=1
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=19 errno=0
+send_aux_lookup action=2 ordinal=3
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x8,0x1
+instruction opcode=5 reply_required=0
+preedit caret=2 change=0,2
+preedit encoding=0 length=2 text=幹事
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x81101004,0,0x3,0x3
+aux_lookup_current ordinal=3 page_ordinal=3 visible=1
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=19 errno=0
+send_key code=10 char=10
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=2 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atok20u1.dic flags=0 fd=4 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ks.dxp flags=0 fd=5 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ht.dxp flags=0 fd=6 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20kt.dxp flags=0 fd=7 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ch.dxp flags=0 fd=8 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20cs.dxp flags=0 fd=9 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20ky.dxp flags=0 fd=10 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hk.dxp flags=0 fd=11 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20hg.dxp flags=0 fd=12 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20bn.dxp flags=0 fd=13 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20.dic flags=0 fd=14 errno=0
+fop_open path=/opt/atokx3/share/systemdic/atok20tr.dic flags=0 fd=15 errno=0
+instruction opcode=2 reply_required=0
+commit encoding=0 length=2 text=幹事
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=6 values=0x6,0,0x8f100002,0,0x1,0x1
+instruction opcode=5 reply_required=0
+preedit caret=0 change=0,2
+preedit encoding=0 length=0 text=
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x81101002,0
+aux_lookup_visible=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokx3.aen flags=0 fd=4 errno=0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x80100004,0,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x82100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x88100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8c100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=5 values=0x5,0,0x8a100002,0,0x4
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x87100002,0
+instruction opcode=21 reply_required=0
+aux_draw name=jp.co.justsystem.atokx3.BasicAux integers=4 values=0x4,0,0x8b100002,0
+DestroySC result=1
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokrh.bin flags=41 fd=4 errno=0
+fop_open path=/var/lib/iiim/le/atokx3/users/probe/atokch.bin flags=41 fd=4 errno=0
+CloseDesktop result=1
+CloseIF result=1
+explicit lifecycle finished; _Exit(0) skips ELF/C++ destructors
+
+exit_status=0

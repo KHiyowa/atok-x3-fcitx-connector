@@ -1,0 +1,20 @@
+/build/
+/tools/probe/*.log
+__pycache__/
+*.pyc
+.env
+# Product assets must stay outside this directory, not merely untracked.
+*.so
+*.so.*
+*.o
+*.a
+*.dic
+*.dar
+*.deb
+*.rpm
+*.tar
+*.tar.*
+*.zip
+/external/
+/runtime/
+/stores/
