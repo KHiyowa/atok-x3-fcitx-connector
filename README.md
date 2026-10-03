@@ -1,13 +1,19 @@
 # ATOK X3 Fcitx Connector
 
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
-現在は **CのAUXアダプターとローカル診断ホスト** まで。Fcitx5アドオン、IPC、
-インストーラーはまだありません。
+現在は **32bit C LE worker＋Unix socket IPCのGUIなし試作** まで。
+Fcitx5アドオンとインストーラーはまだありません。実ユーザーデータには未接続です。
+
+**新環境・新セッションで再開する場合は [docs/HANDOFF.md](docs/HANDOFF.md) を先に読んでください。**
+IPC追加分と引き継ぎ文書を含む最新コミットを移動してください。
+初期コミット `2242ef8` だけにはworker／IPC試作が含まれていません。
 
 ## 構成
 
 - `src/host/`: 実環境向け実装の基礎となるCアダプター。
+- `src/worker/`, `src/ipc/`: 診断用介入を含まないworkerとIPC framing。
 - `tests/unit/`: 製品コードを実行しない単体試験。
+- `tests/ipc/`: 64bitクライアントから実32bit workerへの隔離試験。
 - `tools/probe/`: 32bit LE診断ホストと再現試験。実運用コードではありません。
 - `docs/evidence/`: これまでの報告・176件の実行ログ・取込元のhash。
 - `docs/architecture.md`: 境界と未実装部分。
@@ -35,6 +41,8 @@ export ATOK_EXTERNAL_DIR=/absolute/external/investigation
 export IIIMF_SOURCE_DIR="$ATOK_EXTERNAL_DIR/source/trunk"
 make probe
 make check-probe
+make worker
+make check-ipc
 ```
 
 Dockerの既存 `python:3.11-slim` イメージとホストの `/lib32`, `/usr/lib32` を使います。
@@ -44,17 +52,24 @@ runtimeライブラリのコピー先は外部treeの `connector-runtime/`。
 コンパイル結果のみ `build/`、再実行ログは `tools/probe/*.log` に出力し、Git対象外です。
 `--store` の永続試験データは外部treeの `connector-stores/` に置きます。
 
+`make check-ipc` は現在host UID=1000を要求し、private Unix socket用の一時
+ディレクトリを `/tmp/opencode/` に作成します。実LE試験はfresh storeのコンテナのみ。
+IPC仕様は `docs/ipc-v1.md`。`tools/ipc_client.py` は既に起動しているworkerのsocketへ
+接続するGUIなしサンプルです。現在はworkerを実ホームの設定／辞書へ接続しないこと。
+
 ## 現状
 
 分離前と同じ選択24例・AUX交渉14例・反復20回に加え、実LEの2入力sessionの
 focus往復／状態保持／確定先を確認しています。単体試験は32bitとnative
-ASan/UBSanで実施。現在のcheckoutでの再検証記録は `docs/verification.md`。
+ASan/UBSanで実施。IPC越しの選択・状態遷移は23/23（RESET API未実装の1例除外）、
+学習込み反復20回と2sessionも成功。記録は `docs/verification.md` と
+`docs/evidence/ipc-prototype/`。
 
 BasicAux所有先はfocus切替時に明示的に再登録する方式です。完全なGUI互換、
 候補属性、汎用reset、並行処理、長時間安定性は未完成。
 終了・入力中クラッシュの調査は保留中です。
 
-将来のFcitx5側は64bit C++アドオン、LE workerは32bit Cとし、IPCで分離する予定です。
+将来のFcitx5側は64bit C++アドオンとして、今回の32bit C workerへIPC接続する予定です。
 まだKubuntuでの入力確認を済ませたという意味ではありません。
 
 ## 証跡と配布

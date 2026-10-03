@@ -2,9 +2,16 @@
 """Audit Git's index, not .gitignore assumptions, before committing/publishing."""
 import pathlib
 import subprocess
+import argparse
 
 root = pathlib.Path(__file__).resolve().parents[1]
-names = subprocess.check_output(["git", "ls-files", "--cached", "-z"], cwd=root).split(b"\0")
+parser = argparse.ArgumentParser()
+parser.add_argument("--working-tree", action="store_true", help="Also check unstaged/new non-ignored source files")
+options = parser.parse_args()
+command = ["git", "ls-files", "--cached", "-z"]
+if options.working_tree:
+    command += ["--others", "--exclude-standard"]
+names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
 special = {".gitignore", "Makefile", "tools/probe/passwd"}
 errors = []
@@ -19,10 +26,17 @@ for raw in names:
         errors.append(f"Unapproved file type: {name}")
     if any(part in {"build", "runtime", "stores", "external", "media", "root", "update", "source"} for part in path.parts):
         errors.append(f"Excluded asset/output directory: {name}")
-    mode = subprocess.check_output(["git", "ls-files", "--stage", "--", name], cwd=root).decode().split()[0]
-    if mode not in {"100644", "100755"}:
-        errors.append(f"Non-regular Git entry: {name}")
-    data = subprocess.check_output(["git", "show", ":" + name], cwd=root)
+    if options.working_tree:
+        file = root / name
+        if file.is_symlink() or not file.is_file():
+            errors.append(f"Non-regular working file: {name}")
+            continue
+        data = file.read_bytes()
+    else:
+        mode = subprocess.check_output(["git", "ls-files", "--stage", "--", name], cwd=root).decode().split()[0]
+        if mode not in {"100644", "100755"}:
+            errors.append(f"Non-regular Git entry: {name}")
+        data = subprocess.check_output(["git", "show", ":" + name], cwd=root)
     if b"\0" in data or data.startswith((b"\x7fELF", b"PK\x03\x04", b"!<arch>\n", b"\x1f\x8b")):
         errors.append(f"Binary/archive data: {name}")
     try:
@@ -35,4 +49,5 @@ if not count:
     errors.append("Empty index; stage the explicit source/document paths first")
 if errors:
     raise SystemExit("\n".join(errors))
-print(f"PASS: {count} indexed files are approved regular UTF8 text; no binaries, archives or asset trees")
+scope = "working-tree" if options.working_tree else "indexed"
+print(f"PASS: {count} {scope} files are approved regular UTF8 text; no binaries, archives or asset trees")

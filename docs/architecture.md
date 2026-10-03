@@ -4,14 +4,15 @@
 
 ```text
 Kubuntu / Fcitx5（64bit C++ addon、未実装）
-             │ ローカルIPC（未実装）
+             │ ローカルIPC v1（Unix socket、試作）
              ▼
-32bit C LE worker（独立worker化は未実装）
+32bit C LE worker（GUIなし試作実装済み）
   ├─ src/host/atok_adapter.c: 候補・preedit・focus・公開AUXイベント
   └─ 外部ATOK X3 LE/core・辞書（別途利用者が用意）
 ```
 
-今動かせる実行形式は `tools/probe/le_probe.c` の診断ホスト。LE ABIと参照IML実装
+独立workerは `src/worker/main.c`、LE呼出しは `src/host/le_host.c` と
+`local_fop.c`、framingは `src/ipc/wire.c`。診断ホストも回帰比較用に残す。LE ABIと参照IML実装
 は外部IIIMF treeに依存するため、単にadapterをコンパイルしてFcitx5へ登録できる
 段階ではない。診断コードのinterposition、ログ、固定試験sequenceを本番へそのまま
 持ち込まないこと。
@@ -24,7 +25,9 @@ pointerを持つので構築後に移動せず、同期SendEvent完了まで保�
 実LEの2session試験では同一desktopのBasicAux所有を明示的に切り替えている。
 汎用的なAUX所有sessionの分離や並行dispatchは未確認。
 
-今後：独立worker化→長さ検証付きIPCとsession ID→64bit Fcitx5 addon。
+IPC試験は64bit Python→32bit workerで成功。現在は同期・1接続・最大16session。
+今後：実環境user/config mappingとキー変換の設計→64bit Fcitx5 addon。
+Fcitx5側は非同期応答・未消費キー返却・worker障害時の状態無効化も必要。
 候補コメント／属性、reset意味付け、通常GUI機能の全互換は未実装。
 ResetSCはこのLEではno-op。focus喪失／hideを変換取消しと混同しない。
 終了・クラッシュ課題は保留中で、実運用の安定性を保証していない。

@@ -650,3 +650,35 @@ python3 investigation/probe/check_two_sessions.py
 ```
 
 利用方法と制約は `host/README.md`。次に進めるなら、今回のmodule境界を維持し、LE初期化／呼出し部分を診断ログから分けたworkerと、小さなローカルIPCを作る。IPCはUTF16／UTF8の扱い、session ID、focus、候補page/current/show、commit、未消費キー、エラーを明示し、LE callbackの借用ポインタを外へ出さない設計が必要。reset要求の意味付け、候補属性、追加AUX通知、長時間運用は未完成。終了・入力中クラッシュは別課題として保留する。
+
+## ATOK X3 Fcitx Connector：独立worker＋IPC試作（2026-10-03）
+
+Kubuntu/Fcitx5を最終対象とする `atok-x3-fcitx-connector/` リポジトリを作成し、製品資産とソース／証跡を分離した。初期コミットは `2242ef8`。ATOKバイナリ、辞書、ユーザーデータ、配布アーカイブ、同梱IIIMFソース／ヘッダは一切収録していない。ビルド時はリポジトリ外の資産を明示的に参照する。
+
+その上で診断ホストから、**診断interposition・internal ATOK呼出しを含まない32bit C worker** を独立させた。実装は `src/host/le_host.c`（LE初期化・session）、`local_fop.c`（local POSIX backend）、`src/worker/main.c`（dispatch）、`src/ipc/wire.c`（長さ付きframing）。既存AUXアダプターをそのまま利用する。
+
+Unix domain socketで64bit Pythonクライアントと接続した。wireはbig-endian u32と長さ付きUTF16BEだけで、ABI構造体／pointerは渡さない。session作成／破棄、focus、キー、候補選択／ページ移動、状態取得を受け、実LE commit・未消費キー・session別snapshot・error・completionを返す。単一接続・同期処理、最大16session。focus移動時は旧sessionをunfocusし、BasicAux所有を新sessionへ登録する。TriggerOnは初回だけ。候補cacheからcommitを生成しない。
+
+frame長は16〜1048576、versionは1のみ。各要求payloadは固定長検証後にLEへ渡す。親directoryは同UID所有かつprivate、SO_PEERCREDで同UID確認。既存socket pathは上書きしない。partial frame／長さ超過／version不一致は切断。file backendはsandboxではなく、現時点では**従来同様のfresh store隔離コンテナのみで実LEを検証**。実ユーザー設定／辞書への接続は未対応。
+
+### 検証結果
+
+- adapterとframingの単体試験：32bitとnative ASan/UBSan、双方PASS。framingはcoalesced frames、EOF／truncation、長さ境界、生成した1000種類の長さも検査。
+- IPC越しの選択・状態遷移：**23/23 PASS**。既存24例からRESET no-op試験だけ除外し、未定義のreset APIは作らなかった。
+- 同一sessionの学習込み候補／確定比較：**20/20 PASS**。
+- 実LEの2session：Aに「幹事」、Bに「箸」を未確定保持し、focus往復で復帰、**それぞれ正しいsessionへcommit**。
+- Esc後の選択拒否とEnter forwarding、`nihongo`の非表示cache拒否、session破棄／再作成、16session上限：PASS。
+- oversized／短いframe／version不一致／partial header／partial payload：**5種類とも切断・exit=10**。
+- 従来probeの24例・交渉14例・反復20回・2sessionも再実行して成功。
+
+Up試験の最初のIPCクライアントはkeysymをkeyCodeへ入れていたため不一致となった。元probeと同じ **IIIMF keyCode=0x26／keyChar=0xff52** へ修正して一致した。Fcitx5からの汎用キー変換はまだ実装していない。これは製品側の障害を示す結果ではない。
+
+仕様と再現手順はリポジトリの `docs/ipc-v1.md`／`README.md`。request/reply全文と状態／commitのtranscript、worker出力、試験集計は `docs/evidence/ipc-prototype/` に保存し、SHA256一覧を付けた。旧176ログと初期報告の本文は維持し、リポジトリ側のREPORTにもこの節を追記する。
+
+次の段階は実環境のuser/config mappingとキー変換を設計し、64bit C++ Fcitx5 addonへ接続すること。IPCはまだ未安定、候補属性／status／reset／再接続／supervision／非同期frontendは未完成。長時間安定性・Kubuntu上の入力は未検証。明示的lifecycle後の `_Exit` は従来試験方式を継続しただけで、終了・入力中crashの修正ではなく、両調査は引き続き保留。
+
+### GUI環境への移動・セッション引き継ぎ
+
+現環境にWaylandがないとのユーザー申告を受け、Kubuntu側の新環境・新セッションで再開するため `atok-x3-fcitx-connector/docs/HANDOFF.md` を整備した。GUIなしでもworker／IPC／キー変換の単体開発は継続でき、addonのビルドにもGUIは不要。ただしFcitx5開発ライブラリは必要で、実入力・候補UI・focus・toolkit連携の確認には稼働中Fcitx5とGUI、Wayland固有経路の確認には実Wayland sessionが必要。ここではGUI設定変更やaddon実装を追加していない。
+
+引き継ぎ文書には現状、検証結果、外部tree構造、環境依存（multilib、既存Docker image、host UID=1000）、再現手順、キー／文字列／状態の設計上の注意、次の作業、保留事項、新セッションへ貼る開始文を記載した。**IPC追加分と引き継ぎ文書は未コミット**であり、HEAD `2242ef8` のcloneだけでは移動できない。未追跡ファイルを含むworking treeとGit metadataを移すか、利用者が確認して追加コミットしてから移す。製品資産は引き続き別保管し、生成物は再ビルドする。

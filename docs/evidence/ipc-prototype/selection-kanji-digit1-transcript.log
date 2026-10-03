@@ -1,0 +1,44 @@
+{"direction": "request", "type": 1, "request": 1, "session": 1, "payload_hex": ""}
+{"direction": "reply", "type": 101, "request": 1, "session": 1, "payload_hex": "000000000000000000000000000000000000000000000000000000000000000000000000"}
+{"state": {"focused": 0, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 0, "preedit": "", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 1, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 2, "request": 2, "session": 1, "payload_hex": "00000001"}
+{"direction": "reply", "type": 101, "request": 2, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000000000000"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 0, "preedit": "", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 2, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 3, "session": 1, "payload_hex": "0000004b0000006b00000000"}
+{"direction": "reply", "type": 101, "request": 3, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000100000001ff4b"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 1, "preedit": "ｋ", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 3, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 4, "session": 1, "payload_hex": "000000410000006100000000"}
+{"direction": "reply", "type": 101, "request": 4, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000100000001304b"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 1, "preedit": "か", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 4, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 5, "session": 1, "payload_hex": "0000004e0000006e00000000"}
+{"direction": "reply", "type": 101, "request": 5, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000200000002304bff4e"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 2, "preedit": "かｎ", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 5, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 6, "session": 1, "payload_hex": "0000004a0000006a00000000"}
+{"direction": "reply", "type": 101, "request": 6, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000300000003304b3093ff4a"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 3, "preedit": "かんｊ", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 6, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 7, "session": 1, "payload_hex": "000000490000006900000000"}
+{"direction": "reply", "type": 101, "request": 7, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000300000003304b30933058"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 3, "preedit": "かんじ", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 7, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 8, "session": 1, "payload_hex": "000000200000002000000000"}
+{"direction": "reply", "type": 101, "request": 8, "session": 1, "payload_hex": "000000010000000000000000000000000000000000000000000000000000000200000002611f3058"}
+{"state": {"focused": 1, "visible": 0, "total": 0, "ordinal": 0, "page_count": 0, "page_ordinal": 0, "page_start": 0, "caret": 2, "preedit": "感じ", "candidates": []}, "session": 1}
+{"direction": "reply", "type": 105, "request": 8, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 9, "session": 1, "payload_hex": "000000200000002000000000"}
+{"direction": "reply", "type": 101, "request": 9, "session": 1, "payload_hex": "0000000100000001000000270000000200000009000000020000000000000002000000026f225b5700000002611f3058000000026f225b57000000025e794e8b0000000276e34e8b000000025b8c6cbb000000025bdb4e8c000000025bdb6b21000000025bdb53f8000000025bdb6cbb"}
+{"state": {"focused": 1, "visible": 1, "total": 39, "ordinal": 2, "page_count": 9, "page_ordinal": 2, "page_start": 0, "caret": 2, "preedit": "漢字", "candidates": ["感じ", "漢字", "幹事", "監事", "完治", "寛二", "寛次", "寛司", "寛治"]}, "session": 1}
+{"direction": "reply", "type": 105, "request": 9, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 3, "request": 10, "session": 1, "payload_hex": "000000310000003100000000"}
+{"direction": "reply", "type": 102, "request": 10, "session": 1, "payload_hex": "00000002611f3058"}
+{"commit": "感じ", "session": 1}
+{"direction": "reply", "type": 101, "request": 10, "session": 1, "payload_hex": "00000001000000000000002700000002000000090000000200000000000000000000000000000002611f3058000000026f225b57000000025e794e8b0000000276e34e8b000000025b8c6cbb000000025bdb4e8c000000025bdb6b21000000025bdb53f8000000025bdb6cbb"}
+{"state": {"focused": 1, "visible": 0, "total": 39, "ordinal": 2, "page_count": 9, "page_ordinal": 2, "page_start": 0, "caret": 0, "preedit": "", "candidates": ["感じ", "漢字", "幹事", "監事", "完治", "寛二", "寛次", "寛司", "寛治"]}, "session": 1}
+{"direction": "reply", "type": 105, "request": 10, "session": 1, "payload_hex": "00000000"}
+{"direction": "request", "type": 7, "request": 11, "session": 0, "payload_hex": ""}
+{"direction": "reply", "type": 105, "request": 11, "session": 0, "payload_hex": "00000000"}

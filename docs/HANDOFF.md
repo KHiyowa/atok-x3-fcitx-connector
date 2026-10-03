@@ -1,0 +1,207 @@
+# 新環境・新セッションへの引き継ぎ
+
+更新日: 2026-10-03。プロジェクト名: **ATOK X3 Fcitx Connector**。
+最終対象はKubuntu / Fcitx5。まずこの文書、`README.md`、`docs/ipc-v1.md` を読むこと。
+
+## 1. 最重要：移動するものとGitの状態
+
+**IPC試作とこの引き継ぎ文書は、初期コミットに続く追加コミットへ収録。**
+`2242ef8` は初期Cアダプターと調査証跡のみ。移動には追加分を含む最新HEADを使う。
+`git log -1` と `git status --short` で収録内容・残る変更を確認する。
+remote設定・pushは行っていないので、remoteからcloneしても未送信のローカル
+コミットは取得できない。
+
+移動には **リポジトリ全体＋`.git/`** をコピーするか、最新ローカルコミットを
+Gitで転送する。追加の未コミット／未追跡ファイルがある場合は別途含める。
+
+- 必須: `src/`, `tests/`, `tools/`, `docs/`, `Makefile`, `README.md`, `.gitignore`, `.git/`。
+- 不要: `build/`, `__pycache__/`, `tools/probe/*.log`（再生成物）。
+- `docs/evidence/` 内の保存ログは必要。**`*.log` を全体から一律除外しない。**
+- 元の `investigation/` はリポジトリではない。外部資産と古い診断結果を含む。
+- ATOKバイナリ・辞書・製品設定・ユーザーデータ・media/archive・同梱IIIMF
+  ソース／ヘッダは、リポジトリへコピー／stage／commitしない。
+
+現環境の場所（移動先ではパスを読み替える）:
+
+```text
+/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/  ← ソース＋証跡＋Git
+/home/khiyowa/ATOK for Linux X3/investigation/          ← 外部製品資産等
+```
+
+移動先でまず `git status --short` を見て、以下の存在を確認する:
+
+```text
+src/worker/main.c
+src/ipc/wire.c
+src/host/le_host.c
+tests/ipc/check_worker.py
+tests/ipc/check_selection.py
+docs/ipc-v1.md
+docs/evidence/ipc-prototype/
+docs/HANDOFF.md
+```
+
+証跡REPORT中の未コミット状態は文書整備時点の履歴であり、その後ユーザーの
+依頼で追加コミットすることになった。実際のHEADとstatusを正とし、無関係な
+変更をreset／削除しない。
+
+## 2. 現在地
+
+```text
+Fcitx5 64bit C++ addon（未実装）
+             │
+Unix domain socket IPC v1（GUIなし試作済み）
+             │
+32bit C worker（独立実行形式、試作済み）
+             │ 公開LE/IML ABI＋ATOK固有AUX payload
+外部のATOK X3 LE / up2 core・de / 辞書
+```
+
+workerは診断用interpositionやATOK内部関数の直呼びを含まない。IIIMFの参照IML
+実装とABIヘッダは外部treeに依存する。製品コードを置き換えたわけではない。
+`RTLD_LAZY`を使用する。`RTLD_NOW`には未解決シンボル問題があり、変更しない。
+
+今動くのは**fresh storeの隔離コンテナでのCLI入力**。
+Fcitx5への登録、Kubuntuの実入力、実ホームの設定／ユーザー辞書への接続、
+自動起動、インストール、パッケージングは未実装。
+
+### 検証済み
+
+- adapterとframing単体: 32bit、およびnative ASan/UBSanでPASS。
+  sanitizerは製品コードやworker全体を検査したものではない。
+- IPC越しの選択／状態遷移: **23/23**。
+  probeのRESET no-op試験1例は除外（IPCにはRESETがない）。
+- 学習で候補順が変わる同一session反復: **20/20** current候補とcommit一致。
+- 実LEの2session: Aの「幹事」、Bの「箸」を未確定保持してfocus往復、確定先も一致。
+- 非表示cacheの操作拒否、Esc取消し／Enter forwarding、session再作成、16session上限。
+- 不正frame5種類: 切断・worker exit=10。
+- 既存probe: 選択24/24、AUX交渉14/14、反復20/20、2session試験も成功。
+
+証跡: `docs/verification.md`, `docs/evidence/ipc-prototype/` とSHA256一覧。
+旧176ログは `docs/evidence/logs/`。調査の詳細は `docs/evidence/REPORT.md`。
+REPORTは時系列で、初期Darwinの記述・否定結果・無効試験も残してある。
+旧workspace相対パスが載っていても、その資産をGitに収録したという意味ではない。
+
+## 3. GUI / Wayland / Fcitx5が必要な範囲
+
+| 作業 | GUI | Fcitx5 | Wayland |
+|---|---|---|---|
+| worker／framing／IPC／キー変換の単体検証 | 不要 | 不要 | 不要 |
+| C++ addonのビルド／API確認 | 不要 | 開発ヘッダ・ライブラリが必要 | 不要 |
+| 候補UI・preedit・commit・focusをアプリで確認 | 必要 | 稼働中の本体・frontendが必要 | X11でも初期検証可 |
+| KWin/Wayland・nativeアプリ・XWaylandの実入力 | 必要 | 必要 | 必要 |
+
+**Waylandがないから開発が止まるわけではない。** ただし最終対象での実入力は
+実際のKubuntuセッションで確認する。Fcitx5はnative Wayland、XWayland、toolkit
+frontendで経路が異なるため、1つのアプリの成功を全経路の成功としない。
+
+移動先ではOS、CPU arch、session種別、Qt、Fcitx5の版・開発パッケージを記録。
+`XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, `DISPLAY` は参考になるが、稼働中の入力経路も
+確認する。必要なパッケージはそのKubuntu版で確認して導入する。
+候補はGCC multilib、make、Python3、Docker、およびFcitx5のcore/config/utils開発
+パッケージ、CMake、C++ compiler。現在のリポジトリにはCMakeのaddon targetはない。
+未確認の環境変数設定やKWin入力メソッド設定を一律に上書きせず、既存設定を記録する。
+
+## 4. 外部資産と初回再現
+
+利用者が別途持ち込む外部tree（**リポジトリ外**）:
+
+```text
+external-investigation/
+  root/usr/lib/iiim/le/atokx3/atokx3.so
+  root/opt/atokx3/                  # base server librariesと必要な辞書等
+  root/etc/opt/atokx3/              # 製品設定
+  update/opt/atokx3/lib/server/     # up2 core/de
+  source/trunk/include/            # IIIMF ABI headers
+  source/trunk/iiimsf/lib/iml/      # 参照IML実装
+```
+
+製品を利用者が別途用意する前提。元バイナリを上書きしない。
+up2のcore/deだけを外部runtimeコピーへoverlayする既存方式を維持する。
+`connector-runtime/` は再生成可能。実ユーザーデータや過去のnamed storeを
+初回試験へ持ち込まず、fresh storeを使う。保存時／配布時の権利確認は別途必要。
+
+リポジトリrootで:
+
+```sh
+export ATOK_EXTERNAL_DIR=/absolute/external-investigation
+export IIIMF_SOURCE_DIR="$ATOK_EXTERNAL_DIR/source/trunk"
+
+make test
+make probe
+make worker
+make check-ipc
+make check-probe
+python3 tools/audit_repository.py --working-tree
+```
+
+順序に注意: **`make worker`だけではruntimeを準備しない**。
+`make probe`が準備する。probe自体を作らないなら先に
+`python3 tools/probe/prepare_runtime.py` を実行してからworkerをビルドする。
+
+現在の試験環境依存:
+
+- Linux x86_64 + `gcc -m32`が使えるmultilib。ARMへそのまま移せない。
+- ホストの `/lib32`, `/usr/lib32`, `/lib32/ld-linux.so.2`。
+- Dockerアクセスと**既存** `python:3.11-slim` イメージ。
+  runnerは `--pull=never`、依存物の自動取得なし。移動先で別途準備する。
+- IPC runnerは**host UID=1000**を要求し、workerも1000。異なるUIDなら、
+  runner・passwd fixture・tmpfs所有者を整合させる変更が必要。
+  socket権限／peer UID検査を緩める回避はしない。
+- `/tmp/opencode/` にprivate socket用一時directoryを作る。
+- runnerはnetwork無効・製品mount読取専用・ユーザーデータtmpfs。
+  外部runtimeの準備先は `connector-runtime/`、`ATOK_RUNTIME_DIR`で変更可能。
+
+失敗したら先に環境差を確認。生成logは `build/ipc/` と `tools/probe/*.log`。
+保存証跡を上書きしない。ビルド結果は移動先で再生成する。
+
+## 5. 再調査せず引き継ぐべき判断
+
+- LEホストは32bit C、Fcitx5 addonは64bit C++、IPCでプロセス分離。
+- commitは**実LEのIMM_COMMITだけ**。候補cacheから文字を作って確定しない。
+- focus・候補visibility・cache・ordinal・preeditをsessionごとに分離。
+  page取得だけでは候補UIは開かない。非表示／範囲外選択を拒否。
+- BasicAux最小identityでtested lookupは動く。focus切替で所有先を明示的に再登録。
+  別AUX所有sessionからの汎用routingや並行dispatchを確認した結果ではない。
+- ResetSCはこのLEではno-op。NULLを取消し成功と解釈せず、hideも取消しではない。
+  frontend resetの意味は別途設計する。
+- 学習で候補順は即変化。反復試験では現在の候補とcommitを比較。
+- IIIMF keyCodeとX11 keysymを混同しない。
+  Upは `(keyCode=0x26, keyChar=0xff52)`、英字はuppercase code/lowercase char。
+- wireの文字列／caretはUTF16単位。Fcitx5のUTF8やcursor APIへ明示的に変換。
+- callback operandは借用値。IPCへはcopyし、pointer／ABI structを送らない。
+- `--lookup-bridge`／`--select-ex`は否定的診断実験。修正として採用しない。
+- **終了処理・入力中crashの調査は保留**。明示的lifecycle＋`_Exit`は試験上の回避。
+  Ubuntuのcrashを証拠なしにIIIMF／ATOKのせいにしない。
+
+## 6. 次の作業（推奨順）
+
+1. 上の環境確認とCLI回帰を移動先で実行。失敗したらaddonへ進む前に切り分ける。
+2. Fcitx5 API／実session設定を確認し、user/config mappingとキー変換を設計。
+   workerは今は固定user `probe`・試験desktopで、local_fopはsandboxではない。
+   当初はfresh store／隔離workerのままaddon試作をつなぐ。
+3. 小さなC++ addon＋IPC clientを作る。入力context→session ID、focus、キー、候補選択、
+   preedit、commit、未消費キーを対応させる。
+4. 現wireは同期・1接続・最大16session、各I/O timeout=10秒。
+   Fcitx5のUI/event loopをsocket待ちで止めない設計が必要。
+   FORWARDで元キーを二重送信しない。worker障害時は状態を無効化し、DONE不明の
+   transactionを自動replayしない（重複commit防止）。再接続／supervisionは未実装。
+5. Kubuntuでtoolkitのnative WaylandアプリとXWaylandアプリを分けて試験。
+   候補クリック、数字／矢印／ページ操作、Esc、Enter、アプリfocus往復、2contextを確認。
+   既存Fcitx5設定や他IMEを壊さず、製品／ユーザーデータの安全境界を維持する。
+
+未完成: conversion status export、候補コメント／属性／feedback、その他AUX、
+汎用reset、全modifier／キー、長時間安定性、学習保存中断の耐久性、通常GUIの全互換。
+公開ライセンスもまだ未指定。外部IIIMFコードを将来vendorするなら別途ライセンス確認。
+
+## 7. 新セッションに貼る開始文
+
+```text
+ATOK X3 Fcitx Connectorの続きをお願いします。
+まず docs/HANDOFF.md, README.md, docs/ipc-v1.md を読み、git statusを確認してください。
+32bit C workerとUnix socket IPCは試作・回帰済み、64bit Fcitx5 addonは未実装です。
+移動先Kubuntuの環境とCLI回帰を確認した後、Fcitx5接続を進めたいです。
+製品バイナリ・辞書・ユーザーデータ・同梱ソースはリポジトリへ入れないでください。
+終了・入力中crashの調査は引き続き保留。実ユーザーデータへの接続はまだ行わず、
+fresh storeの隔離検証から始めてください。調査成果は docs/evidence/REPORT.md へ追記。
+```

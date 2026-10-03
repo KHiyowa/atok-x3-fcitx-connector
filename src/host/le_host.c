@@ -1,0 +1,198 @@
+#define _GNU_SOURCE
+#include "le_host.h"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern iml_methods_t _iml_methods;
+extern iml_methods_wrapper_t _iml_methods_wrapper;
+static iml_methods_t callbacks;
+static iml_methods_wrapper_t wrappers;
+static iml_if_t interface;
+static iml_desktop_t desktop;
+static if_methods_t *methods;
+static host_session sessions[HOST_SESSIONS];
+static atok_output_fn output;
+static int opened, desktop_open;
+
+static void fatal(const char *message)
+{ fprintf(stderr,"LE host: %s\n",message); _Exit(9); }
+static host_session *by_le(iml_session le)
+{
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (sessions[i].id && &sessions[i].le==le) return &sessions[i];
+    fatal("callback for unknown session"); return NULL;
+}
+iml_inst *iml_execute_iml_wrapper(iml_session_t *le, iml_inst **head)
+{
+    host_session *s=by_le(le);
+    for (iml_inst *p=*head;p;p=p->next) {
+        unsigned op=p->opcode & ~IMM_CB_RESULT_REQUIRED;
+        void *operand=&p->operand;
+        if (atok_adapter_instruction(&s->ui,op,operand)<0)
+            fatal("unsupported or invalid adapter instruction");
+        if (op==IMM_LOOKUP_START) {
+            IMLookupStartCallbackStruct *start=operand;
+            start->whoIsMaster=IMIsMaster;
+            start->CBPreference=start->IMPreference;
+        }
+        /* Other IML handling remains the supplied reference implementation.
+         * No internal ATOK functions or diagnostic interposition are used. */
+    }
+    return NULL;
+}
+char *secure_pathname(char *path) { return path; }
+static int add_listener(iml_session s,char *name,void *listener,void *value)
+{ (void)s; (void)name; (void)listener; (void)value; return 0; }
+static int delete_listener(iml_session s,int id) { (void)s; return id; }
+static void *get_value(iml_session s,char *name,void *value)
+{ (void)s; (void)name; (void)value; return NULL; }
+static void set_value(iml_session s,char *name,void *value)
+{ (void)s; (void)name; (void)value; }
+static IMText *new_cache(int length)
+{
+    IMText *text=calloc(1,sizeof(*text));
+    if (!text) fatal("cache allocation");
+    text->encoding=UTF16_CODESET;
+    text->text.utf_chars=calloc(length,sizeof(UTFCHAR));
+    text->feedback=calloc(length,sizeof(IMFeedbackList));
+    if (!text->text.utf_chars || !text->feedback) fatal("cache allocation");
+    for (int i=0;i<length;++i) {
+        text->feedback[i].feedbacks=calloc(DEFAULTFeedbackSize,sizeof(IMFeedback));
+        if (!text->feedback[i].feedbacks) fatal("cache allocation");
+    }
+    return text;
+}
+host_session *host_find(uint32_t id)
+{
+    if (!id) return NULL;
+    for (int i=0;i<HOST_SESSIONS;++i) if (sessions[i].id==id) return &sessions[i];
+    return NULL;
+}
+host_session *host_slot(int index)
+{ return index>=0 && index<HOST_SESSIONS && sessions[index].id ? &sessions[index] : NULL; }
+static void link_sessions(void)
+{
+    desktop.session_list=NULL; desktop.session_count=0;
+    for (int i=HOST_SESSIONS-1;i>=0;--i) if (sessions[i].id) {
+        sessions[i].le.next=desktop.session_list;
+        desktop.session_list=&sessions[i].le;
+        ++desktop.session_count;
+    }
+}
+int host_open(const char *path,atok_output_fn fn)
+{
+    output=fn;
+    void *module=dlopen(path,RTLD_LAZY);
+    if (!module) { fprintf(stderr,"dlopen: %s\n",dlerror()); return -1; }
+    void (*info)(IMArgList,int)=dlsym(module,"if_GetIfInfo");
+    if (!info) return -1;
+    IMArg args[]={{IF_VERSION,NULL},{IF_METHOD_TABLE,NULL},{IF_LE_NAME,NULL},
+        {IF_SUPPORTED_LOCALES,NULL},{IF_SUPPORTED_OBJECTS,NULL}};
+    info(args,5);
+    if (!args[0].value || strcmp(args[0].value,"1.2") || !args[1].value) return -1;
+    methods=(if_methods_t *)args[1].value;
+    callbacks=_iml_methods; wrappers=_iml_methods_wrapper;
+    callbacks.iml_add_listener=add_listener; callbacks.iml_delete_listener=delete_listener;
+    callbacks.iml_getvalue=get_value; callbacks.iml_setvalue=set_value;
+    interface=(iml_if_t){0};
+    interface.if_name="atokx3"; interface.if_version=args[0].value;
+    interface.locale="ja_JP.UTF-8"; interface.ifpath_name="/usr/lib/iiim/le/atokx3";
+    interface.m=&callbacks; interface.m_wrapper=&wrappers; interface.ifm=methods;
+    interface.lename=(IMLEName *)args[2].value;
+    interface.locale_list=(IMLocale *)args[3].value;
+    interface.object_list=(IMObjectDescriptorStruct *)args[4].value;
+    interface.dl_module=module;
+    interface.nsc_get_function=host_file_function;
+    if (!methods->if_OpenIF(&interface)) return -1;
+    opened=1;
+    desktop=(iml_desktop_t){0}; desktop.If=&interface;
+    desktop.user_name="probe"; desktop.host_name="localhost";
+    desktop.display_id="ipc"; desktop.client_group="connector";
+    interface.desktop_list=&desktop; interface.desktop_count=1;
+    IMArg user[]={{UI_USER_NAME,"probe"},{UI_HOST_NAME,"localhost"},
+        {UI_DISPLAY_ID,"ipc"},{UI_PROTOCOL_TYPE,UI_PROTOCOL_TYPE_IIIMP},
+        {UI_CLIENT_TYPE,UI_CLIENT_TYPE_UNKNOWN},{UI_OS_NAME,"Linux"},
+        {UI_OS_ARCH,"i386"},{UI_OS_VERSION,"prototype"},{UI_CLIENT_GROUP,"connector"}};
+    desktop_open=methods->if_OpenDesktop(&desktop,user,9);
+    return desktop_open ? 0 : -1;
+}
+int host_create(uint32_t id)
+{
+    if (!id || host_find(id)) return -1;
+    host_session *s=NULL;
+    for (int i=0;i<HOST_SESSIONS;++i) if (!sessions[i].id) { s=&sessions[i]; break; }
+    if (!s) return -1;
+    *s=(host_session){.id=id};
+    atok_adapter_init(&s->ui,output,s);
+    s->le.If=&interface; s->le.desktop=&desktop;
+    IMArg locale={SC_CLIENT_LOCALE,"ja_JP.UTF-8"};
+    if (!methods->if_CreateSC(&s->le,&locale,1)) {
+        atok_adapter_destroy(&s->ui); *s=(host_session){0}; return -1;
+    }
+    link_sessions();
+    s->le.status_cache.text=new_cache(DEFAULTStatusCacheSize);
+    s->le.PreEditTextInfo.text=new_cache(DEFAULTPreEditTextBufferSize);
+    s->le.PreEditTextBufferSize=DEFAULTPreEditTextBufferSize;
+    s->le.PreEditAttrBufferSize=DEFAULTPreEditAttrBufferSize;
+    return 0;
+}
+int host_focus(uint32_t id,int focused)
+{
+    host_session *s=host_find(id);
+    if (!s) return -1;
+    if (!focused) {
+        if (s->ui.focused) {
+            atok_adapter_focus(&s->ui,0); methods->if_UnsetSCFocus(&s->le);
+        }
+    } else {
+        if (s->ui.focused) return 0;
+        for (int i=0;i<HOST_SESSIONS;++i) if (sessions[i].id && sessions[i].ui.focused)
+            host_focus(sessions[i].id,0);
+        atok_adapter_focus(&s->ui,1); methods->if_SetSCFocus(&s->le);
+        if (!s->triggered) {
+            IMArg trigger={SC_TRIGGER_ON_NOTIFY,NULL};
+            if (!methods->if_SetSCValues(&s->le,&trigger,1)) fatal("TriggerOn failed");
+            s->triggered=1;
+        }
+        atok_request r; atok_adapter_identity(&r);
+        methods->if_SendEvent(&s->le,&r.event);
+    }
+    callbacks.iml_delete(&s->le);
+    return 0;
+}
+int host_key(uint32_t id,int code,int character,int modifiers)
+{
+    host_session *s=host_find(id);
+    if (!s || !s->ui.focused) return -1;
+    IMKeyEventStruct key={code,character,modifiers,0};
+    IMInputEvent event={0}; event.keylist.type=IM_EventKeyList;
+    event.keylist.n_key=1; event.keylist.keylist=&key;
+    methods->if_SendEvent(&s->le,&event); callbacks.iml_delete(&s->le);
+    return 0;
+}
+int host_lookup(uint32_t id,int action,int ordinal)
+{
+    host_session *s=host_find(id); atok_request r;
+    if (!s || atok_adapter_lookup(&s->ui,action,ordinal,&r)<0) return -1;
+    methods->if_SendEvent(&s->le,&r.event); callbacks.iml_delete(&s->le);
+    return 0;
+}
+int host_destroy(uint32_t id)
+{
+    host_session *s=host_find(id);
+    if (!s) return -1;
+    host_focus(id,0);
+    if (!methods->if_DestroySC(&s->le)) fatal("DestroySC failed");
+    callbacks.iml_delete(&s->le); callbacks.iml_delete2(&s->le);
+    atok_adapter_destroy(&s->ui); *s=(host_session){0}; link_sessions();
+    return 0;
+}
+void host_close(void)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) if (sessions[i].id) host_destroy(sessions[i].id);
+    if (desktop_open) methods->if_CloseDesktop(&desktop);
+    if (opened) methods->if_CloseIF(&interface);
+    /* Caller uses _Exit: deferred destructor investigation, not a fix. */
+}

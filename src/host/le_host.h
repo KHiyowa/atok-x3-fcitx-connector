@@ -1,0 +1,22 @@
+#ifndef ATOK_LE_HOST_H
+#define ATOK_LE_HOST_H
+#include "atok_adapter.h"
+#define HOST_SESSIONS 16
+typedef struct host_session {
+    uint32_t id;
+    int triggered;
+    iml_session_t le;
+    atok_adapter ui;
+} host_session;
+/* Single-threaded prototype. Output callback's user is a host_session pointer. */
+int host_open(const char *module, atok_output_fn output);
+host_session *host_find(uint32_t id);
+host_session *host_slot(int index);
+int host_create(uint32_t id);
+int host_destroy(uint32_t id);
+int host_focus(uint32_t id, int focused);
+int host_key(uint32_t id, int code, int character, int modifiers);
+int host_lookup(uint32_t id, int action, int ordinal);
+void host_close(void);
+void *host_file_function(const char *name);
+#endif

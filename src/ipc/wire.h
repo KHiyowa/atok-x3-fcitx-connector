@@ -1,0 +1,21 @@
+#ifndef ATOK_WIRE_H
+#define ATOK_WIRE_H
+#include <stdint.h>
+#include <stddef.h>
+#define WIRE_VERSION 1u
+#define WIRE_MAX 1048576u
+enum { W_CREATE=1, W_FOCUS, W_KEY, W_LOOKUP, W_DESTROY, W_STATE, W_STOP,
+       W_SNAPSHOT=101, W_COMMIT, W_FORWARD, W_ERROR, W_DONE };
+enum { E_REQUEST=1, E_SESSION, E_STATE, E_LIMIT, E_ENGINE };
+typedef struct {
+    uint32_t type, request, session, length;
+    unsigned char *data;
+} wire_message;
+uint32_t wire_u32(const unsigned char *);
+void wire_put(unsigned char *, uint32_t);
+/* read: 1 complete, 0 clean EOF, -1 malformed/partial/I/O/allocation failure. */
+int wire_read(int fd, wire_message *);
+int wire_send(int fd, uint32_t type, uint32_t request, uint32_t session,
+              const void *data, uint32_t length);
+void wire_free(wire_message *);
+#endif

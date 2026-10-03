@@ -1,0 +1,149 @@
+"""GUI-free v1 IPC client. One outstanding request; counted UTF16BE on the wire."""
+import socket
+import struct
+import json
+
+CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
+SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
+MAX_FRAME = 1048576
+
+
+def integers(*values):
+    return struct.pack("!" + "I" * len(values), *values)
+
+
+def receive(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise EOFError("worker closed the connection")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def text(data, offset=0):
+    if offset + 4 > len(data):
+        raise ValueError("missing text length")
+    units = struct.unpack_from("!I", data, offset)[0]
+    end = offset + 4 + 2 * units
+    if units > 32768 or end > len(data):
+        raise ValueError("invalid text length")
+    return data[offset + 4:end].decode("utf-16-be"), end
+
+
+def snapshot(data):
+    if len(data) < 36:
+        raise ValueError("short snapshot")
+    fields = struct.unpack_from("!8I", data)
+    focused, visible, total, ordinal, count, page_ordinal, start, caret = fields
+    if focused > 1 or visible > 1 or count > 9 or total > 65535:
+        raise ValueError("invalid snapshot")
+    preedit, offset = text(data, 32)
+    candidates = []
+    for _ in range(count):
+        candidate, offset = text(data, offset)
+        candidates.append(candidate)
+    if offset != len(data):
+        raise ValueError("trailing snapshot data")
+    return dict(focused=focused, visible=visible, total=total, ordinal=ordinal,
+                page_count=count, page_ordinal=page_ordinal, page_start=start,
+                caret=caret, preedit=preedit, candidates=candidates)
+
+
+class Client:
+    def __init__(self, path, transcript=None):
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.settimeout(15)
+        self.socket.connect(str(path))
+        self.request_id = 0
+        self.states = {}
+        self.transcript = transcript
+
+    def record(self, **entry):
+        if self.transcript is not None:
+            self.transcript.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self.transcript.flush()
+
+    def close(self):
+        self.socket.close()
+
+    def request(self, kind, session=0, payload=b"", *, expected_error=0, fragmented=False):
+        if len(payload) > MAX_FRAME - 16:
+            raise ValueError("request too large")
+        self.request_id += 1
+        self.record(direction="request", type=kind, request=self.request_id,
+                    session=session, payload_hex=payload.hex())
+        frame = integers(16 + len(payload), 1, kind, self.request_id, session) + payload
+        if fragmented:
+            for byte in frame:
+                self.socket.sendall(bytes([byte]))
+        else:
+            self.socket.sendall(frame)
+        events = []
+        errors = []
+        while True:
+            length, version, response, request_id, sid = struct.unpack("!5I", receive(self.socket, 20))
+            if not 16 <= length <= MAX_FRAME or version != 1 or request_id != self.request_id:
+                raise ValueError("invalid reply header")
+            data = receive(self.socket, length - 16)
+            self.record(direction="reply", type=response, request=request_id,
+                        session=sid, payload_hex=data.hex())
+            if response == SNAPSHOT:
+                self.states[sid] = snapshot(data)
+                self.record(state=self.states[sid], session=sid)
+            elif response == COMMIT:
+                value, end = text(data)
+                if end != len(data):
+                    raise ValueError("trailing commit data")
+                events.append((response, sid, value))
+                self.record(commit=value, session=sid)
+            elif response == FORWARD:
+                if len(data) != 12:
+                    raise ValueError("invalid forwarded key")
+                events.append((response, sid, struct.unpack("!3I", data)))
+            elif response == ERROR:
+                if len(data) != 4 or sid != session:
+                    raise ValueError("invalid error")
+                errors.append(struct.unpack("!I", data)[0])
+            elif response == DONE:
+                if len(data) != 4 or sid != session:
+                    raise ValueError("invalid completion")
+                code = struct.unpack("!I", data)[0]
+                if code != expected_error or errors != ([code] if code else []):
+                    raise AssertionError((kind, session, code, errors, expected_error))
+                if not code and kind == DESTROY:
+                    self.states.pop(session, None)
+                return events
+            else:
+                raise ValueError("unknown response")
+
+    def key(self, session, code, character=0, modifiers=0):
+        return self.request(KEY, session, integers(code, character, modifiers))
+
+    def type(self, session, word):
+        for char in word:
+            if not "a" <= char <= "z":
+                raise ValueError("type() supports lower-case romaji only")
+            self.key(session, ord(char.upper()), ord(char))
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("socket")
+    parser.add_argument("--word", default="kanji")
+    args = parser.parse_args()
+    client = Client(args.socket)
+    try:
+        client.request(CREATE, 1)
+        client.request(FOCUS, 1, integers(1))
+        client.type(1, args.word)
+        client.key(1, 32, 32)
+        client.key(1, 32, 32)
+        print(client.states[1])
+        print(client.key(1, 10, 10))
+        client.request(DESTROY, 1)
+        client.request(STOP)
+    finally:
+        client.close()

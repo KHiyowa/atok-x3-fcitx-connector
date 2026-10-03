@@ -1,0 +1,102 @@
+# IPC v1（試作・未安定）
+
+1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
+64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
+変更可能な試作仕様であり、既存Fcitx5 addonとの互換仕様ではない。
+
+## framing
+
+全整数は32bit unsigned big-endian。メッセージは次の順序。
+
+| field | bytes | 意味 |
+|---|---:|---|
+| length | 4 | **このfieldを除く**frame全体のbytes。16〜1048576 |
+| version | 4 | 1のみ |
+| type | 4 | 下表 |
+| request ID | 4 | 0禁止。clientは未完了IDを再利用しない |
+| session ID | 4 | clientが指定する非zero整数。STOPだけ0 |
+| payload | length−16 | type依存。余剰bytes不可 |
+
+clientは1要求を送り、DONEまでreplyを読み切ってから次を送る。
+workerはIDの履歴・重複を管理しない。各replyは原因request IDをechoする。
+callbackが別sessionに通知した場合も、session IDは**通知元**のまま。
+fragmentation／複数frameのcoalescingは受信loopで扱う。
+
+## client → worker
+
+| type | 名前 | payload |
+|---:|---|---|
+| 1 | CREATE | 空。指定IDのsessionを作成、まだ非focus |
+| 2 | FOCUS | focused: 0/1 |
+| 3 | KEY | keyCode, keyChar, modifiers |
+| 4 | LOOKUP | action, global ordinal |
+| 5 | DESTROY | 空 |
+| 6 | STATE | 空。状態snapshotを要求 |
+| 7 | STOP | 空、session=0。reply後に明示的lifecycleを終了 |
+
+FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
+所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
+
+KEYは **IIIMFのkeyCode/keyChar**。keyCodeにX11 keysymをそのまま入れない。
+検証済み例：英字 `keyCode='A', keyChar='a'`、Space `(32,32)`、Enter `(10,10)`、
+Up `(0x26,0xff52)`、Esc `(27,0xff1b)`。Fcitx/XKBとの汎用変換はまだ未実装。
+v1はkeyCode／keyChar／modifiersを0〜65535に制限し、keyCharのsurrogateを拒否。
+modifier bit意味や全キーの互換性を確認したわけではない。KEYはfocusが必要。
+
+LOOKUP action: 1=選択＋確定、2=選択、4=次候補、5=前候補、6=次ページ、7=前ページ。
+1/2は通算1-based ordinal（1〜現在total）、4〜7はordinal=0。
+focus・lookup show・取得済みpageが必要。cacheだけの非表示候補は操作不可。
+
+## worker → client
+
+| type | 名前 | payload |
+|---:|---|---|
+| 101 | SNAPSHOT | 下記 |
+| 102 | COMMIT | text。**実際のLE commitのみ** |
+| 103 | FORWARD | keyCode, keyChar, modifiers |
+| 104 | ERROR | error code |
+| 105 | DONE | error code。0=成功。reply列の終了 |
+
+成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
+SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや
+show/hide遷移全てを送るものではない。STATEでも全sessionのsnapshotを送る。
+DESTROYした対象のsnapshotは送らず、成功DONEを受けたclientが状態を消す。
+STOPはsnapshotなし。DONEは**終了処理の成功保証ではない**。
+
+text: `unit_count:u32` に続き、その数のUTF16BE code unit（2 bytes/unit）。
+NUL終端・BOMなし、最大32768単位。wireはUTF16、サンプルPythonは受信時に
+strict decodeし、表示はUnicode。caret等のoffsetもUTF16単位。
+
+SNAPSHOT: 次の8整数、preedit text、`page_count`件のcandidate text。
+
+```text
+focused, visible, total, global_ordinal,
+page_count, page_ordinal, page_start, caret,
+preedit, candidates[page_count]
+```
+
+page_startは最初の候補の0-based index。候補iの通算ordinalはpage_start+i+1。
+page_countは0〜9。hide後にも候補cacheが残り得るが、選択UIを表示してはいけない。
+コメント／属性／feedback、status、conversion on/off、他AUXは未export。
+
+ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
+5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。
+frame長不正／version不一致／途中EOF／I/O timeoutは切断し、worker exit=10。
+adapter/LE callbackの異常はfail-fast（exit=9）。送信失敗もfail-fast（exit=10）。
+部分的に送られたreplyがあれば、DONEなしのtransactionは完了していないと扱う。
+再送で二重commitしないよう、client側で曖昧なtransactionを自動replayしないこと。
+
+## ローカル接続・lifecycle
+
+socketの親はworker UID所有かつgroup/other権限なし。socketはumask077で作り、
+既存pathは勝手にunlinkしない。SO_PEERCREDで同UIDを確認。1接続だけをacceptし、
+接続中のread/writeには各I/Oにつき10秒timeout。再接続／supervisionは未実装。
+同UIDのpeerを信頼するローカル試作であり、攻撃者対応のsandboxではない。
+
+LEセッション破棄→desktop→IFを明示的に閉じ、`_Exit`する。
+ELF/C++ destructorを回避する従来試験方式の継続で、終了問題の修正ではない。
+切断後のcleanup callbackはwireへ送らない。切断時の学習保存の完全性も未保証。
+
+`local_fop.c` はPOSIX file accessをそのまま許す。workerは固定の試験user/desktopを
+使用するため、**実ユーザーデータに接続せず、現在は隔離コンテナでのみ検証**する。
+RESET、実環境のuser/config mapping、長時間稼働、Fcitx5接続は別段階。
