@@ -959,6 +959,12 @@ transactionalに置換する。IPC v3で同数のコメントを送信し、Fcit
 非空コメントを実LEから取得／実GUIで表示したという確認ではない。
 最終版で通常／ASan/UBSan suite、adapter／wire／CLI回帰、実LEを再検証する。
 
+### 利用者による実GUI確認（追記）
+
+利用者から、同音語の意味・用例表示を含む候補コメント機能が実GUIで一通り動作したとの確認。
+これは上記headless試験とは別の実GUI確認である。アプリ名、Wayland/XWayland/toolkit経路、
+操作詳細は未採取のため、全経路・全アプリでの互換を意味しない。
+
 ### 利用者提案「対象」での同音語用例実証
 
 `taishou`のpageコメントは空だったが、製品helpの

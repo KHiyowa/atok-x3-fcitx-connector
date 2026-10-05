@@ -50,7 +50,8 @@ docs/HANDOFF.md
 最新追記（2026-10-05）: 以下の最小試作記述は当初時点のもの。
 候補一覧・クリック・ページ操作は追加済みで、利用者の実GUI成功報告もある。
 Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメント・同音語用例を追加。
-追加分はfresh store実LE headless／模擬suiteで確認、実GUIは未確認。
+追加分はfresh store実LE headless／模擬suiteで確認済み。利用者が用例を含む追加機能一式の
+実GUI動作を確認した（アプリ名・Wayland/XWayland/toolkit経路の詳細は未採取）。
 同音語用例は`taishou`の候補でEnd表示／Shift+End非表示を実証した。
 現wireはv3（preedit decorationと候補コメント追加）。worker／addon／Python clientを
 同時再ビルドし、新規trialを使う。詳細は `docs/fcitx5-prototype.md` と `docs/gui-trial.md`。
