@@ -911,6 +911,52 @@ fresh store実LE＋headless Fcitxで次→前→次pageを操作し、2page目�
 次のページへの遷移、クリックを確認できました」と報告を受けた。
 上記4項目を実GUIでの利用者確認として記録する。今回の報告にはアプリ名・起動方法・
 入力経路の再提示、クリック後の確定文字列、前ページ操作・Escの結果、ログは含まれない。
+
+## 利用者再開指示によるGUI trial crash調査（2026-10-05）
+
+### 確認した直接証拠
+
+`coredumpctl`にホスト `/usr/bin/fcitx5`（Fcitx 5.1.19-1、build-id
+`285dc18e13bbc65eaf8c850da1be41fbe3aa98e3`）のSIGSEGVが2件あった。
+17:27:15 JST / PID 10550 / boot `dbe20bce…`、21:01:22 JST / PID 11580 /
+boot `af44d431…`。両方のGDB backtrace先頭は同じ:
+
+```text
+fcitx::InputContext::frontendName() const
+fcitx5/libxim.so
+fcitx::Instance::postEvent(fcitx::Event&) const
+fcitx::UserInterfaceManager::flush()
+Fcitx event loop
+```
+
+2件目のfault PCは`frontendName()+14`の`mov 0x10(%rax),%rcx`。
+不正なInputContext/vtable等を参照した形に見えるが、どこで生じたかはcoreだけで特定できない。
+2つのcoreはいずれも別single-use GUI trialの`/tmp/opencode/atok-gui-…/addon/atokx3.so`
+がmappingされていた。active stackにatok addon自体のframeはない。
+
+### Docker workerとの関係
+
+21:01:22 JSTのcoreと同じ秒に、名前`atok-gui-4871b1677adf47b2a4e93a4ede1a22e2`の
+worker container taskも終了。17:27の別trialでも同じstackのcoreと同秒にworker taskが終了した。
+`start-trial.sh`はFcitx／workerのどちらかが終わると残る側を停止し、`worker.py`はその際に
+名前付きDocker containerをstopする。このため「FcitxとATOK起動scriptが同時終了」は、
+Docker内ATOKのcrashを意味せず、FcitxのSIGSEGVを検知してwrapperがworkerを停止した結果と
+整合する。少なくともFcitx本体がSIGSEGVした事実は確定。
+
+ただしtrial directory（`/tmp`）はその後のrebootで消え、containerは`--rm`で削除済み。
+そのためworkerの最終exit code／末尾logを回収できず、同時終了の因果順序を独立には確定できない。
+kernel logにOOM killやworker segfaultを示す記録は見つからなかった。
+
+### 結論と未確定点
+
+- クラッシュしたprocessは隔離container内のATOK workerではなく、ホストのFcitx5 daemon。
+- 失敗箇所はFcitx5のUI flush→XIM frontend→InputContext frontendNameで、同一署名を2回確認。
+- addonは両coreでmappingされていたが、直接のfault frameではない。addonがFcitx状態を壊したか、
+  Fcitx/XIM固有のlifetime bugか、別の要因かは断定できない。IIIMF／ATOKの責任とは断定しない。
+- 既存trial logsはrebootで消失し、debug symbolsもなく、再現時の最後の操作・app/toolkit経路も未採取。
+- 従ってcrash発生箇所とwrapperによる連鎖終了までは解明、根本原因と修正は未決着。
+
+調査参照: `docs/evidence/fcitx5-crash-2026-10-05/README.md`。
 従来のKate Wayland試験と同一条件とは断定せず、全frontend対応や長時間安定性に一般化しない。
 
 追加報告で、候補クリック後に文書へ確定するところまで確認済みとの回答を得た。

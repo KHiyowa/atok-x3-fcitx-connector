@@ -75,7 +75,9 @@ ASan/UBSanで実施。IPC越しの選択・状態遷移は23/23（RESET API未�
 
 BasicAux所有先はfocus切替時に明示的に再登録する方式です。完全なGUI互換、
 候補属性、汎用reset、並行処理、長時間安定性は未完成。
-終了・入力中クラッシュの調査は保留中です。
+入力中クラッシュの記録を調査し、Fcitx5本体のSIGSEGVと同時にDocker workerが終了する
+事例を確認しました。UI flush中のXIM/InputContext経路まで特定しましたが、根本原因が
+Fcitx5側かアドオンとの相互作用かは未確定です。終了処理の修正ではありません。
 
 Fcitx5 5.1.19向けの64bit C++アドオンと非同期IPCを試作しました。Docker内で
 loader、模擬context、実LEへの単一context接続を確認済みです。

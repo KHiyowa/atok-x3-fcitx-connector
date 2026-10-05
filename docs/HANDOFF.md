@@ -55,7 +55,11 @@ Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメ
 同音語用例は`taishou`の候補でEnd表示／Shift+End非表示を実証した。
 現wireはv3（preedit decorationと候補コメント追加）。worker／addon／Python clientを
 同時再ビルドし、新規trialを使う。詳細は `docs/fcitx5-prototype.md` と `docs/gui-trial.md`。
-inline preeditは意図的に空。単一context／reset制限、終了調査保留は維持。
+inline preeditは意図的に空。単一context／reset制限は維持。
+2026-10-05にユーザー再開指示で入力中クラッシュを調査。ホストFcitx5 5.1.19の
+SIGSEGV coreを2件確認し、XIM/InputContextのUI flush経路まで追跡したが、根本原因は未確定。
+Docker worker終了はFcitx crashと同秒で、trial controllerが片側終了時に他方を止める。
+詳細は `docs/evidence/fcitx5-crash-2026-10-05/README.md` とREPORT追記。
 
 ```text
 Fcitx5 64bit C++ addon（単一contextのheadless試作済み、実GUIは未検証）
@@ -191,8 +195,9 @@ python3 tools/audit_repository.py --working-tree
 - wireの文字列／caretはUTF16単位。Fcitx5のUTF8やcursor APIへ明示的に変換。
 - callback operandは借用値。IPCへはcopyし、pointer／ABI structを送らない。
 - `--lookup-bridge`／`--select-ex`は否定的診断実験。修正として採用しない。
-- **終了処理・入力中crashの調査は保留**。明示的lifecycle＋`_Exit`は試験上の回避。
-  Ubuntuのcrashを証拠なしにIIIMF／ATOKのせいにしない。
+- 明示的lifecycle＋`_Exit`は試験上の終了回避であり、修正ではない。
+  入力中crashは2026-10-05に調査再開。ホストFcitx5のSIGSEGVを2件確認したが、
+  addonの関与／根本原因は未確定。Ubuntuのcrashを根拠なくIIIMF／ATOKのせいにしない。
 
 ## 6. 接続計画と次の作業
 
@@ -228,6 +233,6 @@ ATOK X3 Fcitx Connectorの続きをお願いします。
 32bit C workerとUnix socket IPCは試作・回帰済み、64bit Fcitx5 addonも最小試作済みです。
 docs/fcitx5-prototype.mdを読み、headless検証と実GUI未検証を区別して続きを進めてください。
 製品バイナリ・辞書・ユーザーデータ・同梱ソースはリポジトリへ入れないでください。
-終了・入力中crashの調査は引き続き保留。実ユーザーデータへの接続はまだ行わず、
+終了・入力中crashは証跡を調査済みだが根本原因未確定。実ユーザーデータへの接続はまだ行わず、
 fresh storeの隔離検証から始めてください。調査成果は docs/evidence/REPORT.md へ追記。
 ```
