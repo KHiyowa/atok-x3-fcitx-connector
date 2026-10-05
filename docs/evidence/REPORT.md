@@ -1025,3 +1025,122 @@ pageコメントより優先し、該当しない候補はpageコメントへ戻
 Endで再表示、クリックで「対象」本文だけのCOMMITを確認。実GUI成功とは扱わない。
 模擬／ASan/UBSan、32bit adapter／wire、CLI回帰も最終版でPASS。
 証跡は `docs/evidence/fcitx5-keyboard-comments-2026-10-05/`。
+
+## Inline preedit最小opt-in実験（2026-10-05）
+
+既定動作（panel preedit、client preedit空）を維持し、試験Fcitx processに限って
+`ATOK_FCITX_INLINE_PREEDIT=1`で表示先をclient preeditへ切り替える選択肢を追加した。
+preedit文字列・caret・現在のreverse／underline feedbackを同じ`fcitx::Text`として渡し、
+panel preeditは空にする。候補一覧は引き続きFcitx input panelに設定する。
+`tools/gui/fcitx.sh`は未指定を0とし、指定値を0/1に検証して起動ログへ記録する。
+ホスト設定は変更しない。
+
+headless Fcitx模擬contextでpanel／inline両モードの表示先排他、UTF8 cursor、feedback、
+LE commit／forward順序を確認。deactivate時にclient preeditが消え、合成commitが増えないことも確認。
+`sh -n`、Docker通常suite・ASan/UBSan suite（`tools/docker/check-fcitx5.sh`）PASS。
+実GUI／native Wayland／XWayland／Qt／GTKの動作は未確認。headless InputContextはtoolkit frontendの
+commit-on-unfocus動作を再現しないため、この試験結果はfocus離脱安全性を保証しない。
+
+利用者による次の手動確認は `docs/gui-trial.md` のInline opt-in trial手順を使用する。
+入力中に別windowへfocusを移す試験はまだ行わない。reset意味付け、取消し／focus lifecycleは未解決。
+
+### 利用者のQt6 Kate実GUI確認とfocus離脱時のtrial終了（追記）
+
+利用者から、Qt6 Kateでinline preeditが正しく表示されたとの確認を得た。アプリは確認できたが、
+Wayland/XWayland等のfrontend経路は個別に記録されていない。
+
+focusを外した時刻のtrial証跡 `/tmp/opencode/atok-gui-9WckxKph/` を確認:
+
+- `fcitx.log` 22:25:35.356に `frontend reset is not implemented; no synthetic cancel or commit`。
+- 続いてworker containerのtaskが同秒に終了。`controller.log` は `Worker exited: 0` と記録。
+- Fcitxの同じlogにSignal No.15（SIGTERM）のstackと、続くaddon／frontendの通常unloadがある。
+- この時刻以降のFcitx SIGSEGV coreは`coredumpctl`にない。
+
+`start-trial.sh`はworker process終了後に終了し、cleanupで残ったFcitxへSIGTERMを送る。
+したがって今回の「focusを外すとFcitxが落ちる」はFcitxのcrashではなく、frontend resetを
+未対応としてconnection abort→worker正常終了→supervisorがFcitxを停止、という保守的な試験設計の
+連鎖動作と整合する。どのfrontend event順でresetが要求されたか、resetを安全に扱う実装方法は未解決。
+coreがないこととSIGTERMの明示ログから、前回のSIGSEGV事例とは別の現象と判断する。
+
+## Inline lifecycle対応表と隔離実験（2026-10-05）
+
+利用者指示でFcitx 5.1.19とQt frontend 5.1.13（導入package版を照合）の上流タグを調査。
+対応表・根拠・Kate操作手順を `docs/inline-lifecycle-investigation.md` に記載した。
+Fcitx coreとQt側の自動commitの両方がDontCommitを除外することを確認した。
+Qt commit/resetは同じDBus resetを送るため、reset理由をaddonへ通知されたeventだけから
+取消し／focus整理へ対応付けることはできない。reset停止処理は維持した。
+
+Docker通常／ASan/UBSan headlessでplain client preeditのcore自動commit、DontCommitでの抑止、
+ClientUnfocusCommitによるclient委譲、reset→focusOutとfocusOut→resetのイベント差を実証。
+既存inline/panel模擬回帰、fresh store実LE CLI回帰（Esc／focus往復／ResetSC no-op等）もPASS。
+これらは実Qt GUIの動作や安全なreset代替実装の完成を意味しない。
+`ATOK_FCITX_TRACE_LIFECYCLE=1`でcallbackのfrontend・event・focus・busy等を記録する
+限定ログを追加（入力本文は記録しない）。実GUI操作は利用者待ち。
+証跡は `docs/evidence/inline-lifecycle-2026-10-05/`。既存証跡は上書きしない。
+
+### 利用者のKate focus操作とtrace確認
+
+利用者は入力中／候補表示中ともfocus移動で未確定表示が消え、trial daemonとFcitxが終了すると報告。
+確定後のfocus移動でも終了し、確定済み文字は残った。
+22:39〜22:41の4つのfresh trial（yk7amsFW、TIcRjYbW、pnWZHT9B、y3FRI1nd）の
+fcitx.log/controller.logを読み取り確認した。操作番号と各trialの対応は未採取。
+全てfrontend=dbus、ClientUnfocusCommit=1、busy=0で、focus=1のresetが
+deactivate/FocusOutより先に到達。最初のresetでfail-closedし、続くresetはactive=0、
+その後deactivateはfocus=0。最初のpreeditBytesは6、0、9、0だった。
+全trialでworker exit=0、Fcitx Signal No.15で、未対応resetによる連鎖停止を確認。
+表示が空でもresetが来て停止するため、空preedit時のresetも常用化前の修正対象。
+未確定表示消去は確認できたが、停止によりLE状態も失われるので安全な取消し／復帰の実証ではない。
+
+## Reset段階1: idle時の空LE状態確認（2026-10-05）
+
+作業順の承認を受け、active・CREATE完了・要求待ち無しのresetに限りSTATEを送って検査する処理を追加。
+同sessionのSNAPSHOTでpreedit空かつ候補visible=falseを確認し、成功DONEまで受けて接続を維持する。
+snapshot無し、非空preedit、表示中候補、想定外出力は停止。reset確認中の重複resetは同じSTATE確認へ集約。
+KEY等は既存transaction queueでSTATEの後に直列化する。待機中reset、inactive resetは停止を維持。
+この変更はLEへreset／Escを送らず、取消し成功を合成しない。
+
+Docker通常／ASan/UBSanで空状態確認後の再入力、非空状態拒否、snapshot無し拒否、重複reset集約をPASS。
+初回試験はtest context destructorがloop終了後にDESTROYをenqueueしてStale file handleを発生させた。
+試験の破棄順をengine先行に修正。次のsanitizer試験は拒否snapshotで切断した際にmockのDONE送信と競合したため、
+mock replyを1回の送信にまとめた。最終版で両suiteをPASS。製品のクラッシュ修正とは扱わない。
+未確定reset／内部Escの検証、処理待ちresetの対応は後続段階。GUI確認は利用者待ち。
+
+### 空resetの利用者GUI確認
+
+利用者から、確定後focusを外しても停止せず、同じ入力欄へ戻って再入力・確定できたと報告。
+未確定resetの取消し対応が完成したという確認ではない。
+
+## Reset段階2の前提実験: 内部Esc（2026-10-05）
+
+`tests/ipc/check_internal_escape.py`を追加しmake check-ipcへ組み込んだ。
+既存worker隔離runnerで各ケースfresh store、network無効、製品mount read-onlyを維持。
+空／未完ローマ字／かな読み／一回変換／候補表示／複数文節の6ケースを検査した。
+未確定ありの5ケースではEsc (27,0xff1b,0)でCOMMITもFORWARDも無し、STATEでpreedit空・候補非表示。
+空状態ではEscがFORWARDされ、取消し後2回目のEscも全ケースでFORWARDされた。
+全ケースでその後hashiを入力・変換し、LE preeditに一致する「橋」を一度だけ確定した。
+
+最初のrunnerはMakefileのrecipe字下げ誤りで開始前に失敗。tabに修正後Docker CLI全回帰PASS。
+空／反復EscのFORWARD期待値を回帰assertとして固定した。
+結論は試験style・このLE版に限る。学習／モード／全設定の副作用が無いことは保証しない。
+内部Escをアプリへ転送せず、重複resetで二度送らず、LE結果を確認してから取消し完了とする必要がある。
+addonの未確定reset停止は今回変更していない。次は内部操作識別と確認後再入力の模擬試験を伴う実装。
+
+## Reset段階2: 内部取消し実装と隔離確認（2026-10-05）
+
+利用者指示で実装から隔離確認まで実施。idle時STATEで未確定がある場合だけ内部Escを1回送信。
+成功条件は取消しSNAPSHOTでpreedit空・候補非表示＋成功DONE。内部COMMIT/FORWARDはアプリへ流さず停止。
+重複resetは集約し、focus離脱のFOCUS=0を内部取消し完了後へ延期する。
+先行要求ありreset、完了前の新キー／activateは停止を維持し、自動replayしない。
+
+通常／ASan/UBSan模擬で取消し成功、内部FORWARD/COMMIT拒否、非空／snapshot欠落拒否をPASS。
+`--real-reset`試験とDocker runner `--reset`を追加し、fresh store実LE＋headless Fcitxで
+読み・変換・候補・複数文節の4ケースから重複reset→focus離脱→取消し→focus復帰→再入力・確定をPASS。
+既存CLI全回帰、実LE候補・文節・用例headless回帰もPASS。GUI操作／ホスト設定変更はしていない。
+証跡 `docs/evidence/reset-cancel-2026-10-05/`。次は利用者のKateケース1/2再確認。
+
+### 利用者による未確定resetの実GUI確認
+
+利用者から、focusを外すと未確定文字が消去され、復帰後に再入力→確定できることを確認したとの報告。
+直前のKate手動確認の続報として記録する。個々の入力中／候補表示中ケースの内訳、操作時刻、
+frontend経路、ログの再提示はないため、全ケース／全frontendや即時復帰の安全性には一般化しない。
+処理待ちreset・取消し完了前の入力／activateの制限は引き続き残る。

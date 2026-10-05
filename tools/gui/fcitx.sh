@@ -6,6 +6,11 @@ session=$(CDPATH= cd -- "$1" && pwd)
 case "$session" in /tmp/opencode/atok-gui-*) ;; *) echo 'Not a trial directory' >&2; exit 1 ;; esac
 [ -S "$session/ipc/worker.sock" ] || { echo 'Start worker and wait for READY first' >&2; exit 1; }
 [ -f "$session/config/profile" ] && [ -f "$session/addon/atokx3.so" ]
+inline_preedit=${ATOK_FCITX_INLINE_PREEDIT:-0}
+case "$inline_preedit" in
+    0|1) ;;
+    *) echo 'ATOK_FCITX_INLINE_PREEDIT must be 0 or 1' >&2; exit 1 ;;
+esac
 if pgrep -u "$(id -u)" -x fcitx5 >/dev/null; then
     echo 'An Fcitx5 daemon is still running. Follow the manual stop/recovery instructions; no replacement performed.' >&2
     exit 1
@@ -23,5 +28,7 @@ done
 [ -n "$system_addons" ] || { echo 'Cannot locate packaged Fcitx5 addon libraries under /usr/lib' >&2; exit 1; }
 export FCITX_ADDON_DIRS="$session/addon:$system_addons${FCITX_ADDON_DIRS:+:$FCITX_ADDON_DIRS}"
 export ATOK_FCITX_ALLOW_ISOLATED=1 ATOK_FCITX_SOCKET="$session/ipc/worker.sock"
+export ATOK_FCITX_INLINE_PREEDIT="$inline_preedit"
+printf 'ATOK inline client preedit: %s\n' "$inline_preedit"
 set -C
 exec fcitx5 > "$session/fcitx.log" 2>&1

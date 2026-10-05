@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+case "$*" in ''|--reset) ;; *) echo 'Usage: check-fcitx5-real.sh [--reset]' >&2; exit 2 ;; esac
 : "${ATOK_EXTERNAL_DIR:?Set ATOK_EXTERNAL_DIR; run CLI regression and check-fcitx5.sh first}"
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 external=$(CDPATH= cd -- "$ATOK_EXTERNAL_DIR" && pwd)
@@ -23,4 +24,4 @@ docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --env ATOK_TEST_CONTAINER_LIBS=1 --env PYTHONDONTWRITEBYTECODE=1 \
     --env "ATOK_FCITX_TEST_IMAGE=${ATOK_FCITX_TEST_IMAGE:-atok-x3-fcitx5:resolute}" \
     --workdir "$root" "${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
-    python3 tests/fcitx5/check_real_worker.py
+    python3 tests/fcitx5/check_real_worker.py "$@"

@@ -47,6 +47,14 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新reset更新: idle時はSTATE検査し、空なら維持、未確定なら内部Escを1回送り、
+COMMIT/FORWARD無し・空snapshot・成功DONEを確認して維持する。重複resetは集約。
+focus離脱時FOCUS=0は取消し完了後へ延期する。処理待ちreset／完了前の入力・focus復帰は停止。
+通常／ASan/UBSan、fresh store実LE＋headlessで取消し・focus復帰・再入力確定までPASS。
+空resetは利用者GUI確認済み。未確定focus離脱時の消去と復帰後の再入力・確定も利用者が確認。
+ケース内訳／全frontend／即時復帰は未確認。過去の停止記述は当時の状況。
+証跡 `docs/evidence/reset-cancel-2026-10-05/`、手順 `docs/inline-lifecycle-investigation.md`。
+
 最新追記（2026-10-05）: 以下の最小試作記述は当初時点のもの。
 候補一覧・クリック・ページ操作は追加済みで、利用者の実GUI成功報告もある。
 Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメント・同音語用例を追加。
@@ -55,7 +63,11 @@ Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメ
 同音語用例は`taishou`の候補でEnd表示／Shift+End非表示を実証した。
 現wireはv3（preedit decorationと候補コメント追加）。worker／addon／Python clientを
 同時再ビルドし、新規trialを使う。詳細は `docs/fcitx5-prototype.md` と `docs/gui-trial.md`。
-inline preeditは意図的に空。単一context／reset制限は維持。
+既定はpanel preedit。`ATOK_FCITX_INLINE_PREEDIT=1`でclient preeditへ切り替える
+fresh-trial限定の最小実験を追加し、通常／ASan headlessで表示状態とcaret／feedback、
+deactivate時の表示消去・合成commitなしを確認。利用者がQt6 Kateで実GUIのinline表示を確認。
+focusを外すとfrontend reset未対応でworkerが終了し、trial supervisorがFcitxへSIGTERMする挙動も
+ログで確認（Fcitx SIGSEGVではない）。reset／取消しの安全な意味付けは未解決。単一context制限は維持。
 2026-10-05にユーザー再開指示で入力中クラッシュを調査。ホストFcitx5 5.1.19の
 SIGSEGV coreを2件確認し、XIM/InputContextのUI flush経路まで追跡したが、根本原因は未確定。
 Docker worker終了はFcitx crashと同秒で、trial controllerが片側終了時に他方を止める。

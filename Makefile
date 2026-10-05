@@ -16,6 +16,7 @@ worker:
 check-ipc:
 	python3 tests/ipc/check_worker.py
 	python3 tests/ipc/check_selection.py
+	python3 tests/ipc/check_internal_escape.py
 fcitx5:
 	cmake -S . -B build/fcitx5 -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/fcitx5 -j2

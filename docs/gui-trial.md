@@ -43,9 +43,24 @@ pgrep -a -u "$(id -u)" -x fcitx5
 
 ## 2. worker・試験Fcitxをまとめて起動（Konsole A）
 
+reset追加実験の最新手順は `inline-lifecycle-investigation.md` の末尾を参照。
+以下のreset停止の記述は初期trialの制限。idle時resetのSTATE検査・内部Esc取消しを追加したが、
+処理待ちresetや取消し完了前の再入力／focus復帰は依然停止する。
+
 ```sh
 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
+
+Inline preeditを試す場合だけ、別のfresh trialとして次を使う（未指定は従来のpanel表示）:
+
+```sh
+ATOK_FCITX_INLINE_PREEDIT=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
+```
+
+Fcitx logに`inline client preedit enabled`が出ることを確認する。この実験はclient preeditの
+表示先だけを切り替える。focus/reset/取消し時の意味は未対応のままなので、入力中に別windowへ
+focusを移さない。focus移動でfrontend resetが呼ばれるとaddonがfail-closedし、worker終了に続いて
+trial supervisorがFcitxへSIGTERMする（Fcitx crashではない）。問題があれば追加操作せず停止し、ログを控える。
 
 スクリプトはprivate backupと一時profileを作り、fresh worker・試験Fcitx5を起動し、
 atokx3のloadを確認してから選択／有効化する。Dockerイメージは既存の
@@ -81,10 +96,18 @@ Kateがなければ追加aptはせず、導入済みのQt 6エディターを確
 start scriptがアプリ起動前に入力メソッドを選択・有効化する。
 アプリを新規起動し、**composition中はfocusを別windowへ移さない**。frontend resetで
 `prototype disabled`になる現在の制限と、第二context拒否に注意する。
-`kanji` → Space → Space → Enterで、パネルのpreeditと同じ文字が一度だけ文書へ確定すること。
+既定trialでは`kanji` → Space → Space → Enterで、パネルのpreeditと同じ文字が一度だけ文書へ確定すること。
 続いて `hashi` → Space → Space → Escで取消し、空の状態のEnterが一度だけ文書へ渡ること。
 12秒待ってから `a` がpreeditになり、Escで取消せること。
-候補一覧・クリック確定・前後ページ操作を追加済み。inline preeditは空でパネルにだけ表示する。
+候補一覧・クリック確定・前後ページ操作を追加済み。既定trialではinline preeditは空でパネルにだけ表示する。
+
+Inline opt-in trialでは、まず`kanji`を入力し、ローマ字／かな／変換後の文字列がカーソル位置に
+一度だけ出て、caretも追従すること、Fcitx panelには同じpreeditが重複しないことを見る。
+Space×2で候補一覧が出ること、Enter後は選択文字列が一度だけ文書へ入ることを確認する。
+別の入力で`hashi`→Escapeを行い、未確定文字が消えて文書に入らず、その後の新しい入力が動くことを確認。
+さらに`a`→Backspaceで未確定文字だけが消え、既存文書の文字を消さないことを見る。
+focus移動・reset・アプリ切替の試験はこの段階では行わない。可能なら通常panel表示とは別trialで比較し、
+アプリ名・Qt/GTK・native Wayland/XWaylandの別、画面表示、確定結果を記録する。
 候補UIの実機確認は、上の基本試験とは別に次の順で行う（同じ試験で基本試験後に実行してもよい）:
 
 1. `kanji` → Space → Spaceで、候補一覧と現在候補の強調が出ることを確認。
@@ -110,7 +133,7 @@ frontend resetで `prototype disabled` になる場合は記録して中止す�
 パネルの注目文節が強調されることを確認し、Shift＋左右で注目文節を移動する。
 先頭へ戻して右キーで読みの区切りを1文字伸ばし、左で縮め、Spaceで再変換、Enterで確定する。
 現在の試験styleではShift＋左右は伸縮ではなく文節移動。styleを変えると割当も変わり得る。
-文節処理はLEに任せ、UI側で読みや確定を合成しない。inline preeditは引き続き空。
+文節処理はLEに任せ、UI側で読みや確定を合成しない。panel既定trialではinline preeditは空。
 候補コメントも追加済み。LEがコメントを返す候補では、候補本文とは別の注釈として表示する。
 空のコメントから説明を合成しない。同音語情報は別通知も取り込む。
 `taishou` → Space → Space → Upで「対象」を選び、Endを押す。

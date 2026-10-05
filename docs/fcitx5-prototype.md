@@ -1,9 +1,14 @@
 # Fcitx5接続の最小試作
 
 更新: 2026-10-05。基本変換は利用者がKate Waylandで確認済み。
-**候補UIの追加はheadless検証まで。実マウス操作・常用化は未確認。**
+**候補UIの追加は利用者の実GUI確認済み。inline preeditは試験用opt-inを追加し、GUI確認待ち。**
 
 ## 対象とAPI確認
+
+resetの最新更新: idle時STATE検査と、必要な場合の内部Esc取消し・空snapshot/DONE確認を追加。
+取消し中のfocus離脱はFOCUS=0を完了後へ延期。内部COMMIT/FORWARDは配信せず停止。
+処理待ちreset／完了前の入力・focus復帰は引き続き停止。下の初期reset未対応記述は当時の仕様。
+検証結果・最新Kate手順は `inline-lifecycle-investigation.md` を参照。
 
 ホストはUbuntu/Kubuntu 26.04.1、x86_64、UID=1000。KWin 6.6.6、Qt 6.10.2。
 エージェントのsessionはTTY。ホストのFcitx5は未導入で、APT候補は5.1.19-1。
@@ -90,7 +95,7 @@ shared module読み込みは別のloader suiteで確認する。
 - sessionが存在する間、idle時に2秒間隔でSTATEを送る。現workerの10秒
   受信timeoutは変更しない。最後のcontext破棄後はheartbeatせず、後でworkerが
   timeoutする場合がある。再接続・監視は次段階。
-- UTF16の文字列とcaretをUTF8とbyte cursorへ変換。preeditは入力パネルに表示し、
+- UTF16の文字列とcaretをUTF8とbyte cursorへ変換。既定ではpreeditを入力パネルに表示し、
   inline client preeditは空のまま。Fcitx5のfocus離脱時の自動commitを避けるため。
   commitはLEのCOMMITだけを使い、候補文字列から生成しない。
 - focus離脱中／IME切替後の遅延commit・転送はアプリへ送らない。
@@ -104,6 +109,17 @@ shared module読み込みは別のloader suiteで確認する。
 user/config mappingは従来の試験user `probe` のまま。実ユーザーデータは使用しない。
 
 ## 次に必要な作業
+
+### Inline preeditの最小opt-in実験
+
+既定は従来どおり入力パネルpreedit。fresh GUI trialの起動時だけ
+`ATOK_FCITX_INLINE_PREEDIT=1` を渡すと、同じLE preedit（caret／既存feedback属性を含む）を
+client preeditへ置き、入力パネル側preeditは空にする。候補一覧は従来どおり入力パネルに出す。
+未指定または`0`なら従来動作。値はFcitx起動プロセスにだけ適用され、ホスト設定は変えない。
+
+これは表示先の切替だけを試すもので、focus/reset/取消しの意味や自動commit問題を解決しない。
+headless試験は両モードの文字列・caret・feedbackとdeactivate時の合成commitなし／表示消去を
+確認するが、toolkit frontendでの表示・commit意味までは保証しない。GUI確認は利用者が手動で行う。
 
 実機試験用のfresh store worker、一時profile、通常設定の退避・復元手順を
 `tools/gui/` と [GUI試験手順](gui-trial.md) に追加した。実GUI操作は利用者が行う。
@@ -143,7 +159,8 @@ reverse／underlineの区間はLE feedbackの差分を保持して描画する�
 同音語用例の別通知も取り込み、Endで表示／Shift＋Endで非表示にできる。
 表示中は本文と完全一致する単語の意味・用例を注釈へ対応させる（1〜9組の現形式）。
 電子辞典popupや任意の他AUXを代替するものではない。
-worker／addon／Python clientを同時更新する必要がある。RGB／annotationとinline preeditは対象外。
+上記の機能別拡充時にはRGB／annotationとinline preeditは対象外だった。inline表示の
+限定opt-in実験はこの文書冒頭「Inline preeditの最小opt-in実験」に記録した。
 
 模擬試験、通常／ASan/UBSan suite、実LEの次→前→次pageとpage2クリック相当の確定をPASS。
 実LE確認はGUIなしのInputContextとUI API呼出しであり、実マウス入力ではない。

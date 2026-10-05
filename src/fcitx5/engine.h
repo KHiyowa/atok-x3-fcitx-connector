@@ -28,11 +28,16 @@ private:
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
+    void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     fcitx::Instance *instance_;
     AsyncClient client_;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;
+    bool inlinePreedit_=false;
+    bool traceLifecycle_=false;
+    bool resetChecking_=false, resetEmpty_=false;
+    bool resetCancel_=false, resetSawState_=false;
     bool candidatesVisible_=false;
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);

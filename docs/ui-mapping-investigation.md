@@ -4,6 +4,9 @@
 実装変更・製品GUI起動・実ユーザーデータ接続は行っていない。
 終了処理・クラッシュの調査も行っていない。
 
+後続更新: `docs/fcitx5-prototype.md` に試験process限定のinline preedit opt-inを追加。
+headless検証済み、実GUI／frontend lifecycleは未確認。以下の表は本調査時点の実装状況。
+
 ## 1. 結論
 
 - **基本候補UIはFcitx5へ橋渡しできる見込みが高い。** 候補表示、現在候補、
@@ -36,7 +39,7 @@
 |---|---|---|---|
 | `IMM_PREEDIT_DRAW`の差分・caret | 全文へ再構築しSNAPSHOTで送信 | `Text`, `setCursor`, `InputPanel::setPreedit` | 最小実装済み。UTF16単位→UTF8 byte offset変換済み。文節別feedbackは未保持 |
 | `IMM_PREEDIT_DONE` | preeditとcaretを空にする | 空のpanel preeditで更新 | 実装済み。候補hideやcommitとは別の意味 |
-| inline preedit | 同じ文字列を利用可能 | `InputPanel::setClientPreedit` | 現状は意図的に空。focus離脱時の自動commitとの整合が必要 |
+| inline preedit | 同じ文字列を利用可能 | `InputPanel::setClientPreedit` | 試験process限定opt-in実装・headless確認済み。focus離脱時の自動commitとの整合は未確認 |
 | `IMM_COMMIT` | COMMIT | `InputContext::commitString` | 実装済み。候補表示文字列からcommitを合成しない |
 | `IMM_KEYPRESS`（未消費キー） | FORWARD | 保存した元イベントを`forwardKey` | 限定キーで実装済み。keysymとIIIMF keyCodeは同一ではない |
 | BasicAux `Lookup_Show` / `Lookup_Hide`（`0x81101001/2`） | SNAPSHOTのvisible。hide後も候補cacheは残り得る | `InputPanel::setCandidateList`で付与／除去しUI更新 | 未実装。候補cacheの存在だけで一覧を開かない。hideでpreeditまで消さない |

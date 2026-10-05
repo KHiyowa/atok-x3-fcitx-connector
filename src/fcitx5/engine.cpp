@@ -60,6 +60,12 @@ Engine::Engine(fcitx::Instance *instance)
     : instance_(instance), client_(instance->eventLoop(),
         [this](const Request &q, const Reply &r) { reply(q, r); },
         [this](const std::string &reason) { failure(reason); }) {
+    const char *inlinePreedit = std::getenv("ATOK_FCITX_INLINE_PREEDIT");
+    inlinePreedit_ = inlinePreedit && std::string_view(inlinePreedit) == "1";
+    const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
+    traceLifecycle_ = trace && std::string_view(trace) == "1";
+    FCITX_INFO() << "ATOK isolated prototype inline client preedit "
+                 << (inlinePreedit_ ? "enabled" : "disabled");
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
         fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
             destroyContext(static_cast<fcitx::InputContextEvent &>(event).inputContext());
@@ -72,6 +78,15 @@ Engine::Engine(fcitx::Instance *instance)
         });
 }
 Engine::~Engine() { candidateLifetime_.reset(); client_.close(); }
+void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::EventType type) {
+    if (!traceLifecycle_ || !ic) return;
+    FCITX_INFO() << "ATOK lifecycle " << name << " event=" << static_cast<uint32_t>(type)
+                 << " session=" << session_ << " tracked=" << (context_.get()==ic)
+                 << " focus=" << ic->hasFocus() << " active=" << active_
+                 << " busy=" << client_.busy() << " frontend=" << ic->frontendName()
+                 << " clientUnfocusCommit=" << ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientUnfocusCommit)
+                 << " preeditBytes=" << ic->inputPanel().clientPreedit().toString().size();
+}
 void Engine::clearPanel() {
     ++candidateGeneration_; candidatesVisible_=false;
     if (auto *ic=context_.get()) {
@@ -104,10 +119,14 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     client_.enqueue({Lookup, session_, integers({action, ordinal})});
 }
 void Engine::failure(const std::string &reason) {
+    resetChecking_=false; resetEmpty_=false;
+    resetCancel_=false; resetSawState_=false;
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
 void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
+    traceLifecycle("activate",event.inputContext(),event.type());
+    if (resetChecking_) { client_.abort("focus returned before reset completed"); return; }
     if (failed_) return;
     auto *ic=event.inputContext();
     if (session_ && context_.get()!=ic) {
@@ -129,15 +148,27 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     client_.enqueue({Focus, session_, integers({1})});
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
+    traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
     active_=false; clearPanel();
-    if (client_.alive()) client_.enqueue({Focus, session_, integers({0})});
+    // Keep LE focused until the internal cancellation transaction completes.
+    if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0})});
 }
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
-    if (context_.get()==event.inputContext() && session_ && client_.alive())
-        client_.abort("frontend reset is not implemented; no synthetic cancel or commit");
+    traceLifecycle("reset",event.inputContext(),event.type());
+    if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
+    if (resetChecking_) return; // Duplicate reset shares the pending STATE barrier.
+    if (!active_ || !created_ || client_.busy()) {
+        client_.abort("frontend reset during pending operation is not implemented");
+        return;
+    }
+    resetChecking_=true; resetEmpty_=false;
+    resetCancel_=false; resetSawState_=false;
+    clearPanel();
+    client_.enqueue({State,session_,{}});
 }
 void Engine::destroyContext(fcitx::InputContext *ic) {
+    traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (context_.get()!=ic || !session_) return;
     active_=false; created_=false; clearPanel();
     auto old=session_; session_=0; context_.unwatch(); keys_.clear();
@@ -145,6 +176,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
+    if (resetChecking_) { client_.abort("input before reset completed"); return; }
     auto raw=event.rawKey();
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
@@ -181,6 +213,33 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     auto *ic=context_.get();
+    if (resetChecking_ && (q.type==State || (resetCancel_ && q.type==Key))) {
+        if (r.type==Snapshot) {
+            resetSawState_=true;
+            resetEmpty_=r.state.preedit.utf8.empty() && !r.state.visible;
+            if (resetCancel_ && !resetEmpty_) {
+                client_.abort("internal Escape did not clear LE composition");
+                return;
+            }
+            return;
+        }
+        if (r.type==Done) {
+            if (!resetSawState_) { client_.abort("reset transaction missing LE snapshot"); return; }
+            if (!resetEmpty_) {
+                resetCancel_=true; resetSawState_=false;
+                client_.enqueue({Key,session_,integers({27,0xff1b,0})});
+                return;
+            }
+            resetChecking_=false;
+            clearPanel();
+            if (!active_) client_.enqueue({Focus,session_,integers({0})});
+            FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
+            resetCancel_=false;
+            return;
+        }
+        client_.abort("unexpected output during reset STATE validation");
+        return;
+    }
     if (r.type==Done) {
         if (q.type==Create) created_=true;
         if (q.type==Key && !keys_.empty()) keys_.pop_front();
@@ -196,7 +255,6 @@ void Engine::reply(const Request &q, const Reply &r) {
     } else if (r.type==Commit) {
         if (ic && active_ && ic->hasFocus()) ic->commitString(r.text.utf8);
     } else if (r.type==Snapshot && ic && active_ && ic->hasFocus() && r.state.focused) {
-        // Keep inline client preedit empty: Fcitx/toolkits may auto-commit it on unfocus.
         fcitx::Text text;
         if (!r.state.preedit.utf8.empty()) {
             auto &state=r.state;
@@ -212,8 +270,13 @@ void Engine::reply(const Request &q, const Reply &r) {
             }
             text.setCursor(r.state.cursor);
         }
-        ic->inputPanel().setPreedit(text);
-        ic->inputPanel().setClientPreedit(fcitx::Text());
+        if (inlinePreedit_) {
+            ic->inputPanel().setPreedit(fcitx::Text());
+            ic->inputPanel().setClientPreedit(text);
+        } else {
+            ic->inputPanel().setPreedit(text);
+            ic->inputPanel().setClientPreedit(fcitx::Text());
+        }
         showCandidates(r.state);
         ic->updatePreedit(); ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }

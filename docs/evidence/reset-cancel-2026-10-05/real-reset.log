@@ -1,0 +1,17 @@
+I2026-10-05 14:07:21.670823 instance.cpp:1420] Override Enabled Addons: {}
+I2026-10-05 14:07:21.676125 instance.cpp:1421] Override Disabled Addons: {all}
+W2026-10-05 14:07:21.677192 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+I2026-10-05 14:07:21.677213 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+I2026-10-05 14:07:21.677246 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+I2026-10-05 14:07:21.677253 instance.cpp:401] Generated groups: [Default]
+E2026-10-05 14:07:21.677269 instance.cpp:1430] Couldn't find keyboard-us
+I2026-10-05 14:07:21.677308 engine.cpp:67] ATOK isolated prototype inline client preedit enabled
+I2026-10-05 14:07:21.718011 engine.cpp:236] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+PASS real inline reset case=0 / duplicate reset / unfocus / refocus / commit=橋
+I2026-10-05 14:07:21.789761 engine.cpp:236] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+PASS real inline reset case=1 / duplicate reset / unfocus / refocus / commit=橋
+I2026-10-05 14:07:21.861349 engine.cpp:236] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+PASS real inline reset case=2 / duplicate reset / unfocus / refocus / commit=橋
+I2026-10-05 14:07:21.931583 engine.cpp:236] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+PASS real inline reset case=3 / duplicate reset / unfocus / refocus / commit=橋
+PASS isolated real worker exit=0; no GUI/session settings changed

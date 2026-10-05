@@ -1,0 +1,39 @@
+I2026-10-05 14:07:08.480816 instance.cpp:1420] Override Enabled Addons: {}
+I2026-10-05 14:07:08.486065 instance.cpp:1421] Override Disabled Addons: {all}
+W2026-10-05 14:07:08.487169 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+I2026-10-05 14:07:08.487190 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+I2026-10-05 14:07:08.487218 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+I2026-10-05 14:07:08.487224 instance.cpp:401] Generated groups: [Default]
+E2026-10-05 14:07:08.487236 instance.cpp:1430] Couldn't find keyboard-us
+I2026-10-05 14:07:08.487249 engine.cpp:67] ATOK isolated prototype inline client preedit disabled
+REAL preedit=漢字
+PASS real LE commit through Fcitx context=漢字
+REAL after Esc preedit= commits=1 forwards=0
+PASS real Esc / Enter FORWARD once
+PASS real 12-second idle / STATE heartbeat / resumed input
+PASS real Backspace removes preedit without document deletion
+REAL nonempty candidate comments=0
+PASS real Down / Up candidate cursor and PageDown / PageUp mapping
+PASS real Fcitx candidate pages next / prev / page-two click commit=完二
+REAL selected segment=わたしは preedit=わたしは日本語を入力します
+REAL Shift+Right segment=日本語を
+REAL Right extended segment=わたしはに
+PASS real segment highlight / Shift arrows move / Right extends / Left contracts / LE commit
+REAL taishou candidate=対象 comment=
+REAL taishou candidate=対照 comment=
+REAL taishou candidate=大正 comment=
+REAL taishou candidate=対称 comment=
+REAL taishou candidate=大勝 comment=
+REAL taishou candidate=大将 comment=
+REAL taishou candidate=大賞 comment=
+REAL taishou candidate=隊商 comment=
+REAL taishou candidate=大笑 comment=
+REAL homonym=対象 comment=何らかの行為や活動が向けられる相手。
+「女性を対象とする雑誌」「調査の対象」「研究対象」「課税対象」「審査対象外」
+REAL homonym=対照 comment=他のものと比べ合わせること。また、比べた時に違いが顕著なこと。
+「原本と対照する」「比較対照」「貸借対照表」「対照的」「好対照をなす」
+REAL homonym=対称 comment=２つの図形が完全に向き合う位置にあること。また、文法で２人称。
+「左右対称」「対称軸」「線対称」「対称の位置に置く」「対称の代名詞」
+PASS real taishou End / Shift+End homonym meaning+example and text-only click commit
+PASS real context destruction (headless; not GUI verification)
+PASS isolated real worker exit=0; no GUI/session settings changed

@@ -13,6 +13,9 @@ from external_paths import assets, runtime, test_image, test_library_mounts
 
 
 def main():
+    if sys.argv[1:] not in ([], ['--reset']):
+        raise SystemExit('Usage: check_real_worker.py [--reset]')
+    reset_test = sys.argv[1:] == ['--reset']
     if os.getuid() != 1000:
         raise SystemExit("Existing worker fixtures require UID 1000")
     external = assets()
@@ -58,7 +61,7 @@ def main():
                     "--mount", f"type=bind,source={ROOT},target=/work,readonly",
                     "--mount", f"type=bind,source={tmp},target=/ipc,readonly",
                     os.environ.get("ATOK_FCITX_TEST_IMAGE", "atok-x3-fcitx5:resolute"),
-                    "/work/build/fcitx5/test_fcitx_ipc", "--real", "/ipc/worker.sock",
+                     "/work/build/fcitx5/test_fcitx_ipc", "--real-reset" if reset_test else "--real", "/ipc/worker.sock",
                 ]
                 with (out / "real-client.log").open("w") as client_log:
                     result = subprocess.run(client, stdout=client_log, stderr=subprocess.STDOUT, timeout=30)

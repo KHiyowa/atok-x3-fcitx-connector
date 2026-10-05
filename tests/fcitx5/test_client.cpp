@@ -186,7 +186,102 @@ public:
     }
     void updatePreeditImpl() override {}
 };
-void engineTest() {
+void coreLifecycleTest() {
+    char arg0[]="atok-lifecycle-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
+    optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager());
+    std::vector<std::string> events;
+    auto resetWatcher=instance.watchEvent(fcitx::EventType::InputContextReset,
+        fcitx::EventWatcherPhase::PreInputMethod,[&](fcitx::Event &) { events.push_back("reset"); });
+    auto outWatcher=instance.watchEvent(fcitx::EventType::InputContextFocusOut,
+        fcitx::EventWatcherPhase::PreInputMethod,[&](fcitx::Event &) { events.push_back("out"); });
+    ic.focusIn();
+    ic.inputPanel().setClientPreedit(fcitx::Text("対照"));
+    ic.focusOut();
+    check(ic.commits==std::vector<std::string>({"対照"}),"core plain client preedit auto commit");
+    ic.focusIn();
+    fcitx::Text protectedText;
+    protectedText.append("対象",fcitx::TextFormatFlag::DontCommit);
+    check(protectedText.toStringForCommit().empty(),"DontCommit excludes entire run");
+    ic.inputPanel().setClientPreedit(protectedText);
+    ic.reset(); ic.focusOut(); ic.reset();
+    check(ic.commits.size()==1,"DontCommit prevents core unfocus commit");
+    check(events==std::vector<std::string>({"out","reset","out"}),
+          "reset before unfocus delivered; unfocused reset ignored");
+    ic.focusIn();
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::ClientUnfocusCommit);
+    ic.inputPanel().setClientPreedit(fcitx::Text("対象")); ic.focusOut();
+    check(ic.commits.size()==1,"ClientUnfocusCommit delegates commit to frontend");
+    std::cout << "PASS core lifecycle: plain auto-commit / DontCommit / ClientUnfocusCommit / reset-focus ordering\n";
+}
+void emptyResetTest(int mode) {
+    Mock mock([mode](int fd) {
+        for (auto type : {Create,Focus,State}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"reset STATE request order");
+            if (type==State && mode!=2) {
+                auto snapshot=mode!=0 ? state() : integers({1,0,0,0,0,0,0,0,0,0});
+                auto replies=response(q,Snapshot,snapshot);
+                auto done=response(q,Done,integers({0}));
+                replies.insert(replies.end(),done.begin(),done.end());
+                writeBytes(fd,replies);
+            } else {
+                writeBytes(fd,response(q,Done,integers({0})));
+            }
+        }
+        if (mode!=0 && mode!=2) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==27,"one internal Escape after STATE");
+            Bytes replies;
+            if (mode==3) replies=response(q,Forward,integers({27,0xff1b,0}));
+            else if (mode==4) replies=response(q,Commit,text({0x3042}));
+            auto snapshot=response(q,Snapshot,mode==5 ? state() : integers({1,0,0,0,0,0,0,0,0,0}));
+            if (mode!=6) replies.insert(replies.end(),snapshot.begin(),snapshot.end());
+            auto done=response(q,Done,integers({0})); replies.insert(replies.end(),done.begin(),done.end());
+            writeBytes(fd,replies);
+        }
+        if (mode==0 || mode==1) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input must continue after empty reset");
+            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra reset request");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-reset-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent event(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,event);
+        int stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0) { engine.reset(entry,event); engine.reset(entry,event); stage=1; }
+                    else if (stage==1) {
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
+                        check(key.accepted()==(mode==0 || mode==1),"only confirmed empty reset retains connection");
+                        stage=2;
+                        if (mode!=0 && mode!=1) {
+                            check(ic.commits.empty() && ic.forwards.empty(),"internal output must never reach application");
+                            instance.eventLoop().exit();
+                        }
+                    } else {
+                        check(ic.inputPanel().preedit().toString()=="あ😀","new composition after empty reset");
+                        check(ic.commits.empty(),"reset must not synthesize commit");
+                        instance.eventLoop().exit();
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    mock.wait();
+    std::cout << "PASS reset STATE/internal Escape validation mode=" << mode << "\n";
+}
+void engineTest(bool inlinePreedit) {
     Mock mock([](int fd) {
         for (auto type : {Create,Focus,Key,Key,Key,Key,Focus}) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"engine request order");
@@ -203,6 +298,7 @@ void engineTest() {
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra engine request");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_FCITX_INLINE_PREEDIT",inlinePreedit ? "1" : "0",1);
     char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
     optind=0;
     fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
@@ -224,12 +320,14 @@ void engineTest() {
     auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (deactivated) { instance.eventLoop().exit(); return true; }
-            if (ic.inputPanel().preedit().toString()=="あ😀") {
-                sawPreedit=true; check(ic.inputPanel().preedit().cursor()==3,"Fcitx UTF8 cursor");
-                check(ic.inputPanel().preedit().size()==2 &&
-                      ic.inputPanel().preedit().formatAt(0).test(fcitx::TextFormatFlag::HighLight) &&
-                      ic.inputPanel().preedit().formatAt(1).test(fcitx::TextFormatFlag::Underline),"preedit decoration runs");
-                check(ic.inputPanel().clientPreedit().empty(),"inline preedit must stay empty");
+            auto &visiblePreedit = inlinePreedit ? ic.inputPanel().clientPreedit() : ic.inputPanel().preedit();
+            if (visiblePreedit.toString()=="あ😀") {
+                sawPreedit=true; check(visiblePreedit.cursor()==3,"Fcitx UTF8 cursor");
+                check(visiblePreedit.size()==2 &&
+                      visiblePreedit.formatAt(0).test(fcitx::TextFormatFlag::HighLight) &&
+                      visiblePreedit.formatAt(1).test(fcitx::TextFormatFlag::Underline),"preedit decoration runs");
+                check(inlinePreedit ? ic.inputPanel().preedit().empty() : ic.inputPanel().clientPreedit().empty(),
+                      "preedit must be displayed in exactly one location");
             }
             if (ic.forwards.size()==3) {
                 check(sawPreedit && ic.commits==std::vector<std::string>({"漢字"}),"real commit route");
@@ -239,16 +337,19 @@ void engineTest() {
                 fcitx::InputContextEvent deactivation(&ic,fcitx::EventType::InputContextFocusOut);
                 engine.deactivate(entry,deactivation);
                 check(ic.commits.size()==count,"unfocus must not synthesize commit");
+                check(ic.inputPanel().clientPreedit().empty(),"unfocus must clear client preedit");
                 deactivated=true; timer->setNextInterval(20000); timer->setOneShot(); return true;
             }
             timer->setNextInterval(5000); timer->setOneShot(); return true;
         });
     run(instance.eventLoop());
-    engine.reset(entry,activation); // Unsupported reset fails closed without a fabricated cancel.
+    engine.reset(entry,activation); // Inactive reset still fails closed.
     fcitx::KeyEvent afterReset(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,afterReset);
     check(!afterReset.accepted(),"failed engine must pass through");
+    unsetenv("ATOK_FCITX_INLINE_PREEDIT");
     mock.wait();
-    std::cout << "PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
+    std::cout << "PASS headless Fcitx context: " << (inlinePreedit ? "inline" : "panel")
+              << " preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
 }
 void lateReplyTest() {
     Mock mock([](int fd) {
@@ -386,6 +487,57 @@ void securityTest() {
     check(!client.connect(mock.path) && failures==2,"public socket must be rejected");
     check(!client.connect("relative.sock") && failures==3,"relative socket must be rejected");
     std::cout << "PASS private-directory / socket-mode / absolute-path validation\n";
+}
+void realResetTest(const char *socket) {
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
+    setenv("ATOK_FCITX_INLINE_PREEDIT","1",1);
+    char arg0[]="atok-reset-real", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+    engine.activate(entry,activation);
+    auto key=[&](fcitx::KeySym sym) {
+        fcitx::KeyEvent event(&ic,fcitx::Key(sym)); engine.keyEvent(entry,event);
+        check(event.accepted(),"real reset connection lost");
+    };
+    auto type=[&](const std::string &word) { for (unsigned char c:word) key(static_cast<fcitx::KeySym>(c)); };
+    unsigned stage=0, test=0; std::string expected;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (!engine.busy()) {
+                if (stage==0) {
+                    type(test==3 ? "watashihanihongowonyuuryokushimasu" : "kanji");
+                    if (test>=1) key(FcitxKey_space);
+                    if (test>=2) key(FcitxKey_space);
+                    stage=1;
+                } else if (stage==1) {
+                    check(!ic.inputPanel().clientPreedit().empty(),"real reset initial inline composition");
+                    engine.reset(entry,activation); engine.reset(entry,activation);
+                    // Qt-like reset-before-focusOut: LE must remain focused until cancellation finishes.
+                    ic.focusOut();
+                    fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                    engine.deactivate(entry,out); stage=2;
+                } else if (stage==2) {
+                    check(ic.commits.size()==test && ic.forwards.empty(),"internal Escape output leaked");
+                    check(ic.inputPanel().clientPreedit().empty(),"reset must clear inline display");
+                    ic.focusIn(); engine.activate(entry,activation); stage=3;
+                } else if (stage==3) {
+                    check(ic.inputPanel().clientPreedit().empty(),"old LE composition revived after reset");
+                    type("hashi"); key(FcitxKey_space); stage=4;
+                } else if (stage==4) {
+                    expected=ic.inputPanel().clientPreedit().toString(); check(!expected.empty(),"reinput after reset");
+                    key(FcitxKey_Return); stage=5;
+                } else {
+                    check(ic.commits.size()==test+1 && ic.commits.back()==expected && ic.forwards.empty(),"reinput LE commit once");
+                    std::cout << "PASS real inline reset case=" << test << " / duplicate reset / unfocus / refocus / commit=" << expected << '\n';
+                    if (++test==4) instance.eventLoop().exit();
+                    else stage=0;
+                }
+            }
+            timer->setNextInterval(10000); timer->setOneShot(); return true;
+        });
+    run(instance.eventLoop());
 }
 void realTest(const char *socket) {
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
@@ -567,9 +719,12 @@ int main(int argc, char **argv) {
     std::cout << std::unitbuf;
     try {
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
         protocolTests(); normalTest();
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
-        queueTest(); engineTest(); lateReplyTest(); candidateTest(); securityTest();
+        queueTest(); coreLifecycleTest();
+        for (int mode=0;mode<=6;++mode) emptyResetTest(mode);
+        engineTest(false); engineTest(true); lateReplyTest(); candidateTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }
