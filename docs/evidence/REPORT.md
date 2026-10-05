@@ -1174,3 +1174,24 @@ timeout後のtest context破棄でStale file handleとなった。testのengine�
 処理待ちreset・即時focus復帰・取消し中の新入力への対応の実GUI確認として記録。
 個別case内訳、操作時刻、frontendログは未採取で、全frontendや全競合条件へ一般化しない。
 利用者の指示により、実装・隔離試験証跡・この成功報告をコミットする。
+## PropertyAux単体起動・設定UIソースの区別（2026-10-05）
+
+利用者の依頼でmain `c1d4281`から `investigate/propertyaux-startup` を作成。
+実装は変更せず、設定GUIの単体起動をnetwork無効・read-only製品mount・非root・
+fresh tmpfs・コンテナ内Xvfbで調査した。実ホーム、実辞書、ホストGUI／Fcitxには未接続。
+
+Debian 13のi386 GTK2/Pangoと旧libpangox互換library、同梱IIIMF client/protocol libraryを
+コンテナ内だけで揃えると、PropertyAuxの依存解決は成功。無引数実行でも
+「ATOK プロパティ」Xウィンドウを生成し、約7秒待機した。ただし200×200で
+`IsUnMapped`、IIIMF Unix socket不在・TCP9010拒否。製品configと試験passwdを追加しても
+同じ結果。**プロセス起動は確認、設定画面の表示・操作・Get/Save/Finishは未確認**。
+
+前の会話の「IIIMFに設定画面の枠がある」という説明を訂正。同梱のiiim-propertiesは
+IM/status/言語切替等の共通設定、property_window.cは別エンジンの画面、sampleja4は
+AUX登録と外部起動のサンプルであり、ATOK設定を自動描画する共通schemaの証拠ではない。
+製品PropertyAuxのUIソースは手元のtreeでは未発見。ソースにある共通AUX通信・起動機構を
+参考に、旧GUIの接続／登録／Launchを観測する方針が、再実装前の次の調査になる。
+
+依存取得はDocker buildに限定。ホストpackage／設定、製品資産は変更なし。
+バイナリ書換え・逆アセンブル、終了／入力中crashの追加調査は行っていない。
+無効試験と訂正を含む詳細は `docs/evidence/propertyaux-startup-2026-10-05/README.md`。

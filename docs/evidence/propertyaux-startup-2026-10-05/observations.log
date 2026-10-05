@@ -1,0 +1,42 @@
+PropertyAux isolated startup, 2026-10-05
+Selected observations transcribed from probe-final.log and probe-config-passwd.log.
+Not a complete syscall trace. No product settings or user data included.
+
+Both corrected fresh-container runs:
+  /lib/ld-linux.so.2 --list /opt/atokx3/lib/client/xaux/PropertyAux
+  exit 0
+
+No DISPLAY, no arguments:
+  exit 1
+  Gtk-WARNING: cannot open display
+
+No DISPLAY, --help:
+  exit 1
+  Gtk-WARNING: cannot open display
+
+Xvfb :99, no arguments; also observed with --help:
+  poll None at 2 seconds
+  "ATOK プロパティ": ("PropertyAux" "PropertyAux") 200x200+0+0
+  Map State: IsUnMapped
+  stdout and stderr empty
+  Observed for approximately 7 seconds; test harness sent SIGTERM to process group.
+  strace return code -15; not a natural product exit.
+
+No product config/passwd fixture:
+  openat(AT_FDCWD, "/etc/opt/atokx3/atokx3client.cf", O_RDONLY) = -1 ENOENT
+  lstat64("/tmp/.iiimp-unix-Unknown", ...) = -1 ENOENT
+
+With read-only product config and probe passwd fixture:
+  openat(AT_FDCWD, "/etc/opt/atokx3/atokx3client.cf", O_RDONLY) = 3
+  lstat64("/tmp/.iiimp-unix-probe", ...) = -1 ENOENT
+
+Both runs:
+  openat(AT_FDCWD, "/tmp/home/.atokx3client.cf", O_RDONLY) = -1 ENOENT
+  openat(AT_FDCWD, "/opt/atokx3/lib/client/jsgtkext.so", O_RDONLY|O_LARGEFILE|O_CLOEXEC) = 5
+  connect(..., AF_UNIX abstract "/tmp/.X11-unix/X99", ...) = 0
+  connect(..., AF_UNIX "/var/run/iiim/.iiimp-unix/9010", ...) = -1 ENOENT
+  final TCP connect ::1:9010 = -1 ECONNREFUSED
+  final TCP connect 127.0.0.1:9010 = -1 ECONNREFUSED
+
+No iiimd, atokx3auxd, LE worker or Fcitx was started by the harness.
+No setting Get/Save/Finish, visible property dialog or GUI operation was verified.
