@@ -1,0 +1,103 @@
+Mon Oct  5 02:50:15 UTC 2026
+gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+Copyright (C) 2022 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+Python 3.11.17
+sh tests/unit/test_adapter.sh
+PASS adapter: owned text, two-context isolation, validation, preedit deltas, core-only commit
+PASS adapter: owned text, two-context isolation, validation, preedit deltas, core-only commit
+sh tests/unit/test_wire.sh
+PASS wire: endian, coalesced frames, EOF, bounds, truncation, 1000 generated lengths
+PASS wire: endian, coalesced frames, EOF, bounds, truncation, 1000 generated lengths
+sh tools/probe/build_probe.sh
+External runtime prepared: /home/khiyowa/ATOK for Linux X3/investigation/connector-runtime
+sh tools/build_worker.sh
+python3 tests/ipc/check_worker.py
+PASS fragmented frame, duplicate/unknown session, invalid payload/key/action guards
+PASS two-session retained preedit/lookup and correctly routed commits: A=幹事 B=箸
+PASS AUX next-page and ordinal10 commit equals current core candidate
+PASS Esc invalidates selection; Enter forwarded rather than fabricated commit
+PASS nihongo cached-but-hidden page refuses forced selection
+PASS 20/20 learning-aware commits match current IPC candidates
+PASS 16-session limit enforced; slots released after destruction
+PASS session destruction/recreation does not reuse stale adapter state
+PASS malformed frame disconnected: oversize
+PASS malformed frame disconnected: short-frame
+PASS malformed frame disconnected: wrong-version
+PASS malformed frame disconnected: partial-header
+PASS malformed frame disconnected: partial-payload
+python3 tests/ipc/check_selection.py
+PASS IPC selection kanji-digit1: ['感じ']
+PASS IPC selection kanji-digit3: ['幹事']
+PASS IPC selection hashi-up: ['橋']
+PASS IPC selection hashi-cycle: ['箸']
+PASS IPC selection select3: ['幹事']
+PASS IPC selection select10: ['完二']
+PASS IPC selection toggle: ['漢字']
+PASS IPC selection commit3: ['幹事']
+PASS IPC selection range: ['漢字']
+PASS IPC selection nihongo-cache: ['にほんご']
+PASS IPC selection nihongo-reading: ['にほんご']
+PASS IPC selection nihongo-return: ['日本語']
+PASS IPC selection escape: []
+PASS IPC selection escape-newword: ['箸']
+PASS IPC selection refocus: ['幹事']
+PASS IPC selection repeat: ['幹事', '箸', '幹事']
+PASS IPC selection next: ['幹事']
+PASS IPC selection prev: ['感じ']
+PASS IPC selection page-next: ['完二']
+PASS IPC selection page-prev: ['感じ']
+PASS IPC selection page-wrap: ['感じ']
+PASS IPC selection last-page: ['観じ']
+PASS IPC selection page-hidden: ['完二']
+PASS 23/23 applicable selection/state cases over IPC (RESET API intentionally absent)
+python3 tools/probe/check_selection.py
+PASS kanji-digit1: commits=['感じ']
+PASS kanji-digit3: commits=['幹事']
+PASS hashi-up: commits=['橋']
+PASS hashi-cycle: commits=['箸']
+PASS aux-kanji-select3: commits=['幹事']
+PASS aux-kanji-select10: commits=['完二']
+PASS aux-kanji-toggle: commits=['漢字']
+PASS aux-kanji-commit3: commits=['幹事']
+PASS aux-kanji-range: commits=['漢字']
+PASS aux-nihongo-cache: commits=['にほんご']
+PASS nihongo-reading-control: commits=['にほんご']
+PASS nihongo-return-control: commits=['日本語']
+PASS aux-escape: commits=[]
+PASS aux-escape-newword: commits=['箸']
+PASS aux-reset-noop: commits=['幹事']
+PASS aux-refocus: commits=['幹事']
+PASS aux-repeat-learn: commits=['幹事', '箸', '幹事']
+PASS aux-next: commits=['幹事']
+PASS aux-prev: commits=['感じ']
+PASS aux-page-next: commits=['完二']
+PASS aux-page-prev: commits=['感じ']
+PASS aux-page-wrap: commits=['感じ']
+PASS aux-last-page: commits=['観じ']
+PASS aux-page-hidden: commits=['完二']
+24/24 selection cases passed
+python3 tools/probe/check_aux_handshake.py
+PASS basic: basic=True, negotiated_entries=0, commits=['完二']
+PASS generic: basic=False, negotiated_entries=0, commits=['感じ']
+PASS list: basic=False, negotiated_entries=0, commits=['感じ']
+PASS negotiate0: basic=False, negotiated_entries=0, commits=['感じ']
+PASS negotiate1: basic=False, negotiated_entries=0, commits=['感じ']
+PASS generic,negotiate1: basic=False, negotiated_entries=1, commits=['感じ']
+PASS list,negotiate1: basic=False, negotiated_entries=0, commits=['感じ']
+PASS basic,negotiate0: basic=True, negotiated_entries=1, commits=['完二']
+PASS basic,negotiate1: basic=True, negotiated_entries=1, commits=['完二']
+PASS list,basic: basic=True, negotiated_entries=0, commits=['完二']
+PASS list,basic,negotiate1: basic=True, negotiated_entries=1, commits=['完二']
+PASS negotiate1,basic: basic=True, negotiated_entries=0, commits=['完二']
+PASS list,negotiate1,basic: basic=True, negotiated_entries=0, commits=['完二']
+PASS generic,basic,negotiate1: basic=True, negotiated_entries=2, commits=['完二']
+14/14 AUX handshake cases passed
+python3 tools/probe/check_repeated_selection.py
+PASS 20/20 same-session commits match their current AUX candidates
+Commits: 幹事, 箸, 漢字, 端, 感じ, 橋, 幹事, 端, 漢字, 箸, 感じ, 端, 幹事, 橋, 漢字, 箸, 幹事, 端, 感じ, 橋
+python3 tools/probe/check_two_sessions.py
+PASS real LE: two session preedits/lookups preserved; commits routed to A=幹事, B=箸
+PASS: 441 working-tree files are approved regular UTF8 text; no binaries, archives or asset trees

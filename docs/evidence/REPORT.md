@@ -717,3 +717,190 @@ probeも選択24/24、AUX交渉14/14、反復20/20、2sessionがPASS。
 再現手順は `docs/docker-testing.md`。ホストへのパッケージ導入、実ユーザーデータ接続、
 GUI設定変更、Fcitx5／Wayland実入力検証は行っていない。
 終了処理・入力中クラッシュの調査は引き続き保留。
+
+## Fcitx5対象API・Dockerビルド・非同期IPC・単一context試作（2026-10-05）
+
+利用者の依頼で、既存のDocker回帰対応と証跡を `4a1f523` に先にコミットした。
+作成者情報がホストで未設定だったため、利用者の承認に基づき直前コミットと同じ
+名前・メールをそのgit commitだけに指定した。global Git設定は変更していない。
+
+ホストFcitx5は未導入でAPT候補は5.1.19-1、接続sessionはTTY。
+Ubuntu 26.04の別Docker開発imageへFcitx5とcore/config/utils開発パッケージ5.1.19-1、
+G++ 15.2.0、CMake 4.2.3を導入。対象ヘッダはC++20を使用する。
+ホストへのパッケージ導入、Fcitx/KWin/IME設定変更は行っていない。
+上流5.1.19のengine、input context、text、instance、loader APIを確認し、
+新規 `src/fcitx5/`、CMake target、addon／入力メソッド定義を実装した。
+
+IPC clientはnonblocking socketをFcitxイベントループへ登録し、1要求ずつDONEまで処理。
+待機queue上限256、I/O callback budget 64KiB、connect／transaction deadline 3秒。
+frame分割／結合、request ID、ERROR/DONE、UTF16文字列とcaret境界を検査する。
+workerの10秒read timeoutは無入力にも作用するため、session存在中のidle時に
+2秒間隔でSTATEを送る。worker／製品コードは変更していない。
+切断時はqueueとUIを無効化し、DONE不明の要求の自動replay・再接続は行わない。
+
+単一contextをworker sessionへ対応させ、focus、限定キー、panel preedit、LE commit、
+未消費キーを接続。入力文字列はUTF16からUTF8へ、caretはUTF8 byte offsetへ変換。
+Fcitx coreがunfocus時にclient preeditを自動commitし得るため、inline preeditは空にし、
+入力パネル側だけにpreeditを表示する。commitはLE命令だけから出す。
+元キーはacceptした後、LEのFORWARDで一度だけ返す。release／未対応キーも先行要求の
+後へ並べる。修飾bit互換性は未検証なので修飾付きキー等はworkerへ渡さない。
+弱いcontext参照とsession IDでcontext破棄後の遅延出力を拒否する。
+第二contextはpass-through。frontend resetは未対応なので接続を停止する。
+
+製品なしのCTestは通常版2/2、非PIE ASan/UBSan版2/2がPASS。
+模擬workerの遅延中もイベントループtimerが動き、fragmentation/coalescing、
+ID・session不一致、ERROR/DONE不整合、oversize、途中EOF、commit後DONE前のEOF、
+timeout、queue上限、UTF16 surrogate／caret、private directory／socket mode検査を確認。
+模擬frontendではpreedit／commit／元キー転送／第二context拒否／unfocus非確定／
+reset時停止／破棄後遅延COMMITを確認。別suiteでSharedLibrary loader、factory、
+入力メソッド定義を読み込めることを確認した。
+
+初期の実LE接続ではEsc後のpreedit文字列は空だったが、空文字列から作ったFcitx Textの
+pieceが残り `Text::empty()` がfalseとなって試験clientのassertが失敗した。
+これは新規connectorのUI表現の問題で、空snapshotにはdefault Textを使って修正した。
+製品のクラッシュと判断していない。試験用Instanceを同一processで複数作る場合の
+CLI parser状態も `optind=0` で初期化し、addon全無効の条件を維持した。
+
+その後、従来のfresh store隔離を維持した別コンテナ間で、実LE workerへの接続がPASS。
+試験用Fcitx Instanceと模擬frontendからengine APIを直接呼び、`kanji`→Space×2の
+preedit「漢字」と実LE commitの一致、`hashi`→Esc取消し、Enter FORWARD一度、
+12秒無入力後の再入力、context破棄を確認。client終了0、worker終了0。
+通常のアプリfrontendからの実入力やKubuntuの実GUI成功を確認した結果ではない。
+
+既存CLI回帰も再実行し `make test probe worker check-ipc check-probe` と監査がPASS。
+新規証跡は `docs/evidence/fcitx5-prototype-2026-10-05/`、手順と制限は
+`docs/fcitx5-prototype.md`。旧証跡は上書きしていない。
+今回のFcitx5実装はまだ未コミット。候補UI、複数context、キー範囲拡大、汎用reset、
+focus境界の完全な順序保証、再接続・監視、実ホームへの接続は未完成。
+終了処理・入力中クラッシュの調査は引き続き保留する。
+
+## 実機試験用fresh store起動と通常設定の退避・復元手順（2026-10-05）
+
+利用者がホストにFcitx5 5.1.19とQt/GTK frontendを導入し、KDE Wayland上の
+daemon稼働を診断で確認した。`fcitx5-remote -l` は存在しないオプションだったため、
+今後の手順では `-q`／`-m` を使用する。Qt built-in Wayland IMが選ばれる環境であり、
+診断の環境変数警告だけを理由に全体設定を変更しない。
+
+今回 `tools/gui/prepare.sh`、`worker.sh`／`worker.py`、`fcitx.sh` と
+`docs/gui-trial.md` を追加。通常daemonを利用者が停止してからprivateな試験directoryへ
+通常Fcitx設定を退避コピーし、元設定には書き込まない。一時profileとaddonを別配置する。
+復旧は試験daemon／workerの停止と通常daemonの再起動。厳密な設定復元が必要な場合は
+現在設定も別途退避し、試験前の有無とsymlinkを確認してからコピーする手順を記載した。
+backupを自動で上書き復元しない。KWin・autostart・全体環境は変更しない。
+
+workerはtrusted Docker controllerからsingle-use containerで起動する。network無効、
+read-only rootfs、製品mount読取専用、UID=1000、fresh tmpfs、private socketと既存の
+peer UID検査を維持。workerへ試験directory全体を渡さず `ipc/` だけを渡すため、
+backupされた通常設定にはアクセスできない。最大30分、Ctrl+C／SIGTERMで今回の
+固有container名だけを停止し、storeを破棄する。自動再起動・replayはしない。
+
+Docker内で通常設定のある／ないfixtureを使い、private backupと元設定不変を確認。
+GUIなしの配布版Fcitxで一時profile・addon検索pathを検証し、実LEへのheadless接続で
+漢字確定・Esc・Enter一度だけの転送・12秒待機後入力・通常終了を確認。
+使用済みdirectoryでのworker再起動も拒否する。GUI試験はnative Wayland window上の
+Qt Fcitx plugin／DBus経路から始め、XWaylandとKWin protocol経路は別試験と明記した。
+
+ホストの実設定変更、daemon停止、GUI試験はエージェント側では実施していない。
+終了処理・入力中クラッシュの原因調査は引き続き保留。変更は未コミット。
+追加で接続前のSIGTERM停止と時間上限停止もDocker内でPASS。
+証跡は `docs/evidence/gui-trial-2026-10-05/`。既存証跡は上書きしていない。
+
+## 実GUI初回試験の切り分け（2026-10-05）
+
+利用者の初回試験では試験Fcitxのログに `Could not locate library libdbus.so`,
+`libwayland.so`, `libxcb.so`, `libclassicui.so` 等が出ていた。原因は
+`FCITX_ADDON_DIRS` がデフォルトのシステムlibrary pathを置き換え、試験addon directory
+だけを検索していたこと。atokx3自体はロードされたが、通常frontend/UI addonが欠落するため
+trayがUSのまま・preeditが出ない結果と整合する。worker containerも後の確認で停止済み。
+
+`tools/gui/fcitx.sh` を修正し、`/usr/lib/*/fcitx5` のシステムaddon directoriesを
+試験addonの後ろに含める。Docker headless検証でatokx3とclassicuiがloadでき、
+`libdbus.so`を探索できること、profile/backup検査・実LE worker input lifecycleがPASS。
+隔離containerにはsession busがないためdbus接続自体はこの試験の合格条件にしていない。
+Kubuntu実機での再試験は未実施。ユーザーに現在の試験Fcitxをそのforeground端末で停止し、
+古いsingle-use trialを使わず新しいdirectoryで再実行するよう依頼。
+
+ユーザー提供の今回のtrial (`/tmp/opencode/atok-gui-rJesZ8jZ`) のlogを直接確認。
+再試験ではシステムaddon群（wayland, xcb, dbus, dbusfrontend, classicui等）と
+atokx3が正常にロード済み。したがって前項のaddon search path問題は修正済み。
+しかし `12:58:58` に `engine.cpp:33 ATOK isolated prototype disabled: frontend reset is not implemented`
+が記録され、その後worker socket/containerもなく、KEYはFcitxへ届かない状態だった。
+profileのtrial copyは `DefaultIM=atokx3`。backup側profileはDefault/keyboard-usで、通常設定は別。
+Fcitx logのWayland診断値はnative protocol `0`、QT_IM_MODULE空だが、これはFcitx daemon自身の
+環境値であり、対象Qt processのIM module選択を証明しない。実アプリ名・起動環境は未採取。
+
+入力途中に別Konsoleへfocusを移してfcitx5-remoteを実行すると、frontend resetが起きて
+試作を無効化した可能性が高い（タイミングは一致するが確定ではない）。手順の誤りを修正し、
+アプリ起動前に `fcitx5-remote -s atokx3` と `-o` を済ませ、composition中はfocusを
+動かさない順に `docs/gui-trial.md` を更新した。次回はfresh trialが必要。
+
+利用者依頼により `tools/gui/start-trial.sh` を追加。fresh profile/backup作成、worker起動、
+試験Fcitx起動、atokx3 load確認、D-Bus readiness、IM選択／有効化を1コマンドで行い、
+アプリ起動前の待機状態へ入る。既存Fcitx daemonがあれば拒否し、Ctrl+Cで試験processだけを
+停止する。app起動自体はユーザーが別terminalで行う。`worker.sh`もexecでDocker controllerへ
+置き換わりsignalを渡しやすくした。Docker内のfixture/lifecycle検証は継続PASS。
+
+## Kubuntu実GUIでの初回変換成功（2026-10-05）
+
+利用者より「変換できました」と報告。実機のGUI入力を初めて確認したとのこと。
+現時点でアプリ名、Wayland/XWayland経路、入力シーケンス、確定結果、ログは未採取のため、
+この報告だけから対応範囲をQt/GTKや全frontendへ一般化しない。試験ログはtrial directoryに
+保持されるが、ユーザー設定backupや製品データは共有・収録しない。
+
+追加報告: KDE Wayland上のKateで `kanji` → Space → Space → Enterにより「漢字」を確認。
+Kate終了後にFcitxも終了したとのこと。実機変換成功は記録するが、終了理由・終了code・
+crashの有無は未調査。現試験runnerはworker終了時に一時Fcitxも停止する設計で、最後の
+context破棄後はSTATE heartbeatが止まりworkerがwire timeoutする可能性がある。観測だけから
+製品／Fcitxのcrashとは判断しない。終了処理・crash調査は明示的な再開指示まで保留。
+
+## UI接続・製品ツール対応の静的調査（2026-10-05）
+
+利用者依頼で、実装を変更せず対応表を `docs/ui-mapping-investigation.md` に作成した。
+HEADは `4a1f523a1839b1991260088715f8625e67675244`。既存の未コミット変更を保持した。
+Fcitx5 5.1.19のCandidateList／PageableCandidateList／CandidateWord、InputPanel、
+status／Action、設定APIをMCP取得した上流ヘッダで確認し、現adapter・IPCと照合した。
+基本候補表示・クリック・ページ操作は既存wireから橋渡しする案が成立するが、
+現在pageだけを取得するためLE駆動のpage実装と古いUI操作の拒否が必要。
+
+外部製品clientのELF／依存／importをnetwork無効のread-only Docker内で静的確認。
+PropertyAuxとDicUTAuxは32bit GTK2/X11＋libiiimp／libiiimcfに依存し、AUX Get/Setを
+作るimportと、設定保存／辞書操作のAUX応答処理の名前を持つ。GUI自体を再利用できる余地と、
+IIIMF通信互換を用意する必要は分けて考える。単なる起動で現workerへ接続できるという証拠はない。
+BasicAuxにも製品側lookup UIがあり、「候補描画はすべてIIIMF担当」という仮説は修正が必要。
+製品GUI・toolの実行、ホスト設定変更、実ユーザーデータ接続、終了／crash調査は行っていない。
+
+## 設定GUIのQt6再実装と依存解消の工数調査（2026-10-05）
+
+利用者依頼により `docs/qt6-settings-feasibility.md` を作成。静的調査のみ。
+LE側Propertyは11組のGRP/GRQ、Commonは20組、DicUTは44組のhandlerを確認。
+製品Property詳細helpは51 HTML（dindex名32件）で、6系統のシート・style／キー／roman editor等を含む。
+既存逆アセンブルのGetProperty／SaveProperty／FinishSavePropertyを照合し、
+設定取得・保存とは別にengineへの反映、key／roman更新、property変更通知が存在すると確認した。
+応答のfield仕様、enum、実際の保存・反映成功は動的検証していない。
+
+Qt6＋typed IPC＋32bit LE adapterで旧GTK2／IIIMF client通信を不要にする案は有望。
+ただしLEを使う限りIIIMF ABIは残り、外部参照IMLの除去とABIそのものの除去は別課題。
+現workerの1接続制限により設定GUIには仲介／protocol拡張が必要。
+概算は基本設定MVP27〜54人日、主要設定60〜110人日、広い設定互換90〜180人日（累計）。
+辞書GUIは追加60〜130人日。仕様未確定のため確約ではなく、最初の1項目実証5〜10人日で
+再見積りする案を記載した。製品実行・コード変更・実データ接続・保留課題調査は行っていない。
+
+## Fcitx候補一覧・クリック・ページ操作の実装（2026-10-05）
+
+利用者承認により `src/fcitx5/engine.cpp/.h` にLE駆動のCandidateList／PageableCandidateListを追加。
+表示はSNAPSHOTのvisibleに従い、クリックはLOOKUP action=1と通算ordinal、次／前pageは
+action=6/7を送る。既存worker／IPCは変更せず、確定はLEのCOMMITだけを使用する。
+ページ端のUI操作は無効化し、任意pageジャンプ・PageUp/PageDown割当・注釈は未対応。
+処理待ち・古い表示世代・別context・破棄済みengine/contextのcallbackを拒否する。
+
+Dockerの通常／ASan/UBSan suiteを実行し、一覧・部分末尾page・cursor／label、
+クリック時の要求／確定順序、hide後cache非表示、preedit保持、連打・古いUIの拒否を確認。
+初回の追加試験はEventLoopを複数回execしてStale file handleで失敗したため、
+試験を単一event loop内の段階実行へ修正。製品終了／crash調査ではない。
+fresh store実LE＋headless Fcitxで次→前→次pageを操作し、2page目の候補クリック相当から
+「完二」を一度だけcommit、候補一覧hideを確認。基本変換／Esc／Enter／12秒idle回帰もPASS。
+候補ウィンドウの実描画とマウスクリックは未確認。利用者向け手順を `docs/gui-trial.md` に追加。
+ホストの設定・daemon操作、実データ接続、保留中の終了／crash調査は行っていない。
+
+最終版で通常／sanitizer suiteとGUI準備・worker lifecycle回帰を再実行してPASS。
+ログを新規 `docs/evidence/fcitx5-candidates-2026-10-05/` へ保存し、以前の保存証跡は上書きしない。

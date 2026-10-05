@@ -1,0 +1,168 @@
+Mon Oct  5 02:50:15 UTC 2026
+5.1.19
+g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+Copyright (C) 2025 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+cmake	4.2.3-2ubuntu2
+fcitx5	5.1.19-1
+libfcitx5config-dev:amd64	5.1.19-1
+libfcitx5core-dev:amd64	5.1.19-1
+libfcitx5utils-dev:amd64	5.1.19-1
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/build/fcitx5
+[ 23%] Built target atok_ipc
+[ 46%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/tests/fcitx5/test_client.cpp.o
+[ 61%] Built target atokx3
+[ 76%] Built target test_fcitx_loader
+[ 84%] Linking CXX executable test_fcitx_ipc
+[100%] Built target test_fcitx_ipc
+UpdateCTestConfiguration  from :/work/build/fcitx5/DartConfiguration.tcl
+Parse Config file:/work/build/fcitx5/DartConfiguration.tcl
+Test project /work/build/fcitx5
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: fcitx_ipc
+
+1: Test command: /work/build/fcitx5/test_fcitx_ipc
+1: Working Directory: /work/build/fcitx5
+1: Test timeout computed to be: 30
+1: PASS protocol / UTF16 / caret / limited key mapping
+1: PASS delayed / fragmented / coalesced / serialized replies; event loop responsive
+1: PASS fail-closed id
+1: PASS fail-closed session
+1: PASS fail-closed error
+1: PASS fail-closed oversize
+1: PASS fail-closed partial
+1: PASS fail-closed commit-eof
+1: PASS fail-closed timeout
+1: PASS bounded queue
+1: I2026-10-05 02:50:17.979061 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-05 02:50:17.985272 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-05 02:50:17.986672 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: I2026-10-05 02:50:17.986708 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-05 02:50:17.986737 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-05 02:50:17.986744 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-05 02:50:17.986760 instance.cpp:1430] Couldn't find keyboard-us
+1: W2026-10-05 02:50:17.986881 engine.cpp:39] ATOK prototype supports only one input context; second context passes through
+1: E2026-10-05 02:50:18.080292 engine.cpp:33] ATOK isolated prototype disabled: frontend reset is not implemented; no synthetic cancel or commit
+1: PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-05 02:50:18.083278 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-05 02:50:18.083305 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-05 02:50:18.084381 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-05 02:50:18.084440 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-05 02:50:18.084448 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-05 02:50:18.084483 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-05 02:50:18.084494 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-05 02:50:18.084521 instance.cpp:1430] Couldn't find keyboard-us
+1: PASS context destroyed before COMMIT / late output ignored
+1: PASS private-directory / socket-mode / absolute-path validation
+1/2 Test #1: fcitx_ipc ........................   Passed    0.46 sec
+test 2
+    Start 2: fcitx_loader
+
+2: Test command: /work/build/fcitx5/test_fcitx_loader
+2: Working Directory: /work/build/fcitx5
+2: Test timeout computed to be: 10
+2: I2026-10-05 02:50:18.214303 instance.cpp:1420] Override Enabled Addons: {atokx3}
+2: I2026-10-05 02:50:18.219107 instance.cpp:1421] Override Disabled Addons: {all}
+2: W2026-10-05 02:50:18.220484 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+2: W2026-10-05 02:50:18.220552 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+2: I2026-10-05 02:50:18.220564 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+2: I2026-10-05 02:50:18.220594 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+2: I2026-10-05 02:50:18.220608 instance.cpp:401] Generated groups: [Default]
+2: E2026-10-05 02:50:18.220635 instance.cpp:1430] Couldn't find keyboard-us
+2: I2026-10-05 02:50:18.220857 addonmanager.cpp:204] Loaded addon atokx3
+2: I2026-10-05 02:50:18.220895 addonmanager.cpp:306] Unloading addon atokx3
+2: PASS Fcitx SharedLibrary loader / factory / input method metadata (no worker, no GUI)
+2/2 Test #2: fcitx_loader .....................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.47 sec
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/build/fcitx5-sanitized
+[ 23%] Built target atok_ipc
+[ 46%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/tests/fcitx5/test_client.cpp.o
+[ 61%] Built target atokx3
+[ 76%] Built target test_fcitx_loader
+[ 84%] Linking CXX executable test_fcitx_ipc
+[100%] Built target test_fcitx_ipc
+UpdateCTestConfiguration  from :/work/build/fcitx5-sanitized/DartConfiguration.tcl
+Parse Config file:/work/build/fcitx5-sanitized/DartConfiguration.tcl
+Test project /work/build/fcitx5-sanitized
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: fcitx_ipc
+
+1: Test command: /work/build/fcitx5-sanitized/test_fcitx_ipc
+1: Working Directory: /work/build/fcitx5-sanitized
+1: Test timeout computed to be: 30
+1: PASS protocol / UTF16 / caret / limited key mapping
+1: PASS delayed / fragmented / coalesced / serialized replies; event loop responsive
+1: PASS fail-closed id
+1: PASS fail-closed session
+1: PASS fail-closed error
+1: PASS fail-closed oversize
+1: PASS fail-closed partial
+1: PASS fail-closed commit-eof
+1: PASS fail-closed timeout
+1: PASS bounded queue
+1: I2026-10-05 02:50:22.641137 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-05 02:50:22.659495 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-05 02:50:22.663452 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-05 02:50:22.663625 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-05 02:50:22.663652 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-05 02:50:22.663741 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-05 02:50:22.663762 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-05 02:50:22.663885 instance.cpp:1430] Couldn't find keyboard-us
+1: W2026-10-05 02:50:22.664383 engine.cpp:39] ATOK prototype supports only one input context; second context passes through
+1: E2026-10-05 02:50:22.762739 engine.cpp:33] ATOK isolated prototype disabled: frontend reset is not implemented; no synthetic cancel or commit
+1: PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-05 02:50:22.770747 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-05 02:50:22.770787 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-05 02:50:22.775189 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-05 02:50:22.775335 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-05 02:50:22.775362 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-05 02:50:22.775482 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-05 02:50:22.775503 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-05 02:50:22.775609 instance.cpp:1430] Couldn't find keyboard-us
+1: PASS context destroyed before COMMIT / late output ignored
+1: PASS private-directory / socket-mode / absolute-path validation
+1/2 Test #1: fcitx_ipc ........................   Passed    0.53 sec
+test 2
+    Start 2: fcitx_loader
+
+2: Test command: /work/build/fcitx5-sanitized/test_fcitx_loader
+2: Working Directory: /work/build/fcitx5-sanitized
+2: Test timeout computed to be: 10
+2: I2026-10-05 02:50:22.927482 instance.cpp:1420] Override Enabled Addons: {atokx3}
+2: I2026-10-05 02:50:22.939343 instance.cpp:1421] Override Disabled Addons: {all}
+2: W2026-10-05 02:50:22.943543 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+2: W2026-10-05 02:50:22.943689 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+2: I2026-10-05 02:50:22.943717 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+2: I2026-10-05 02:50:22.943781 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+2: I2026-10-05 02:50:22.943801 instance.cpp:401] Generated groups: [Default]
+2: E2026-10-05 02:50:22.943903 instance.cpp:1430] Couldn't find keyboard-us
+2: I2026-10-05 02:50:22.945442 addonmanager.cpp:204] Loaded addon atokx3
+2: I2026-10-05 02:50:22.945683 addonmanager.cpp:306] Unloading addon atokx3
+2: PASS Fcitx SharedLibrary loader / factory / input method metadata (no worker, no GUI)
+2/2 Test #2: fcitx_loader .....................   Passed    0.04 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.58 sec
+PASS: 441 working-tree files are approved regular UTF8 text; no binaries, archives or asset trees

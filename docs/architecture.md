@@ -3,7 +3,7 @@
 予定する構成：
 
 ```text
-Kubuntu / Fcitx5（64bit C++ addon、未実装）
+Kubuntu / Fcitx5（64bit C++ addon、単一contextのheadless試作）
              │ ローカルIPC v1（Unix socket、試作）
              ▼
 32bit C LE worker（GUIなし試作実装済み）
@@ -26,8 +26,11 @@ pointerを持つので構築後に移動せず、同期SendEvent完了まで保�
 汎用的なAUX所有sessionの分離や並行dispatchは未確認。
 
 IPC試験は64bit Python→32bit workerで成功。現在は同期・1接続・最大16session。
-今後：実環境user/config mappingとキー変換の設計→64bit Fcitx5 addon。
-Fcitx5側は非同期応答・未消費キー返却・worker障害時の状態無効化も必要。
+`src/fcitx5/` は64bit C++ addon＋nonblocking IPC。DONEまでの直列queue、
+限定キー変換、panel preedit、LE commit、元キー返却、障害時の無効化を試作。
+実LEに接続したheadless単一contextを検証済み。詳細は `docs/fcitx5-prototype.md`。
+候補一覧・クリック確定・ページ送りを追加し、実LEへのheadless接続で確認済み。
+実環境user/config mapping、複数context、実GUI候補操作は次段階。
 候補コメント／属性、reset意味付け、通常GUI機能の全互換は未実装。
 ResetSCはこのLEではno-op。focus喪失／hideを変換取消しと混同しない。
 終了・クラッシュ課題は保留中で、実運用の安定性を保証していない。
