@@ -916,3 +916,10 @@ fresh store実LE＋headless Fcitxで次→前→次pageを操作し、2page目�
 追加報告で、候補クリック後に文書へ確定するところまで確認済みとの回答を得た。
 候補表示・Spaceでのカーソル移動・次ページ遷移・クリック確定の実GUI確認が成立した。
 確定文字列、重複の有無、前ページ操作、Esc、入力経路の詳細は引き続き未採取。
+
+## 機能別拡充1: Backspace（2026-10-05）
+
+公開SunIM.hのIM_VK_BACK_SPACE=8と既存診断経路を確認し、FcitxのBackSpaceを
+IIIMF (8, 0xff08, 0)へ変換。通常／ASan/UBSan suiteとfresh store実LE試験をPASS。
+実LEで`a`のpreeditをBackspaceで削除し、文書へのFORWARDやCOMMITが増えないことを確認。
+GUI手順に追加。実機Backspaceは未確認。既存のreset／単一context制限は維持。

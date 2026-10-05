@@ -9,6 +9,7 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
     if (sym>=FcitxKey_0 && sym<=FcitxKey_9)
         return std::array<uint32_t, 3>{uint32_t(sym), uint32_t(sym), 0};
     switch (sym) {
+    case FcitxKey_BackSpace: return std::array<uint32_t, 3>{8,0xff08,0};
     case FcitxKey_space: return std::array<uint32_t, 3>{32,32,0};
     case FcitxKey_Return: return std::array<uint32_t, 3>{10,10,0};
     case FcitxKey_Escape: return std::array<uint32_t, 3>{27,0xff1b,0};

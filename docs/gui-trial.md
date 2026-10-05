@@ -99,7 +99,8 @@ start scriptがアプリ起動前に入力メソッドを選択・有効化す�
 UI pluginによってボタンの見た目は異なる。クリックでfocus/reset問題が出る場合は中止し、
 ログを共有する。今回の追加で既存のreset制限を解消したわけではない。
 
-Backspace・修飾付きキー・Down等は未対応。失敗時に同じキーを繰り返し送らない。
+Backspaceは追加済み。`a` → Backspaceでpreeditが空になり、文書の既存文字を消さないことを確認する。
+修飾付きキー・Down等は未対応。失敗時に同じキーを繰り返し送らない。
 frontend resetで `prototype disabled` になる場合は記録して中止する。
 
 KonsoleでのIME状態照会時にはfocusが移るため、結果だけでアプリfocus中の状態を断定しない。

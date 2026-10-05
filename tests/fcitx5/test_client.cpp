@@ -88,6 +88,7 @@ void protocolTests() {
     auto mapped=mapKey(fcitx::Key(FcitxKey_a));
     check(mapped && (*mapped)[0]=='A' && (*mapped)[1]=='a',"letter map");
     check((*mapKey(fcitx::Key(FcitxKey_Up)))[0]==0x26,"IIIMF Up map");
+    check(*mapKey(fcitx::Key(FcitxKey_BackSpace))==std::array<uint32_t,3>{8,0xff08,0},"IIIMF Backspace map");
     check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Ctrl)),"modifier must pass through");
     check(!mapKey(fcitx::Key(FcitxKey_Down)),"unverified key must pass through");
     std::cout << "PASS protocol / UTF16 / caret / limited key mapping\n";
@@ -403,8 +404,13 @@ void realTest(const char *socket) {
                     key(FcitxKey_a); ++stage;
                 } else if (stage==5) {
                     check(!ic->inputPanel().preedit().empty(),"heartbeat failed during idle");
-                    std::cout << "PASS real 12-second idle / STATE heartbeat / resumed input\n";
-                    key(FcitxKey_Escape); ++stage;
+                     std::cout << "PASS real 12-second idle / STATE heartbeat / resumed input\n";
+                     key(FcitxKey_BackSpace); stage=50;
+                 } else if (stage==50) {
+                     check(ic->inputPanel().preedit().empty(),"Backspace must delete the last preedit character");
+                     check(ic->forwards.size()==1 && ic->commits.size()==1,"Backspace must not reach the document or commit");
+                     std::cout << "PASS real Backspace removes preedit without document deletion\n";
+                     key(FcitxKey_Escape); stage=6;
                  } else if (stage==6) {
                      convert("kanji"); ++stage;
                  } else if (stage==7) {
