@@ -1,0 +1,146 @@
+#define _GNU_SOURCE 1
+#include "async_client.h"
+#include <cerrno>
+#include <cstring>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace atok {
+AsyncClient::AsyncClient(fcitx::EventLoop &loop, ReplyHandler reply, FailureHandler failure, uint64_t timeout)
+    : loop_(loop), reply_(std::move(reply)), failure_(std::move(failure)), timeout_(timeout) {}
+AsyncClient::~AsyncClient() { close(); }
+void AsyncClient::close() {
+    // Disable rather than destroy a source while its callback may be running.
+    if (source_) source_->setEnabled(false);
+    if (timer_) timer_->setEnabled(false);
+    if (fd_>=0) ::close(fd_);
+    fd_=-1; connecting_=false; queue_.clear(); current_.reset();
+    incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
+}
+void AsyncClient::abort(const std::string &reason) {
+    close(); failure_(reason); // Never replay requests, including a partial COMMIT transaction.
+}
+bool AsyncClient::connect(const std::string &path) {
+    if (alive()) return true;
+    try {
+        sockaddr_un addr{}; addr.sun_family=AF_UNIX;
+        auto slash=path.find_last_of('/'); struct stat parent{}, socketStat{};
+        if (path.empty() || path[0]!='/' || path.size()>=sizeof(addr.sun_path) ||
+            slash==std::string::npos || slash==0 ||
+            lstat(path.substr(0, slash).c_str(), &parent)<0 || !S_ISDIR(parent.st_mode) ||
+            parent.st_uid!=geteuid() || (parent.st_mode&077) ||
+            lstat(path.c_str(), &socketStat)<0 || !S_ISSOCK(socketStat.st_mode) ||
+            socketStat.st_uid!=geteuid() || (socketStat.st_mode&077))
+            throw std::runtime_error("socket must be same-UID in a private directory");
+        std::strcpy(addr.sun_path, path.c_str());
+        fd_=socket(AF_UNIX, SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC, 0);
+        if (fd_<0) throw std::runtime_error("socket failed");
+        auto rc=::connect(fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+        if (rc<0 && errno!=EINPROGRESS) throw std::runtime_error("connect failed");
+        connecting_=rc<0;
+        source_=loop_.addIOEvent(fd_, {fcitx::IOEventFlag::In, fcitx::IOEventFlag::Out},
+            [this](fcitx::EventSourceIO *, int, fcitx::IOEventFlags flags) {
+                try { io(flags); } catch (const std::exception &e) { abort(e.what()); }
+                return true;
+            });
+        timer_=loop_.addTimeEvent(CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC)+timeout_, 0,
+            [this](fcitx::EventSourceTime *, uint64_t) { abort("IPC deadline exceeded"); return true; });
+        if (!connecting_) connected();
+        interest(); return true;
+    } catch (const std::exception &e) { abort(e.what()); return false; }
+}
+void AsyncClient::connected() {
+    int err=0; socklen_t size=sizeof(err);
+    if (getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &size)<0 || err)
+        throw std::runtime_error("asynchronous connect failed");
+    ucred cred{}; size=sizeof(cred);
+    if (getsockopt(fd_, SOL_SOCKET, SO_PEERCRED, &cred, &size)<0 || cred.uid!=geteuid())
+        throw std::runtime_error("wrong peer UID");
+    connecting_=false; timer_->setEnabled(false); pump();
+}
+bool AsyncClient::enqueue(Request r) {
+    if (!alive()) return false;
+    if (queue_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
+    queue_.push_back({std::move(r), {}}); pump(); return alive();
+}
+bool AsyncClient::enqueueLocal(std::function<void()> callback) {
+    if (!alive()) return false;
+    if (queue_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
+    queue_.push_back({{}, std::move(callback)}); pump(); return alive();
+}
+void AsyncClient::pump() {
+    if (!alive() || connecting_ || current_) return;
+    while (!queue_.empty()) {
+        auto work=std::move(queue_.front()); queue_.pop_front();
+        if (!work.request) { work.local(); if (!alive()) return; continue; }
+        if (serial_==UINT32_MAX) { abort("request ID exhausted"); return; }
+        current_=std::move(work.request); error_=0; sent_=0;
+        outgoing_=encode(*current_, ++serial_); deadline(); break;
+    }
+    interest();
+}
+void AsyncClient::deadline() {
+    timer_->setTime(fcitx::now(CLOCK_MONOTONIC)+timeout_); timer_->setOneShot();
+}
+void AsyncClient::interest() {
+    if (!alive()) return;
+    auto flags=fcitx::IOEventFlags(fcitx::IOEventFlag::In);
+    if (connecting_ || sent_<outgoing_.size()) flags|=fcitx::IOEventFlag::Out;
+    source_->setEvents(flags);
+}
+void AsyncClient::io(fcitx::IOEventFlags flags) {
+    if (connecting_) connected();
+    if (flags.test(fcitx::IOEventFlag::Out)) flush();
+    if (alive() && flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::In, fcitx::IOEventFlag::Hup, fcitx::IOEventFlag::Err})) receive();
+    interest();
+}
+void AsyncClient::flush() {
+    size_t budget=65536;
+    while (sent_<outgoing_.size() && budget) {
+        auto n=send(fd_, outgoing_.data()+sent_, std::min(budget, outgoing_.size()-sent_), MSG_NOSIGNAL);
+        if (n<0 && errno==EINTR) continue;
+        if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return;
+        if (n<=0) throw std::runtime_error("IPC send failed");
+        sent_+=n; budget-=n;
+    }
+}
+void AsyncClient::receive() {
+    uint8_t buffer[4096]; size_t budget=65536;
+    while (alive() && budget) {
+        auto n=recv(fd_, buffer, std::min(budget, sizeof(buffer)), 0);
+        if (n<0 && errno==EINTR) continue;
+        if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return;
+        if (n<=0) throw std::runtime_error("worker disconnected; pending requests discarded");
+        incoming_.insert(incoming_.end(), buffer, buffer+n); budget-=n; frames();
+    }
+}
+void AsyncClient::frames() {
+    while (alive() && incoming_.size()>=4) {
+        auto length=u32(incoming_.data());
+        if (length<16 || length>MaxFrame) throw std::runtime_error("invalid frame length");
+        if (incoming_.size()<length+4) return;
+        Bytes frame(incoming_.begin(), incoming_.begin()+length+4);
+        incoming_.erase(incoming_.begin(), incoming_.begin()+length+4);
+        auto r=decode(frame);
+        if (!current_ || sent_!=outgoing_.size() || r.request!=serial_)
+            throw std::runtime_error("unexpected request ID / unsolicited reply");
+        if ((r.type==Done || r.type==Error) && r.session!=current_->session)
+            throw std::runtime_error("wrong completion session");
+        if (r.type!=Done && r.type!=Error && !r.session) throw std::runtime_error("zero reply session");
+        if (r.type==Error) {
+            if (error_) throw std::runtime_error("duplicate ERROR");
+            error_=r.code;
+        } else if (r.type==Done && r.code!=error_) throw std::runtime_error("ERROR/DONE mismatch");
+        auto request=*current_;
+        if (r.type==Done) {
+            current_.reset(); outgoing_.clear(); sent_=0; timer_->setEnabled(false);
+        }
+        reply_(request, r);
+        if (!alive()) return;
+        if (r.type==Done) pump();
+    }
+}
+} // namespace atok

@@ -1,4 +1,4 @@
-.PHONY: test probe check-probe audit worker check-ipc
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5
 test:
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
@@ -16,3 +16,8 @@ worker:
 check-ipc:
 	python3 tests/ipc/check_worker.py
 	python3 tests/ipc/check_selection.py
+fcitx5:
+	cmake -S . -B build/fcitx5 -DCMAKE_BUILD_TYPE=Debug
+	cmake --build build/fcitx5 -j2
+check-fcitx5: fcitx5
+	ctest --test-dir build/fcitx5 --output-on-failure

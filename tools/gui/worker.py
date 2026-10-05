@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Trusted Docker controller for a manually started, single-use GUI trial worker."""
+import argparse
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/probe'))
+from external_paths import assets, runtime, test_image, test_library_mounts
+
+
+def command(session, name):
+    external = assets()
+    overlay = runtime()
+    if overlay == external / 'root' or external / 'root' in overlay.parents or overlay == external / 'update' or external / 'update' in overlay.parents:
+        raise RuntimeError('Runtime overlaps original product tree')
+    mounts = [(ROOT / 'build/worker', '/worker'),
+              (external / 'root', '/product'),
+              (external / 'root/opt/atokx3', '/opt/atokx3'),
+              (overlay, '/opt/atokx3/lib/server'),
+              (external / 'root/etc/opt/atokx3', '/etc/opt/atokx3'),
+              (ROOT / 'tools/probe/passwd', '/etc/passwd')]
+    for source, _ in mounts:
+        if not source.exists():
+            raise RuntimeError(f'Missing prerequisite: {source}')
+    result = ['docker', 'run', '--rm', '--init', '--pull=never', '--name', name,
+              '--network=none', '--read-only', '--cap-drop=ALL',
+              '--security-opt=no-new-privileges', '--pids-limit=32', '--memory=256m',
+              '--user=1000:1000', '--ulimit=core=0', '--env=HOME=/tmp',
+              '--tmpfs=/tmp:rw,nosuid,nodev,size=16m',
+              '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000']
+    for source, target in mounts:
+        result += ['--mount', f'type=bind,source={source},target={target},readonly']
+    result += test_library_mounts()
+    result += ['--mount', f'type=bind,source={session / "ipc"},target=/ipc',
+               '--entrypoint=/lib32/ld-linux.so.2', test_image(), '--library-path',
+               '/lib32:/usr/lib32:/opt/atokx3/lib/server', '/worker/atok-worker',
+               '/product/usr/lib/iiim/le/atokx3/atokx3.so', '/ipc/worker.sock']
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('session')
+    parser.add_argument('--seconds', type=int, default=1800)
+    args = parser.parse_args()
+    if os.getuid() != 1000 or not 1 <= args.seconds <= 1800:
+        raise RuntimeError('Requires UID 1000 and duration 1..1800 seconds')
+    session = pathlib.Path(args.session).resolve(strict=True)
+    info = session.stat()
+    if session.parent != pathlib.Path('/tmp/opencode') or not session.name.startswith('atok-gui-') or info.st_uid != 1000 or info.st_mode & 0o077:
+        raise RuntimeError('Expected private prepared GUI trial directory')
+    ipc = session / 'ipc'
+    ipc_info = ipc.lstat()
+    if ipc.is_symlink() or not ipc.is_dir() or ipc_info.st_uid != 1000 or ipc_info.st_mode & 0o077:
+        raise RuntimeError('Expected private IPC subdirectory')
+    # Single-use session: never remove an existing socket or reuse its store.
+    with (session / 'worker-started').open('x') as marker:
+        marker.write('Single use; prepare a new trial for another worker.\n')
+    name = 'atok-gui-' + uuid.uuid4().hex
+    cmd = command(session, name)
+    stopping = False
+
+    def stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    with (session / 'worker.log').open('x') as log:
+        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+        started = time.monotonic()
+        try:
+            while not (ipc / 'worker.sock').exists():
+                if stopping or process.poll() is not None or time.monotonic() - started > 15:
+                    raise RuntimeError('Worker not ready; inspect worker.log and prepare a new trial')
+                time.sleep(0.05)
+            print(f'READY socket={ipc}/worker.sock', flush=True)
+            print('One connection only; max 30 minutes. Ctrl+C stops this worker. No auto restart.', flush=True)
+            while not stopping and process.poll() is None and time.monotonic() - started < args.seconds:
+                time.sleep(0.2)
+            if process.poll() is not None:
+                print(f'Worker exited: {process.returncode}; use a new trial for retry.', flush=True)
+                if process.returncode:
+                    raise RuntimeError('Worker failed; no reconnect or replay performed')
+        finally:
+            # Stop only our uniquely named container, not other workers or host Fcitx.
+            if process.poll() is None:
+                subprocess.run(['docker', 'stop', '--time=2', name], timeout=15, check=False)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    process.wait(timeout=5)
+    print('Worker stopped. Fresh tmpfs store is discarded; logs retained.', flush=True)
+
+
+if __name__ == '__main__':
+    main()

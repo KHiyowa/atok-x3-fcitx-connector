@@ -1,0 +1,454 @@
+#include "async_client.h"
+#include "keymap.h"
+#include "engine.h"
+#include <fcitx/inputpanel.h>
+#include <fcitx-utils/event.h>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using namespace atok;
+void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+Bytes readFrame(int fd) {
+    Bytes data(4); size_t offset=0;
+    while (offset<data.size()) {
+        auto n=recv(fd, data.data()+offset, data.size()-offset, 0);
+        check(n>0, "mock read EOF"); offset+=n;
+        if (offset==4 && data.size()==4) { auto length=u32(data.data()); check(length<=MaxFrame, "mock oversize"); data.resize(length+4); }
+    }
+    return data;
+}
+void writeBytes(int fd, const Bytes &data, bool fragmented=false) {
+    for (size_t offset=0; offset<data.size();) {
+        auto n=send(fd, data.data()+offset, fragmented ? 1 : data.size()-offset, MSG_NOSIGNAL);
+        check(n>0, "mock send failed"); offset+=n;
+    }
+}
+Bytes response(const Bytes &q, uint32_t type, const Bytes &payload={}) {
+    return encode({type, u32(q.data()+16), payload}, u32(q.data()+12));
+}
+Bytes text(std::initializer_list<uint16_t> units) {
+    Bytes data=integers({uint32_t(units.size())});
+    for (auto unit : units) { data.push_back(unit>>8); data.push_back(unit); }
+    return data;
+}
+Bytes state(uint32_t caret=1) {
+    Bytes data=integers({1,0,0,0,0,0,0,caret});
+    auto value=text({0x3042,0xd83d,0xde00}); data.insert(data.end(), value.begin(), value.end());
+    return data;
+}
+struct Mock {
+    std::string directory, path;
+    int listener=-1;
+    pid_t child=-1;
+    explicit Mock(std::function<void(int)> serve) {
+        char temp[]="/tmp/opencode/atok-client-XXXXXX";
+        auto *dir=mkdtemp(temp); check(dir, "mkdtemp"); directory=dir; path=directory+"/worker.sock";
+        listener=socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0); check(listener>=0, "listen socket");
+        sockaddr_un address{}; address.sun_family=AF_UNIX; std::strcpy(address.sun_path,path.c_str());
+        check(bind(listener,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0, "bind");
+        chmod(path.c_str(),0600); check(listen(listener,1)==0,"listen");
+        child=fork(); check(child>=0,"fork");
+        if (!child) {
+            alarm(5);
+            int peer=accept(listener,nullptr,nullptr);
+            try { check(peer>=0,"accept"); serve(peer); ::close(peer); _exit(0); }
+            catch (const std::exception &e) { std::cerr << "mock: " << e.what() << '\n'; _exit(1); }
+        }
+        ::close(listener); listener=-1;
+    }
+    ~Mock() {
+        if (child>0) { kill(child,SIGKILL); waitpid(child,nullptr,0); }
+        unlink(path.c_str()); rmdir(directory.c_str());
+    }
+    void wait() { int status=0; check(waitpid(child,&status,0)==child,"waitpid"); child=-1; check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"mock failed"); }
+};
+void run(fcitx::EventLoop &loop) {
+    auto guard=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+2000000,0,
+        [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("test hung"); });
+    check(loop.exec(),"event loop failed");
+}
+void protocolTests() {
+    Bytes q=encode({State,1,{}},1);
+    auto decoded=decode(response(q,Snapshot,state()));
+    check(decoded.state.preedit.utf8=="あ😀", "UTF16 decode");
+    check(decoded.state.cursor==3 && decoded.state.preedit.offsets==std::vector<int>({0,3,-1,7}),"caret mapping");
+    for (auto bad : {response(q,Snapshot,state(2)), response(q,Commit,text({0xd800})),
+                     response(q,Commit,text({0xdc00})), response(q,Commit,text({0})),
+                     response(q,Done,integers({6})), response(q,999,{})}) {
+        bool rejected=false; try { decode(bad); } catch (const std::exception &) { rejected=true; }
+        check(rejected,"bad protocol accepted");
+    }
+    auto mapped=mapKey(fcitx::Key(FcitxKey_a));
+    check(mapped && (*mapped)[0]=='A' && (*mapped)[1]=='a',"letter map");
+    check((*mapKey(fcitx::Key(FcitxKey_Up)))[0]==0x26,"IIIMF Up map");
+    check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Ctrl)),"modifier must pass through");
+    check(!mapKey(fcitx::Key(FcitxKey_Down)),"unverified key must pass through");
+    std::cout << "PASS protocol / UTF16 / caret / limited key mapping\n";
+}
+void normalTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==Create,"CREATE first");
+        usleep(70000); // Event-loop timer must run during this delay.
+        writeBytes(fd,response(q,Snapshot,state()),true); writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==Key,"KEY second");
+        auto bytes=response(q,Commit,text({0x6f22,0x5b57}));
+        auto forward=response(q,Forward,integers({10,10,0})); bytes.insert(bytes.end(),forward.begin(),forward.end());
+        auto done=response(q,Done,integers({0})); bytes.insert(bytes.end(),done.begin(),done.end());
+        writeBytes(fd,bytes);
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected extra request");
+    });
+    fcitx::EventLoop loop; unsigned ticks=0, done=0; std::vector<uint32_t> events; bool failed=false;
+    auto tick=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&ticks](fcitx::EventSourceTime *t,uint64_t) { ++ticks; t->setNextInterval(5000); t->setOneShot(); return true; });
+    AsyncClient client(loop,[&](const Request &,const Reply &r) {
+        events.push_back(r.type);
+        if (r.type==Commit) check(r.text.utf8=="漢字","commit value");
+        if (r.type==Done && ++done==2) loop.exit();
+    },[&](const std::string &reason) { std::cerr << "normal failure: " << reason << '\n'; failed=true; loop.exit(); });
+    check(client.connect(mock.path),"connect");
+    check(client.enqueue({Create,1,{}}),"enqueue CREATE");
+    check(client.enqueue({Key,1,integers({10,10,0})}),"enqueue KEY");
+    bool local=false;
+    check(client.enqueueLocal([&] { local=true; }),"local enqueue");
+    run(loop); client.close(); mock.wait();
+    if (failed || done!=2 || ticks<5 || !local)
+        std::cerr << "normal: failed=" << failed << " done=" << done << " ticks=" << ticks << " local=" << local << '\n';
+    check(!failed && done==2 && ticks>=5 && local,"nonblocking / local task order");
+    check(events==std::vector<uint32_t>({Snapshot,Done,Commit,Forward,Done}),"reply order");
+    std::cout << "PASS delayed / fragmented / coalesced / serialized replies; event loop responsive\n";
+}
+void failureTest(const std::string &mode) {
+    Mock mock([&](int fd) {
+        auto q=readFrame(fd);
+        if (mode=="timeout") { usleep(150000); return; }
+        if (mode=="partial") { writeBytes(fd,Bytes{0,0}); return; }
+        if (mode=="commit-eof") { writeBytes(fd,response(q,Commit,text({0x3042}))); return; }
+        auto bytes=response(q,Done,integers({0}));
+        if (mode=="id") bytes[15]++;
+        else if (mode=="session") bytes[19]++;
+        else if (mode=="error") bytes=response(q,Done,integers({1}));
+        else if (mode=="oversize") bytes=integers({MaxFrame+1});
+        writeBytes(fd,bytes);
+        // No second request may be replayed or sent after the protocol error.
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"request replayed after failure");
+    });
+    fcitx::EventLoop loop; unsigned commits=0, done=0, failures=0;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) {
+        commits+=r.type==Commit; done+=r.type==Done;
+    },[&](const std::string &) { ++failures; loop.exit(); },50000);
+    check(client.connect(mock.path),"connect");
+    client.enqueue({Key,1,integers({10,10,0})}); client.enqueue({State,1,{}});
+    run(loop); mock.wait();
+    check(failures==1 && !client.alive() && !client.busy() && !done,"failure must discard queue");
+    check(commits==(mode=="commit-eof" ? 1u : 0u),"partial commit must not replay");
+    std::cout << "PASS fail-closed " << mode << '\n';
+}
+void queueTest() {
+    Mock mock([](int fd) { uint8_t b; while (recv(fd,&b,1,0)>0) {} });
+    fcitx::EventLoop loop; unsigned failures=0;
+    AsyncClient client(loop,[](const Request &,const Reply &) {},[&](const std::string &) { ++failures; });
+    check(client.connect(mock.path),"connect");
+    for (int i=0;i<258;++i) client.enqueue({State,1,{}});
+    check(!client.alive() && failures==1,"queue must be bounded"); mock.wait();
+    std::cout << "PASS bounded queue\n";
+}
+class TestContext : public fcitx::InputContext {
+public:
+    std::vector<std::string> commits;
+    std::vector<fcitx::Key> forwards;
+    std::vector<bool> releases;
+    explicit TestContext(fcitx::InputContextManager &manager) : InputContext(manager,"atok-headless-test") { created(); }
+    ~TestContext() override { destroy(); }
+    const char *frontend() const override { return "atok-test"; }
+    void commitStringImpl(const std::string &value) override { commits.push_back(value); }
+    void deleteSurroundingTextImpl(int,unsigned) override {}
+    void forwardKeyImpl(const fcitx::ForwardKeyEvent &event) override {
+        forwards.push_back(event.rawKey()); releases.push_back(event.isRelease());
+    }
+    void updatePreeditImpl() override {}
+};
+void engineTest() {
+    Mock mock([](int fd) {
+        for (auto type : {Create,Focus,Key,Key,Key,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"engine request order");
+            if (type==Key && u32(q.data()+20)==10) {
+                // First Enter commits, second Enter is forwarded by LE.
+                static unsigned enters=0;
+                if (!enters++) { usleep(70000); writeBytes(fd,response(q,Commit,text({0x6f22,0x5b57}))); }
+                else writeBytes(fd,response(q,Forward,integers({10,10,0})));
+            } else if (type==Key) writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra engine request");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
+    optind=0;
+    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    TestContext ic(instance.inputContextManager()); ic.focusIn();
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+    TestContext second(instance.inputContextManager());
+    fcitx::InputContextEvent secondActivation(&second,fcitx::EventType::InputContextFocusIn); engine.activate(entry,secondActivation);
+    fcitx::KeyEvent secondKey(&second,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,secondKey);
+    check(!secondKey.accepted(),"second context must pass through");
+    auto key=[&](fcitx::Key raw,bool release=false) {
+        fcitx::KeyEvent event(&ic,raw,release,123); engine.keyEvent(entry,event);
+        check(event.accepted()&&event.filtered(),"engine must accept deferred key");
+    };
+    key(fcitx::Key(FcitxKey_a)); key(fcitx::Key(FcitxKey_Return));
+    key(fcitx::Key(FcitxKey_c,fcitx::KeyState::Ctrl));
+    key(fcitx::Key(FcitxKey_Return),true); key(fcitx::Key(FcitxKey_Return));
+    bool sawPreedit=false, deactivated=false;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (deactivated) { instance.eventLoop().exit(); return true; }
+            if (ic.inputPanel().preedit().toString()=="あ😀") {
+                sawPreedit=true; check(ic.inputPanel().preedit().cursor()==3,"Fcitx UTF8 cursor");
+                check(ic.inputPanel().clientPreedit().empty(),"inline preedit must stay empty");
+            }
+            if (ic.forwards.size()==3) {
+                check(sawPreedit && ic.commits==std::vector<std::string>({"漢字"}),"real commit route");
+                check(ic.forwards[0].sym()==FcitxKey_c && ic.forwards[0].states().test(fcitx::KeyState::Ctrl),"shortcut ordering");
+                check(ic.releases==std::vector<bool>({false,true,false}),"release/FORWARD no duplicate");
+                auto count=ic.commits.size(); ic.focusOut();
+                fcitx::InputContextEvent deactivation(&ic,fcitx::EventType::InputContextFocusOut);
+                engine.deactivate(entry,deactivation);
+                check(ic.commits.size()==count,"unfocus must not synthesize commit");
+                deactivated=true; timer->setNextInterval(20000); timer->setOneShot(); return true;
+            }
+            timer->setNextInterval(5000); timer->setOneShot(); return true;
+        });
+    run(instance.eventLoop());
+    engine.reset(entry,activation); // Unsupported reset fails closed without a fabricated cancel.
+    fcitx::KeyEvent afterReset(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,afterReset);
+    check(!afterReset.accepted(),"failed engine must pass through");
+    mock.wait();
+    std::cout << "PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
+}
+void lateReplyTest() {
+    Mock mock([](int fd) {
+        for (auto type : {Create,Focus,Key,Destroy}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"late reply request order");
+            if (type==Key) { usleep(70000); writeBytes(fd,response(q,Commit,text({0x3042}))); }
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra late reply request");
+    });
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
+        optind=0;
+        fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+        auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,event);
+        auto destroy=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
+            [&](fcitx::EventSourceTime *,uint64_t) { ic.reset(); return true; });
+        auto finish=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+120000,1,
+            [&](fcitx::EventSourceTime *,uint64_t) { check(!engine.busy(),"DESTROY must complete"); instance.eventLoop().exit(); return true; });
+        run(instance.eventLoop());
+    }
+    mock.wait(); std::cout << "PASS context destroyed before COMMIT / late output ignored\n";
+}
+Bytes candidateState(uint32_t start=0, bool visible=true) {
+    uint32_t count=start ? 3 : 9;
+    uint32_t current=start ? 1 : 2;
+    Bytes data=integers({1,uint32_t(visible),12,start+current,count,current,start,1});
+    auto preedit=text({'a'}); data.insert(data.end(),preedit.begin(),preedit.end());
+    for (uint32_t i=0; i<count; ++i) {
+        auto value=text({uint16_t('a'+start+i)}); data.insert(data.end(),value.begin(),value.end());
+    }
+    return data;
+}
+void candidateTest() {
+    Mock mock([](int fd) {
+        for (unsigned step=0; step<8; ++step) {
+            auto q=readFrame(fd);
+            auto type=std::array<uint32_t,8>{Create,Focus,Key,Lookup,Lookup,Lookup,Key,Focus}[step];
+            check(u32(q.data()+8)==type,"candidate request order / stale callback sent a request");
+            if (type==Lookup) {
+                auto action=step==3 ? 6u : step==4 ? 7u : 1u;
+                check(u32(q.data()+20)==action && u32(q.data()+24)==(step==5 ? 3u : 0u),
+                      "candidate action / global ordinal");
+                usleep(20000);
+            }
+            if (step==5) writeBytes(fd,response(q,Commit,text({'c'})));
+            writeBytes(fd,response(q,Snapshot,candidateState(step==3 ? 9 : 0,step<5)));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra candidate request");
+    });
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    std::shared_ptr<fcitx::CandidateList> retained;
+    {
+        char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        auto engine=std::make_unique<Engine>(&instance);
+        TestContext ic(instance.inputContextManager()), other(instance.inputContextManager()); ic.focusIn();
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine->activate(entry,activation);
+        unsigned stage=0;
+        std::shared_ptr<fcitx::CandidateList> list, first, last;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine->busy()) {
+                    if (stage==0) {
+                        list=ic.inputPanel().candidateList();
+                        check(list && list->size()==9 && list->cursorIndex()==1 && list->label(0).toString()=="1",
+                              "candidate rendering / label / cursor");
+                        check(list->toPageable() && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"first page boundaries");
+                        list->candidate(0).select(&other); // A different context must never commit.
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine->keyEvent(entry,key);
+                        list->candidate(0).select(&ic); // Stale and busy.
+                    } else if (stage==1) {
+                        first=ic.inputPanel().candidateList();
+                        list->candidate(0).select(&ic); // Stale, even after DONE.
+                        first->toPageable()->prev(); // No page before the first.
+                        first->toPageable()->next();
+                        first->toPageable()->next(); first->candidate(0).select(&ic); // No duplicates while busy.
+                    } else if (stage==2) {
+                        last=ic.inputPanel().candidateList();
+                        check(last && last->size()==3 && last->cursorIndex()==0 && last->candidate(0).text().toString()=="j" &&
+                              last->toPageable()->hasPrev() && !last->toPageable()->hasNext(),"partial last page");
+                        first->candidate(0).select(&ic); // Old page must not select a new ordinal.
+                        last->toPageable()->next(); last->toPageable()->prev();
+                    } else if (stage==3) {
+                        retained=ic.inputPanel().candidateList();
+                        retained->candidate(2).select(&ic); retained->candidate(2).select(&ic);
+                        check(ic.commits.empty(),"click must wait for LE COMMIT");
+                    } else if (stage==4) {
+                        check(ic.commits==std::vector<std::string>{"c"} && !ic.inputPanel().candidateList() &&
+                              ic.inputPanel().preedit().toString()=="a","hide must remove cached candidates without clearing preedit");
+                        retained->candidate(0).select(&ic); // Hidden page.
+                        fcitx::KeyEvent secondKey(&ic,fcitx::Key(FcitxKey_a)); engine->keyEvent(entry,secondKey);
+                    } else if (stage==5) {
+                        ic.focusOut(); retained->toPageable()->next();
+                        fcitx::InputContextEvent deactivation(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine->deactivate(entry,deactivation);
+                    } else if (stage==6) {
+                        engine.reset();
+                        retained->candidate(0).select(&ic); retained->toPageable()->next(); // Safe after engine destruction.
+                        instance.eventLoop().exit(); return true;
+                    }
+                    ++stage;
+                }
+                timer->setNextInterval(1000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    retained->candidate(0).select(nullptr);
+    retained->toPageable()->next(); // Both the context and engine have been destroyed.
+    mock.wait();
+    std::cout << "PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards\n";
+}
+void securityTest() {
+    Mock mock([](int) {});
+    fcitx::EventLoop loop; unsigned failures=0;
+    AsyncClient client(loop,[](const Request &,const Reply &) {},[&](const std::string &) { ++failures; });
+    chmod(mock.directory.c_str(),0755);
+    check(!client.connect(mock.path) && failures==1,"public socket parent must be rejected");
+    chmod(mock.directory.c_str(),0700); chmod(mock.path.c_str(),0666);
+    check(!client.connect(mock.path) && failures==2,"public socket must be rejected");
+    check(!client.connect("relative.sock") && failures==3,"relative socket must be rejected");
+    std::cout << "PASS private-directory / socket-mode / absolute-path validation\n";
+}
+void realTest(const char *socket) {
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
+    char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
+    optind=0;
+    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+    auto key=[&](fcitx::KeySym sym) {
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym)); engine.keyEvent(entry,event);
+        check(event.filtered()&&event.accepted(),"real worker unavailable / key not accepted");
+    };
+    auto convert=[&](const std::string &word) {
+        for (unsigned char c : word) key(static_cast<fcitx::KeySym>(c));
+        key(FcitxKey_space); key(FcitxKey_space);
+    };
+    convert("kanji"); unsigned stage=0; uint64_t idleStart=0; std::string expected;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (!engine.busy()) {
+                if (stage==0) {
+                    expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"real preedit missing");
+                    check(ic->inputPanel().clientPreedit().empty(),"inline preedit must be empty");
+                    std::cout << "REAL preedit=" << expected << '\n'; key(FcitxKey_Return); ++stage;
+                } else if (stage==1) {
+                    check(ic->commits==std::vector<std::string>({expected}),"LE commit must match current preedit");
+                    std::cout << "PASS real LE commit through Fcitx context=" << expected << '\n';
+                    convert("hashi"); key(FcitxKey_Escape); ++stage;
+                } else if (stage==2) {
+                    std::cout << "REAL after Esc preedit=" << ic->inputPanel().preedit().toString()
+                              << " commits=" << ic->commits.size() << " forwards=" << ic->forwards.size() << '\n';
+                    check(ic->inputPanel().preedit().empty() && ic->commits.size()==1,"Esc must cancel without commit");
+                    key(FcitxKey_Return); ++stage;
+                } else if (stage==3) {
+                    check(ic->forwards.size()==1 && ic->forwards[0].sym()==FcitxKey_Return && ic->commits.size()==1,"Enter FORWARD must occur once");
+                    std::cout << "PASS real Esc / Enter FORWARD once\n";
+                    idleStart=fcitx::now(CLOCK_MONOTONIC); ++stage;
+                } else if (stage==4 && fcitx::now(CLOCK_MONOTONIC)-idleStart>=12000000) {
+                    key(FcitxKey_a); ++stage;
+                } else if (stage==5) {
+                    check(!ic->inputPanel().preedit().empty(),"heartbeat failed during idle");
+                    std::cout << "PASS real 12-second idle / STATE heartbeat / resumed input\n";
+                    key(FcitxKey_Escape); ++stage;
+                 } else if (stage==6) {
+                     convert("kanji"); ++stage;
+                 } else if (stage==7) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->size()>0 && list->toPageable() && list->toPageable()->hasNext(),"real candidate first page missing");
+                     list->toPageable()->next(); ++stage;
+                 } else if (stage==8) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->toPageable()->hasPrev(),"real next page missing");
+                     list->toPageable()->prev(); ++stage;
+                 } else if (stage==9) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"real previous page did not return");
+                     list->toPageable()->next(); ++stage;
+                 } else if (stage==10) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->size()>0 && list->toPageable()->hasPrev(),"real second page missing");
+                     expected=list->candidate(0).text().toString();
+                     list->candidate(0).select(ic.get());
+                     list->candidate(0).select(ic.get()); // Duplicate selection must be ignored.
+                     ++stage;
+                 } else if (stage==11) {
+                     check(ic->commits.size()==2 && ic->commits.back()==expected,"real page-two click must commit current LE candidate exactly once");
+                     check(!ic->inputPanel().candidateList(),"real click must hide candidates");
+                     std::cout << "PASS real Fcitx candidate pages next / prev / page-two click commit=" << expected << '\n';
+                     ic.reset(); ++stage;
+                 } else if (stage==12) {
+                    instance.eventLoop().exit(); return true;
+                }
+            }
+            timer->setNextInterval(10000); timer->setOneShot(); return true;
+        });
+    auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+20000000,1,
+        [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("real worker test hung"); });
+     check(instance.eventLoop().exec(),"real event loop failed"); check(stage==12,"real test incomplete");
+    std::cout << "PASS real context destruction (headless; not GUI verification)\n";
+}
+int main(int argc, char **argv) {
+    std::cout << std::unitbuf;
+    try {
+        if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
+        protocolTests(); normalTest();
+        for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
+        queueTest(); engineTest(); lateReplyTest(); candidateTest(); securityTest();
+        return 0;
+    } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
+}

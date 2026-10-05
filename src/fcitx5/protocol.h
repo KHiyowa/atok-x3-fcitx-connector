@@ -1,0 +1,41 @@
+#ifndef ATOK_FCITX_PROTOCOL_H
+#define ATOK_FCITX_PROTOCOL_H
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace atok {
+enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop,
+                       Snapshot=101, Commit, Forward, Error, Done };
+using Bytes = std::vector<uint8_t>;
+constexpr uint32_t MaxFrame = 1048576;
+struct Text {
+    std::string utf8;
+    // UTF16 boundaries -> UTF8 bytes; -1 is inside a surrogate pair.
+    std::vector<int> offsets;
+};
+struct SnapshotData {
+    bool focused=false, visible=false;
+    uint32_t total=0, ordinal=0, pageOrdinal=0, pageStart=0;
+    int cursor=0;
+    Text preedit;
+    std::vector<Text> candidates;
+};
+struct Request {
+    uint32_t type, session;
+    Bytes payload;
+};
+struct Reply {
+    uint32_t type=0, request=0, session=0, code=0;
+    Text text;
+    SnapshotData state;
+    std::array<uint32_t, 3> key{};
+};
+uint32_t u32(const uint8_t *p);
+void put(Bytes &out, uint32_t value);
+Bytes integers(std::initializer_list<uint32_t> values);
+Bytes encode(const Request &request, uint32_t id);
+Reply decode(const Bytes &frame);
+} // namespace atok
+#endif
