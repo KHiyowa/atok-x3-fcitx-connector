@@ -1271,3 +1271,17 @@ PropertyAuxのELF dynamic symbolをread-onlyで確認し、54個の `*_MainGtkTa
 追加解析の対象・優先順位・欲しいCSV/JSON仕様を
 `docs/propertyaux-schema-analysis-request-2026-10-06.md` に整理した。
 製品原本・既存証跡は変更せず、製品実行や広範な追加逆アセンブルは行っていない。
+
+## schema解析結果を受けたQt6実装計画（2026-10-06）
+
+後続 `docs/propertyaux-schema-analysis-2026-10-06.md` により、12設定table・238行
+（終端行含む）、54描画table・2009行、基本ページbindingの静的復元が報告された。
+前節の「schema全体の抽出はまだ」はその時点の記録。特殊codec・他ページbinding・
+default対・新clientでの動的往復には未確定が残る。
+
+利用者との方針修正により、項目別API／手書き画面でなく、抽出schemaを正規化して
+Qt6共通widgetからフォームを生成する計画を `docs/qt6-schema-settings-plan.md` に作成。
+純正LE AUXの保存・Finishを再利用し、LE ABIは32bit worker内に残す。
+汎用設定一覧を先行させ、全画面のcontrol結合や旧配置の完全復元を開始条件にしない。
+APIでのテキスト往復実証→汎用worker protocol→Qt単独試験→addon仲介統合の工程を定義。
+本追記は計画策定のみ。コード実装・追加実LE試験・Qt起動・ホスト変更は行っていない。
