@@ -1238,3 +1238,36 @@ network無効、read-only製品mount、非root、fresh store。ホストFcitx／
 データには未接続。実装変更・逆アセンブル・終了／入力中crashの調査なし。
 次は旧GUIの初回取得通信を公開IIIMPソースと比較して仕様化できる。
 詳細は `docs/evidence/propertyaux-x11-2026-10-05/`。raw traceとGUI画像は外部一時領域のみ。
+
+## fresh storeで入力方法radioをコンテナ再起動越しに確認（2026-10-06）
+
+network無効、read-only製品mount、UID1000、Xvfbの隔離Dockerを4回起動。
+他の実験storeを使わない専用の `investigation/connector-stores/
+property-method-restart-20261006/` を作り、LEのuser storeだけを同じ場所へbind mountした。
+各containerのiiimd、xbe、X11 clientとPropertyAuxは毎回終了・再作成し、同一storeを
+引き継いだ。
+
+1. store初回作成後、PropertyAuxの初期選択「ローマ字入力」を確認。
+2. 「カナ入力」を選択しOK。PropertyAuxが閉じた後、コンテナを終了。
+3. 同じstoreで新しいコンテナを起動しPropertyAuxを開くと、初期選択が
+   **「カナ入力」**。radio設定がコンテナ終了を越えて保存された。
+4. 同じstore上で「ローマ字入力」を選びOK。さらに別コンテナから開き直し、
+   初期選択が**「ローマ字入力」**であることを確認。検証storeを元の表示値へ復元した。
+
+よって「設定変更→保存→プロセス／コンテナ再起動→再取得→元値への復元」は画面上で実証。
+まだradio項目のPropertyAux内部key／enum値をpayload上で特定しておらず、IIIMF keyCode／
+keyCharを使ったカナ入力の文字挙動も未実証。raw traceにはAUX設定payloadがありうるため
+一時領域 `/tmp/opencode/propertyaux-investigation/` に限り、repoへはコピーしていない。
+専用storeはrepo外に残し、実ホーム・実ユーザーデータには接続していない。
+
+## 画面・設定schemaの一括復元へ方針変更（2026-10-06）
+
+利用者の指示で、項目ごとのGUI操作やAPI probe実装より、定義tableの探索を優先。
+同梱IIIMFソースには対応UIソースが見つからず、製品treeにも外部UI resourceは未発見。
+PropertyAuxのELF dynamic symbolをread-onlyで確認し、54個の `*_MainGtkTable` と
+11個の末尾 `ProfItem` の表を確認（suffix違い `g_DrmSearchProfItem2` も別に存在）。
+既存逆アセンブルから、描画table／設定table／画面Get・Set bindingを結合する解析起点を
+特定した。実ソースの発見、schema全体の抽出、公開APIによる設定値のテキスト取得はまだ。
+追加解析の対象・優先順位・欲しいCSV/JSON仕様を
+`docs/propertyaux-schema-analysis-request-2026-10-06.md` に整理した。
+製品原本・既存証跡は変更せず、製品実行や広範な追加逆アセンブルは行っていない。
