@@ -1,6 +1,6 @@
 # 新環境・新セッションへの引き継ぎ
 
-更新日: 2026-10-03。プロジェクト名: **ATOK X3 Fcitx Connector**。
+更新日: 2026-10-05。プロジェクト名: **ATOK X3 Fcitx Connector**。
 最終対象はKubuntu / Fcitx5。まずこの文書、`README.md`、`docs/ipc-v1.md` を読むこと。
 
 ## 1. 最重要：移動するものとGitの状態
@@ -48,7 +48,7 @@ docs/HANDOFF.md
 ## 2. 現在地
 
 ```text
-Fcitx5 64bit C++ addon（未実装）
+Fcitx5 64bit C++ addon（単一contextのheadless試作済み、実GUIは未検証）
              │
 Unix domain socket IPC v1（GUIなし試作済み）
              │
@@ -61,9 +61,19 @@ workerは診断用interpositionやATOK内部関数の直呼びを含まない。
 実装とABIヘッダは外部treeに依存する。製品コードを置き換えたわけではない。
 `RTLD_LAZY`を使用する。`RTLD_NOW`には未解決シンボル問題があり、変更しない。
 
-今動くのは**fresh storeの隔離コンテナでのCLI入力**。
-Fcitx5への登録、Kubuntuの実入力、実ホームの設定／ユーザー辞書への接続、
+今動くのは**fresh storeの隔離コンテナでのCLI入力とFcitx5 API経由のheadless入力**。
+ホストFcitx5への登録、Kubuntuの実GUI入力、実ホームの設定／ユーザー辞書への接続、
 自動起動、インストール、パッケージングは未実装。
+
+2026-10-05の追加: 既存Docker回帰分を `4a1f523` にコミット後、
+`src/fcitx5/`、CMake、Ubuntu 26.04 / Fcitx5 5.1.19のDockerビルドを追加した。
+nonblocking IPC、限定キー変換、panel preedit、LE commit、未消費キー返却、
+障害時の無効化とheartbeatを試作。候補UI・複数context・汎用resetは未対応。
+詳細・再現手順・制限は **`docs/fcitx5-prototype.md`**。
+ホストにはFcitx5未導入（APT候補5.1.19-1）で、エージェントのsessionはTTY。
+その後、利用者がFcitx5とQt/GTK frontendを導入し、KDE Wayland上の稼働を確認した。
+GUI試験の手動手順は `docs/gui-trial.md`。通常configを変更せず専用profileを使用し、
+`tools/gui/worker.sh` でsingle-useのfresh store workerを起動する。実GUI入力は未検証。
 
 ### 検証済み
 
@@ -99,7 +109,7 @@ frontendで経路が異なるため、1つのアプリの成功を全経路の�
 `XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, `DISPLAY` は参考になるが、稼働中の入力経路も
 確認する。必要なパッケージはそのKubuntu版で確認して導入する。
 候補はGCC multilib、make、Python3、Docker、およびFcitx5のcore/config/utils開発
-パッケージ、CMake、C++ compiler。現在のリポジトリにはCMakeのaddon targetはない。
+パッケージ、CMake、C++ compiler。CMakeのaddon targetは追加済み（DockerではC++20）。
 未確認の環境変数設定やKWin入力メソッド設定を一律に上書きせず、既存設定を記録する。
 
 ## 4. 外部資産と初回再現
@@ -174,7 +184,13 @@ python3 tools/audit_repository.py --working-tree
 - **終了処理・入力中crashの調査は保留**。明示的lifecycle＋`_Exit`は試験上の回避。
   Ubuntuのcrashを証拠なしにIIIMF／ATOKのせいにしない。
 
-## 6. 次の作業（推奨順）
+## 6. 接続計画と次の作業
+
+以下の1〜4は当初の計画。2026-10-05に移動先CLI回帰、対象API／Docker環境、
+最小C++ addon＋非同期IPC＋単一contextのheadless実LE接続まで実装・検証した。
+現wireの10秒timeoutには2秒間隔のidle STATEで対応し、worker自体は変更していない。
+次は候補UI／複数contextを追加するか、利用者の承認後に実GUIの初期試験へ進む。
+汎用resetは未対応で、frontend reset要求時は試作接続を停止する。
 
 1. 上の環境確認とCLI回帰を移動先で実行。失敗したらaddonへ進む前に切り分ける。
 2. Fcitx5 API／実session設定を確認し、user/config mappingとキー変換を設計。
@@ -199,8 +215,8 @@ python3 tools/audit_repository.py --working-tree
 ```text
 ATOK X3 Fcitx Connectorの続きをお願いします。
 まず docs/HANDOFF.md, README.md, docs/ipc-v1.md を読み、git statusを確認してください。
-32bit C workerとUnix socket IPCは試作・回帰済み、64bit Fcitx5 addonは未実装です。
-移動先Kubuntuの環境とCLI回帰を確認した後、Fcitx5接続を進めたいです。
+32bit C workerとUnix socket IPCは試作・回帰済み、64bit Fcitx5 addonも最小試作済みです。
+docs/fcitx5-prototype.mdを読み、headless検証と実GUI未検証を区別して続きを進めてください。
 製品バイナリ・辞書・ユーザーデータ・同梱ソースはリポジトリへ入れないでください。
 終了・入力中crashの調査は引き続き保留。実ユーザーデータへの接続はまだ行わず、
 fresh storeの隔離検証から始めてください。調査成果は docs/evidence/REPORT.md へ追記。

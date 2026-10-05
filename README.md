@@ -1,8 +1,9 @@
 # ATOK X3 Fcitx Connector
 
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
-現在は **32bit C LE worker＋Unix socket IPCのGUIなし試作** まで。
-Fcitx5アドオンとインストーラーはまだありません。実ユーザーデータには未接続です。
+現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオンの最小試作** まで。
+単一contextのheadless入力検証済み。実GUI、候補UI、インストーラーは未完成で、
+実ユーザーデータには未接続です。
 
 **新環境・新セッションで再開する場合は [docs/HANDOFF.md](docs/HANDOFF.md) を先に読んでください。**
 IPC追加分と引き継ぎ文書を含む最新コミットを移動してください。
@@ -12,6 +13,7 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 
 - `src/host/`: 実環境向け実装の基礎となるCアダプター。
 - `src/worker/`, `src/ipc/`: 診断用介入を含まないworkerとIPC framing。
+- `src/fcitx5/`: 64bit C++アドオン、非同期IPC、限定キー変換。
 - `tests/unit/`: 製品コードを実行しない単体試験。
 - `tests/ipc/`: 64bitクライアントから実32bit workerへの隔離試験。
 - `tools/probe/`: 32bit LE診断ホストと再現試験。実運用コードではありません。
@@ -26,6 +28,9 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 
 Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の手順で、
 ホストに開発パッケージを導入せずCLI回帰を実行できます。
+Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
+実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
+worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
 IIIMF ABIヘッダは外部ソースtreeから参照します。
@@ -72,8 +77,11 @@ BasicAux所有先はfocus切替時に明示的に再登録する方式です。�
 候補属性、汎用reset、並行処理、長時間安定性は未完成。
 終了・入力中クラッシュの調査は保留中です。
 
-将来のFcitx5側は64bit C++アドオンとして、今回の32bit C workerへIPC接続する予定です。
-まだKubuntuでの入力確認を済ませたという意味ではありません。
+Fcitx5 5.1.19向けの64bit C++アドオンと非同期IPCを試作しました。Docker内で
+loader、模擬context、実LEへの単一context接続を確認済みです。
+基本変換は利用者がKate Waylandで確認済みです。候補一覧・クリック確定・ページ送りは
+追加しDocker headlessで検証済みですが、実GUIの候補操作は未確認です。
+複数context・汎用resetは未対応です。
 
 ## 証跡と配布
 

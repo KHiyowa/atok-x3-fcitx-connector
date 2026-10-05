@@ -36,6 +36,8 @@ runnerの既定動作は従来どおり `python:3.11-slim` とホストの `/lib
 ログは `build/docker/check.log`、`build/ipc/`、`tools/probe/*.log`。
 保存済みの `docs/evidence/` のログは上書きしない。
 これはCLI回帰であり、Fcitx5／Waylandでの実入力検証ではない。
+Fcitx5アドオンの別イメージでのビルド・headless試験は
+[Fcitx5最小試作](fcitx5-prototype.md) を参照。
 
 この環境ではnative ASan試験のPIE実行形式に断続的な起動失敗を観測したため、
 単体試験のsanitizer版は非PIEでビルドする。ASan/UBSanは引き続き有効。

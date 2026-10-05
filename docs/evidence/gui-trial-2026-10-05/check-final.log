@@ -1,0 +1,21 @@
+PASS prepare: absent/present config, private backup, original unchanged
+PASS isolated profile and addon search paths with packaged Fcitx (no GUI)
+PASS worker command: fresh tmpfs, same UID, no network/Docker socket
+I2026-10-05 03:17:18.015861 instance.cpp:1420] Override Enabled Addons: {}
+I2026-10-05 03:17:18.023501 instance.cpp:1421] Override Disabled Addons: {all}
+W2026-10-05 03:17:18.025490 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+I2026-10-05 03:17:18.025541 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+I2026-10-05 03:17:18.025588 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+I2026-10-05 03:17:18.025600 instance.cpp:401] Generated groups: [Default]
+E2026-10-05 03:17:18.025625 instance.cpp:1430] Couldn't find keyboard-us
+REAL preedit=漢字
+PASS real LE commit through Fcitx context=漢字
+REAL after Esc preedit= commits=1 forwards=0
+PASS real Esc / Enter FORWARD once
+PASS real 12-second idle / STATE heartbeat / resumed input
+PASS real context destruction (headless; not GUI verification)
+Worker exited: 0; use a new trial for retry.
+Worker stopped. Fresh tmpfs store is discarded; logs retained.
+PASS real worker lifecycle / headless input / single-use rejection
+PASS worker signal stop before client connection
+PASS worker duration stop before client connection
