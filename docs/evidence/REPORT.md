@@ -682,3 +682,38 @@ Up試験の最初のIPCクライアントはkeysymをkeyCodeへ入れていた�
 現環境にWaylandがないとのユーザー申告を受け、Kubuntu側の新環境・新セッションで再開するため `atok-x3-fcitx-connector/docs/HANDOFF.md` を整備した。GUIなしでもworker／IPC／キー変換の単体開発は継続でき、addonのビルドにもGUIは不要。ただしFcitx5開発ライブラリは必要で、実入力・候補UI・focus・toolkit連携の確認には稼働中Fcitx5とGUI、Wayland固有経路の確認には実Wayland sessionが必要。ここではGUI設定変更やaddon実装を追加していない。
 
 引き継ぎ文書には現状、検証結果、外部tree構造、環境依存（multilib、既存Docker image、host UID=1000）、再現手順、キー／文字列／状態の設計上の注意、次の作業、保留事項、新セッションへ貼る開始文を記載した。**IPC追加分と引き継ぎ文書は未コミット**であり、HEAD `2242ef8` のcloneだけでは移動できない。未追跡ファイルを含むworking treeとGit metadataを移すか、利用者が確認して追加コミットしてから移す。製品資産は引き続き別保管し、生成物は再ビルドする。
+
+## Docker中心の新環境での再検証（2026-10-05）
+
+実HEADは `893efa9`、開始時の未追跡ファイルは前の依頼で作成した `AGENTS.md`。
+ホストはUbuntu 26.04.1 LTS / Linux x86_64、UID=1000、Docker Engine 29.8.2。
+ホストに `/lib32` と `/usr/lib32` はなく、既存の試験用イメージもなかったため、
+ホストへ依存を導入せず `tools/docker/Dockerfile` で32bit開発・実行環境を構築した。
+GCC 12.2.0、Python 3.11.17、multilib、make、Git、Docker CLIをイメージ内に導入。
+製品資産はbuild contextに入れず、イメージにも同梱しない。
+
+`tools/docker/check.sh` は同じ絶対パスを共有する開発コンテナから既存runnerを実行する。
+runnerに試験イメージ選択とコンテナ内32bitライブラリ利用の設定を追加し、
+従来のホストライブラリmount方式も既定として保持した。
+開発controllerはホストDocker socketを利用するためsandboxではないが、
+実LE試験コンテナにはsocketを渡さず、network無効・製品読取専用・fresh storeを維持した。
+runtimeはリポジトリ外の既存コピーへbase＋up2 core/deを準備した。
+
+最初は全回帰試験成功後、Git不足で監査のみ失敗した。
+Git追加後、native PIE ASan単体試験が断続的に終了139となり、同一バイナリでも
+成功・失敗が混在した。非PIE版adapterは100回連続成功したため、単体試験の
+sanitizer版のみ `-fno-pie -no-pie` に変更し、ASan/UBSanを維持した。
+根本原因は未確定であり、製品／workerの障害と判断していない。
+
+最終的に `make test probe worker check-ipc check-probe` とworking-tree監査を
+コンテナ内で実行し終了コード0。adapter／wireの32bitとnative ASan/UBSanがPASS、
+IPC選択23/23、学習込み反復20/20、2sessionの保持と正しいcommit先、
+不正frame5種類の切断・exit=10、16session上限等を再確認した。
+probeも選択24/24、AUX交渉14/14、反復20/20、2sessionがPASS。
+その後native非PIE adapter／wire sanitizer版を各100回連続実行し、双方100/100 PASS。
+
+今回のログ・transcript・イメージ情報・パッケージ版・SHA256は
+`docs/evidence/docker-revalidation-2026-10-05/` に新規保存した。旧証跡は上書きしない。
+再現手順は `docs/docker-testing.md`。ホストへのパッケージ導入、実ユーザーデータ接続、
+GUI設定変更、Fcitx5／Wayland実入力検証は行っていない。
+終了処理・入力中クラッシュの調査は引き続き保留。

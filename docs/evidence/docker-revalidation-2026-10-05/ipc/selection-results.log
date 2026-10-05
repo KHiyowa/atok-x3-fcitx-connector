@@ -1,0 +1,47 @@
+WORKER selection-kanji-digit1 exit_status=0 expected=0
+PASS IPC selection kanji-digit1: ['感じ']
+WORKER selection-kanji-digit3 exit_status=0 expected=0
+PASS IPC selection kanji-digit3: ['幹事']
+WORKER selection-hashi-up exit_status=0 expected=0
+PASS IPC selection hashi-up: ['橋']
+WORKER selection-hashi-cycle exit_status=0 expected=0
+PASS IPC selection hashi-cycle: ['箸']
+WORKER selection-select3 exit_status=0 expected=0
+PASS IPC selection select3: ['幹事']
+WORKER selection-select10 exit_status=0 expected=0
+PASS IPC selection select10: ['完二']
+WORKER selection-toggle exit_status=0 expected=0
+PASS IPC selection toggle: ['漢字']
+WORKER selection-commit3 exit_status=0 expected=0
+PASS IPC selection commit3: ['幹事']
+WORKER selection-range exit_status=0 expected=0
+PASS IPC selection range: ['漢字']
+WORKER selection-nihongo-cache exit_status=0 expected=0
+PASS IPC selection nihongo-cache: ['にほんご']
+WORKER selection-nihongo-reading exit_status=0 expected=0
+PASS IPC selection nihongo-reading: ['にほんご']
+WORKER selection-nihongo-return exit_status=0 expected=0
+PASS IPC selection nihongo-return: ['日本語']
+WORKER selection-escape exit_status=0 expected=0
+PASS IPC selection escape: []
+WORKER selection-escape-newword exit_status=0 expected=0
+PASS IPC selection escape-newword: ['箸']
+WORKER selection-refocus exit_status=0 expected=0
+PASS IPC selection refocus: ['幹事']
+WORKER selection-repeat exit_status=0 expected=0
+PASS IPC selection repeat: ['幹事', '箸', '幹事']
+WORKER selection-next exit_status=0 expected=0
+PASS IPC selection next: ['幹事']
+WORKER selection-prev exit_status=0 expected=0
+PASS IPC selection prev: ['感じ']
+WORKER selection-page-next exit_status=0 expected=0
+PASS IPC selection page-next: ['完二']
+WORKER selection-page-prev exit_status=0 expected=0
+PASS IPC selection page-prev: ['感じ']
+WORKER selection-page-wrap exit_status=0 expected=0
+PASS IPC selection page-wrap: ['感じ']
+WORKER selection-last-page exit_status=0 expected=0
+PASS IPC selection last-page: ['観じ']
+WORKER selection-page-hidden exit_status=0 expected=0
+PASS IPC selection page-hidden: ['完二']
+PASS 23/23 applicable selection/state cases over IPC (RESET API intentionally absent)

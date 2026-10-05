@@ -1,0 +1,17 @@
+Mon Oct  5 02:15:08 UTC 2026
+gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+Copyright (C) 2022 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+Python 3.11.17
+sh tests/unit/test_adapter.sh
+PASS adapter: owned text, two-context isolation, validation, preedit deltas, core-only commit
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer:DEADLYSIGNAL
+Segmentation fault (core dumped)
+make: *** [Makefile:3: test] Error 139

@@ -24,6 +24,9 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 
 ## ビルド・検証
 
+Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の手順で、
+ホストに開発パッケージを導入せずCLI回帰を実行できます。
+
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
 IIIMF ABIヘッダは外部ソースtreeから参照します。
 

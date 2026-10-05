@@ -13,7 +13,7 @@ if options.working_tree:
     command += ["--others", "--exclude-standard"]
 names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
-special = {".gitignore", "Makefile", "tools/probe/passwd"}
+special = {".gitignore", "Makefile", "tools/probe/passwd", "tools/docker/Dockerfile"}
 errors = []
 count = 0
 for raw in names:

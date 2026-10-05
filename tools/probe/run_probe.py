@@ -2,13 +2,14 @@
 """Run the diagnostic in a disposable, offline, read-only container.
 
 Uses an already-present image; never pulls images or installs the product.
+32bit libraries may come from the host (legacy) or the selected image.
 The runtime copy holds base server libraries overlaid with up2 core/de.
 """
 import pathlib
 import subprocess
 import sys
 import argparse
-from external_paths import assets, runtime, outside
+from external_paths import assets, runtime, outside, test_image, test_library_mounts
 
 parser = argparse.ArgumentParser()
 parser.add_argument("mode", nargs="?", default="lazy")
@@ -52,9 +53,8 @@ command = [
     "--mount", f"type=bind,source={runtime_dir},target=/opt/atokx3/lib/server,readonly",
     "--mount", f"type=bind,source={external / 'root/etc/opt/atokx3'},target=/etc/opt/atokx3,readonly",
     "--mount", f"type=bind,source={probe / 'passwd'},target=/etc/passwd,readonly",
-    "--mount", "type=bind,source=/lib32,target=/lib32,readonly",
-    "--mount", "type=bind,source=/usr/lib32,target=/usr/lib32,readonly",
 ]
+command += test_library_mounts()
 for name, value in {
     "PROBE_KEYS": options.keys, "PROBE_EXIT_STYLE": options.exit_style,
     "PROBE_WORD": options.word,
@@ -81,7 +81,7 @@ tag = options.tag or mode
 if not tag.replace("-", "").replace("_", "").isalnum():
     raise SystemExit("tag must be a simple alphanumeric name")
 command += [
-    "--entrypoint=/lib32/ld-linux.so.2", "python:3.11-slim",
+    "--entrypoint=/lib32/ld-linux.so.2", test_image(),
     "--library-path", "/lib32:/usr/lib32:/opt/atokx3/lib/server",
     "/work/build/probe/le_probe",
     "/product/usr/lib/iiim/le/atokx3/atokx3.so",

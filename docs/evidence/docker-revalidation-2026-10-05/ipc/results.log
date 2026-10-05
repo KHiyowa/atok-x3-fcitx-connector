@@ -1,0 +1,19 @@
+PASS fragmented frame, duplicate/unknown session, invalid payload/key/action guards
+PASS two-session retained preedit/lookup and correctly routed commits: A=幹事 B=箸
+PASS AUX next-page and ordinal10 commit equals current core candidate
+PASS Esc invalidates selection; Enter forwarded rather than fabricated commit
+PASS nihongo cached-but-hidden page refuses forced selection
+PASS 20/20 learning-aware commits match current IPC candidates
+PASS 16-session limit enforced; slots released after destruction
+PASS session destruction/recreation does not reuse stale adapter state
+WORKER normal exit_status=0 expected=0
+WORKER oversize exit_status=10 expected=10
+PASS malformed frame disconnected: oversize
+WORKER short-frame exit_status=10 expected=10
+PASS malformed frame disconnected: short-frame
+WORKER wrong-version exit_status=10 expected=10
+PASS malformed frame disconnected: wrong-version
+WORKER partial-header exit_status=10 expected=10
+PASS malformed frame disconnected: partial-header
+WORKER partial-payload exit_status=10 expected=10
+PASS malformed frame disconnected: partial-payload

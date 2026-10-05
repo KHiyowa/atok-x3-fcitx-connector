@@ -13,7 +13,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools/probe"))
-from external_paths import assets, runtime
+from external_paths import assets, runtime, test_image, test_library_mounts
 from ipc_client import Client, integers, CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP, COMMIT, FORWARD
 
 lines = []
@@ -47,11 +47,11 @@ def worker(label, expected_exit=0):
             (runtime(), "/opt/atokx3/lib/server"),
             (external / "root/etc/opt/atokx3", "/etc/opt/atokx3"),
             (ROOT / "tools/probe/passwd", "/etc/passwd"),
-            ("/lib32", "/lib32"), ("/usr/lib32", "/usr/lib32"),
         ]:
             command += ["--mount", f"type=bind,source={source},target={target},readonly"]
+        command += test_library_mounts()
         command += ["--mount", f"type=bind,source={tmp},target=/ipc",
-                    "--entrypoint=/lib32/ld-linux.so.2", "python:3.11-slim",
+                    "--entrypoint=/lib32/ld-linux.so.2", test_image(),
                     "--library-path", "/lib32:/usr/lib32:/opt/atokx3/lib/server",
                     "/work/build/worker/atok-worker",
                     "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"]

@@ -1,0 +1,54 @@
+[
+    {
+        "Id": "sha256:70e03abaf499c07a67103cd5b912ab80ef19d9b6f28a3cf9577a787520198aa8",
+        "RepoTags": [
+            "atok-x3-test:bookworm"
+        ],
+        "RepoDigests": [
+            "atok-x3-test@sha256:70e03abaf499c07a67103cd5b912ab80ef19d9b6f28a3cf9577a787520198aa8"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-10-05T11:14:39.110213201+09:00",
+        "Config": {
+            "Env": [
+                "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "GPG_KEY=A035C8C19219BA821ECEA86B64E628F8D684696D",
+                "PYTHON_VERSION=3.11.17",
+                "PYTHON_SHA256=bfb74ad39efae27cda510f134ab408e00f9992c56851cfc0b1cdb5646da11599"
+            ],
+            "Cmd": [
+                "python3"
+            ]
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 1158876515,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:34467cc93912af891dfee8a3902adf9b4f355a9bca4eaa46f658d1181a21de0d",
+                "sha256:c868a373a60dec23674485a015ca034ecb59cab12c4e6d5cecad5272deef8fba",
+                "sha256:a313ed48c416cf820dfec3f272ea91db54f0d94258a2148740fc070c34ca0c93",
+                "sha256:9b4472240541b61b012c99ffb5489d1e356b5b8d7bcd875c9f5ff63b77258ceb",
+                "sha256:d8c03155d780159936382e031d1fa23a7439849897a40a591502c9d893285eb8"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-10-05T02:16:10.477655669Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:70e03abaf499c07a67103cd5b912ab80ef19d9b6f28a3cf9577a787520198aa8",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "pgqe8fe7i68z75ttjdrg3qbpa",
+                    "CreatedAt": "2026-10-05T11:16:10.486317039+09:00"
+                }
+            ]
+        }
+    }
+]
