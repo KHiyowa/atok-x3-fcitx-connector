@@ -11,9 +11,11 @@ namespace {
 using LookupCallback = std::function<void(uint32_t, uint32_t)>;
 class LookupWord : public fcitx::CandidateWord {
 public:
-    LookupWord(const std::string &text, uint32_t ordinal, LookupCallback callback,
+    LookupWord(const std::string &text, const std::string &comment, uint32_t ordinal, LookupCallback callback,
                fcitx::TrackableObjectReference<fcitx::InputContext> context)
-        : CandidateWord(fcitx::Text(text)), ordinal_(ordinal), callback_(std::move(callback)), context_(context) {}
+        : CandidateWord(fcitx::Text(text)), ordinal_(ordinal), callback_(std::move(callback)), context_(context) {
+        if (!comment.empty()) setComment(fcitx::Text(comment));
+    }
     void select(fcitx::InputContext *ic) const override {
         if (ic && context_.get()==ic) callback_(1, ordinal_);
     }
@@ -32,7 +34,7 @@ public:
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
             labels_.emplace_back(std::to_string(i+1));
-            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,
+            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,state.comments[i].utf8,
                 state.pageStart+i+1, callback_, context));
         }
     }

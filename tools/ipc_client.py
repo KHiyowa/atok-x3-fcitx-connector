@@ -6,7 +6,7 @@ import json
 CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
 SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
 MAX_FRAME = 1048576
-VERSION = 2
+VERSION = 3
 
 
 def integers(*values):
@@ -49,17 +49,21 @@ def snapshot(data):
         raise ValueError("missing feedback count")
     feedback_count = struct.unpack_from("!I", data, offset)[0]
     offset += 4
-    if feedback_count != len(preedit.encode("utf-16-be")) // 2 or offset + 4 * feedback_count != len(data):
+    if feedback_count != len(preedit.encode("utf-16-be")) // 2 or offset + 4 * feedback_count > len(data):
         raise ValueError("invalid feedback length")
     feedback = list(struct.unpack_from("!" + "I" * feedback_count, data, offset))
     if any(flags > 3 for flags in feedback):
         raise ValueError("invalid feedback flags")
     offset += 4 * feedback_count
+    comments = []
+    for _ in range(count):
+        comment, offset = text(data, offset)
+        comments.append(comment)
     if offset != len(data):
         raise ValueError("trailing snapshot data")
     return dict(focused=focused, visible=visible, total=total, ordinal=ordinal,
                 page_count=count, page_ordinal=page_ordinal, page_start=start,
-                caret=caret, preedit=preedit, candidates=candidates, feedback=feedback)
+                caret=caret, preedit=preedit, candidates=candidates, feedback=feedback, comments=comments)
 
 
 class Client:

@@ -1,7 +1,7 @@
-# IPC（現行v2、試作・未安定）
+# IPC（現行v3、試作・未安定）
 
-ファイル名は旧版から維持。v2はpreedit decorationを追加した非互換変更。
-workerとクライアントを同時に再ビルドし、新規trialを使用する。旧v1への自動fallbackはない。
+ファイル名は旧版から維持。v2はpreedit decoration、v3は候補コメントを追加した非互換変更。
+workerとクライアントを同時に再ビルドし、新規trialを使用する。旧版への自動fallbackはない。
 
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
@@ -14,7 +14,7 @@ workerとクライアントを同時に再ビルドし、新規trialを使用す
 | field | bytes | 意味 |
 |---|---:|---|
 | length | 4 | **このfieldを除く**frame全体のbytes。16〜1048576 |
-| version | 4 | 2のみ |
+| version | 4 | 3のみ |
 | type | 4 | 下表 |
 | request ID | 4 | 0禁止。clientは未完了IDを再利用しない |
 | session ID | 4 | clientが指定する非zero整数。STOPだけ0 |
@@ -75,7 +75,7 @@ SNAPSHOT: 次の8整数、preedit text、`page_count`件のcandidate text。
 ```text
 focused, visible, total, global_ordinal,
 page_count, page_ordinal, page_start, caret,
-preedit, candidates[page_count], feedback_count, feedback[feedback_count]
+preedit, candidates[page_count], feedback_count, feedback[feedback_count], comments[page_count]
 ```
 
 page_startは最初の候補の0-based index。候補iの通算ordinalはpage_start+i+1。
@@ -83,7 +83,15 @@ page_countは0〜9。hide後にも候補cacheが残り得るが、選択UIを表
 feedback_countはpreeditのUTF16単位数と一致。各feedbackはu32のdecoration bit:
 1=reverse（Fcitx HighLight）、2=underline。surrogate pairは同じ属性であること。
 preedit差分と属性差分を同時に再構築し、借用pointerをwireへ送らない。
-コメント／RGB属性／annotation、status、conversion on/off、他AUXは未export。
+commentsは候補と同順のtext。現BasicAux形式のstring_values[9+i]を対応付ける。
+空コメントは表示しない。末尾string_values[18]、RGB属性／annotation、status、
+conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以内。
+同音語用例のBasicAux `0x88100003`（8+n整数、3*n文字列、現在1〜9件対応）も保持する。
+各組は単語・意味・用例で、`0x88100001/2`のshow/hideに従い、表示中のみ
+候補本文と完全一致する組の意味＋改行＋用例をcommentsに載せる（pageコメントより優先）。
+新pageでは用例cacheを破棄し、lookup hide／focus離脱でも非表示にする。
+現形式の「taishou」で実証した対応で、任意辞典popup／全AUXの互換ではない。
+合計SNAPSHOTがframe上限を超える場合はworkerをfail-closedし、bufferへ書き込まない。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。

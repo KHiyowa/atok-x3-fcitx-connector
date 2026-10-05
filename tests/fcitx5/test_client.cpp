@@ -285,6 +285,10 @@ Bytes candidateState(uint32_t start=0, bool visible=true) {
         auto value=text({uint16_t('a'+start+i)}); data.insert(data.end(),value.begin(),value.end());
     }
     auto feedback=integers({1,1}); data.insert(data.end(),feedback.begin(),feedback.end());
+    for (uint32_t i=0;i<count;++i) {
+        auto comment=text({'n','o','t','e',0xd83d,0xde00});
+        data.insert(data.end(),comment.begin(),comment.end());
+    }
     return data;
 }
 void candidateTest() {
@@ -324,6 +328,7 @@ void candidateTest() {
                         list=ic.inputPanel().candidateList();
                         check(list && list->size()==9 && list->cursorIndex()==1 && list->label(0).toString()=="1",
                               "candidate rendering / label / cursor");
+                        check(list->candidate(0).comment().toString()=="note😀","candidate comment Unicode rendering");
                         check(list->toPageable() && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"first page boundaries");
                         list->candidate(0).select(&other); // A different context must never commit.
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine->keyEvent(entry,key);
@@ -443,6 +448,15 @@ void realTest(const char *socket) {
                  } else if (stage==7) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && list->size()>0 && list->toPageable() && list->toPageable()->hasNext(),"real candidate first page missing");
+                     unsigned comments=0;
+                     for (int i=0;i<list->size();++i) {
+                         if (!list->candidate(i).comment().toString().empty()) {
+                             ++comments;
+                             std::cout << "REAL candidate=" << list->candidate(i).text().toString()
+                                       << " comment=" << list->candidate(i).comment().toString() << '\n';
+                         }
+                     }
+                     std::cout << "REAL nonempty candidate comments=" << comments << '\n';
                      candidateCursor=list->cursorIndex(); key(FcitxKey_Down); stage=70;
                  } else if (stage==70) {
                      auto list=ic->inputPanel().candidateList();
@@ -497,8 +511,48 @@ void realTest(const char *socket) {
                  } else if (stage==15) {
                      check(ic->commits.size()==3 && ic->commits.back()==expected,"segment conversion LE commit");
                      std::cout << "PASS real segment highlight / Shift arrows move / Right extends / Left contracts / LE commit\n";
-                     ic.reset(); ++stage;
+                     convert("taishou"); ++stage;
                  } else if (stage==16) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->size()>0,"taishou candidates missing");
+                     for (int i=0;i<list->size();++i)
+                         std::cout << "REAL taishou candidate=" << list->candidate(i).text().toString()
+                                   << " comment=" << list->candidate(i).comment().toString() << '\n';
+                     key(FcitxKey_Up); stage=160;
+                 } else if (stage==160) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->candidate(list->cursorIndex()).text().toString()=="対象","select taishou target");
+                     key(FcitxKey_End); stage=161;
+                 } else if (stage==161) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->size()>0,"homonym candidate list missing");
+                     unsigned explained=0;
+                     for (int i=0;i<list->size();++i) {
+                         const auto word=list->candidate(i).text().toString();
+                         const auto comment=list->candidate(i).comment().toString();
+                         if (word=="対象" || word=="対照" || word=="対称") {
+                             check(comment.find('\n')!=std::string::npos,"homonym meaning and example missing");
+                             ++explained;
+                             std::cout << "REAL homonym=" << word << " comment=" << comment << '\n';
+                         }
+                     }
+                     check(explained==3,"taishou homonym explanations missing");
+                     key(FcitxKey_End,fcitx::KeyState::Shift); stage=162;
+                 } else if (stage==162) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->candidate(0).comment().toString().empty(),"Shift+End must hide homonym comments");
+                     key(FcitxKey_End); stage=163;
+                 } else if (stage==163) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && !list->candidate(0).comment().toString().empty(),"End must reopen homonym comments");
+                     list->candidate(0).select(ic.get()); stage=164;
+                 } else if (stage==164) {
+                     check(ic->commits.size()==4 && ic->commits.back()=="対象","homonym annotation must not enter commit");
+                     std::cout << "PASS real taishou End / Shift+End homonym meaning+example and text-only click commit\n";
+                     stage=17;
+                 } else if (stage==17) {
+                     ic.reset(); ++stage;
+                 } else if (stage==18) {
                     instance.eventLoop().exit(); return true;
                 }
             }
@@ -506,7 +560,7 @@ void realTest(const char *socket) {
         });
     auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+20000000,1,
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("real worker test hung"); });
-     check(instance.eventLoop().exec(),"real event loop failed"); check(stage==16,"real test incomplete");
+     check(instance.eventLoop().exec(),"real event loop failed"); check(stage==18,"real test incomplete");
     std::cout << "PASS real context destruction (headless; not GUI verification)\n";
 }
 int main(int argc, char **argv) {

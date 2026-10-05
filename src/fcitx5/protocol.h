@@ -22,6 +22,7 @@ struct SnapshotData {
     Text preedit;
     std::vector<uint32_t> feedback; // Decoration bits: reverse=1, underline=2; UTF16 units.
     std::vector<Text> candidates;
+    std::vector<Text> comments;
 };
 struct Request {
     uint32_t type, session;

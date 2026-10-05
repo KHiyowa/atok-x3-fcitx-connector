@@ -280,6 +280,12 @@ iml_inst *iml_execute_iml_wrapper(iml_session_t *session, iml_inst **head)
             for (int i = 0; draw->integer_values && i < draw->count_integer_values && i < 12; ++i)
                 printf("%s%#x", i ? "," : "", (unsigned)draw->integer_values[i]);
             putchar('\n');
+            if (getenv("PROBE_TRACE_ENGINE")) {
+                for (int i=0; draw->string_values && i<draw->count_string_values; ++i) {
+                    printf("aux_string index=%d ",i);
+                    log_text("value",&draw->string_values[i]);
+                }
+            }
             if (draw->aux_name && !strcmp(draw->aux_name, "jp.co.justsystem.atokx3.BasicAux") &&
                 draw->integer_values && draw->count_integer_values >= 4) {
                 int *v = draw->integer_values;
@@ -372,6 +378,7 @@ static void send_sequence(if_methods_t *methods, iml_session session, const char
         else if (!strcmp(token, "DOWNSYM")) send_key(methods, session, IM_VK_DOWN, 0xff54);
         else if (!strcmp(token, "ESC")) send_key(methods, session, IM_VK_ESCAPE, 0xff1b);
         else if (!strcmp(token, "BACKSPACE")) send_key(methods, session, IM_VK_BACK_SPACE, 0xff08);
+        else if (!strcmp(token, "END")) send_key(methods, session, IM_VK_END, 0xff57);
         else if (!strcmp(token, "PAGEUP")) send_key(methods, session, IM_VK_PAGE_UP, 0xff55);
         else if (!strcmp(token, "PAGEDOWN")) send_key(methods, session, IM_VK_PAGE_DOWN, 0xff56);
         else if (!strcmp(token, "UNFOCUS")) {

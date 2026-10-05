@@ -47,6 +47,15 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新追記（2026-10-05）: 以下の最小試作記述は当初時点のもの。
+候補一覧・クリック・ページ操作は追加済みで、利用者の実GUI成功報告もある。
+Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメント・同音語用例を追加。
+追加分はfresh store実LE headless／模擬suiteで確認、実GUIは未確認。
+同音語用例は`taishou`の候補でEnd表示／Shift+End非表示を実証した。
+現wireはv3（preedit decorationと候補コメント追加）。worker／addon／Python clientを
+同時再ビルドし、新規trialを使う。詳細は `docs/fcitx5-prototype.md` と `docs/gui-trial.md`。
+inline preeditは意図的に空。単一context／reset制限、終了調査保留は維持。
+
 ```text
 Fcitx5 64bit C++ addon（単一contextのheadless試作済み、実GUIは未検証）
              │

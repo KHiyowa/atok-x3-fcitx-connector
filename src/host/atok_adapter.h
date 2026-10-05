@@ -16,6 +16,9 @@ typedef void (*atok_output_fn)(void *user, atok_output_kind kind, const void *da
 typedef struct {
     int focused, visible, total, ordinal, page_ordinal, page_count, page_start;
     atok_text candidates[9];
+    atok_text comments[9];
+    int homonym_visible, homonym_count;
+    atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
     uint32_t *preedit_feedback; /* Owned decoration flags, one per UTF16 unit. */
     int caret;
@@ -35,6 +38,8 @@ void atok_adapter_focus(atok_adapter *, int focused);
  * Operand must already be a valid in-process ABI object, NOT untrusted bytes.
  */
 int atok_adapter_instruction(atok_adapter *, unsigned opcode, const void *operand);
+/* Visible same-word homonym explanation, otherwise the page's comment. */
+const atok_text *atok_adapter_comment(const atok_adapter *, int candidate_index);
 /* Requests live at a stable address until synchronous SendEvent returns.
  * Identity: GenericAux -> register BasicAux. Lookup: actions 1/2/4/5/6/7.
  */

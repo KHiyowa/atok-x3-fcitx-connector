@@ -2,7 +2,7 @@
 
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
 現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオンの最小試作** まで。
-単一contextのheadless入力検証済み。実GUI、候補UI、インストーラーは未完成で、
+単一contextのheadless入力検証済み。実GUIの全経路互換・インストーラーは未完成で、
 実ユーザーデータには未接続です。
 
 **新環境・新セッションで再開する場合は [docs/HANDOFF.md](docs/HANDOFF.md) を先に読んでください。**
@@ -80,7 +80,10 @@ BasicAux所有先はfocus切替時に明示的に再登録する方式です。�
 Fcitx5 5.1.19向けの64bit C++アドオンと非同期IPCを試作しました。Docker内で
 loader、模擬context、実LEへの単一context接続を確認済みです。
 基本変換は利用者がKate Waylandで確認済みです。候補一覧・クリック確定・ページ送りは
-追加しDocker headlessで検証済みですが、実GUIの候補操作は未確認です。
+追加しDocker headlessで検証済みで、利用者から実GUI候補操作の成功報告もあります。
+Backspace、矢印・ページキー・modifier、文節強調と伸縮、候補コメント・同音語用例も
+機能順に追加し、隔離headlessで検証済みです。追加分の実GUI操作は未確認です。
+現行IPCはv3で、worker／アドオン／クライアントを同時再ビルドしてください。
 複数context・汎用resetは未対応です。
 
 ## 証跡と配布

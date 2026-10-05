@@ -19,6 +19,56 @@ static int copy_text(atok_text *out, const IMText *in)
     *out = (atok_text){data, n};
     return 1;
 }
+static void clear_homonyms(atok_adapter *a)
+{
+    for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
+    a->homonym_count=0; a->homonym_visible=0;
+}
+const atok_text *atok_adapter_comment(const atok_adapter *a, int index)
+{
+    if (index<0 || index>=a->page_count) return NULL;
+    const atok_text *word=&a->candidates[index];
+    if (a->focused && a->visible && a->homonym_visible) {
+        for (int i=0;i<a->homonym_count;++i)
+            if (word->length && word->length==a->homonym_words[i].length &&
+                !memcmp(word->data,a->homonym_words[i].data,word->length*sizeof(UTFCHAR)))
+                return &a->homonym_notes[i];
+    }
+    return &a->comments[index];
+}
+static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
+{
+    const int *v=d->integer_values;
+    if (v[0]<8 || v[4]<1 || v[4]>9 || v[0]!=8+v[4] || v[1]!=3*v[4] || !d->string_values) return -1;
+    atok_text words[9]={{0}}, notes[9]={{0}};
+    for (int i=0;i<v[4];++i) {
+        atok_text meaning={0}, example={0};
+        int ok=copy_text(&words[i],&d->string_values[3*i]);
+        if (ok>0) ok=copy_text(&meaning,&d->string_values[3*i+1]);
+        if (ok>0) ok=copy_text(&example,&d->string_values[3*i+2]);
+        size_t separator=meaning.length && example.length ? 1 : 0;
+        size_t n=meaning.length+separator+example.length;
+        if (ok>0 && n<=MAX_TEXT) {
+            notes[i].data=calloc(n+1,sizeof(UTFCHAR)); notes[i].length=n;
+            if (!notes[i].data) ok=-1;
+            else {
+                if (meaning.length) memcpy(notes[i].data,meaning.data,meaning.length*sizeof(UTFCHAR));
+                if (separator) notes[i].data[meaning.length]='\n';
+                if (example.length) memcpy(notes[i].data+meaning.length+separator,example.data,example.length*sizeof(UTFCHAR));
+            }
+        } else ok=-1;
+        clear(&meaning); clear(&example);
+        if (ok<0) {
+            for (int j=0;j<9;++j) { clear(&words[j]); clear(&notes[j]); }
+            return -1;
+        }
+    }
+    int visible=a->homonym_visible;
+    clear_homonyms(a);
+    for (int i=0;i<9;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; }
+    a->homonym_count=v[4]; a->homonym_visible=visible;
+    return 1;
+}
 void atok_adapter_init(atok_adapter *a, atok_output_fn output, void *user)
 {
     *a = (atok_adapter){.output = output, .user = user};
@@ -27,13 +77,14 @@ void atok_adapter_destroy(atok_adapter *a)
 {
     clear(&a->preedit);
     free(a->preedit_feedback);
-    for (int i = 0; i < 9; ++i) clear(&a->candidates[i]);
+    clear_homonyms(a);
+    for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
     *a = (atok_adapter){0};
 }
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) a->visible = 0; /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; a->homonym_visible=0; } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -77,11 +128,19 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     if (d->count_integer_values < 4 || !d->integer_values) return -1;
     const int *v = d->integer_values;
     unsigned command = (unsigned)v[2];
+    if (command>=0x88100001u && command<=0x88100003u) {
+        if (v[0]!=d->count_integer_values || v[1]!=d->count_string_values) return -1;
+        if (command==0x88100003u) return homonyms(a,d);
+        if (v[0]!=4 || v[1]!=0) return -1;
+        a->homonym_visible=command==0x88100001u;
+        return 1;
+    }
     if (command < 0x81101001u || command > 0x81101004u) return 0;
     if (v[0] != d->count_integer_values || v[1] != d->count_string_values) return -1;
     if (command == 0x81101001u || command == 0x81101002u) {
         if (v[0] != 4 || v[1] != 0) return -1;
         a->visible = command == 0x81101001u && a->focused;
+        if (!a->visible) a->homonym_visible=0;
         return 1;
     }
     if (command == 0x81101004u) {
@@ -96,15 +155,21 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         v[6] < 1 || v[6] > 9 || v[7] < 1 || v[7] > v[6] ||
         v[5] < v[7] || v[5] - v[7] > v[4] - v[6]) return -1;
     atok_text next[9] = {{0}};
+    atok_text comments[9] = {{0}};
     for (int i = 0; i < v[6]; ++i) {
-        if (copy_text(&next[i], &d->string_values[i]) < 0) {
-            for (int j = 0; j < 9; ++j) clear(&next[j]);
+        if (copy_text(&next[i], &d->string_values[i]) < 0 ||
+            copy_text(&comments[i], &d->string_values[9+i]) < 0) {
+            for (int j = 0; j < 9; ++j) { clear(&next[j]); clear(&comments[j]); }
             return -1; /* Do not partially overwrite the previous page. */
         }
     }
-    for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); a->candidates[i] = next[i]; }
+    for (int i = 0; i < 9; ++i) {
+        clear(&a->candidates[i]); a->candidates[i] = next[i];
+        clear(&a->comments[i]); a->comments[i] = comments[i];
+    }
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
+    clear_homonyms(a); /* A new page must not reuse an earlier explanation. */
     return 1; /* Page data alone never opens the UI. */
 }
 int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)

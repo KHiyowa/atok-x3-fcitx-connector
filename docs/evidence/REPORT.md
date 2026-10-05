@@ -947,3 +947,29 @@ Rightで「わたしはに」へ区切りを伸ばし、Leftで戻し、Space再
 製品helpの標準style表も照合し、Shift左右の移動を伸縮と混同しないよう試験を修正した。
 通常／ASan/UBSan suite、32bit adapter／wire、CLI回帰、fresh store実LEをPASS。
 実GUIの文節操作は未確認。インラインは引き続き空。workerとaddonは同時再ビルドが必要。
+
+## 機能別拡充4: 候補コメント（2026-10-05）
+
+現BasicAux 19文字列形式の9+iを候補iのコメントとしてowned copyし、候補本文と同時に
+transactionalに置換する。IPC v3で同数のコメントを送信し、Fcitx CandidateWord::commentに
+設定する。空コメントは非表示、注釈はcommitへ含めない。末尾情報／辞典popupは対象外。
+合計payloadが1MiBのwire上限を超える場合、送信bufferへ書き込む前にfail-closedする。
+模擬suiteで非BMP文字を含むコメント表示、本文のみのLE確定、adapterで借用値のcopyと
+不正コメントによるpage更新の拒否を検証。実LEのfresh store「kanji」は空コメントのため、
+非空コメントを実LEから取得／実GUIで表示したという確認ではない。
+最終版で通常／ASan/UBSan suite、adapter／wire／CLI回帰、実LEを再検証する。
+
+### 利用者提案「対象」での同音語用例実証
+
+`taishou`のpageコメントは空だったが、製品helpの
+`at04_useful/pr_jmed_homonym_on.html`／`pr_jmed_homonym_auto.html`にEnd表示の説明があり、
+標準styleのEndをfresh storeで送信するとBasicAux `0x88100003`の別通知を得た。
+今回の形式は11整数／9文字列（3組の単語・意味・用例）、続いて`0x88100001`のshow。
+pageコメントの9+iと同音語用例の別通知は別物であることを確認した。
+adapterで同音語組をowned copy、意味と用例を改行で結合し、show中だけ完全一致する
+候補本文の注釈へ対応付ける。hide／focus離脱で非表示、新pageでcacheを破棄する。
+pageコメントより優先し、該当しない候補はpageコメントへ戻す。現在1〜9組の形式に限定。
+実LE headlessで「対象」「対照」「対称」の非空意味・用例、Shift+Endで非表示、
+Endで再表示、クリックで「対象」本文だけのCOMMITを確認。実GUI成功とは扱わない。
+模擬／ASan/UBSan、32bit adapter／wire、CLI回帰も最終版でPASS。
+証跡は `docs/evidence/fcitx5-keyboard-comments-2026-10-05/`。

@@ -81,9 +81,9 @@ shared module読み込みは別のloader suiteで確認する。
   自動replay・再接続をしない。DONE前にCOMMITを受けても、それを再送しない。
 - **単一context限定**。最初にactivateしたcontextをsessionへ対応させ、
   別contextはpass-through。context破棄時はDESTROY、遅延応答は破棄する。
-- 大文字キーコード／小文字keyCharで英小文字、数字、Space、Enter、Esc、Upを変換。
-  UpのIIIMF codeは0x26。未検証のDown/Left/Right、Backspace、修飾付きキー等は
-  workerへ渡さずpass-through。Repeat markerだけは除外して送信する。
+- キー変換は英大小文字、数字、Space、Enter、Esc、Backspace、矢印、ページキー、
+  Home/End、Delete、F6〜F10。Shift/Ctrl/Alt/Metaは明示的にIIIMF bitへ変換する。
+  Super/Hyper/AltGr等はpass-through。候補表示中のUp/Down、PageUp/DownはLOOKUPを使う。
 - KEYを送った元イベントはacceptし、LEのFORWARDが来た時だけ保存した元の
   raw key・時刻を返す。異なるキー／重複FORWARDは接続を停止する。
   KEY releaseと未対応キーも先行要求の後へ並べるが、releaseはLEへ送らない。
@@ -130,7 +130,20 @@ Fcitx5ログ・期待値との差を共有する。全体の設定や環境変�
   処理待ち・古い一覧・異なるcontextのクリックを拒否し、連打で重複commitしない。
   engine／contextを破棄した後にUIがcallbackを保持してもアクセスしない。
 - COMMITだけを確定文字列として使用する。hideは候補一覧だけを消し、preeditを取消しと扱わない。
-- ページ端ではUIボタンを無効化。任意pageジャンプ、候補注釈、PageUp/PageDownキー割当は未対応。
+- ページ端ではUIボタンを無効化。任意pageジャンプは未対応。
+  その後、ページキーと候補注釈、preedit decorationを追加した（現行IPC v3）。
+
+## 機能別拡充（2026-10-05）
+
+Backspace、キー／modifier、文節強調・伸縮、候補コメントの順に追加した。
+reverse／underlineの区間はLE feedbackの差分を保持して描画する。
+標準styleの文節移動はShift＋左右、伸縮は左右のみ。LEの応答を使い、ローカルで文節を作らない。
+コメントはBasicAux現在pageの各候補に対応させ、CandidateWord::commentへ渡す。
+本文と注釈を混ぜてcommitしない。空のコメントは非表示。
+同音語用例の別通知も取り込み、Endで表示／Shift＋Endで非表示にできる。
+表示中は本文と完全一致する単語の意味・用例を注釈へ対応させる（1〜9組の現形式）。
+電子辞典popupや任意の他AUXを代替するものではない。
+worker／addon／Python clientを同時更新する必要がある。RGB／annotationとinline preeditは対象外。
 
 模擬試験、通常／ASan/UBSan suite、実LEの次→前→次pageとpage2クリック相当の確定をPASS。
 実LE確認はGUIなしのInputContextとUI API呼出しであり、実マウス入力ではない。

@@ -43,6 +43,10 @@ static void output(void *user,atok_output_kind kind,const void *data)
 static void snapshot(host_session *s)
 {
     atok_adapter *a=&s->ui;
+    size_t required=40+6*a->preedit.length;
+    for (int i=0;i<a->page_count;++i)
+        required+=8+2*(a->candidates[i].length+atok_adapter_comment(a,i)->length);
+    if (required>WIRE_MAX-16) { fputs("snapshot output exceeds wire limit\n",stderr); _Exit(9); }
     unsigned char *buffer=malloc(WIRE_MAX-16);
     if (!buffer) _Exit(9);
     int fields[]={a->focused,a->visible,a->total,a->ordinal,a->page_count,
@@ -53,6 +57,10 @@ static void snapshot(host_session *s)
         n+=put_text(buffer+n,a->candidates[i].data,a->candidates[i].length);
     wire_put(buffer+n,a->preedit.length); n+=4;
     for (size_t i=0;i<a->preedit.length;++i) { wire_put(buffer+n,a->preedit_feedback[i]); n+=4; }
+    for (int i=0;i<a->page_count;++i) {
+        const atok_text *comment=atok_adapter_comment(a,i);
+        n+=put_text(buffer+n,comment->data,comment->length);
+    }
     send_message(W_SNAPSHOT,s->id,buffer,(uint32_t)n);
     free(buffer);
 }

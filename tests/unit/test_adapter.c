@@ -27,6 +27,8 @@ int main(void)
     atok_adapter_focus(&a, 1); atok_adapter_focus(&b, 1);
     UTFCHAR ac[] = {0x6f22, 0x5b57}, bc[] = {0x7bb8};
     IMText strings[19] = {{0}};
+    UTFCHAR comment[]={'n','o','t','e'};
+    strings[9]=text(comment,4);
     strings[0] = text(ac, 2);
     int v[43] = {43, 19, (int)0x81101003u, 0, 1, 1, 1, 1};
     IMAuxDrawCallbackStruct draw = {"jp.co.justsystem.atokx3.BasicAux", 1, 43, v, 19, strings};
@@ -35,6 +37,8 @@ int main(void)
     assert(atok_adapter_instruction(&b, IMM_AUX_DRAW_2, &draw) == 1);
     ac[0] = 0; bc[0] = 0; /* Source can be released/reused by the LE. */
     assert(a.candidates[0].data[0] == 0x6f22 && b.candidates[0].data[0] == 0x7bb8);
+    comment[0]='x';
+    assert(a.comments[0].length==4 && a.comments[0].data[0]=='n');
     atok_request request;
     assert(atok_adapter_lookup(&a, 1, 1, &request) == -1); /* Cache != show. */
     int show[] = {4, 0, (int)0x81101001u, 0};
@@ -47,8 +51,30 @@ int main(void)
     assert(atok_adapter_lookup(&a, 3, 0, &request) == -1);
     assert(atok_adapter_lookup(&b, 2, 1, &request) == -1);
     assert(sa.commits == 0 && sb.commits == 0); /* Selection never fabricates text. */
+    UTFCHAR hword[]={0x6f22,0x5b57}, meaning[]={'m'}, example[]={'e'};
+    IMText hstrings[]={text(hword,2),text(meaning,1),text(example,1)};
+    int hv[]={9,3,(int)0x88100003u,0,1,2,2,2,0x19a0001};
+    IMAuxDrawCallbackStruct hd={"jp.co.justsystem.atokx3.BasicAux",1,9,hv,3,hstrings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==1);
+    assert(atok_adapter_comment(&a,0)->data[0]=='n'); /* Information != show. */
+    int hs[]={4,0,(int)0x88100001u,0};
+    IMAuxDrawCallbackStruct hshow={"jp.co.justsystem.atokx3.BasicAux",1,4,hs,0,NULL};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
+    meaning[0]='x';
+    const atok_text *note=atok_adapter_comment(&a,0);
+    assert(note->length==3 && note->data[0]=='m' && note->data[1]=='\n' && note->data[2]=='e');
+    assert(atok_adapter_comment(&b,0)->data[0]=='n'); /* Session isolation. */
+    hstrings[2].char_length=32769;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==-1);
+    assert(atok_adapter_comment(&a,0)->data[0]=='m'); /* Failed updates are atomic. */
+    hs[2]=(int)0x88100002u;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
+    assert(atok_adapter_comment(&a,0)->data[0]=='n');
+    hs[2]=(int)0x88100001u;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
     atok_adapter_focus(&a, 0);
     assert(!a.visible && a.candidates[0].data[0] == 0x6f22);
+    assert(!a.homonym_visible && atok_adapter_comment(&a,0)->data[0]=='n');
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == 1 && !a.visible);
     atok_adapter_focus(&a, 1);
     assert(!a.visible); /* Refocus needs a fresh show. */
@@ -56,6 +82,11 @@ int main(void)
     show[0] = 3;
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == -1 && a.visible);
     show[0] = 4;
+    strings[9].char_length=32769;
+    draw = (IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux", 1, 43, v, 19, strings};
+    assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == -1);
+    assert(a.comments[0].length==4 && a.comments[0].data[0]=='n');
+    strings[9].char_length=4;
     strings[0] = text(ac, 2); strings[0].text.utf_chars = NULL;
     draw = (IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux", 1, 43, v, 19, strings};
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == -1);

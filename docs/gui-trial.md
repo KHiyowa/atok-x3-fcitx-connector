@@ -111,7 +111,14 @@ frontend resetで `prototype disabled` になる場合は記録して中止す�
 先頭へ戻して右キーで読みの区切りを1文字伸ばし、左で縮め、Spaceで再変換、Enterで確定する。
 現在の試験styleではShift＋左右は伸縮ではなく文節移動。styleを変えると割当も変わり得る。
 文節処理はLEに任せ、UI側で読みや確定を合成しない。inline preeditは引き続き空。
-preedit属性追加によりIPCはv2になったため、旧worker／addonのtrialは再利用しない。
+候補コメントも追加済み。LEがコメントを返す候補では、候補本文とは別の注釈として表示する。
+空のコメントから説明を合成しない。同音語情報は別通知も取り込む。
+`taishou` → Space → Space → Upで「対象」を選び、Endを押す。
+「対象」「対照」「対称」の意味・用例が注釈に現れ、Shift＋Endで消えることを確認する。
+候補クリックでは本文だけが確定され、意味・用例は文書に入らないことを確認する。
+この操作はfresh store実LEのheadlessで確認済みだが、非空注釈の実GUI表示は未確認。
+UI pluginによって注釈の配置・改行の扱いが異なる場合がある。
+属性／コメント追加によりIPCはv3になったため、旧worker／addonのtrialは再利用しない。
 
 KonsoleでのIME状態照会時にはfocusが移るため、結果だけでアプリfocus中の状態を断定しない。
 アプリ名／version、起動コマンド、表示preedit、確定文字、重複・欠落、worker／Fcitxログの
