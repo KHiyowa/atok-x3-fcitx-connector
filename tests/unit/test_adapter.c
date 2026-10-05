@@ -64,12 +64,18 @@ int main(void)
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == -1);
     UTFCHAR word[] = {'a', 'b'}, replacement[] = {'c'};
     IMText input = text(word, 2), replace = text(replacement, 1);
+    IMFeedback decorations[]={{IM_DECORATION_FEEDBACK,IMReverse},{IM_DECORATION_FEEDBACK,IMUnderline}};
+    IMFeedbackList feedback[]={{1,&decorations[0]},{1,&decorations[1]}};
+    input.feedback=feedback;
     IMPreeditDrawCallbackStruct delta = {0};
     delta.text = &input; delta.caret = 2;
     assert(atok_adapter_instruction(&a, IMM_PREEDIT_DRAW, &delta) == 1);
+    assert(a.preedit_feedback[0]==IMReverse && a.preedit_feedback[1]==IMUnderline);
+    decorations[0].value=0; /* Adapter owns the attributes, not just the text. */
     delta.text = &replace; delta.chg_first = 1; delta.chg_length = 1; delta.caret = 2;
     assert(atok_adapter_instruction(&a, IMM_PREEDIT_DRAW, &delta) == 1);
     assert(a.preedit.length == 2 && a.preedit.data[1] == 'c' && !b.preedit.length);
+    assert(a.preedit_feedback[0]==IMReverse && a.preedit_feedback[1]==0);
     delta.chg_first = 9;
     assert(atok_adapter_instruction(&a, IMM_PREEDIT_DRAW, &delta) == -1 && a.preedit.length == 2);
     assert(atok_adapter_instruction(&b, IMM_COMMIT, &replace) == 1);

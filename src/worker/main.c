@@ -51,6 +51,8 @@ static void snapshot(host_session *s)
     size_t n=32+put_text(buffer+32,a->preedit.data,a->preedit.length);
     for (int i=0;i<a->page_count;++i)
         n+=put_text(buffer+n,a->candidates[i].data,a->candidates[i].length);
+    wire_put(buffer+n,a->preedit.length); n+=4;
+    for (size_t i=0;i<a->preedit.length;++i) { wire_put(buffer+n,a->preedit_feedback[i]); n+=4; }
     send_message(W_SNAPSHOT,s->id,buffer,(uint32_t)n);
     free(buffer);
 }

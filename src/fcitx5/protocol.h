@@ -20,6 +20,7 @@ struct SnapshotData {
     uint32_t total=0, ordinal=0, pageOrdinal=0, pageStart=0;
     int cursor=0;
     Text preedit;
+    std::vector<uint32_t> feedback; // Decoration bits: reverse=1, underline=2; UTF16 units.
     std::vector<Text> candidates;
 };
 struct Request {

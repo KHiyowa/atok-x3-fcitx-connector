@@ -197,7 +197,17 @@ void Engine::reply(const Request &q, const Reply &r) {
         // Keep inline client preedit empty: Fcitx/toolkits may auto-commit it on unfocus.
         fcitx::Text text;
         if (!r.state.preedit.utf8.empty()) {
-            text.append(r.state.preedit.utf8, {fcitx::TextFormatFlag::Underline, fcitx::TextFormatFlag::DontCommit});
+            auto &state=r.state;
+            for (size_t first=0;first<state.feedback.size();) {
+                size_t end=first+1;
+                while (end<state.feedback.size() && state.feedback[end]==state.feedback[first]) ++end;
+                fcitx::TextFormatFlags flags(fcitx::TextFormatFlag::DontCommit);
+                if (state.feedback[first]&1) flags|=fcitx::TextFormatFlag::HighLight;
+                if (state.feedback[first]&2) flags|=fcitx::TextFormatFlag::Underline;
+                text.append(state.preedit.utf8.substr(state.preedit.offsets[first],
+                    state.preedit.offsets[end]-state.preedit.offsets[first]),flags);
+                first=end;
+            }
             text.setCursor(r.state.cursor);
         }
         ic->inputPanel().setPreedit(text);

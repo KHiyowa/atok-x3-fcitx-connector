@@ -17,6 +17,7 @@ typedef struct {
     int focused, visible, total, ordinal, page_ordinal, page_count, page_start;
     atok_text candidates[9];
     atok_text preedit;
+    uint32_t *preedit_feedback; /* Owned decoration flags, one per UTF16 unit. */
     int caret;
     atok_output_fn output;
     void *user;

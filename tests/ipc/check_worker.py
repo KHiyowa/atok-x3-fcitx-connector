@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools/probe"))
 from external_paths import assets, runtime, test_image, test_library_mounts
-from ipc_client import Client, integers, CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP, COMMIT, FORWARD
+from ipc_client import Client, integers, CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP, COMMIT, FORWARD, VERSION
 
 lines = []
 
@@ -167,11 +167,11 @@ def normal():
 
 def malformed():
     for label, data in [
-        ("oversize", integers(1048577, 1, STATE, 1, 1)),
-        ("short-frame", integers(15, 1, STATE, 1, 1)),
-        ("wrong-version", integers(16, 2, STATE, 1, 1)),
+        ("oversize", integers(1048577, VERSION, STATE, 1, 1)),
+        ("short-frame", integers(15, VERSION, STATE, 1, 1)),
+        ("wrong-version", integers(16, VERSION+1, STATE, 1, 1)),
         ("partial-header", b"\0\0"),
-        ("partial-payload", integers(20, 1, FOCUS, 1, 1) + b"\0"),
+        ("partial-payload", integers(20, VERSION, FOCUS, 1, 1) + b"\0"),
     ]:
         with worker(label, expected_exit=10) as path:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:

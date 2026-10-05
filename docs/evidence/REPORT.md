@@ -934,3 +934,16 @@ modifierとuppercase symbol、Ctrl+CのLE FORWARDによる元キー返却を模�
 raw Down送信だけでは今回の候補cursorが動かなかったため、候補UI操作として明示的に橋渡しした。
 通常／ASan/UBSan suiteとfresh store実LEのUp/Down往復・PageDown/UpをPASS。
 全modifier・追加キーの実LE機能を網羅した結果ではない。実機操作は未確認。
+
+## 機能別拡充3: 文節強調・移動・伸縮（2026-10-05）
+
+preeditの公開IMText feedbackからdecorationをUTF16単位ごとにowned copyし、
+差分置換で前後の属性も保持する。IPCをv2へ更新し、Fcitxでreverse→HighLight、
+underline→Underlineへ変換。surrogate途中の属性境界は拒否。RGB／annotationは未対応。
+文節伸縮自体は既存のキー送信とLEの差分応答を使う。UI側で文節を分割・確定しない。
+実LEで`watashihanihongowonyuuryokushimasu`の複数文節と強調を確認。
+Shift+Rightで注目を「わたしは」から「日本語を」へ移動、Shift+Leftで戻し、
+Rightで「わたしはに」へ区切りを伸ばし、Leftで戻し、Space再変換とLE確定を確認した。
+製品helpの標準style表も照合し、Shift左右の移動を伸縮と混同しないよう試験を修正した。
+通常／ASan/UBSan suite、32bit adapter／wire、CLI回帰、fresh store実LEをPASS。
+実GUIの文節操作は未確認。インラインは引き続き空。workerとaddonは同時再ビルドが必要。

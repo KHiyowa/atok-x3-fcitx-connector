@@ -106,6 +106,13 @@ Super/Hyper/AltGrは未対応でpass-through。設定やアプリのshortcutと�
 失敗時に同じキーを繰り返し送らない。
 frontend resetで `prototype disabled` になる場合は記録して中止する。
 
+文節試験（ATOK標準style）: `watashihanihongowonyuuryokushimasu` → Space → Space。
+パネルの注目文節が強調されることを確認し、Shift＋左右で注目文節を移動する。
+先頭へ戻して右キーで読みの区切りを1文字伸ばし、左で縮め、Spaceで再変換、Enterで確定する。
+現在の試験styleではShift＋左右は伸縮ではなく文節移動。styleを変えると割当も変わり得る。
+文節処理はLEに任せ、UI側で読みや確定を合成しない。inline preeditは引き続き空。
+preedit属性追加によりIPCはv2になったため、旧worker／addonのtrialは再利用しない。
+
 KonsoleでのIME状態照会時にはfocusが移るため、結果だけでアプリfocus中の状態を断定しない。
 アプリ名／version、起動コマンド、表示preedit、確定文字、重複・欠落、worker／Fcitxログの
 該当箇所を共有する（backupや製品資産は共有しない）。

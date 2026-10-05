@@ -41,6 +41,7 @@ Bytes text(std::initializer_list<uint16_t> units) {
 Bytes state(uint32_t caret=1) {
     Bytes data=integers({1,0,0,0,0,0,0,caret});
     auto value=text({0x3042,0xd83d,0xde00}); data.insert(data.end(), value.begin(), value.end());
+    auto feedback=integers({3,1,2,2}); data.insert(data.end(),feedback.begin(),feedback.end());
     return data;
 }
 struct Mock {
@@ -79,6 +80,11 @@ void protocolTests() {
     auto decoded=decode(response(q,Snapshot,state()));
     check(decoded.state.preedit.utf8=="あ😀", "UTF16 decode");
     check(decoded.state.cursor==3 && decoded.state.preedit.offsets==std::vector<int>({0,3,-1,7}),"caret mapping");
+    check(decoded.state.feedback==std::vector<uint32_t>({1,2,2}),"feedback decode");
+    auto badFeedback=state(); badFeedback.back()=1; // Split a surrogate pair's decoration.
+    bool feedbackRejected=false;
+    try { decode(response(q,Snapshot,badFeedback)); } catch (const std::exception &) { feedbackRejected=true; }
+    check(feedbackRejected,"split surrogate feedback must be rejected");
     for (auto bad : {response(q,Snapshot,state(2)), response(q,Commit,text({0xd800})),
                      response(q,Commit,text({0xdc00})), response(q,Commit,text({0})),
                      response(q,Done,integers({6})), response(q,999,{})}) {
@@ -220,6 +226,9 @@ void engineTest() {
             if (deactivated) { instance.eventLoop().exit(); return true; }
             if (ic.inputPanel().preedit().toString()=="あ😀") {
                 sawPreedit=true; check(ic.inputPanel().preedit().cursor()==3,"Fcitx UTF8 cursor");
+                check(ic.inputPanel().preedit().size()==2 &&
+                      ic.inputPanel().preedit().formatAt(0).test(fcitx::TextFormatFlag::HighLight) &&
+                      ic.inputPanel().preedit().formatAt(1).test(fcitx::TextFormatFlag::Underline),"preedit decoration runs");
                 check(ic.inputPanel().clientPreedit().empty(),"inline preedit must stay empty");
             }
             if (ic.forwards.size()==3) {
@@ -275,6 +284,7 @@ Bytes candidateState(uint32_t start=0, bool visible=true) {
     for (uint32_t i=0; i<count; ++i) {
         auto value=text({uint16_t('a'+start+i)}); data.insert(data.end(),value.begin(),value.end());
     }
+    auto feedback=integers({1,1}); data.insert(data.end(),feedback.begin(),feedback.end());
     return data;
 }
 void candidateTest() {
@@ -389,6 +399,14 @@ void realTest(const char *socket) {
         key(FcitxKey_space); key(FcitxKey_space);
     };
     convert("kanji"); unsigned stage=0; uint64_t idleStart=0; std::string expected; int candidateCursor=0;
+    auto highlighted=[&] {
+        std::string result;
+        const auto &preedit=ic->inputPanel().preedit();
+        for (size_t i=0;i<preedit.size();++i)
+            if (preedit.formatAt(i).test(fcitx::TextFormatFlag::HighLight)) result+=preedit.stringAt(i);
+        return result;
+    };
+    std::string originalSegment;
     auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (!engine.busy()) {
@@ -454,8 +472,33 @@ void realTest(const char *socket) {
                      check(ic->commits.size()==2 && ic->commits.back()==expected,"real page-two click must commit current LE candidate exactly once");
                      check(!ic->inputPanel().candidateList(),"real click must hide candidates");
                      std::cout << "PASS real Fcitx candidate pages next / prev / page-two click commit=" << expected << '\n';
-                     ic.reset(); ++stage;
+                     convert("watashihanihongowonyuuryokushimasu"); ++stage;
                  } else if (stage==12) {
+                     originalSegment=highlighted();
+                     std::cout << "REAL selected segment=" << originalSegment << " preedit=" << ic->inputPanel().preedit().toString() << '\n';
+                     check(!originalSegment.empty() && ic->inputPanel().preedit().size()>1,"real multi-segment highlighting missing");
+                     key(FcitxKey_Right,fcitx::KeyState::Shift); ++stage;
+                 } else if (stage==13) {
+                     std::cout << "REAL Shift+Right segment=" << highlighted() << '\n';
+                     check(highlighted()!=originalSegment && !highlighted().empty(),"Shift+Right must move the selected segment");
+                     key(FcitxKey_Left,fcitx::KeyState::Shift); ++stage;
+                 } else if (stage==14) {
+                     check(highlighted()==originalSegment,"Shift+Left must restore the selected segment");
+                     key(FcitxKey_Right); stage=140;
+                 } else if (stage==140) {
+                     std::cout << "REAL Right extended segment=" << highlighted() << '\n';
+                     check(highlighted()==originalSegment+"に","Right must extend the reading boundary by one kana");
+                     key(FcitxKey_Left); stage=141;
+                 } else if (stage==141) {
+                     check(highlighted()==originalSegment,"Left must contract the reading boundary");
+                     key(FcitxKey_space); stage=142;
+                 } else if (stage==142) {
+                     expected=ic->inputPanel().preedit().toString(); key(FcitxKey_Return); stage=15;
+                 } else if (stage==15) {
+                     check(ic->commits.size()==3 && ic->commits.back()==expected,"segment conversion LE commit");
+                     std::cout << "PASS real segment highlight / Shift arrows move / Right extends / Left contracts / LE commit\n";
+                     ic.reset(); ++stage;
+                 } else if (stage==16) {
                     instance.eventLoop().exit(); return true;
                 }
             }
@@ -463,7 +506,7 @@ void realTest(const char *socket) {
         });
     auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+20000000,1,
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("real worker test hung"); });
-     check(instance.eventLoop().exec(),"real event loop failed"); check(stage==12,"real test incomplete");
+     check(instance.eventLoop().exec(),"real event loop failed"); check(stage==16,"real test incomplete");
     std::cout << "PASS real context destruction (headless; not GUI verification)\n";
 }
 int main(int argc, char **argv) {

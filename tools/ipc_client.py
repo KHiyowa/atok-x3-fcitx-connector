@@ -6,6 +6,7 @@ import json
 CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
 SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
 MAX_FRAME = 1048576
+VERSION = 2
 
 
 def integers(*values):
@@ -44,11 +45,21 @@ def snapshot(data):
     for _ in range(count):
         candidate, offset = text(data, offset)
         candidates.append(candidate)
+    if offset + 4 > len(data):
+        raise ValueError("missing feedback count")
+    feedback_count = struct.unpack_from("!I", data, offset)[0]
+    offset += 4
+    if feedback_count != len(preedit.encode("utf-16-be")) // 2 or offset + 4 * feedback_count != len(data):
+        raise ValueError("invalid feedback length")
+    feedback = list(struct.unpack_from("!" + "I" * feedback_count, data, offset))
+    if any(flags > 3 for flags in feedback):
+        raise ValueError("invalid feedback flags")
+    offset += 4 * feedback_count
     if offset != len(data):
         raise ValueError("trailing snapshot data")
     return dict(focused=focused, visible=visible, total=total, ordinal=ordinal,
                 page_count=count, page_ordinal=page_ordinal, page_start=start,
-                caret=caret, preedit=preedit, candidates=candidates)
+                caret=caret, preedit=preedit, candidates=candidates, feedback=feedback)
 
 
 class Client:
@@ -74,7 +85,7 @@ class Client:
         self.request_id += 1
         self.record(direction="request", type=kind, request=self.request_id,
                     session=session, payload_hex=payload.hex())
-        frame = integers(16 + len(payload), 1, kind, self.request_id, session) + payload
+        frame = integers(16 + len(payload), VERSION, kind, self.request_id, session) + payload
         if fragmented:
             for byte in frame:
                 self.socket.sendall(bytes([byte]))
@@ -84,7 +95,7 @@ class Client:
         errors = []
         while True:
             length, version, response, request_id, sid = struct.unpack("!5I", receive(self.socket, 20))
-            if not 16 <= length <= MAX_FRAME or version != 1 or request_id != self.request_id:
+            if not 16 <= length <= MAX_FRAME or version != VERSION or request_id != self.request_id:
                 raise ValueError("invalid reply header")
             data = receive(self.socket, length - 16)
             self.record(direction="reply", type=response, request=request_id,

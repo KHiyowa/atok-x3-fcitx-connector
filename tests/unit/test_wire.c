@@ -28,18 +28,18 @@ int main(void)
     assert(wire_send(fd[0],1,1,1,payload,WIRE_MAX)==-1);
     close(fd[0]); assert(wire_read(fd[1],&m)==0); close(fd[1]);
     unsigned char header[20];
-    wire_put(header,16); wire_put(header+4,1); wire_put(header+8,W_STATE);
+    wire_put(header,16); wire_put(header+4,WIRE_VERSION); wire_put(header+8,W_STATE);
     wire_put(header+12,1); wire_put(header+16,1);
     for (size_t n=1;n<20;++n) bad(header,n);
     wire_put(header,15); bad(header,20);
     wire_put(header,WIRE_MAX+1); bad(header,20);
-    wire_put(header,16); wire_put(header+4,2); bad(header,20);
-    wire_put(header+4,1); wire_put(header,20); bad(header,20);
+    wire_put(header,16); wire_put(header+4,WIRE_VERSION+1); bad(header,20);
+    wire_put(header+4,WIRE_VERSION); wire_put(header,20); bad(header,20);
     wire_put(header,WIRE_MAX); bad(header,20); /* Legal length, missing body. */
     uint32_t random=17;
     for (int i=0;i<1000;++i) {
         random=random*1664525u+1013904223u;
-        wire_put(header,random); wire_put(header+4,1);
+        wire_put(header,random); wire_put(header+4,WIRE_VERSION);
         if (random==16) continue;
         bad(header,20); /* No body: malformed lengths must fail closed. */
     }

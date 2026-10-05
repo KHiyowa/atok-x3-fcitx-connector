@@ -15,7 +15,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 }
 Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
-    Bytes out=integers({uint32_t(16+r.payload.size()), 1, r.type, id, r.session});
+    Bytes out=integers({uint32_t(16+r.payload.size()), 2, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
     return out;
 }
@@ -55,7 +55,7 @@ struct Reader {
 }
 Reply decode(const Bytes &frame) {
     if (frame.size()<20 || u32(frame.data())!=frame.size()-4 ||
-        frame.size()-4>MaxFrame || u32(frame.data()+4)!=1)
+        frame.size()-4>MaxFrame || u32(frame.data()+4)!=2)
         throw std::runtime_error("invalid reply frame");
     Reply r; r.type=u32(frame.data()+8); r.request=u32(frame.data()+12); r.session=u32(frame.data()+16);
     if (!r.request) throw std::runtime_error("zero request ID");
@@ -74,6 +74,14 @@ Reply decode(const Bytes &frame) {
             throw std::runtime_error("invalid caret");
         s.cursor=s.preedit.offsets[caret];
         for (uint32_t i=0; i<count; ++i) s.candidates.push_back(in.text());
+        auto feedbackCount=in.word();
+        if (feedbackCount+1!=s.preedit.offsets.size()) throw std::runtime_error("invalid feedback count");
+        for (uint32_t i=0;i<feedbackCount;++i) {
+            auto flags=in.word();
+            if (flags>3 || (s.preedit.offsets[i]<0 && (s.feedback.empty() || flags!=s.feedback.back())))
+                throw std::runtime_error("invalid feedback flags / surrogate boundary");
+            s.feedback.push_back(flags);
+        }
         break;
     }
     case Commit: r.text=in.text(); break;

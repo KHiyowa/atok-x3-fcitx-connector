@@ -1,4 +1,7 @@
-# IPC v1（試作・未安定）
+# IPC（現行v2、試作・未安定）
+
+ファイル名は旧版から維持。v2はpreedit decorationを追加した非互換変更。
+workerとクライアントを同時に再ビルドし、新規trialを使用する。旧v1への自動fallbackはない。
 
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
@@ -11,7 +14,7 @@
 | field | bytes | 意味 |
 |---|---:|---|
 | length | 4 | **このfieldを除く**frame全体のbytes。16〜1048576 |
-| version | 4 | 1のみ |
+| version | 4 | 2のみ |
 | type | 4 | 下表 |
 | request ID | 4 | 0禁止。clientは未完了IDを再利用しない |
 | session ID | 4 | clientが指定する非zero整数。STOPだけ0 |
@@ -72,12 +75,15 @@ SNAPSHOT: 次の8整数、preedit text、`page_count`件のcandidate text。
 ```text
 focused, visible, total, global_ordinal,
 page_count, page_ordinal, page_start, caret,
-preedit, candidates[page_count]
+preedit, candidates[page_count], feedback_count, feedback[feedback_count]
 ```
 
 page_startは最初の候補の0-based index。候補iの通算ordinalはpage_start+i+1。
 page_countは0〜9。hide後にも候補cacheが残り得るが、選択UIを表示してはいけない。
-コメント／属性／feedback、status、conversion on/off、他AUXは未export。
+feedback_countはpreeditのUTF16単位数と一致。各feedbackはu32のdecoration bit:
+1=reverse（Fcitx HighLight）、2=underline。surrogate pairは同じ属性であること。
+preedit差分と属性差分を同時に再構築し、借用pointerをwireへ送らない。
+コメント／RGB属性／annotation、status、conversion on/off、他AUXは未export。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。

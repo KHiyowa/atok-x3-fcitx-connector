@@ -26,6 +26,7 @@ void atok_adapter_init(atok_adapter *a, atok_output_fn output, void *user)
 void atok_adapter_destroy(atok_adapter *a)
 {
     clear(&a->preedit);
+    free(a->preedit_feedback);
     for (int i = 0; i < 9; ++i) clear(&a->candidates[i]);
     *a = (atok_adapter){0};
 }
@@ -44,13 +45,27 @@ static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
     size_t n = a->preedit.length - removed + inserted.length;
     if (n > MAX_TEXT || (size_t)d->caret > n) { clear(&inserted); return -1; }
     UTFCHAR *data = calloc(n + 1, sizeof(*data));
-    if (!data) { clear(&inserted); return -1; }
+    uint32_t *feedback = calloc(n + 1, sizeof(*feedback));
+    if (!data || !feedback) { free(data); free(feedback); clear(&inserted); return -1; }
+    if (first) memcpy(feedback, a->preedit_feedback, first * sizeof(*feedback));
+    for (size_t i=0;i<inserted.length;++i) {
+        if (!d->text->feedback) continue;
+        const IMFeedbackList *list=&d->text->feedback[i];
+        if (list->count_feedbacks>16 || (list->count_feedbacks && !list->feedbacks)) {
+            free(data); free(feedback); clear(&inserted); return -1;
+        }
+        for (unsigned j=0;j<list->count_feedbacks;++j)
+            if (list->feedbacks[j].type==IM_DECORATION_FEEDBACK)
+                feedback[first+i]|=(unsigned)list->feedbacks[j].value & (IMReverse|IMUnderline);
+    }
     if (first) memcpy(data, a->preedit.data, first * sizeof(*data));
     if (inserted.length) memcpy(data + first, inserted.data, inserted.length * sizeof(*data));
     size_t tail = a->preedit.length - first - removed;
+    if (tail) memcpy(feedback+first+inserted.length, a->preedit_feedback+first+removed, tail*sizeof(*feedback));
     if (tail) memcpy(data + first + inserted.length, a->preedit.data + first + removed, tail * sizeof(*data));
     clear(&inserted);
     clear(&a->preedit);
+    free(a->preedit_feedback); a->preedit_feedback=feedback;
     a->preedit = (atok_text){data, n};
     a->caret = d->caret;
     return 1;
@@ -98,7 +113,8 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     switch (op) {
     case IMM_AUX_DRAW_2: return aux_draw(a, operand);
     case IMM_PREEDIT_DRAW: return preedit(a, operand);
-    case IMM_PREEDIT_DONE: clear(&a->preedit); a->caret = 0; return 1;
+    case IMM_PREEDIT_DONE:
+        clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0; return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
         if (copy_text(&check, operand) < 0) return -1;
