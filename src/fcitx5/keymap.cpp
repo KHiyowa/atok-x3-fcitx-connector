@@ -1,19 +1,40 @@
 #include "keymap.h"
 namespace atok {
 std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
-    // Modifier ABI has not been verified. Repeat is a frontend marker, not a modifier.
-    if (key.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) return {};
+    // Explicit SunIM modifier translation; XKB/Fcitx bits are not the IIIMF ABI.
+    auto states=key.states();
+    auto allowed=fcitx::KeyStates{fcitx::KeyState::Shift,fcitx::KeyState::Ctrl,
+        fcitx::KeyState::Alt,fcitx::KeyState::Meta,fcitx::KeyState::CapsLock,
+        fcitx::KeyState::NumLock,fcitx::KeyState::Repeat};
+    if (states & ~allowed) return {}; // Super/Hyper/AltGr remain frontend-specific.
+    uint32_t modifiers=(states.test(fcitx::KeyState::Shift) ? 1u : 0u) |
+        (states.test(fcitx::KeyState::Ctrl) ? 2u : 0u) |
+        (states.test(fcitx::KeyState::Meta) ? 4u : 0u) |
+        (states.test(fcitx::KeyState::Alt) ? 8u : 0u);
+    auto mapped=[&](uint32_t code,uint32_t character) {
+        return std::optional<std::array<uint32_t,3>>({code,character,modifiers});
+    };
     auto sym=key.sym();
     if (sym>=FcitxKey_a && sym<=FcitxKey_z)
-        return std::array<uint32_t, 3>{uint32_t(sym-'a'+'A'), uint32_t(sym), 0};
+        return mapped(sym-'a'+'A',sym);
+    if (sym>=FcitxKey_A && sym<=FcitxKey_Z) return mapped(sym,sym);
     if (sym>=FcitxKey_0 && sym<=FcitxKey_9)
-        return std::array<uint32_t, 3>{uint32_t(sym), uint32_t(sym), 0};
+        return mapped(sym,sym);
+    if (sym>=FcitxKey_F6 && sym<=FcitxKey_F10) return mapped(0x75+sym-FcitxKey_F6,sym);
     switch (sym) {
-    case FcitxKey_BackSpace: return std::array<uint32_t, 3>{8,0xff08,0};
-    case FcitxKey_space: return std::array<uint32_t, 3>{32,32,0};
-    case FcitxKey_Return: return std::array<uint32_t, 3>{10,10,0};
-    case FcitxKey_Escape: return std::array<uint32_t, 3>{27,0xff1b,0};
-    case FcitxKey_Up: return std::array<uint32_t, 3>{0x26,0xff52,0};
+    case FcitxKey_BackSpace: return mapped(8,0xff08);
+    case FcitxKey_space: return mapped(32,32);
+    case FcitxKey_Return: return mapped(10,10);
+    case FcitxKey_Escape: return mapped(27,0xff1b);
+    case FcitxKey_Up: return mapped(0x26,0xff52);
+    case FcitxKey_Down: return mapped(0x28,0xff54);
+    case FcitxKey_Left: return mapped(0x25,0xff51);
+    case FcitxKey_Right: return mapped(0x27,0xff53);
+    case FcitxKey_Page_Up: return mapped(0x21,0xff55);
+    case FcitxKey_Page_Down: return mapped(0x22,0xff56);
+    case FcitxKey_Home: return mapped(0x24,0xff50);
+    case FcitxKey_End: return mapped(0x23,0xff57);
+    case FcitxKey_Delete: return mapped(0x7f,0xffff);
     default: return {};
     }
 }

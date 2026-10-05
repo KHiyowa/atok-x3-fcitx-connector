@@ -89,8 +89,13 @@ void protocolTests() {
     check(mapped && (*mapped)[0]=='A' && (*mapped)[1]=='a',"letter map");
     check((*mapKey(fcitx::Key(FcitxKey_Up)))[0]==0x26,"IIIMF Up map");
     check(*mapKey(fcitx::Key(FcitxKey_BackSpace))==std::array<uint32_t,3>{8,0xff08,0},"IIIMF Backspace map");
-    check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Ctrl)),"modifier must pass through");
-    check(!mapKey(fcitx::Key(FcitxKey_Down)),"unverified key must pass through");
+    check(*mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Ctrl))==std::array<uint32_t,3>{65,97,2},"Ctrl translation");
+    check(*mapKey(fcitx::Key(FcitxKey_Left,fcitx::KeyState::Ctrl_Shift))==std::array<uint32_t,3>{0x25,0xff51,3},"Shift Ctrl arrow");
+    check((*mapKey(fcitx::Key(FcitxKey_Down)))[0]==0x28,"Down translation");
+    check((*mapKey(fcitx::Key(FcitxKey_A,fcitx::KeyState::Shift)))[1]=='A',"uppercase symbol");
+    check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Alt)))[2]==8,"Alt translation");
+    check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Meta)))[2]==4,"Meta translation");
+    check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Super)),"Super must not be guessed as Meta");
     std::cout << "PASS protocol / UTF16 / caret / limited key mapping\n";
 }
 void normalTest() {
@@ -177,13 +182,15 @@ public:
 };
 void engineTest() {
     Mock mock([](int fd) {
-        for (auto type : {Create,Focus,Key,Key,Key,Focus}) {
+        for (auto type : {Create,Focus,Key,Key,Key,Key,Focus}) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"engine request order");
             if (type==Key && u32(q.data()+20)==10) {
                 // First Enter commits, second Enter is forwarded by LE.
                 static unsigned enters=0;
                 if (!enters++) { usleep(70000); writeBytes(fd,response(q,Commit,text({0x6f22,0x5b57}))); }
                 else writeBytes(fd,response(q,Forward,integers({10,10,0})));
+            } else if (type==Key && u32(q.data()+20)=='C') {
+                writeBytes(fd,response(q,Forward,integers({'C','c',2})));
             } else if (type==Key) writeBytes(fd,response(q,Snapshot,state()));
             writeBytes(fd,response(q,Done,integers({0})));
         }
@@ -315,14 +322,16 @@ void candidateTest() {
                         first=ic.inputPanel().candidateList();
                         list->candidate(0).select(&ic); // Stale, even after DONE.
                         first->toPageable()->prev(); // No page before the first.
-                        first->toPageable()->next();
+                        fcitx::KeyEvent page(&ic,fcitx::Key(FcitxKey_Page_Down)); engine->keyEvent(entry,page);
+                        check(page.accepted(),"PageDown must use lookup navigation");
                         first->toPageable()->next(); first->candidate(0).select(&ic); // No duplicates while busy.
                     } else if (stage==2) {
                         last=ic.inputPanel().candidateList();
                         check(last && last->size()==3 && last->cursorIndex()==0 && last->candidate(0).text().toString()=="j" &&
                               last->toPageable()->hasPrev() && !last->toPageable()->hasNext(),"partial last page");
                         first->candidate(0).select(&ic); // Old page must not select a new ordinal.
-                        last->toPageable()->next(); last->toPageable()->prev();
+                        last->toPageable()->next();
+                        fcitx::KeyEvent page(&ic,fcitx::Key(FcitxKey_Page_Up)); engine->keyEvent(entry,page);
                     } else if (stage==3) {
                         retained=ic.inputPanel().candidateList();
                         retained->candidate(2).select(&ic); retained->candidate(2).select(&ic);
@@ -371,15 +380,15 @@ void realTest(const char *socket) {
     auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
     fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
     fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
-    auto key=[&](fcitx::KeySym sym) {
-        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym)); engine.keyEvent(entry,event);
+    auto key=[&](fcitx::KeySym sym, fcitx::KeyStates modifiers=fcitx::KeyStates()) {
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym,modifiers)); engine.keyEvent(entry,event);
         check(event.filtered()&&event.accepted(),"real worker unavailable / key not accepted");
     };
     auto convert=[&](const std::string &word) {
         for (unsigned char c : word) key(static_cast<fcitx::KeySym>(c));
         key(FcitxKey_space); key(FcitxKey_space);
     };
-    convert("kanji"); unsigned stage=0; uint64_t idleStart=0; std::string expected;
+    convert("kanji"); unsigned stage=0; uint64_t idleStart=0; std::string expected; int candidateCursor=0;
     auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (!engine.busy()) {
@@ -416,11 +425,20 @@ void realTest(const char *socket) {
                  } else if (stage==7) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && list->size()>0 && list->toPageable() && list->toPageable()->hasNext(),"real candidate first page missing");
-                     list->toPageable()->next(); ++stage;
+                     candidateCursor=list->cursorIndex(); key(FcitxKey_Down); stage=70;
+                 } else if (stage==70) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->cursorIndex()!=candidateCursor,"Down must move the LE candidate cursor");
+                     key(FcitxKey_Up); stage=71;
+                 } else if (stage==71) {
+                     auto list=ic->inputPanel().candidateList();
+                     check(list && list->cursorIndex()==candidateCursor,"Up must restore the LE candidate cursor");
+                     std::cout << "PASS real Down / Up candidate cursor and PageDown / PageUp mapping\n";
+                     key(FcitxKey_Page_Down); stage=8;
                  } else if (stage==8) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && list->toPageable()->hasPrev(),"real next page missing");
-                     list->toPageable()->prev(); ++stage;
+                     key(FcitxKey_Page_Up); ++stage;
                  } else if (stage==9) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"real previous page did not return");

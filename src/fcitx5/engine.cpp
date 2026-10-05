@@ -143,6 +143,22 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
+    auto raw=event.rawKey();
+    if (!event.isRelease() && candidatesVisible_ &&
+        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
+        (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down ||
+         raw.sym()==FcitxKey_Up || raw.sym()==FcitxKey_Down)) {
+        if (raw.sym()==FcitxKey_Up || raw.sym()==FcitxKey_Down) {
+            lookup(candidateGeneration_,raw.sym()==FcitxKey_Down ? 4 : 5,0);
+            event.filterAndAccept(); return;
+        }
+        auto list=event.inputContext()->inputPanel().candidateList();
+        if (list && list->toPageable()) {
+            if (raw.sym()==FcitxKey_Page_Up) list->toPageable()->prev();
+            else list->toPageable()->next();
+        }
+        event.filterAndAccept(); return;
+    }
     auto mapped=event.isRelease() ? std::nullopt : mapKey(event.rawKey());
     if (mapped) {
         ++candidateGeneration_;

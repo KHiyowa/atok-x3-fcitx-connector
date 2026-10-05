@@ -923,3 +923,14 @@ fresh store実LE＋headless Fcitxで次→前→次pageを操作し、2page目�
 IIIMF (8, 0xff08, 0)へ変換。通常／ASan/UBSan suiteとfresh store実LE試験をPASS。
 実LEで`a`のpreeditをBackspaceで削除し、文書へのFORWARDやCOMMITが増えないことを確認。
 GUI手順に追加。実機Backspaceは未確認。既存のreset／単一context制限は維持。
+
+## 機能別拡充2: 矢印・ページキー・modifier（2026-10-05）
+
+SunIM.hでキー／modifier定義を確認し、Left/Right/Down、PageUp/Down、Home/End、Delete、
+F6〜F10、Shift=1/Ctrl=2/Meta=4/Alt=8への明示変換を追加。Caps/NumLockはsymbolに反映済みとし、
+wire modifierには含めない。Super/Hyper/AltGr等の未確認bitはpass-through。
+modifierとuppercase symbol、Ctrl+CのLE FORWARDによる元キー返却を模擬suiteで確認。
+候補表示中のUp/DownとPageUp/Downは既存LOOKUP action=5/4/7/6へ対応する。
+raw Down送信だけでは今回の候補cursorが動かなかったため、候補UI操作として明示的に橋渡しした。
+通常／ASan/UBSan suiteとfresh store実LEのUp/Down往復・PageDown/UpをPASS。
+全modifier・追加キーの実LE機能を網羅した結果ではない。実機操作は未確認。

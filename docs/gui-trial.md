@@ -93,14 +93,17 @@ start scriptがアプリ起動前に入力メソッドを選択・有効化す�
    一度だけ確定され、一覧が消えることを確認する（Enterは不要）。
 4. `hashi` → Space → Space → Escで一覧が消え、確定されないことを確認。
 
-ページ送りはFcitx UIのページ操作を使用する。PageUp/PageDownキーの割当は追加していない。
+ページ送りはFcitx UIのページ操作またはPageUp/PageDownを使用する。
+候補表示中のUp/Downは前／次候補へ移動する。
 先頭の前／末尾の次は無効とし、クリックによるページwrapはしない。
 操作待機中や古い一覧へのクリックは無視するため、候補更新を待ってから操作する。
 UI pluginによってボタンの見た目は異なる。クリックでfocus/reset問題が出る場合は中止し、
 ログを共有する。今回の追加で既存のreset制限を解消したわけではない。
 
 Backspaceは追加済み。`a` → Backspaceでpreeditが空になり、文書の既存文字を消さないことを確認する。
-修飾付きキー・Down等は未対応。失敗時に同じキーを繰り返し送らない。
+Left/Right、Home/End、Delete、F6〜F10、Shift/Ctrl/Alt/MetaのABI変換も追加済み。
+Super/Hyper/AltGrは未対応でpass-through。設定やアプリのshortcutとの競合は実機で別途確認する。
+失敗時に同じキーを繰り返し送らない。
 frontend resetで `prototype disabled` になる場合は記録して中止する。
 
 KonsoleでのIME状態照会時にはfocusが移るため、結果だけでアプリfocus中の状態を断定しない。
