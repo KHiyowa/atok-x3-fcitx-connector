@@ -1,0 +1,41 @@
+Isolated old X11 frontend / ATOK palette / property dialog, 2026-10-05
+Selected observations, not a complete trace, settings dump or screenshot.
+
+Debian 13 container, existing host kernel, Xvfb :99 1280x900x24, no VM.
+Fresh HOME/store, non-root, network none, read-only product mounts.
+No host Fcitx, display sockets or user data.
+
+iiim-xbe -if atokx3 -lc_basiclocale ja_JP.UTF-8
+xprop -root XIM_SERVERS:
+  @server=htt, @server=iiimx
+open /usr/lib/iiim/xiiimp.so.2 = success
+open /usr/lib/iiim/le/atokx3/atokx3aux.so = success
+exec atokx3auxd with argv [atokx3auxd, -s7]
+exec BasicAux with argv[0] jp.co.justsystem.atokx3.BasicAux
+
+xterm -u8, inputMethod iiimx, preeditType OverTheSpot,Root, -e cat
+XMODIFIERS=@im=iiimx
+Client focused on virtual display, Ctrl+Space sent via xdotool.
+ATOK palette rendered on the virtual screen.
+
+Fresh run 1:
+  Ctrl+F12 -> ATOK プロパティ, 720x583, IsViewable
+  Settings controls and six tabs rendered.
+  Preliminary text conversion not verified; not counted as Japanese commit success.
+
+Fresh run 2:
+  Palette button tooltip: メニュー [Ctrl+F10]
+  Click -> basic menu, including プロパティ（環境設定）(R)...
+  Property menu item not yet selected in this run.
+
+Fresh run 3:
+  Palette menu click -> mnemonic r selects property item.
+  execve /opt/atokx3/lib/client/xaux/PropertyAux
+    argv[0] jp.co.justsystem.atokx3.PropertyAux
+  ATOK プロパティ 720x583+384+404, IsViewable
+  Moved already-visible window to +50+50 for complete screenshot (no forced map).
+  Six tabs, settings tree, input/conversion controls, OK/Cancel/Help rendered.
+  No setting edits, Save, OK, default reset or dictionary registration performed.
+
+Final palette run store: 36 files, discarded.
+Harness terminated process groups; no exit/crash diagnosis.

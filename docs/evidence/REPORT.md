@@ -1216,3 +1216,25 @@ atokx3auxdを追加すると6種AUXの `--version` 検査と、BasicAuxをdomain
 各最終試験で36filesの新規storeが生成されたがコンテナ終了時に破棄。Save/Finish、
 GUI操作、入力注入、バイナリ書換え・逆アセンブル、終了／入力中crash調査は行っていない。
 詳細・限定した証跡は `docs/evidence/propertyaux-server-2026-10-05/`。
+
+## 旧X11 client・ATOKパレットから設定画面表示成功（2026-10-05）
+
+利用者の指摘を受け、カーネル差を主な障害と仮定せず、同じ現代ホストの隔離コンテナへ
+同梱32bit iiim-xbe/xiiimpを追加。Xvfbと64bit xtermをXIM経路で接続した。
+製品aux.soがauxdを `-s7` 付きで起動し、BasicAuxのパレット描画まで進んだ。
+
+**Ctrl+F12、および別fresh試験のATOKパレットmenu→プロパティ（環境設定）から、
+製品PropertyAuxを通常起動して設定画面の描画に成功。** 「ATOK プロパティ」は
+720×583・IsViewable。6タブ、設定tree／controls、OK・キャンセル等を描画画像で確認。
+VMや古いUbuntuを用意せず、旧ユーザー空間とX11環境で観測対象を動かせた。
+前段の「単体起動では非表示」はその条件での結果として維持し、今回の成功と区別する。
+
+2回目はhoverでmenu buttonと確認しmenu表示まで。3回目は実際に見えたproperty項目を
+mnemonic rで選択して成功。表示確認後にwindowを移動して撮影、強制mapはしていない。
+保存／設定変更は行っておらず、設定key/value・Save/Finishの仕様はまだ未確定。
+初回の短い文字入力は不鮮明なpreedit等のため正しい変換成功とせず、設定起動と分離。
+
+network無効、read-only製品mount、非root、fresh store。ホストFcitx／Wayland／実ユーザー
+データには未接続。実装変更・逆アセンブル・終了／入力中crashの調査なし。
+次は旧GUIの初回取得通信を公開IIIMPソースと比較して仕様化できる。
+詳細は `docs/evidence/propertyaux-x11-2026-10-05/`。raw traceとGUI画像は外部一時領域のみ。
