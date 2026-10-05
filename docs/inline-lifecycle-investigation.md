@@ -144,3 +144,61 @@ reset処理自体は両表示モードに共通で適用される。以前のバ
 
 利用者確認（追記）: focus離脱で未確定文字が消え、復帰後の再入力・確定が成功したとの報告。
 直前のKate試験の続報。ケース内訳とfrontend経路は未採取であり、全経路や即時復帰の保証ではない。
+
+## 段階3: 処理待ちresetと即時復帰
+
+段階2の「処理待ち／確認中activate・keyは停止」を廃止し、以下に置き換えた。
+
+- reset時に配信世代を更新し、表示を消す。先行CREATE/FOCUS/KEY/LOOKUP/STATEは成功DONEまで
+  読み切るが、そのCOMMIT/FORWARD/SNAPSHOTとlocal passthroughを新世代へ配信しない。
+- 先行要求の後へ内部FOCUS=1とSTATEを入れる。既にFOCUS=0が待っていても復元してから検査する。
+  internal tagによりheartbeat STATEやユーザーKEYをreset検査と混同しない。tagと世代はwireへ送らない。
+- STATEで未確定なら内部Escを1回だけ送る。各検査でfocused snapshotを1件と成功DONEを必要とする。
+  COMMIT/FORWARD、snapshot欠落／重複／非focus、取消し後の非空は停止する。
+- 確認中activateは同contextのactive状態だけ更新。新キーはraw key／release／時刻／世代を最大256件保持し、
+  取消し完了後に現在のfocusを同期してから通常queueへ送る。KeyEventそのものは保持しない。
+- 重複resetは取消しを増やさず、そのreset前の待機入力を捨てる。focus離脱も配信世代を更新し、
+  離脱前の待機入力を捨てる。destroy時は待機入力を捨て、旧session宛ての応答を無視する。
+- 不明なtransactionの再送はしない。queue上限、timeout、切断、workerエラーは停止を維持する。
+
+resetは**そのresetより前の遅延確定を破棄する取消し境界**として扱う。
+既にアプリへ届いた確定は消さない。workerで既に実行したKEY/LOOKUPや学習を巻き戻すものでもない。
+focusを外すだけでresetされない経路ではLE未確定を保持する従来動作が残る。全frontend共通の取消し保証ではない。
+単一contextの制約・inline opt-inを維持し、他contextへ移った場合はそのcontextのキーを横取りしない。
+
+### 隔離確認
+
+通常／ASan/UBSanで9競合ケースをPASS:
+CREATE/KEY待ちの旧COMMIT、旧FORWARD、重複resetと新reset前入力の破棄、focus維持の新入力、
+focus再離脱による待機入力破棄、先行FOCUS=0、releaseと未対応キーの一度だけの返却、LOOKUP待ち、
+heartbeat STATE待ち。それぞれ取消し後の新入力確定を確認。
+既存の空状態／取消し成功／内部COMMIT・FORWARD拒否／snapshot欠落・非空拒否へ非focus拒否も追加。
+確認中context破棄と待機入力256件上限のfail-closedもPASS。
+
+fresh store実LE headlessは6ケースPASS。読み／変換／候補／複数文節から即時focus復帰して、
+STATE/Esc終了前に新しいhashiとSpaceを受け付け、旧読みが混ざらない「橋」→LE確定を確認。
+追加2ケースはKEY群の処理待ちresetと、Enterの旧COMMITが待っている状態のreset。
+CLI全回帰と従来の実LE候補／文節／用例試験もPASS。Qt GUIのイベント発生を再現したものではない。
+証跡: `docs/evidence/reset-race-2026-10-05/`。
+
+### 最新Kate手順（1秒待機を撤廃）
+
+リポジトリrootで新しいfresh trialを起動:
+
+```sh
+ATOK_FCITX_INLINE_PREEDIT=1 ATOK_FCITX_TRACE_LIFECYCLE=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
+```
+
+1. 読み入力中に別windowへfocusを外し、すぐ元の**同じ入力欄**へ戻って別の読みを入力・変換・確定。
+2. 候補表示中でも同様に実施。
+3. 入力・Space・Enterの直後にもfocusを往復し、新入力を試す。旧確定が既に文書へ届いたかを区別する。
+4. focusを何度か素早く往復してから新入力を確定。確定後の通常focus往復も回帰確認する。
+
+期待: trialが停止せず、未確定はresetで消え、新入力が旧読みと混ざらず一度だけ確定する。
+停止、古い文字の復活、二重確定、キー抜けがあれば追加操作せず、case番号・時刻・trial pathと
+`fcitx.log`／worker logを共有。native Wayland＋Qt DBus経路の確認と、XWayland／他toolkitは区別する。
+中止はtrialのKonsoleでCtrl+C。INLINEを指定しない新trialはpanel表示へ戻るが、新reset処理は共通。
+
+利用者確認（段階3）: 最新手順の案内後、利用者から「Qt6 Kateでいけました」と成功報告。
+処理待ちreset・即時focus復帰対応の実GUI確認として記録する。個別case内訳、操作時刻、
+frontendログは未採取であり、全経路や全競合条件の保証ではない。

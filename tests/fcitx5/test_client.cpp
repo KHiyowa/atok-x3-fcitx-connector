@@ -70,8 +70,8 @@ struct Mock {
     }
     void wait() { int status=0; check(waitpid(child,&status,0)==child,"waitpid"); child=-1; check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"mock failed"); }
 };
-void run(fcitx::EventLoop &loop) {
-    auto guard=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+2000000,0,
+void run(fcitx::EventLoop &loop, uint64_t timeout=2000000) {
+    auto guard=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+timeout,0,
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("test hung"); });
     check(loop.exec(),"event loop failed");
 }
@@ -217,7 +217,7 @@ void coreLifecycleTest() {
 }
 void emptyResetTest(int mode) {
     Mock mock([mode](int fd) {
-        for (auto type : {Create,Focus,State}) {
+        for (auto type : {Create,Focus,Focus,State}) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"reset STATE request order");
             if (type==State && mode!=2) {
                 auto snapshot=mode!=0 ? state() : integers({1,0,0,0,0,0,0,0,0,0});
@@ -236,11 +236,14 @@ void emptyResetTest(int mode) {
             if (mode==3) replies=response(q,Forward,integers({27,0xff1b,0}));
             else if (mode==4) replies=response(q,Commit,text({0x3042}));
             auto snapshot=response(q,Snapshot,mode==5 ? state() : integers({1,0,0,0,0,0,0,0,0,0}));
+            if (mode==7) snapshot=response(q,Snapshot,integers({0,0,0,0,0,0,0,0,0,0}));
             if (mode!=6) replies.insert(replies.end(),snapshot.begin(),snapshot.end());
             auto done=response(q,Done,integers({0})); replies.insert(replies.end(),done.begin(),done.end());
             writeBytes(fd,replies);
         }
         if (mode==0 || mode==1) {
+            auto focus=readFrame(fd); check(u32(focus.data()+8)==Focus,"reset completion focus");
+            writeBytes(fd,response(focus,Done,integers({0})));
             auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input must continue after empty reset");
             writeBytes(fd,response(q,Snapshot,state()));
             writeBytes(fd,response(q,Done,integers({0})));
@@ -281,6 +284,127 @@ void emptyResetTest(int mode) {
     mock.wait();
     std::cout << "PASS reset STATE/internal Escape validation mode=" << mode << "\n";
 }
+Bytes candidateState(uint32_t start, bool visible);
+void resetRaceTest(int mode) {
+    Mock mock([mode](int fd) {
+        auto done=[&](const Bytes &q) { writeBytes(fd,response(q,Done,integers({0}))); };
+        for (auto type:std::vector<uint32_t>{Create,Focus,mode==8 ? State : mode==7 ? Lookup : Key}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"race initial request order");
+            if (type==Key || type==Lookup || type==State) {
+                usleep(70000);
+                Bytes output;
+                if (mode!=8) output=response(q,mode==1 ? Forward : Commit,
+                    mode==1 ? integers({'A','a',0}) : text({'o','l','d'}));
+                auto snapshot=response(q,Snapshot,state()); output.insert(output.end(),snapshot.begin(),snapshot.end());
+                auto end=response(q,Done,integers({0})); output.insert(output.end(),end.begin(),end.end());
+                writeBytes(fd,output);
+            } else {
+                if (mode==7 && type==Focus) writeBytes(fd,response(q,Snapshot,candidateState(0,true)));
+                done(q);
+            }
+        }
+        if (mode==5) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==Focus && u32(q.data()+20)==0,"prior unfocus is drained before reset"); done(q);
+        }
+        for (auto type:{Focus,State,Key,Focus,Key,Key}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"race barrier / deferred input order");
+            if (type==State) writeBytes(fd,response(q,Snapshot,state()));
+            if (type==Key) {
+                auto code=u32(q.data()+20);
+                if (code==27) writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+                else if (code=='B') writeBytes(fd,response(q,Snapshot,state()));
+                else {
+                    check(code==10,"only new-focus keys are delivered after cancellation");
+                    writeBytes(fd,response(q,Commit,text({'n','e','w'})));
+                }
+            }
+            done(q);
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected extra cancellation or stale deferred input");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_FCITX_INLINE_PREEDIT","1",1);
+    {
+        char arg0[]="atok-reset-race", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn), out(&ic,fcitx::EventType::InputContextFocusOut);
+        engine.activate(entry,in);
+        auto key=[&](fcitx::KeySym sym,bool release=false) {
+            fcitx::KeyEvent event(&ic,fcitx::Key(sym),release,123); engine.keyEvent(entry,event);
+            check(event.accepted(),"race input must be accepted without shutdown");
+        };
+        bool started=false;
+        auto beginRace=[&] {
+            started=true;
+            // CREATE/FOCUS are still pending in the key cases. Lookup needs a displayed page.
+            if (mode==7) {
+                auto list=ic.inputPanel().candidateList(); check(bool(list),"race lookup page");
+                list->candidate(0).select(&ic);
+            } else if (mode!=8) { key(FcitxKey_a); key(FcitxKey_a,true); }
+            if (mode==5) { ic.focusOut(); engine.deactivate(entry,out); }
+            engine.reset(entry,in); engine.reset(entry,in);
+            if (mode==2) { key(FcitxKey_c); engine.reset(entry,in); } // Later reset invalidates buffered input.
+            if (mode!=3) {
+                if (mode!=5) { ic.focusOut(); engine.deactivate(entry,out); }
+                ic.focusIn(); engine.activate(entry,in); // No wait for old KEY or cancellation.
+            }
+            if (mode==4) {
+                key(FcitxKey_c); ic.focusOut(); engine.deactivate(entry,out);
+                ic.focusIn(); engine.activate(entry,in);
+            }
+            key(FcitxKey_b); key(FcitxKey_Return);
+            if (mode==6) { key(FcitxKey_b,true); key(FcitxKey_F1); }
+        };
+        if (mode!=7 && mode!=8) beginRace();
+        bool sawIdle=false;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!started) {
+                    if (mode==8) {
+                        if (!engine.busy()) sawIdle=true;
+                        else if (sawIdle) beginRace(); // Pending periodic heartbeat STATE, not our reset STATE.
+                    } else if (!engine.busy()) beginRace();
+                }
+                if (mode!=6) check(ic.forwards.empty(),"old FORWARD / local release leaked into new focus");
+                for (const auto &commit:ic.commits) check(commit=="new","old COMMIT leaked into new focus");
+                if (started && !engine.busy()) {
+                    check(ic.commits==std::vector<std::string>({"new"}),"new input commits exactly once after barrier");
+                    if (mode==6) {
+                        check(ic.forwards.size()==2 && ic.forwards[0].sym()==FcitxKey_b &&
+                              ic.forwards[1].sym()==FcitxKey_F1 && ic.releases==std::vector<bool>({true,false}),
+                              "new-focus release and unmapped key are preserved once");
+                    }
+                    instance.eventLoop().exit();
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),5000000);
+    }
+    mock.wait(); unsetenv("ATOK_FCITX_INLINE_PREEDIT");
+    std::cout << "PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=" << mode << '\n';
+}
+void resetQueueLimitTest() {
+    Mock mock([](int fd) {
+        uint8_t data[4096];
+        while (recv(fd,data,sizeof(data),0)>0) {}
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-reset-limit", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in); engine.reset(entry,in);
+        for (int i=0;i<=256;++i) {
+            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
+            check(key.accepted()==(i<256),"reset input queue must be bounded and fail closed");
+        }
+        check(!engine.busy() && ic.commits.empty() && ic.forwards.empty(),"overflow must discard deferred work without output");
+    }
+    mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
+}
 void engineTest(bool inlinePreedit) {
     Mock mock([](int fd) {
         for (auto type : {Create,Focus,Key,Key,Key,Key,Focus}) {
@@ -299,10 +423,11 @@ void engineTest(bool inlinePreedit) {
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     setenv("ATOK_FCITX_INLINE_PREEDIT",inlinePreedit ? "1" : "0",1);
+    {
     char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
     optind=0;
-    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
-    TestContext ic(instance.inputContextManager()); ic.focusIn();
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
     fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
     fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
     TestContext second(instance.inputContextManager());
@@ -343,17 +468,19 @@ void engineTest(bool inlinePreedit) {
             timer->setNextInterval(5000); timer->setOneShot(); return true;
         });
     run(instance.eventLoop());
-    engine.reset(entry,activation); // Inactive reset still fails closed.
     fcitx::KeyEvent afterReset(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,afterReset);
-    check(!afterReset.accepted(),"failed engine must pass through");
+    check(!afterReset.accepted(),"inactive engine must pass through");
     unsetenv("ATOK_FCITX_INLINE_PREEDIT");
+    }
     mock.wait();
     std::cout << "PASS headless Fcitx context: " << (inlinePreedit ? "inline" : "panel")
               << " preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
 }
-void lateReplyTest() {
-    Mock mock([](int fd) {
-        for (auto type : {Create,Focus,Key,Destroy}) {
+void lateReplyTest(bool resetPending=false) {
+    Mock mock([resetPending](int fd) {
+        auto types=resetPending ? std::vector<uint32_t>{Create,Focus,Key,Focus,State,Destroy} :
+                                  std::vector<uint32_t>{Create,Focus,Key,Destroy};
+        for (auto type : types) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"late reply request order");
             if (type==Key) { usleep(70000); writeBytes(fd,response(q,Commit,text({0x3042}))); }
             writeBytes(fd,response(q,Done,integers({0})));
@@ -369,13 +496,14 @@ void lateReplyTest() {
         fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
         fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
         fcitx::KeyEvent event(ic.get(),fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,event);
+        if (resetPending) engine.reset(entry,activation);
         auto destroy=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
             [&](fcitx::EventSourceTime *,uint64_t) { ic.reset(); return true; });
         auto finish=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+120000,1,
             [&](fcitx::EventSourceTime *,uint64_t) { check(!engine.busy(),"DESTROY must complete"); instance.eventLoop().exit(); return true; });
         run(instance.eventLoop());
     }
-    mock.wait(); std::cout << "PASS context destroyed before COMMIT / late output ignored\n";
+    mock.wait(); std::cout << "PASS context destroyed before COMMIT / late output ignored; resetPending=" << resetPending << '\n';
 }
 Bytes candidateState(uint32_t start=0, bool visible=true) {
     uint32_t count=start ? 3 : 9;
@@ -503,6 +631,15 @@ void realResetTest(const char *socket) {
     };
     auto type=[&](const std::string &word) { for (unsigned char c:word) key(static_cast<fcitx::KeySym>(c)); };
     unsigned stage=0, test=0; std::string expected;
+    auto resetAndReturn=[&] {
+        engine.reset(entry,activation); engine.reset(entry,activation);
+        ic.focusOut();
+        fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+        engine.deactivate(entry,out);
+        ic.focusIn(); engine.activate(entry,activation);
+        type("hashi"); key(FcitxKey_space); // Input arrives before STATE/Escape completes.
+        stage=4;
+    };
     auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (!engine.busy()) {
@@ -511,27 +648,22 @@ void realResetTest(const char *socket) {
                     if (test>=1) key(FcitxKey_space);
                     if (test>=2) key(FcitxKey_space);
                     stage=1;
+                    if (test>=4) {
+                        if (test==4) key(FcitxKey_Return); // Pending old COMMIT must not reach new focus.
+                        resetAndReturn();
+                    }
                 } else if (stage==1) {
                     check(!ic.inputPanel().clientPreedit().empty(),"real reset initial inline composition");
-                    engine.reset(entry,activation); engine.reset(entry,activation);
-                    // Qt-like reset-before-focusOut: LE must remain focused until cancellation finishes.
-                    ic.focusOut();
-                    fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
-                    engine.deactivate(entry,out); stage=2;
-                } else if (stage==2) {
-                    check(ic.commits.size()==test && ic.forwards.empty(),"internal Escape output leaked");
-                    check(ic.inputPanel().clientPreedit().empty(),"reset must clear inline display");
-                    ic.focusIn(); engine.activate(entry,activation); stage=3;
-                } else if (stage==3) {
-                    check(ic.inputPanel().clientPreedit().empty(),"old LE composition revived after reset");
-                    type("hashi"); key(FcitxKey_space); stage=4;
+                    resetAndReturn();
                 } else if (stage==4) {
+                    check(ic.commits.size()==test && ic.forwards.empty(),"old output / internal Escape leaked");
                     expected=ic.inputPanel().clientPreedit().toString(); check(!expected.empty(),"reinput after reset");
+                    check(expected=="橋" || expected=="箸","old reading must not mix into immediate reinput");
                     key(FcitxKey_Return); stage=5;
                 } else {
                     check(ic.commits.size()==test+1 && ic.commits.back()==expected && ic.forwards.empty(),"reinput LE commit once");
                     std::cout << "PASS real inline reset case=" << test << " / duplicate reset / unfocus / refocus / commit=" << expected << '\n';
-                    if (++test==4) instance.eventLoop().exit();
+                    if (++test==6) instance.eventLoop().exit();
                     else stage=0;
                 }
             }
@@ -723,8 +855,10 @@ int main(int argc, char **argv) {
         protocolTests(); normalTest();
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
         queueTest(); coreLifecycleTest();
-        for (int mode=0;mode<=6;++mode) emptyResetTest(mode);
-        engineTest(false); engineTest(true); lateReplyTest(); candidateTest(); securityTest();
+        for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
+        for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
+        resetQueueLimitTest();
+        engineTest(false); engineTest(true); lateReplyTest(); lateReplyTest(true); candidateTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

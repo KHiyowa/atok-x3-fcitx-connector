@@ -5,9 +5,10 @@
 
 ## 対象とAPI確認
 
-resetの最新更新: idle時STATE検査と、必要な場合の内部Esc取消し・空snapshot/DONE確認を追加。
-取消し中のfocus離脱はFOCUS=0を完了後へ延期。内部COMMIT/FORWARDは配信せず停止。
-処理待ちreset／完了前の入力・focus復帰は引き続き停止。下の初期reset未対応記述は当時の仕様。
+resetの最新更新: 処理待ちも先行要求のDONE後に内部FOCUS=1/STATEと必要なEscを検査する。
+旧世代応答は配信しない。同じcontextへの即時focus復帰と確認中の新入力（最大256件）にも対応。
+取消し完了後に現在のfocusをLEへ同期し、新入力を送る。内部COMMIT/FORWARDは配信せず停止。
+通信失敗／不正な取消し結果は再送しない。下の初期reset未対応記述は当時の仕様。
 検証結果・最新Kate手順は `inline-lifecycle-investigation.md` を参照。
 
 ホストはUbuntu/Kubuntu 26.04.1、x86_64、UID=1000。KWin 6.6.6、Qt 6.10.2。

@@ -93,7 +93,10 @@ inline preeditは既定で無効のままです。fresh GUI trialで`ATOK_FCITX_
 idle時resetはSTATEでLEを確認し、未確定なら内部Escで取消し結果を検査して接続を維持します。
 この追加処理は隔離headlessで検証済み。利用者はKate試験の続報で、focus離脱時の未確定消去と
 復帰後の再入力・確定の成功を確認しています（全frontendの確認ではありません）。
-処理待ちreset・取消し完了前の再入力／focus復帰などは引き続き停止する制限があります。
+処理待ちreset・取消し完了前の再入力／同じcontextへのfocus復帰にも対応を追加しました。
+旧応答の配信を遮断し、取消し確認後に新入力を送ります。通常／ASan/UBSanとfresh store実LE
+headlessはPASS。利用者はQt6 Kateで今回の対応の成功を確認しました（全frontendの確認ではありません）。
+単一context・inline opt-inは維持します。
 
 ## 証跡と配布
 

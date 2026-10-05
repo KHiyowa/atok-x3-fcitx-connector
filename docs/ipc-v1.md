@@ -114,3 +114,6 @@ ELF/C++ destructorを回避する従来試験方式の継続で、終了問題�
 `local_fop.c` はPOSIX file accessをそのまま許す。workerは固定の試験user/desktopを
 使用するため、**実ユーザーデータに接続せず、現在は隔離コンテナでのみ検証**する。
 RESET、実環境のuser/config mapping、長時間稼働、Fcitx5接続は別段階。
+
+Fcitx addonのresetは既存FOCUS/STATE/KEYで取消し確認するクライアント側処理。
+Requestのepoch/internalは64bit client内だけの配信用情報で、wireには含めずIPC v3は変更しない。

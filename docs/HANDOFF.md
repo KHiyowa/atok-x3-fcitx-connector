@@ -47,6 +47,15 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新（reset競合対応）: 下記idle限定の実装を拡張。処理待ちresetも先行要求をDONEまで読み切り、
+内部FOCUS=1→STATE→必要ならEscで取消し確認。旧世代COMMIT/FORWARD/SNAPSHOTとlocal keyを配信しない。
+同じcontextへの即時activateは停止せず、取消し中の新キーは最大256件保持し、確認後に直列送信する。
+再reset／focus離脱／context破棄はその時点までの待機入力を破棄。通信失敗や取消し異常は停止・再送なし。
+通常／ASan/UBSan模擬9競合ケース、実LE headless6ケース、CLI／従来実LE回帰PASS。
+利用者はQt6 Kateで今回の対応の成功を確認。個別case内訳とログは未採取で、全frontendの保証ではない。
+証跡 `docs/evidence/reset-race-2026-10-05/`。
+単一context・inline opt-inは維持。reset以前の遅延確定は破棄し、LE学習の巻き戻しはしない。
+
 最新reset更新: idle時はSTATE検査し、空なら維持、未確定なら内部Escを1回送り、
 COMMIT/FORWARD無し・空snapshot・成功DONEを確認して維持する。重複resetは集約。
 focus離脱時FOCUS=0は取消し完了後へ延期する。処理待ちreset／完了前の入力・focus復帰は停止。

@@ -73,7 +73,7 @@ Engine::Engine(fcitx::Instance *instance)
     heartbeat_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC)+2000000, 0,
         [this](fcitx::EventSourceTime *timer, uint64_t) {
             if (created_ && session_ && client_.alive() && !client_.busy())
-                client_.enqueue({State, session_, {}});
+                client_.enqueue({State, session_, {}, epoch_});
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
 }
@@ -84,6 +84,8 @@ void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::Ev
                  << " session=" << session_ << " tracked=" << (context_.get()==ic)
                  << " focus=" << ic->hasFocus() << " active=" << active_
                  << " busy=" << client_.busy() << " frontend=" << ic->frontendName()
+                 << " epoch=" << epoch_ << " resetPending=" << resetChecking_
+                 << " deferredKeys=" << deferredKeys_.size()
                  << " clientUnfocusCommit=" << ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientUnfocusCommit)
                  << " preeditBytes=" << ic->inputPanel().clientPreedit().toString().size();
 }
@@ -113,20 +115,20 @@ void Engine::showCandidates(const SnapshotData &state) {
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
     if (generation!=candidateGeneration_ || !candidatesVisible_ || !ic || !ic->hasFocus() ||
-        !active_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
+        !active_ || resetChecking_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
-    client_.enqueue({Lookup, session_, integers({action, ordinal})});
+    client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
 void Engine::failure(const std::string &reason) {
     resetChecking_=false; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
+    deferredKeys_.clear(); ++epoch_;
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
 void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("activate",event.inputContext(),event.type());
-    if (resetChecking_) { client_.abort("focus returned before reset completed"); return; }
     if (failed_) return;
     auto *ic=event.inputContext();
     if (session_ && context_.get()!=ic) {
@@ -145,38 +147,42 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (!client_.enqueue({Create, session_, {}})) return;
     }
     active_=true;
-    client_.enqueue({Focus, session_, integers({1})});
+    if (!resetChecking_) client_.enqueue({Focus, session_, integers({1}), epoch_});
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
-    active_=false; clearPanel();
+    active_=false; ++epoch_; deferredKeys_.clear(); clearPanel();
     // Keep LE focused until the internal cancellation transaction completes.
-    if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0})});
+    if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0}), epoch_});
 }
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
-    if (resetChecking_) return; // Duplicate reset shares the pending STATE barrier.
-    if (!active_ || !created_ || client_.busy()) {
-        client_.abort("frontend reset during pending operation is not implemented");
-        return;
-    }
+    ++epoch_; deferredKeys_.clear(); clearPanel();
+    if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
-    clearPanel();
-    client_.enqueue({State,session_,{}});
+    // Drain all accepted work first. Restore LE focus if a prior FOCUS=0 was queued.
+    // Internal tags distinguish this barrier from an already pending heartbeat STATE.
+    client_.enqueue({Focus,session_,integers({1}),0,true});
+    client_.enqueue({State,session_,{},0,true});
 }
 void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (context_.get()!=ic || !session_) return;
     active_=false; created_=false; clearPanel();
+    resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
-    if (resetChecking_) { client_.abort("input before reset completed"); return; }
+    if (resetChecking_) {
+        if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
+        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        event.filterAndAccept(); return;
+    }
     auto raw=event.rawKey();
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
@@ -193,28 +199,37 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         }
         event.filterAndAccept(); return;
     }
-    auto mapped=event.isRelease() ? std::nullopt : mapKey(event.rawKey());
+    if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
+}
+bool Engine::submitKey(const DeferredKey &event) {
+    auto mapped=event.release ? std::nullopt : mapKey(event.raw);
     if (mapped) {
         ++candidateGeneration_;
-        keys_.push_back({event.rawKey(), event.time(), *mapped, false});
-        if (client_.enqueue({Key, session_, integers({(*mapped)[0], (*mapped)[1], (*mapped)[2]})}))
-            event.filterAndAccept();
+        keys_.push_back({event.raw, event.time, *mapped, false});
+        return client_.enqueue({Key, session_, integers({(*mapped)[0], (*mapped)[1], (*mapped)[2]}),event.epoch});
     } else {
         // Defer even passthrough/release keys behind pending commits. Do not retain KeyEvent.
-        auto ref=context_; auto sid=session_; auto raw=event.rawKey();
-        auto release=event.isRelease(); auto time=event.time();
-        if (client_.enqueueLocal([this, ref, sid, raw, release, time] {
+        auto ref=context_; auto sid=session_; auto raw=event.raw;
+        auto release=event.release; auto time=event.time; auto epoch=event.epoch;
+        return client_.enqueueLocal([this, ref, sid, raw, release, time, epoch] {
             auto *ic=ref.get();
-            if (ic && sid==session_ && active_ && ic->hasFocus()) ic->forwardKey(raw, release, time);
-        })) event.filterAndAccept();
+            if (ic && sid==session_ && epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->forwardKey(raw, release, time);
+        });
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     auto *ic=context_.get();
-    if (resetChecking_ && (q.type==State || (resetCancel_ && q.type==Key))) {
+    if (q.internal && q.type==Focus) {
+        if (r.type!=Snapshot && r.type!=Done) client_.abort("unexpected output during reset focus barrier");
+        return;
+    }
+    if (q.internal && resetChecking_ && (q.type==State || (resetCancel_ && q.type==Key))) {
         if (r.type==Snapshot) {
+            if (resetSawState_ || !r.state.focused) {
+                client_.abort("reset requires one focused LE snapshot"); return;
+            }
             resetSawState_=true;
             resetEmpty_=r.state.preedit.utf8.empty() && !r.state.visible;
             if (resetCancel_ && !resetEmpty_) {
@@ -227,14 +242,19 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (!resetSawState_) { client_.abort("reset transaction missing LE snapshot"); return; }
             if (!resetEmpty_) {
                 resetCancel_=true; resetSawState_=false;
-                client_.enqueue({Key,session_,integers({27,0xff1b,0})});
+                client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true});
                 return;
             }
             resetChecking_=false;
             clearPanel();
-            if (!active_) client_.enqueue({Focus,session_,integers({0})});
+            client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
+            auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
+            for (const auto &key:deferred) {
+                if (!client_.alive()) break;
+                if (key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+            }
             return;
         }
         client_.abort("unexpected output during reset STATE validation");
@@ -251,10 +271,12 @@ void Engine::reply(const Request &q, const Reply &r) {
             client_.abort("unexpected FORWARD; refusing guessed or duplicate key"); return;
         }
         auto &key=keys_.front(); key.forwarded=true;
-        if (ic && active_ && ic->hasFocus()) ic->forwardKey(key.raw, false, key.time);
+        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->forwardKey(key.raw, false, key.time);
     } else if (r.type==Commit) {
-        if (ic && active_ && ic->hasFocus()) ic->commitString(r.text.utf8);
-    } else if (r.type==Snapshot && ic && active_ && ic->hasFocus() && r.state.focused) {
+        if (traceLifecycle_ && (q.epoch!=epoch_ || resetChecking_))
+            FCITX_INFO() << "ATOK discarded stale COMMIT session=" << q.session << " epoch=" << q.epoch;
+        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->commitString(r.text.utf8);
+    } else if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && ic && active_ && ic->hasFocus() && r.state.focused) {
         fcitx::Text text;
         if (!r.state.preedit.utf8.empty()) {
             auto &state=r.state;

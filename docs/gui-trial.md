@@ -44,8 +44,9 @@ pgrep -a -u "$(id -u)" -x fcitx5
 ## 2. worker・試験Fcitxをまとめて起動（Konsole A）
 
 reset追加実験の最新手順は `inline-lifecycle-investigation.md` の末尾を参照。
-以下のreset停止の記述は初期trialの制限。idle時resetのSTATE検査・内部Esc取消しを追加したが、
-処理待ちresetや取消し完了前の再入力／focus復帰は依然停止する。
+処理待ちresetと取消し完了前の再入力／同じcontextへのfocus復帰にも対応を追加した。
+隔離headless確認済みで、利用者はQt6 Kateで今回の対応の成功を確認。先行要求の旧応答は配信せず、
+取消し確認後に新入力を送る。通信異常／取消し結果不正／queue上限超過は停止を維持する。
 
 ```sh
 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
@@ -57,10 +58,10 @@ Inline preeditを試す場合だけ、別のfresh trialとして次を使う（�
 ATOK_FCITX_INLINE_PREEDIT=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
 
-Fcitx logに`inline client preedit enabled`が出ることを確認する。この実験はclient preeditの
-表示先だけを切り替える。focus/reset/取消し時の意味は未対応のままなので、入力中に別windowへ
-focusを移さない。focus移動でfrontend resetが呼ばれるとaddonがfail-closedし、worker終了に続いて
-trial supervisorがFcitxへSIGTERMする（Fcitx crashではない）。問題があれば追加操作せず停止し、ログを控える。
+Fcitx logに`inline client preedit enabled`が出ることを確認する。表示はopt-inのまま。
+resetのLE取消し確認とfocus復帰を追加しており、文書末尾の最新調査手順で試す。
+異常時はaddonがfail-closedし、worker終了に続いてtrial supervisorがFcitxへSIGTERMする
+（それだけではFcitx crashではない）。問題があれば追加操作せず停止し、ログを控える。
 
 スクリプトはprivate backupと一時profileを作り、fresh worker・試験Fcitx5を起動し、
 atokx3のloadを確認してから選択／有効化する。Dockerイメージは既存の

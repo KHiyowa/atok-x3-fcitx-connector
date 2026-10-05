@@ -27,6 +27,9 @@ struct SnapshotData {
 struct Request {
     uint32_t type, session;
     Bytes payload;
+    // Client-local routing only; never encoded on the wire.
+    uint64_t epoch=0;
+    bool internal=false;
 };
 struct Reply {
     uint32_t type=0, request=0, session=0, code=0;

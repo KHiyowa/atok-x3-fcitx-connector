@@ -1144,3 +1144,33 @@ addonの未確定reset停止は今回変更していない。次は内部操作�
 直前のKate手動確認の続報として記録する。個々の入力中／候補表示中ケースの内訳、操作時刻、
 frontend経路、ログの再提示はないため、全ケース／全frontendや即時復帰の安全性には一般化しない。
 処理待ちreset・取消し完了前の入力／activateの制限は引き続き残る。
+
+## Reset段階3: 処理待ち・即時復帰の制限解除（2026-10-05）
+
+利用者の再開指示を受けて実装・隔離確認を実施。HEAD開始時は938d91d、作業ツリーはクリーン。
+先行要求はDONEまで読み切り、client-local世代で旧COMMIT/FORWARD/SNAPSHOTとlocal key配信を遮断。
+内部tag付きFOCUS=1→STATE→必要ならEscで取消しを確認し、同contextへの即時activateを受け付ける。
+確認中の新キーは最大256件保持、取消し完了後にfocus同期して直列送信。reset／focus離脱／destroyで
+旧待機入力を破棄する。内部COMMIT/FORWARD、非focus snapshot、不正結果、通信異常は停止・再送なし。
+wire変更、ホスト設定変更、実ユーザーデータ接続、製品資産の追加はしていない。
+
+模擬9競合ケース（CREATE/KEY、旧COMMIT/FORWARD、重複reset、確認中新キー、focus再離脱、
+先行FOCUS=0、release／未対応キー、LOOKUP、heartbeat STATE）を通常／ASan/UBSanでPASS。
+確認中destroy、queue上限、既存取消し異常試験と追加の非focus拒否もPASS。
+fresh store実LE headless6ケースで即時focus復帰→確認中再入力→旧読みが混ざらずLE確定をPASS。
+処理待ちKEY群と旧Enter COMMIT待ちも含む。CLI全回帰、従来実LE候補・文節・用例回帰もPASS。
+
+初回headlessは従来engineTestがreset abortによるsocket切断に依存していたため、mock.waitが待ち続け、
+timeout後のtest context破棄でStale file handleとなった。testのengine先行破棄とsocket close後のmock.waitへ
+修正後PASS。既存Fcitx SIGSEGVの原因特定／修正とは扱わない。初回失敗ログも保存。
+
+意味上の注意: reset前の遅延確定は破棄する。LE側で既に起きたKEY処理や学習を巻き戻すものではない。
+単一contextとinline opt-inは維持し、即時復帰のKate実GUI確認は利用者待ち。
+最新手順 `docs/inline-lifecycle-investigation.md`、証跡 `docs/evidence/reset-race-2026-10-05/`。
+
+### 段階3の利用者GUI確認
+
+最新手順の案内後、利用者から「Qt6 Kateでいけました」と成功報告を受けた。
+処理待ちreset・即時focus復帰・取消し中の新入力への対応の実GUI確認として記録。
+個別case内訳、操作時刻、frontendログは未採取で、全frontendや全競合条件へ一般化しない。
+利用者の指示により、実装・隔離試験証跡・この成功報告をコミットする。

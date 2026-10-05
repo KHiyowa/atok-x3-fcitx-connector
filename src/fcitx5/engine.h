@@ -29,6 +29,8 @@ private:
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
+    struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
+    bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
@@ -38,6 +40,8 @@ private:
     bool traceLifecycle_=false;
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;
+    uint64_t epoch_=1;
+    std::deque<DeferredKey> deferredKeys_;
     bool candidatesVisible_=false;
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
