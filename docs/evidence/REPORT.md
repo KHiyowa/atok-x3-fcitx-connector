@@ -1195,3 +1195,24 @@ AUX登録と外部起動のサンプルであり、ATOK設定を自動描画す�
 依存取得はDocker buildに限定。ホストpackage／設定、製品資産は変更なし。
 バイナリ書換え・逆アセンブル、終了／入力中crashの追加調査は行っていない。
 無効試験と訂正を含む詳細は `docs/evidence/propertyaux-startup-2026-10-05/README.md`。
+
+## 旧iiimdの隔離起動・Property AUX接続（2026-10-05）
+
+利用者の続行指示で同じ調査branchを継続。コンテナ内にserverのi386依存を追加し、
+up2 iiimd/utils、本体LE、既存up2 core/de runtime overlayを使って `-user -nodaemon -d`
+で起動した。network無効、read-only製品mount、UID1000、fresh HOME/store、Xvfbのみ。
+既存製品ACL/authは未変更。ホストFcitx／GUI、実ホーム／辞書には接続していない。
+
+**iiimd起動、ATOK LEロード、per-user Unix socketのlisten/accept、PropertyAuxの
+接続承認とdesktop/session作成を確認。** GenericAuxからPropertyAux slot4の開始と
+GETVALUES/REPLY（交渉command 0xff200000）まで通信したが、Property windowは
+200×200・IsUnMappedのまま。設定取得・保存成功ではなく、接続だけで表示されない結果。
+
+atokx3auxdを追加すると6種AUXの `--version` 検査と、BasicAuxをdomain名argv[0]で
+自動起動した。追加後10秒でもProperty/Basicの名前付きwindowは非表示。
+別freshコンテナでPropertyAuxのargv[0]をdomain名に変えても同じ結果。
+次は通常IIIMF入力clientからのプロパティ起動操作とLaunch通知の観測を優先する。
+
+各最終試験で36filesの新規storeが生成されたがコンテナ終了時に破棄。Save/Finish、
+GUI操作、入力注入、バイナリ書換え・逆アセンブル、終了／入力中crash調査は行っていない。
+詳細・限定した証跡は `docs/evidence/propertyaux-server-2026-10-05/`。

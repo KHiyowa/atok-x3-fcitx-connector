@@ -1,0 +1,48 @@
+Old iiimd / PropertyAux isolated connection, 2026-10-05
+Selected observations; not a complete syscall trace or configuration dump.
+
+Final fresh-container runs: up2 iiimd/utils and core/de runtime overlay, base LE/client UI.
+Loader --list iiimd: exit 0
+Loader --list atokx3auxd: exit 0
+
+iiimd -nodaemon -d -user -cf /etc/iiim/iiimd.xml.conf
+      -ifpath_name /assets/root/usr/lib/iiim/le -vardir /var/lib/iiim
+LE(atokx3) is loading.
+version=1.2
+langs=ja
+started.
+bind /tmp/.iiimp-unix-probe-<per-run suffix>/9010 = 0
+listen = 0
+accept = success
+
+PropertyAux, no arguments:
+Unix connect to per-user iiimd socket = 0
+The access from probe@localhost was granted.
+Create new IMDesktop for :99
+requested desc = atokx3
+Open desktop (:99, atokx3).
+Create session context
+open /opt/atokx3/lib/server/atokx3core.so = success
+open /opt/atokx3/lib/server/atokx3config.so = success
+
+Protocol observation using public opcode definitions:
+GenericAux START and REPLY
+PropertyAux class_index=4 START and REPLY
+PropertyAux GETVALUES and GETVALUES_REPLY (negotiation command 0xff200000)
+Not a verification of property key/value retrieval or Save/Finish.
+
+ATOK プロパティ window: 200x200, Map State: IsUnMapped
+
+atokx3auxd, no arguments:
+exec BasicAux/RegWordAux/PropertyAux/DicUTAux/CharPaletteAux/ClickPaletteAux --version
+exec BasicAux with argv[0] jp.co.justsystem.atokx3.BasicAux
+auxd remained alive during observation
+PropertyAux and named BasicAux windows: IsUnMapped after 10 seconds
+
+Separate fresh run, PropertyAux argv[0] jp.co.justsystem.atokx3.PropertyAux:
+iiimd accepted connection and created context
+PropertyAux window remained IsUnMapped, including after auxd addition
+
+Both final fresh stores: 36 files under /var/lib/iiim; discarded, contents not retained.
+Harness sent SIGTERM to test process groups; not a natural-exit test.
+No host GUI, real home, real dictionaries, setting Save or synthetic input used.
