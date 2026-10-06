@@ -32,7 +32,7 @@ reset停止方針は変更しない。実GUI操作・ホスト設定変更・実
 
 | 事象 | 確認した挙動 | 現addon | 次の実装判断／未確認 |
 |---|---|---|---|
-| 入力・文節更新 | LE全文/caret/属性をsnapshotで復元 | inline opt-in、全run DontCommit | Qt表示は利用者成功報告。他frontendは別確認 |
+| 入力・文節更新 | LE全文/caret/属性をsnapshotで復元 | inline標準、全run DontCommit | Qt表示は利用者成功報告。他frontendは別確認 |
 | LE COMMIT | 表示preeditからの合成ではない | focus有り・active時だけ配信 | focus世代をまたぐ遅延返信の禁止が必要 |
 | Esc | 試験styleのLEで変換取消し | KEYでLEへ送りsnapshotを表示 | 内部resetの代替キーとして使うにはFORWARD/副作用検証が必要 |
 | 純粋FocusOut | core自動commitはDontCommitで抑止。deactivate通知 | 表示を消しFOCUS=0、LE変換は保持 | 同context復帰方針とclient側消去の一致を確認 |
@@ -63,7 +63,7 @@ Esc取消し後再入力、focus往復でLE変換保持、ResetSC no-op、2sessi
 新しいtrialでinline表示とlifecycleログを有効化する:
 
 ```sh
-ATOK_FCITX_INLINE_PREEDIT=1 ATOK_FCITX_TRACE_LIFECYCLE=1 \
+ATOK_FCITX_TRACE_LIFECYCLE=1 \
 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
 
@@ -164,7 +164,7 @@ reset処理自体は両表示モードに共通で適用される。以前のバ
 resetは**そのresetより前の遅延確定を破棄する取消し境界**として扱う。
 既にアプリへ届いた確定は消さない。workerで既に実行したKEY/LOOKUPや学習を巻き戻すものでもない。
 focusを外すだけでresetされない経路ではLE未確定を保持する従来動作が残る。全frontend共通の取消し保証ではない。
-単一contextの制約・inline opt-inを維持し、他contextへ移った場合はそのcontextのキーを横取りしない。
+単一contextの制約・inline preeditを維持し、他contextへ移った場合はそのcontextのキーを横取りしない。
 
 ### 隔離確認
 
@@ -186,7 +186,7 @@ CLI全回帰と従来の実LE候補／文節／用例試験もPASS。Qt GUIの�
 リポジトリrootで新しいfresh trialを起動:
 
 ```sh
-ATOK_FCITX_INLINE_PREEDIT=1 ATOK_FCITX_TRACE_LIFECYCLE=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
+ATOK_FCITX_TRACE_LIFECYCLE=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
 
 1. 読み入力中に別windowへfocusを外し、すぐ元の**同じ入力欄**へ戻って別の読みを入力・変換・確定。

@@ -326,7 +326,7 @@ void emptyResetTest(int mode) {
                             instance.eventLoop().exit();
                         }
                     } else {
-                        check(ic.inputPanel().preedit().toString()=="あ😀","new composition after empty reset");
+                        check(ic.inputPanel().clientPreedit().toString()=="あ😀","new composition after empty reset");
                         check(ic.commits.empty(),"reset must not synthesize commit");
                         instance.eventLoop().exit();
                     }
@@ -377,7 +377,6 @@ void resetRaceTest(int mode) {
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected extra cancellation or stale deferred input");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
-    setenv("ATOK_FCITX_INLINE_PREEDIT","1",1);
     {
         char arg0[]="atok-reset-race", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
         fcitx::Instance instance(2,args); instance.initialize();
@@ -436,7 +435,7 @@ void resetRaceTest(int mode) {
             });
         run(instance.eventLoop(),5000000);
     }
-    mock.wait(); unsetenv("ATOK_FCITX_INLINE_PREEDIT");
+    mock.wait();
     std::cout << "PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=" << mode << '\n';
 }
 void resetQueueLimitTest() {
@@ -459,7 +458,7 @@ void resetQueueLimitTest() {
     }
     mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
 }
-void engineTest(bool inlinePreedit) {
+void engineTest() {
     Mock mock([](int fd) {
         for (auto type : {Create,Focus,Key,Key,Key,Key,Focus}) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"engine request order");
@@ -476,7 +475,6 @@ void engineTest(bool inlinePreedit) {
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra engine request");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
-    setenv("ATOK_FCITX_INLINE_PREEDIT",inlinePreedit ? "1" : "0",1);
     {
     char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
     optind=0;
@@ -499,14 +497,13 @@ void engineTest(bool inlinePreedit) {
     auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (deactivated) { instance.eventLoop().exit(); return true; }
-            auto &visiblePreedit = inlinePreedit ? ic.inputPanel().clientPreedit() : ic.inputPanel().preedit();
+            auto &visiblePreedit = ic.inputPanel().clientPreedit();
             if (visiblePreedit.toString()=="あ😀") {
                 sawPreedit=true; check(visiblePreedit.cursor()==3,"Fcitx UTF8 cursor");
                 check(visiblePreedit.size()==2 &&
                       visiblePreedit.formatAt(0).test(fcitx::TextFormatFlag::HighLight) &&
                       visiblePreedit.formatAt(1).test(fcitx::TextFormatFlag::Underline),"preedit decoration runs");
-                check(inlinePreedit ? ic.inputPanel().preedit().empty() : ic.inputPanel().clientPreedit().empty(),
-                      "preedit must be displayed in exactly one location");
+                check(ic.inputPanel().preedit().empty(),"panel preedit must remain empty in inline mode");
             }
             if (ic.forwards.size()==3) {
                 check(sawPreedit && ic.commits==std::vector<std::string>({"漢字"}),"real commit route");
@@ -524,11 +521,9 @@ void engineTest(bool inlinePreedit) {
     run(instance.eventLoop());
     fcitx::KeyEvent afterReset(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,afterReset);
     check(!afterReset.accepted(),"inactive engine must pass through");
-    unsetenv("ATOK_FCITX_INLINE_PREEDIT");
     }
     mock.wait();
-    std::cout << "PASS headless Fcitx context: " << (inlinePreedit ? "inline" : "panel")
-              << " preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
+    std::cout << "PASS headless Fcitx context: inline preedit / commit / ordered passthrough / FORWARD / unfocus / reset\n";
 }
 void lateReplyTest(bool resetPending=false) {
     Mock mock([resetPending](int fd) {
@@ -636,7 +631,7 @@ void candidateTest() {
                         check(ic.commits.empty(),"click must wait for LE COMMIT");
                     } else if (stage==4) {
                         check(ic.commits==std::vector<std::string>{"c"} && !ic.inputPanel().candidateList() &&
-                              ic.inputPanel().preedit().toString()=="a","hide must remove cached candidates without clearing preedit");
+                              ic.inputPanel().clientPreedit().toString()=="a","hide must remove cached candidates without clearing preedit");
                         retained->candidate(0).select(&ic); // Hidden page.
                         fcitx::KeyEvent secondKey(&ic,fcitx::Key(FcitxKey_a)); engine->keyEvent(entry,secondKey);
                     } else if (stage==5) {
@@ -892,7 +887,6 @@ void securityTest() {
 }
 void realResetTest(const char *socket) {
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
-    setenv("ATOK_FCITX_INLINE_PREEDIT","1",1);
     char arg0[]="atok-reset-real", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
     fcitx::Instance instance(2,args); instance.initialize();
     TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
@@ -964,7 +958,7 @@ void realTest(const char *socket) {
     convert("kanji"); unsigned stage=0; uint64_t idleStart=0; std::string expected; int candidateCursor=0;
     auto highlighted=[&] {
         std::string result;
-        const auto &preedit=ic->inputPanel().preedit();
+        const auto &preedit=ic->inputPanel().clientPreedit();
         for (size_t i=0;i<preedit.size();++i)
             if (preedit.formatAt(i).test(fcitx::TextFormatFlag::HighLight)) result+=preedit.stringAt(i);
         return result;
@@ -974,17 +968,17 @@ void realTest(const char *socket) {
         [&](fcitx::EventSourceTime *timer,uint64_t) {
             if (!engine.busy()) {
                 if (stage==0) {
-                    expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"real preedit missing");
-                    check(ic->inputPanel().clientPreedit().empty(),"inline preedit must be empty");
+                    expected=ic->inputPanel().clientPreedit().toString(); check(!expected.empty(),"real preedit missing");
+                    check(ic->inputPanel().preedit().empty(),"panel preedit must be empty");
                     std::cout << "REAL preedit=" << expected << '\n'; key(FcitxKey_Return); ++stage;
                 } else if (stage==1) {
                     check(ic->commits==std::vector<std::string>({expected}),"LE commit must match current preedit");
                     std::cout << "PASS real LE commit through Fcitx context=" << expected << '\n';
                     convert("hashi"); key(FcitxKey_Escape); ++stage;
                 } else if (stage==2) {
-                    std::cout << "REAL after Esc preedit=" << ic->inputPanel().preedit().toString()
+                    std::cout << "REAL after Esc preedit=" << ic->inputPanel().clientPreedit().toString()
                               << " commits=" << ic->commits.size() << " forwards=" << ic->forwards.size() << '\n';
-                    check(ic->inputPanel().preedit().empty() && ic->commits.size()==1,"Esc must cancel without commit");
+                    check(ic->inputPanel().clientPreedit().empty() && ic->commits.size()==1,"Esc must cancel without commit");
                     key(FcitxKey_Return); ++stage;
                 } else if (stage==3) {
                     check(ic->forwards.size()==1 && ic->forwards[0].sym()==FcitxKey_Return && ic->commits.size()==1,"Enter FORWARD must occur once");
@@ -993,11 +987,11 @@ void realTest(const char *socket) {
                 } else if (stage==4 && fcitx::now(CLOCK_MONOTONIC)-idleStart>=12000000) {
                     key(FcitxKey_a); ++stage;
                 } else if (stage==5) {
-                    check(!ic->inputPanel().preedit().empty(),"heartbeat failed during idle");
+                    check(!ic->inputPanel().clientPreedit().empty(),"heartbeat failed during idle");
                      std::cout << "PASS real 12-second idle / STATE heartbeat / resumed input\n";
                      key(FcitxKey_BackSpace); stage=50;
                  } else if (stage==50) {
-                     check(ic->inputPanel().preedit().empty(),"Backspace must delete the last preedit character");
+                      check(ic->inputPanel().clientPreedit().empty(),"Backspace must delete the last preedit character");
                      check(ic->forwards.size()==1 && ic->commits.size()==1,"Backspace must not reach the document or commit");
                      std::cout << "PASS real Backspace removes preedit without document deletion\n";
                      key(FcitxKey_Escape); stage=6;
@@ -1047,8 +1041,8 @@ void realTest(const char *socket) {
                      convert("watashihanihongowonyuuryokushimasu"); ++stage;
                  } else if (stage==12) {
                      originalSegment=highlighted();
-                     std::cout << "REAL selected segment=" << originalSegment << " preedit=" << ic->inputPanel().preedit().toString() << '\n';
-                     check(!originalSegment.empty() && ic->inputPanel().preedit().size()>1,"real multi-segment highlighting missing");
+                      std::cout << "REAL selected segment=" << originalSegment << " preedit=" << ic->inputPanel().clientPreedit().toString() << '\n';
+                      check(!originalSegment.empty() && ic->inputPanel().clientPreedit().size()>1,"real multi-segment highlighting missing");
                      key(FcitxKey_Right,fcitx::KeyState::Shift); ++stage;
                  } else if (stage==13) {
                      std::cout << "REAL Shift+Right segment=" << highlighted() << '\n';
@@ -1065,7 +1059,7 @@ void realTest(const char *socket) {
                      check(highlighted()==originalSegment,"Left must contract the reading boundary");
                      key(FcitxKey_space); stage=142;
                  } else if (stage==142) {
-                     expected=ic->inputPanel().preedit().toString(); key(FcitxKey_Return); stage=15;
+                      expected=ic->inputPanel().clientPreedit().toString(); key(FcitxKey_Return); stage=15;
                  } else if (stage==15) {
                      check(ic->commits.size()==3 && ic->commits.back()==expected,"segment conversion LE commit");
                      std::cout << "PASS real segment highlight / Shift arrows move / Right extends / Left contracts / LE commit\n";
@@ -1213,13 +1207,13 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
             else if (stage==1 && complete) {
                 check(!code,"manager READ"); choices(); key(FcitxKey_a); stage=2;
             } else if (stage==2 && !engine.busy()) {
-                check(!ic->inputPanel().preedit().empty(),"composition before Apply");
+                check(!ic->inputPanel().clientPreedit().empty(),"composition before Apply");
                 request(SettingsApply,integers({revision,1,0,newValue})); stage=3;
             } else if (stage==3 && complete) {
                 check(code==3,"Apply must reject preedit without disabling input");
                 key(FcitxKey_Escape); stage=4;
             } else if (stage==4 && !engine.busy()) {
-                check(ic->inputPanel().preedit().empty(),"cancel composition");
+                check(ic->inputPanel().clientPreedit().empty(),"cancel composition");
                 request(SettingsRead,integers({1})); stage=5;
             } else if (stage==5 && complete) {
                 check(!code,"resync READ"); revision=u32(lastSettings.data());
@@ -1228,29 +1222,29 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
                 check(!code,"Apply new enum"); revision=u32(lastSettings.data());
                 physical(FcitxKey_a,38); stage=600;
             } else if (stage==600 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="か","custom Fcitx map A -> ka in ATOK kana mode");
+                check(ic->inputPanel().clientPreedit().toString()=="か","custom Fcitx map A -> ka in ATOK kana mode");
                 physical(FcitxKey_grave,49); stage=603;
             } else if (stage==603 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="が","symbols US grave-position dakuten in real LE");
+                check(ic->inputPanel().clientPreedit().toString()=="が","symbols US grave-position dakuten in real LE");
                 // Changes during composition must not alter the accepted setting.
                 fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",""); engine.setConfig(raw);
                 fcitx::RawConfig saved; engine.getConfig()->save(saved);
                 check(saved.get("KanaKeymap")->value()==customPath,"reject layout change during composition");
                 physical(FcitxKey_Escape,9); stage=601;
             } else if (stage==601 && !engine.busy()) {
-                check(ic->inputPanel().preedit().empty(),"cancel custom kana reading");
+                check(ic->inputPanel().clientPreedit().empty(),"cancel custom kana reading");
                 physical(FcitxKey_backslash,51); stage=604;
             } else if (stage==604 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="ろ","symbols US backslash-position ro in real LE");
+                check(ic->inputPanel().clientPreedit().toString()=="ろ","symbols US backslash-position ro in real LE");
                 physical(FcitxKey_Escape,9); stage=605;
             } else if (stage==605 && !engine.busy()) {
-                check(ic->inputPanel().preedit().empty(),"cancel ro reading");
+                check(ic->inputPanel().clientPreedit().empty(),"cancel ro reading");
                 physical(FcitxKey_F,41,fcitx::KeyState::Shift);
                 physical(FcitxKey_V,55,fcitx::KeyState::Shift);
                 physical(FcitxKey_bar,51,fcitx::KeyState::Shift);
                 physical(FcitxKey_T,28,fcitx::KeyState::Shift); stage=606;
             } else if (stage==606 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="ゎゐゑヵ","extended Shift kana via addon and LE");
+                check(ic->inputPanel().clientPreedit().toString()=="ゎゐゑヵ","extended Shift kana via addon and LE");
                 physical(FcitxKey_Return,36); stage=607;
             } else if (stage==607 && !engine.busy()) {
                 check(ic->commits==std::vector<std::string>{"ゎゐゑヵ"},"extended kana LE commit");
@@ -1259,10 +1253,10 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
                 physical(FcitxKey_d,40); physical(FcitxKey_bracketleft,34);
                 stage=60;
             } else if (stage==60 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="かんじ","XKB kana mode reading");
+                check(ic->inputPanel().clientPreedit().toString()=="かんじ","XKB kana mode reading");
                 physical(FcitxKey_space,65); physical(FcitxKey_space,65); stage=61;
             } else if (stage==61 && !engine.busy()) {
-                check(ic->inputPanel().preedit().toString()=="漢字","XKB kana conversion");
+                check(ic->inputPanel().clientPreedit().toString()=="漢字","XKB kana conversion");
                 physical(FcitxKey_Return,36); stage=62;
             } else if (stage==62 && !engine.busy()) {
                 check(ic->commits==std::vector<std::string>{"漢字"},"XKB kana commit");
@@ -1276,7 +1270,7 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
                 for (auto sym : {FcitxKey_k,FcitxKey_a,FcitxKey_n,FcitxKey_j,FcitxKey_i,FcitxKey_space,FcitxKey_space}) key(sym);
                 stage=8;
             } else if (stage==8 && !engine.busy()) {
-                expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"input after Finish");
+                expected=ic->inputPanel().clientPreedit().toString(); check(!expected.empty(),"input after Finish");
                 key(FcitxKey_Return); stage=9;
             } else if (stage==9 && !engine.busy()) {
                 check(ic->commits==std::vector<std::string>({expected}),"commit routing after settings/focus");
@@ -1315,7 +1309,7 @@ void realSettingsService(const char *workerPath,const char *managerPath,const ch
                     }
                     stage=2;
                 } else if (stage==2) {
-                    expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"post Qt input");
+                    expected=ic->inputPanel().clientPreedit().toString(); check(!expected.empty(),"post Qt input");
                     fcitx::KeyEvent event(ic.get(),fcitx::Key(FcitxKey_Return)); engine.keyEvent(entry,event); stage=3;
                 } else if (stage==3) {
                     check(ic->commits==std::vector<std::string>({expected}),"post Qt commit"); ic.reset(); stage=4;
@@ -1366,7 +1360,7 @@ int main(int argc, char **argv) {
         for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
-        engineTest(false); engineTest(true); lateReplyTest(); lateReplyTest(true); candidateTest(); securityTest();
+        engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); securityTest();
         settingsActionTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

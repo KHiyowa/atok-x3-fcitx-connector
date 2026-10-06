@@ -98,15 +98,15 @@ Backspace、矢印・ページキー・modifier、文節強調と伸縮、候補
 実GUIで動作したと確認しています（入力アプリ／経路の全組合せを確認したものではありません）。
 現行IPCはv3で、worker／アドオン／クライアントを同時再ビルドしてください。
 複数context・汎用resetは未対応です。
-inline preeditは既定で無効のままです。fresh GUI trialで`ATOK_FCITX_INLINE_PREEDIT=1`を
-指定してclient preedit表示を試す最小実験を追加しました。headless試験とQt6 Kateの実GUI表示は確認済み。
+inline preeditは標準動作です。LEのpreeditをFcitx client preeditへ表示します。
+headless試験とQt6 Kateでの実GUI表示を確認済みです。
 idle時resetはSTATEでLEを確認し、未確定なら内部Escで取消し結果を検査して接続を維持します。
 この追加処理は隔離headlessで検証済み。利用者はKate試験の続報で、focus離脱時の未確定消去と
 復帰後の再入力・確定の成功を確認しています（全frontendの確認ではありません）。
 処理待ちreset・取消し完了前の再入力／同じcontextへのfocus復帰にも対応を追加しました。
 旧応答の配信を遮断し、取消し確認後に新入力を送ります。通常／ASan/UBSanとfresh store実LE
 headlessはPASS。利用者はQt6 Kateで今回の対応の成功を確認しました（全frontendの確認ではありません）。
-単一context・inline opt-inは維持します。
+単一context・inline preeditは維持します。
 
 ## 証跡と配布
 

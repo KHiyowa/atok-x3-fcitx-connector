@@ -64,13 +64,10 @@ Engine::Engine(fcitx::Instance *instance)
     : instance_(instance), client_(instance->eventLoop(),
         [this](const Request &q, const Reply &r) { reply(q, r); },
         [this](const std::string &reason) { failure(reason); }) {
-    const char *inlinePreedit = std::getenv("ATOK_FCITX_INLINE_PREEDIT");
-    inlinePreedit_ = inlinePreedit && std::string_view(inlinePreedit) == "1";
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
     reloadConfig();
-    FCITX_INFO() << "ATOK isolated prototype inline client preedit "
-                 << (inlinePreedit_ ? "enabled" : "disabled");
+    FCITX_INFO() << "ATOK isolated prototype uses inline client preedit";
     if (const char *path=std::getenv("ATOK_FCITX_SETTINGS_SOCKET")) {
         settingsBroker_=std::make_unique<SettingsBroker>(instance_->eventLoop(),
             [this](uint32_t type,const Bytes &payload) {
@@ -414,13 +411,8 @@ void Engine::reply(const Request &q, const Reply &r) {
             }
             text.setCursor(r.state.cursor);
         }
-        if (inlinePreedit_) {
-            ic->inputPanel().setPreedit(fcitx::Text());
-            ic->inputPanel().setClientPreedit(text);
-        } else {
-            ic->inputPanel().setPreedit(text);
-            ic->inputPanel().setClientPreedit(fcitx::Text());
-        }
+        ic->inputPanel().setPreedit(fcitx::Text());
+        ic->inputPanel().setClientPreedit(text);
         showCandidates(r.state);
         ic->updatePreedit(); ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }

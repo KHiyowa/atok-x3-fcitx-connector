@@ -1,7 +1,7 @@
 # Fcitx5接続の最小試作
 
 更新: 2026-10-05。基本変換は利用者がKate Waylandで確認済み。
-**候補UIの追加は利用者の実GUI確認済み。inline preeditは試験用opt-inを追加し、GUI確認待ち。**
+**候補UIとinline preeditは利用者の実GUI確認済み。inline preeditを標準動作とする。**
 
 ## 対象とAPI確認
 
@@ -111,16 +111,11 @@ user/config mappingは従来の試験user `probe` のまま。実ユーザーデ
 
 ## 次に必要な作業
 
-### Inline preeditの最小opt-in実験
+### Inline preedit（標準動作）
 
-既定は従来どおり入力パネルpreedit。fresh GUI trialの起動時だけ
-`ATOK_FCITX_INLINE_PREEDIT=1` を渡すと、同じLE preedit（caret／既存feedback属性を含む）を
-client preeditへ置き、入力パネル側preeditは空にする。候補一覧は従来どおり入力パネルに出す。
-未指定または`0`なら従来動作。値はFcitx起動プロセスにだけ適用され、ホスト設定は変えない。
-
-これは表示先の切替だけを試すもので、focus/reset/取消しの意味や自動commit問題を解決しない。
-headless試験は両モードの文字列・caret・feedbackとdeactivate時の合成commitなし／表示消去を
-確認するが、toolkit frontendでの表示・commit意味までは保証しない。GUI確認は利用者が手動で行う。
+LE preedit（caret／feedback属性を含む）をclient preeditへ表示し、入力パネルpreeditは空にする。
+候補一覧は入力パネルに表示する。headlessとQt6 Kateで確認済み。
+入力経路による表示／commit意味の差は引き続き個別に確認する。
 
 実機試験用のfresh store worker、一時profile、通常設定の退避・復元手順を
 `tools/gui/` と [GUI試験手順](gui-trial.md) に追加した。実GUI操作は利用者が行う。

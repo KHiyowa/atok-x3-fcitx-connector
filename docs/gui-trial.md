@@ -52,13 +52,11 @@ reset追加実験の最新手順は `inline-lifecycle-investigation.md` の末�
 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
 
-Inline preeditを試す場合だけ、別のfresh trialとして次を使う（未指定は従来のpanel表示）:
-
 ```sh
-ATOK_FCITX_INLINE_PREEDIT=1 ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
+ATOK_EXTERNAL_DIR="$HOME/ATOK for Linux X3/investigation" sh tools/gui/start-trial.sh
 ```
 
-Fcitx logに`inline client preedit enabled`が出ることを確認する。表示はopt-inのまま。
+Fcitx logに`uses inline client preedit`が出ることを確認する。preeditは標準でinline表示する。
 resetのLE取消し確認とfocus復帰を追加しており、文書末尾の最新調査手順で試す。
 異常時はaddonがfail-closedし、worker終了に続いてtrial supervisorがFcitxへSIGTERMする
 （それだけではFcitx crashではない）。問題があれば追加操作せず停止し、ログを控える。
@@ -100,7 +98,7 @@ start scriptがアプリ起動前に入力メソッドを選択・有効化す�
 既定trialでは`kanji` → Space → Space → Enterで、パネルのpreeditと同じ文字が一度だけ文書へ確定すること。
 続いて `hashi` → Space → Space → Escで取消し、空の状態のEnterが一度だけ文書へ渡ること。
 12秒待ってから `a` がpreeditになり、Escで取消せること。
-候補一覧・クリック確定・前後ページ操作を追加済み。既定trialではinline preeditは空でパネルにだけ表示する。
+候補一覧・クリック確定・前後ページ操作を追加済み。preeditは常にclient preeditへ表示する。
 
 Inline opt-in trialでは、まず`kanji`を入力し、ローマ字／かな／変換後の文字列がカーソル位置に
 一度だけ出て、caretも追従すること、Fcitx panelには同じpreeditが重複しないことを見る。
@@ -134,7 +132,7 @@ frontend resetで `prototype disabled` になる場合は記録して中止す�
 パネルの注目文節が強調されることを確認し、Shift＋左右で注目文節を移動する。
 先頭へ戻して右キーで読みの区切りを1文字伸ばし、左で縮め、Spaceで再変換、Enterで確定する。
 現在の試験styleではShift＋左右は伸縮ではなく文節移動。styleを変えると割当も変わり得る。
-文節処理はLEに任せ、UI側で読みや確定を合成しない。panel既定trialではinline preeditは空。
+文節処理はLEに任せ、UI側で読みや確定を合成しない。preeditはinline表示する。
 候補コメントも追加済み。LEがコメントを返す候補では、候補本文とは別の注釈として表示する。
 空のコメントから説明を合成しない。同音語情報は別通知も取り込む。
 `taishou` → Space → Space → Upで「対象」を選び、Endを押す。

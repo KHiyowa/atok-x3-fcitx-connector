@@ -54,7 +54,6 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;
-    bool inlinePreedit_=false;
     bool traceLifecycle_=false;
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;

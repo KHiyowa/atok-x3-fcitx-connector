@@ -54,7 +54,7 @@ docs/HANDOFF.md
 通常／ASan/UBSan模擬9競合ケース、実LE headless6ケース、CLI／従来実LE回帰PASS。
 利用者はQt6 Kateで今回の対応の成功を確認。個別case内訳とログは未採取で、全frontendの保証ではない。
 証跡 `docs/evidence/reset-race-2026-10-05/`。
-単一context・inline opt-inは維持。reset以前の遅延確定は破棄し、LE学習の巻き戻しはしない。
+単一context・inline preeditを標準とする。reset以前の遅延確定は破棄し、LE学習の巻き戻しはしない。
 
 最新reset更新: idle時はSTATE検査し、空なら維持、未確定なら内部Escを1回送り、
 COMMIT/FORWARD無し・空snapshot・成功DONEを確認して維持する。重複resetは集約。
@@ -72,9 +72,8 @@ Backspace→矢印／ページ／modifier→文節強調・伸縮→候補コメ
 同音語用例は`taishou`の候補でEnd表示／Shift+End非表示を実証した。
 現wireはv3（preedit decorationと候補コメント追加）。worker／addon／Python clientを
 同時再ビルドし、新規trialを使う。詳細は `docs/fcitx5-prototype.md` と `docs/gui-trial.md`。
-既定はpanel preedit。`ATOK_FCITX_INLINE_PREEDIT=1`でclient preeditへ切り替える
-fresh-trial限定の最小実験を追加し、通常／ASan headlessで表示状態とcaret／feedback、
-deactivate時の表示消去・合成commitなしを確認。利用者がQt6 Kateで実GUIのinline表示を確認。
+inline preeditは標準動作。通常／ASan headlessで表示状態とcaret／feedback、
+deactivate時の表示消去・合成commitなしを確認。利用者がQt6 Kateで実GUI表示を確認。
 focusを外すとfrontend reset未対応でworkerが終了し、trial supervisorがFcitxへSIGTERMする挙動も
 ログで確認（Fcitx SIGSEGVではない）。reset／取消しの安全な意味付けは未解決。単一context制限は維持。
 2026-10-05にユーザー再開指示で入力中クラッシュを調査。ホストFcitx5 5.1.19の
