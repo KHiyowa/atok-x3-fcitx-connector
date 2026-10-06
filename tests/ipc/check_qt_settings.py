@@ -80,12 +80,16 @@ def main():
         control = window.controls[0]
         new_index = 1 - control.currentIndex()
         assert new_index in (0, 1)
-        changed = control.itemText(new_index)
+        # The rebuilt radio keeps the legacy UI label (ローマ字入力/カナ入力);
+        # value identity is the backend enum label at the same position (sec.4).
+        changed = window.original['items'][0]['enum'][new_index]['label']
         control.setCurrentIndex(new_index)
         window.apply(); wait(window)
         assert window.original['items'][0]['value'] == changed
         assert not window.draft
-        window.controls[0].setCurrentIndex(window.controls[0].findText(original))
+        restore_index = next(i for i, c in enumerate(window.original['items'][0]['enum'])
+                             if c['label'] == original)
+        window.controls[0].setCurrentIndex(restore_index)
         window.apply(); wait(window)
         assert window.original['items'][0]['value'] == original
         window.close()

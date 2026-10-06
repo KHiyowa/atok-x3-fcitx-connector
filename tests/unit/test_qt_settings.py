@@ -3,7 +3,7 @@ import pathlib
 import sys
 import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools/settings'))
-from qt_settings import QApplication, SettingsWindow, MockBackend
+from qt_settings import QApplication, SettingsWindow, MockBackend, RadioEnumControl
 
 
 def schema(count=2):
@@ -57,6 +57,26 @@ class QtSettingsTest(unittest.TestCase):
         window.failed('partial save')
         window.update_buttons()
         self.assertFalse(window.apply_button.isEnabled())
+
+    def test_page_tree_reviewed_radio_join_and_apply(self):
+        doc = dict(version=1, items=[dict(id='mode', section='入力・変換', key='漢字入力モード',
+            codec=2, enum=[dict(value=0, label='ローマ字入力'), dict(value=1, label='カナ入力')])],
+            pages=[dict(id='CInputCnvMain_MainGtkTable', widgets=[
+                dict(row=0, parent=0, widget_class=0x0c, control_id=0, radio_group=0, label='入力', flags=0),
+                dict(row=1, parent=0, widget_class=0x22, control_id=0x627, radio_group=0, label='ローマ字入力(_R)', flags=0),
+                dict(row=2, parent=0, widget_class=0x22, control_id=0x628, radio_group=0x627, label='カナ入力(_K)', flags=0)])])
+        backend = MockBackend(doc)
+        window = SettingsWindow(doc, backend); window.load(backend.read())
+        self.assertEqual(window.tree.topLevelItemCount(), 2)
+        self.assertEqual(window.stack.count(), 2)
+        control = window.controls[0]
+        self.assertIsInstance(control, RadioEnumControl)
+        self.assertEqual(control.currentIndex(), 0)
+        control.setCurrentIndex(1)
+        self.assertEqual(window.draft, {0: 1})
+        window.load(backend.apply(window.original['revision'], list(window.draft.items())))
+        self.assertEqual(window.original['items'][0]['value'], 'カナ入力')
+        self.assertFalse(window.draft)
 
 
 if __name__ == '__main__':

@@ -60,6 +60,15 @@ class SchemaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             schema.normalize([row], 'hash')
 
+    def test_pages_minimal_validation(self):
+        from schema import validate_schema
+        doc = dict(version=1, items=[], pages=[dict(id='synthetic', widgets=[dict(
+            row=0, parent=0, widget_class=1, control_id=0, radio_group=0, flags=0, label='')])])
+        self.assertIs(validate_schema(doc), doc)
+        doc['pages'][0]['widgets'][0]['row'] = 1
+        with self.assertRaisesRegex(ValueError, 'page row'):
+            validate_schema(doc)
+
 
 if __name__ == '__main__':
     unittest.main()

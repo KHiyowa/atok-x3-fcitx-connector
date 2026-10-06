@@ -1630,3 +1630,15 @@ Shift F/V/BKSL/T→「ゎゐゑヵ」読み／commit、通常かな変換とＲ�
 Windows source/DLL、製品バイナリ・辞書・設定、他の利用者データは収録しない。
 サンプル94割当の回帰試験と利用手順を追加。既存の設定統合・かな入力対応も利用者依頼でcommit対象とする。
 version変更・tag・pushはこの依頼の範囲に含めない。
+
+## 旧54ページレイアウトのschema駆動再現と全項目表示（2026-10-06）
+
+利用者の「全ての設定項目を戻して効く／効かないを調査したい。旧54ページの画面レイアウト再現も目指す」との依頼に対応し、schema駆動のQt6設定窓をフラット一覧から旧画面構造の再建へ拡張した。実schema／policyはリポジトリ外の`investigation/connector-settings/`に生成し、収録していない。
+
+schemaの54ページ・2,009 widget行をQt非依存のツリーへ変換し、左にカテゴリー・ページツリー、右にページ切替、末尾に全209項目の診断表（section/key/codec/enum/書込み状態/現在値）を表示する。親indexから推定したレイアウトであり、旧builder（Aedp）の正確なgeometryを証明するものではない。親行が欠落するanomalyは0件。非コンテナ行を親にするanchor慣用は合計770件（space 467、check 134、label 75、option 25、radio 13、spin 9、button 9、未確定クラス6）。未知クラスはプレースホルダ表示とし、確証のないページ名はクラス名のまま未分類に置く。
+
+書込み可能なのはreview済みjoinの入力方法radioだけ。backend enum（Ｒ漢／カナ漢）と旧画面radioラベル（ローマ字入力／カナ入力）は表示名の別名であり、位置対応の根拠は`docs/propertyaux-schema-analysis-2026-10-06.md` §4に記録した。それ以外は表示専用。pagesを持たないschemaでは従来のフラットフォームを維持し、schema.pyにはpagesの最小妥当性検証を追加した（items検証は不変）。comboのsel↔val全順序、default対の意味、_AccelTableは未確定。policy上の保存可能項目は1項目で、codec単位の書込み昇格は次工程。
+
+合成fixtureによるunit試験はpage_layout 4/4、settings_schema 9/9、qt_settings 5/5がすべてPASS。実LE隔離試験ではproperty（Ｒ漢→カナ漢→復元、再起動往復）、settings worker（検証ガード含む）、Qt単独worker（read/apply/restore/restart）、private addon broker（restore後も「感じ」／「漢字」の入力継続）がPASS。`audit_repository.py --working-tree`は570ファイルPASS。実schemaを使わないdry-runで2,009/2,009行をattachし、親欠落anomaly 0件を確認した。schema/policy生成先はリポジトリ外の`investigation/connector-settings/check-9frCP27c`（items 209、excluded 32、pages 54）で、trial_assetsのlast-successful記録を更新した。
+
+Fcitx5イメージは初回にxkbcommon不足でcmcfgが失敗したが、Dockerfileを変更せず同じDockerfileからイメージを再構築してPASSした。54ページの実GUI目視、アクセラレータキー動作、ページ並び順の妥当性は利用者の実機確認待ち。表示レイアウトは推定再建であり、実GUI互換の保証ではない。

@@ -35,4 +35,19 @@ def validate_schema(doc):
             if choice['value'] in values or choice['label'] in labels:
                 raise ValueError('duplicate enum choice')
             values.add(choice['value']); labels.add(choice['label'])
+    if 'pages' in doc:
+        if not isinstance(doc['pages'], list):
+            raise ValueError('invalid schema pages')
+        for page in doc['pages']:
+            if not isinstance(page, dict) or not isinstance(page.get('id'), str) or not isinstance(page.get('widgets'), list):
+                raise ValueError('invalid schema page')
+            for expected, widget in enumerate(page['widgets']):
+                if not isinstance(widget, dict) or type(widget.get('row')) is not int or widget['row'] != expected:
+                    raise ValueError('invalid page row')
+                if type(widget.get('parent')) is not int or widget['parent'] > widget['row']:
+                    raise ValueError('invalid page parent')
+                if any(type(widget.get(key)) is not int for key in ('widget_class', 'control_id', 'radio_group', 'flags')):
+                    raise ValueError('invalid page widget integer')
+                if not isinstance(widget.get('label'), str):
+                    raise ValueError('invalid page widget label')
     return doc

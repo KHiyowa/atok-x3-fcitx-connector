@@ -1,17 +1,34 @@
 #!/usr/bin/env python3
-"""Schema-driven Qt6 diagnostic client. No product libraries are imported."""
+"""Schema-driven Qt6 diagnostic client. No product libraries are imported.
+
+With ``pages`` in the schema the window reproduces the legacy layout tree:
+a category tree on the left and per-page rebuilt widget trees on the right,
+plus a diagnostic table of every extracted item. Only reviewed joins become
+editable; everything else stays disabled read-only furniture.
+"""
 import argparse
 import copy
 import json
 import pathlib
 import sys
 from PyQt6.QtCore import QThread, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QComboBox, QFormLayout, QLabel,
-                            QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
+                            QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                            QListWidget, QPlainTextEdit, QPushButton, QRadioButton,
+                            QScrollArea, QSpinBox, QSplitter, QStackedWidget,
+                            QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
+                            QTreeWidgetItem, QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from ipc_client import Client, CREATE, STOP, SETTINGS_READ, SETTINGS_APPLY, integers
+from page_layout import SHEETS, build, name_page
 from schema import validate_schema
+
+# Reviewed joins only: (section, key) -> (page id, ordered control ids).
+# docs/propertyaux-schema-analysis-2026-10-06.md sec.4 verified both
+# directions (CheckRadioButton(base + val) and read-back) for this pair.
+JOINS = {('入力・変換', '漢字入力モード'): ('CInputCnvMain_MainGtkTable', (0x627, 0x628))}
+CONTROL_HINT = ('radio', 'option', 'spin', 'entry', 'list', 'checklist', 'tree', 'textview')
 
 
 class WorkerBackend:
@@ -114,17 +131,51 @@ class BackendThread(QThread):
             self.failure.emit(str(e))
 
 
+class RadioEnumControl:
+    """Combo-like facade over a reviewed radio group for window/test APIs."""
+
+    def __init__(self, radios, values):
+        self.radios, self.values = radios, values
+
+    def currentIndex(self):
+        return next((i for i, radio in enumerate(self.radios) if radio.isChecked()), -1)
+
+    def itemText(self, index):
+        return self.radios[index].text().replace('&', '')
+
+    def findText(self, text):
+        return next((i for i in range(len(self.radios)) if self.itemText(i) == text), -1)
+
+    def setCurrentIndex(self, index):
+        if 0 <= index < len(self.radios):
+            self.radios[index].setChecked(True)
+
+    def setEnabled(self, enabled):
+        for radio in self.radios:
+            radio.setEnabled(enabled)
+
+
 class SettingsWindow(QWidget):
     def __init__(self, schema, backend):
         super().__init__()
         self.schema, self.backend = validate_schema(schema), backend
         self.original, self.draft, self.controls = None, {}, {}
         self.thread = None
+        self.anomalies = []
         self.setWindowTitle('ATOK設定 — 隔離試験（Qt6）')
         layout = QVBoxLayout(self)
         self.status = QLabel('Not loaded'); layout.addWidget(self.status)
-        self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
-        layout.addWidget(self.scroll)
+        self.scroll = None
+        if schema.get('pages'):
+            self.splitter = QSplitter(); layout.addWidget(self.splitter, 1)
+            self.tree = QTreeWidget(); self.tree.setHeaderHidden(True)
+            self.stack = QStackedWidget()
+            self.splitter.addWidget(self.tree); self.splitter.addWidget(self.stack)
+            self.tree.currentItemChanged.connect(self.select_page)
+        else:
+            self.tree, self.stack = None, None
+            self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
+            layout.addWidget(self.scroll)
         self.read_button = QPushButton('Read / resynchronize')
         self.apply_button = QPushButton('Apply changes')
         self.cancel_button = QPushButton('Discard unsent edits')
@@ -140,8 +191,14 @@ class SettingsWindow(QWidget):
         self.read_button.setEnabled(not busy)
         self.apply_button.setEnabled(not busy and self.original is not None and bool(self.draft))
         self.cancel_button.setEnabled(not busy and bool(self.draft))
-        if self.scroll.widget():
-            self.scroll.widget().setEnabled(not busy)
+        for area in (self.scroll, self.stack, self.tree):
+            if area is not None:
+                area.setEnabled(not busy)
+
+    def select_page(self, current, previous):
+        index = current.data(0, 0x0100) if current is not None else None
+        if index is not None:
+            self.stack.setCurrentIndex(index)
 
     def load(self, snapshot):
         by_key = {}
@@ -157,33 +214,264 @@ class SettingsWindow(QWidget):
             backend_items[identity] = item
         self.original = copy.deepcopy(snapshot)
         self.draft, self.controls = {}, {}
-        content = QWidget(); form = QFormLayout(content)
-        for item in self.schema['items']:
-            identity = (item['section'], item['key'])
-            live = backend_items.get(identity)
-            label = item['section'] + ' / ' + item['key']
-            if live:
-                control = QComboBox()
-                for choice in live['enum']:
-                    control.addItem(choice['label'], choice['value'])
-                index = control.findText(live['value'])
-                if index < 0:
-                    control.addItem('Unknown (preserved): ' + live['value'], None)
-                    index = control.count() - 1
-                control.setCurrentIndex(index)
-                ordinal = live['index']
-                control.currentIndexChanged.connect(
-                    lambda _, ordinal=ordinal, control=control: self.edit(ordinal, control))
-                self.controls[ordinal] = control
-                form.addRow(label, control)
-            else:
-                form.addRow(label, QLabel('Read-only: codec / dependencies not verified'))
-        previous = self.scroll.takeWidget()
-        if previous:
-            previous.deleteLater()
-        self.scroll.setWidget(content)
-        self.status.setText('Synchronized — revision ' + str(snapshot['revision']))
+        self.anomalies = []
+        if self.schema.get('pages'):
+            self.build_pages(backend_items)
+        else:
+            content = QWidget(); form = QFormLayout(content)
+            for item in self.schema['items']:
+                identity = (item['section'], item['key'])
+                live = backend_items.get(identity)
+                label = item['section'] + ' / ' + item['key']
+                if live:
+                    control = QComboBox()
+                    for choice in live['enum']:
+                        control.addItem(choice['label'], choice['value'])
+                    index = control.findText(live['value'])
+                    if index < 0:
+                        control.addItem('Unknown (preserved): ' + live['value'], None)
+                        index = control.count() - 1
+                    control.setCurrentIndex(index)
+                    ordinal = live['index']
+                    control.currentIndexChanged.connect(
+                        lambda _, ordinal=ordinal, control=control: self.edit(ordinal, control))
+                    self.controls[ordinal] = control
+                    form.addRow(label, control)
+                else:
+                    form.addRow(label, QLabel('Read-only: codec / dependencies not verified'))
+            previous = self.scroll.takeWidget()
+            if previous:
+                previous.deleteLater()
+            self.scroll.setWidget(content)
+        self.status.setText('Synchronized — revision %d / pages %d' % (
+            snapshot['revision'], len(self.schema.get('pages', []))))
         self.update_buttons()
+
+    def build_pages(self, backend_items):
+        self.tree.clear()
+        while self.stack.count():
+            widget = self.stack.widget(0)
+            self.stack.removeWidget(widget); widget.deleteLater()
+        groups = {}
+        first = None
+        for page in self.schema['pages']:
+            sheet, title = name_page(page)
+            if sheet not in groups:
+                groups[sheet] = QTreeWidgetItem([sheet])
+                self.tree.addTopLevelItem(groups[sheet])
+            node = QTreeWidgetItem([title])
+            groups[sheet].addChild(node)
+            node.setData(0, 0x0100, self.stack.addWidget(self.render_page(page, backend_items)))
+            if first is None:
+                first = node
+        diag = QTreeWidgetItem(['全項目（診断） — %d items' % len(self.schema['items'])])
+        self.tree.addTopLevelItem(diag)
+        diag.setData(0, 0x0100, self.stack.addWidget(self.items_table(backend_items)))
+        for sheet in SHEETS:
+            if sheet in groups:
+                groups[sheet].setExpanded(True)
+        target = first if first is not None else diag
+        self.tree.setCurrentItem(target)
+        self.stack.setCurrentIndex(target.data(0, 0x0100))
+
+    def render_page(self, page, backend_items):
+        tree = build(page)
+        self.anomalies.extend('%s: %s' % (page['id'], x) for x in tree['anomalies'])
+        sheet, title = name_page(page)
+        join = next(((identity, target) for identity, target in JOINS.items()
+                     if target[0] == page['id'] and identity in backend_items), None)
+        made = {}
+        body = self.container(tree['root'], made)
+        if join:
+            self.bind_join(join, backend_items, made)
+        box = QWidget(); vbox = QVBoxLayout(box)
+        vbox.addWidget(QLabel('%s — %s' % (sheet, title)))
+        note = QLabel('live: %s' % ' / '.join('0x%x' % x for x in join[1][1]) if join
+                     else '表示のみ／制御の結合は未検証')
+        note.setStyleSheet('color: gray'); vbox.addWidget(note)
+        area = QScrollArea(); area.setWidgetResizable(True); area.setWidget(body)
+        vbox.addWidget(area, 1)
+        return box
+
+    def container(self, node, made):
+        kind = node['kind']
+        if kind == 'note':
+            tabs = QTabWidget(); made[id(node)] = tabs
+            inner = [c for c in node['children'] if c['kind'] == 'page']
+            for child in inner:
+                tabs.addTab(self.container(child, made),
+                           self.mnemonic_text(child['label']) if child['label']
+                           else 'ページ%d' % child['row'])
+            if not inner:
+                holder = QLabel('ページ内容はこの table に含まれません（別 table 参照）')
+                holder.setStyleSheet('color: gray')
+                tabs.addTab(holder, 'ページ未結合')
+            return tabs
+        if kind == 'frame':
+            panel = QGroupBox(self.mnemonic_text(node['label']) if node['label'] else '')
+        else:
+            panel = QWidget()
+        made[id(node)] = panel
+        if kind == 'table':
+            panel.setLayout(QGridLayout())
+        else:
+            panel.setLayout(QVBoxLayout())
+        panel.layout().setContentsMargins(2, 2, 2, 2)
+        self.fill_children(node, panel.layout(), made)
+        return panel
+
+    def next_significant(self, children, index):
+        while index < len(children) and children[index]['kind'] == 'space':
+            index += 1
+        return index
+
+    def fill_children(self, node, layout, made):
+        children = node['children']
+        i = 0
+        while i < len(children):
+            child = children[i]
+            if child['kind'] == 'radio':
+                row = QHBoxLayout(); row.addWidget(self.leaf(child, made)); i += 1
+                j = self.next_significant(children, i)
+                while j < len(children) and children[j]['kind'] == 'radio':
+                    row.addWidget(self.leaf(children[j], made))
+                    i = j + 1
+                    j = self.next_significant(children, i)
+                i = j
+                row.addStretch(1)
+                self.place(layout, row)
+                continue
+            widget = self.leaf(child, made)
+            if widget is None:
+                i += 1
+                continue
+            j = self.next_significant(children, i + 1)
+            nxt = children[j] if j < len(children) else None
+            if child['kind'] == 'label' and nxt is not None and nxt['kind'] in CONTROL_HINT:
+                row = QHBoxLayout(); row.addWidget(widget)
+                partner = self.leaf(nxt, made)
+                if partner is not None:
+                    row.addWidget(partner, 1)
+                self.place(layout, row)
+                i = j + 1
+                continue
+            self.place(layout, widget)
+            i += 1
+
+    def place(self, layout, item):
+        if isinstance(layout, QGridLayout):
+            if isinstance(item, QWidget):
+                layout.addWidget(item, layout.rowCount(), 0, 1, 2)
+            else:
+                layout.addLayout(item, layout.rowCount(), 0, 1, 2)
+        elif isinstance(item, QWidget):
+            layout.addWidget(item)
+        else:
+            layout.addLayout(item)
+
+    def mnemonic_text(self, text):
+        if len(text) >= 4 and text.endswith(')') and text[-4] == '(':
+            return text[:-4] + '&' + text[-2]
+        return text
+
+    def leaf(self, node, made):
+        kind = node['kind']
+        if kind == 'space':
+            spacer = QWidget(); spacer.setFixedHeight(4); return spacer
+        if kind == 'unknown':
+            label = QLabel('［未復元クラス row %s］' % node['row'])
+            label.setStyleSheet('color: gray'); return label
+        if kind in ('window', 'box', 'table', 'scroll', 'event', 'page', 'frame'):
+            return self.container(node, made)
+        if kind == 'note':
+            return self.container(node, made)
+        if kind == 'label':
+            widget = QLabel(self.mnemonic_text(node['label'])); made[id(node)] = widget; return widget
+        if kind == 'radio':
+            widget = QRadioButton(self.mnemonic_text(node['label'])); widget.setEnabled(False)
+            made[id(node)] = widget
+            if node['control_id']:
+                made.setdefault('controls', {})[node['control_id']] = widget
+            return widget
+        if kind == 'check':
+            widget = QCheckBox(self.mnemonic_text(node['label'])); widget.setEnabled(False)
+            made[id(node)] = widget; return widget
+        if kind == 'option':
+            widget = QComboBox(); widget.addItem('（値未取得）'); widget.setEnabled(False)
+            widget.setToolTip('control id 0x%x' % node['control_id'])
+            made[id(node)] = widget
+            if node['control_id']:
+                made.setdefault('controls', {})[node['control_id']] = widget
+            return widget
+        if kind == 'spin':
+            widget = QSpinBox(); widget.setEnabled(False); made[id(node)] = widget; return widget
+        if kind == 'entry':
+            widget = QLineEdit(); widget.setEnabled(False); made[id(node)] = widget; return widget
+        if kind == 'button':
+            widget = QPushButton(self.mnemonic_text(node['label'])); widget.setEnabled(False)
+            if node['control_id'] == 0x43f:
+                widget.setToolTip('未接続：初期値に戻すは現工程では提供しない')
+            made[id(node)] = widget; return widget
+        if kind in ('list', 'checklist'):
+            widget = QListWidget(); widget.setEnabled(False); made[id(node)] = widget; return widget
+        if kind == 'tree':
+            widget = QTreeWidget(); widget.setHeaderHidden(True); widget.setEnabled(False)
+            made[id(node)] = widget; return widget
+        if kind == 'textview':
+            widget = QPlainTextEdit(); widget.setReadOnly(True); made[id(node)] = widget; return widget
+        return None
+
+    def bind_join(self, join, backend_items, made):
+        identity, (page_id, control_ids) = join
+        live = backend_items[identity]
+        widgets = made.get('controls', {})
+        radios = [widgets.get(cid) for cid in control_ids]
+        if any(x is None for x in radios) or len(live['enum']) != len(control_ids):
+            return
+        original = next(x for x in self.original['items'] if x['index'] == live['index'])
+        index = next((i for i, c in enumerate(live['enum']) if c['label'] == original['value']), -1)
+        ordinal = live['index']
+        for i, radio in enumerate(radios):
+            radio.setEnabled(index >= 0)
+            radio.setChecked(i == index)
+        control = RadioEnumControl(radios, [c['value'] for c in live['enum']])
+        self.controls[ordinal] = control
+        if index < 0:
+            self.status.setText('Unknown backend value preserved; editing disabled: ' + original['value'])
+            return
+        for radio in radios:
+            radio.toggled.connect(lambda on, ordinal=ordinal: self.edit_radio(ordinal) if on else None)
+
+    def edit_radio(self, ordinal):
+        control = self.controls[ordinal]
+        index = control.currentIndex()
+        original = next(x for x in self.original['items'] if x['index'] == ordinal)
+        original_index = next((i for i, c in enumerate(original['enum'])
+                               if c['label'] == original['value']), -1)
+        if index < 0 or index == original_index:
+            self.draft.pop(ordinal, None)
+        else:
+            self.draft[ordinal] = control.values[index]
+        self.status.setText('Unsaved edits' if self.draft else 'No unsaved edits')
+        self.update_buttons()
+
+    def items_table(self, backend_items):
+        table = QTableWidget(0, 6)
+        table.setHorizontalHeaderLabels(['section', 'key', 'codec', 'enum', '書込み', '現在値'])
+        rows = [[x['section'], x['key'], str(x['codec']),
+                 ' / '.join('%s=%s' % (c['value'], c['label']) for c in x['enum']),
+                 'allowlist' if (x['section'], x['key']) in backend_items else '読取専用（未検証）',
+                 ''] for x in self.schema['items']]
+        for item in backend_items.values():
+            for row in rows:
+                if row[0] == item['section'] and row[1] == item['key']:
+                    row[5] = item['value']
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                table.setItem(r, c, QTableWidgetItem(value))
+        table.resizeColumnsToContents()
+        return table
 
     def edit(self, ordinal, control):
         value = control.currentData()
@@ -226,9 +514,6 @@ class SettingsWindow(QWidget):
         old = self.thread; self.thread = None
         old.deleteLater()
         self.update_buttons()
-        if self.original is None:
-            for control in self.controls.values():
-                control.setEnabled(False)
 
     def apply(self):
         if self.original and self.draft:
@@ -255,7 +540,7 @@ def main():
     backend = (MockBackend(schema) if args.mock else BrokerBackend(args.manager_socket)
                if args.manager_socket else WorkerBackend(args.socket))
     window = SettingsWindow(schema, backend)
-    window.resize(780, 620); window.show(); window.start(backend.read)
+    window.resize(900, 640); window.show(); window.start(backend.read)
     try:
         app.exec()
     finally:
