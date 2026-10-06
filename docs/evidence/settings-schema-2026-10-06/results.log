@@ -1,0 +1,20 @@
+PASS CLI fresh store property-d1a8f7a31c78
+initial: Ｒ漢
+Save/Finish/read-after-save: カナ漢
+new container restart: カナ漢
+restore Save/Finish/read-after-save: Ｒ漢
+new container restored restart: Ｒ漢
+Get reply integers=7 strings=3 status[4]=1 status[5]=0
+Save reply integers=6 strings=0 command=0x4300004 status[4]=1 status[5]=0
+Finish reply integers=6 strings=0 command=0x430000a status[4]=1 status[5]=0
+PASS worker settings-11fb95e71a28 apply/restart/restore/restart; invalid index/range/stale guards
+PASS Qt6 dedicated worker qt-settings-d805b56799dd generated form/asynchronous apply/restore/restart
+PASS private addon broker READ/APPLY/restore; preedit refusal; focus and input continuation=漢字
+PASS Qt6 -> addon broker -> same worker qt-settings-51df6f3ae972 apply/restore
+PASS same addon/worker input continuation and core commit=漢字
+PASS restored value across dedicated worker restart
+PASS Fcitx mock/loader CTest 2/2
+PASS final schema synthetic tests 8/8; alias/hash/duplicate enum guards
+PASS final Qt offscreen synthetic tests 4/4; alias read-only guard
+PASS native settings synthetic backend ASan/UBSan
+PASS existing worker selection regression 23/23 (separate run)

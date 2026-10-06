@@ -25,6 +25,9 @@ parser.add_argument("--aux-handshake", help="diagnostic comma-separated basic,ge
 parser.add_argument("--aux-visible-only", action="store_true", help="reject AUX selection unless a lookup-show notification was received")
 parser.add_argument("--guard-dlclose", action="store_true")
 parser.add_argument("--abort-at", choices=("commit-callback", "after-keys", "after-desktop-close"))
+parser.add_argument("--property-section")
+parser.add_argument("--property-key")
+parser.add_argument("--property-value", help="omit for read-only Property Get diagnostic")
 parser.add_argument("--store", help="persistent test store name (never a real user-data path)")
 parser.add_argument("--tag", help="log name; defaults to mode")
 options = parser.parse_args()
@@ -40,7 +43,7 @@ probe = workspace / "tools/probe"
 external = assets()
 runtime_dir = runtime()
 mode = options.mode
-if mode not in ("lazy", "now", "open", "close", "desktop", "session", "convert", "convert-basic", "convert-select", "convert-cycle", "convert-two"):
+if mode not in ("lazy", "now", "open", "close", "desktop", "session", "property", "convert", "convert-basic", "convert-select", "convert-cycle", "convert-two"):
     raise SystemExit("usage: run_probe.py lazy|now|open|close|desktop|session|convert|convert-basic|convert-select|convert-cycle|convert-two")
 command = [
     "docker", "run", "--rm", "--init", "--pull=never", "--network=none", "--read-only",
@@ -57,6 +60,9 @@ command = [
 command += test_library_mounts()
 for name, value in {
     "PROBE_KEYS": options.keys, "PROBE_EXIT_STYLE": options.exit_style,
+    "PROBE_PROPERTY_SECTION": options.property_section,
+    "PROBE_PROPERTY_KEY": options.property_key,
+    "PROBE_PROPERTY_VALUE": options.property_value,
     "PROBE_WORD": options.word,
     "PROBE_TRACE_LOADER": "1" if options.trace_loader or options.guard_dlclose else None,
     "PROBE_GUARD_DLCLOSE": "1" if options.guard_dlclose else None,

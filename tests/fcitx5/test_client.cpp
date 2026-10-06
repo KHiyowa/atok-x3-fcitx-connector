@@ -5,7 +5,9 @@
 #include <fcitx-utils/event.h>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -87,7 +89,7 @@ void protocolTests() {
     check(feedbackRejected,"split surrogate feedback must be rejected");
     for (auto bad : {response(q,Snapshot,state(2)), response(q,Commit,text({0xd800})),
                      response(q,Commit,text({0xdc00})), response(q,Commit,text({0})),
-                     response(q,Done,integers({6})), response(q,999,{})}) {
+                      response(q,Done,integers({8})), response(q,999,{})}) {
         bool rejected=false; try { decode(bad); } catch (const std::exception &) { rejected=true; }
         check(rejected,"bad protocol accepted");
     }
@@ -611,9 +613,13 @@ void securityTest() {
     AsyncClient client(loop,[](const Request &,const Reply &) {},[&](const std::string &) { ++failures; });
     chmod(mock.directory.c_str(),0755);
     check(!client.connect(mock.path) && failures==1,"public socket parent must be rejected");
+    SettingsBroker broker(loop,[](uint32_t,const Bytes &) { return false; });
+    check(!broker.listen(mock.directory+"/manager.sock"),"public manager parent must be rejected");
     chmod(mock.directory.c_str(),0700); chmod(mock.path.c_str(),0666);
     check(!client.connect(mock.path) && failures==2,"public socket must be rejected");
     check(!client.connect("relative.sock") && failures==3,"relative socket must be rejected");
+    check(!broker.listen(mock.path),"existing worker socket must not be removed by broker");
+    check(!broker.listen("relative.sock"),"relative manager path must be rejected");
     std::cout << "PASS private-directory / socket-mode / absolute-path validation\n";
 }
 void realResetTest(const char *socket) {
@@ -847,11 +853,154 @@ void realTest(const char *socket) {
      check(instance.eventLoop().exec(),"real event loop failed"); check(stage==18,"real test incomplete");
     std::cout << "PASS real context destruction (headless; not GUI verification)\n";
 }
+void realSettingsTest(const char *workerPath,const char *managerPath) {
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",workerPath,1);
+    setenv("ATOK_FCITX_SETTINGS_SOCKET",managerPath,1);
+    char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn);
+    engine.activate(entry,activation);
+    int manager=socket(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+    check(manager>=0,"manager socket");
+    sockaddr_un address{}; address.sun_family=AF_UNIX;
+    check(std::strlen(managerPath)<sizeof(address.sun_path),"manager path");
+    std::strcpy(address.sun_path,managerPath);
+    check(connect(manager,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0,"manager connect");
+    Bytes incoming,lastSettings;
+    uint32_t serial=0,revision=0,oldValue=0,newValue=0,code=0;
+    bool complete=false; unsigned stage=0;
+    auto request=[&](uint32_t type,Bytes payload) {
+        complete=false; code=0;
+        writeBytes(manager,encode({type,0,std::move(payload)},++serial));
+    };
+    auto key=[&](fcitx::KeySym sym) {
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym)); engine.keyEvent(entry,event);
+        check(event.filtered()&&event.accepted(),"settings integration key rejected unexpectedly");
+    };
+    auto choices=[&] {
+        size_t pos=8;
+        auto field=[&] {
+            check(pos+4<=lastSettings.size(),"settings text length");
+            size_t end=pos+4+2*u32(lastSettings.data()+pos);
+            check(end<=lastSettings.size(),"settings text boundary");
+            Bytes out(lastSettings.begin()+pos,lastSettings.begin()+end); pos=end; return out;
+        };
+        revision=u32(lastSettings.data()); check(u32(lastSettings.data()+4)==1,"one-item test policy required");
+        field(); field(); auto current=field();
+        auto n=u32(lastSettings.data()+pos); pos+=4; check(n==2,"two choices required");
+        bool foundOld=false,foundNew=false;
+        for (unsigned i=0;i<n;++i) {
+            auto number=u32(lastSettings.data()+pos); pos+=4;
+            if (field()==current) { oldValue=number; foundOld=true; }
+            else { newValue=number; foundNew=true; }
+        }
+        check(foundOld&&foundNew,"initial value must match enum");
+    };
+    std::string expected;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            uint8_t buffer[4096];
+            for (;;) {
+                auto n=recv(manager,buffer,sizeof(buffer),0);
+                if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+                check(n>0,"manager disconnected"); incoming.insert(incoming.end(),buffer,buffer+n);
+            }
+            while (incoming.size()>=4 && incoming.size()>=u32(incoming.data())+4) {
+                auto length=u32(incoming.data());
+                check(length>=16 && length<=MaxFrame,"manager frame");
+                Bytes frame(incoming.begin(),incoming.begin()+length+4);
+                incoming.erase(incoming.begin(),incoming.begin()+length+4);
+                auto r=decode(frame); check(r.request==serial && r.session==0,"manager reply identity");
+                if (r.type==SettingsSnapshot) lastSettings=r.payload;
+                if (r.type==Error) code=r.code;
+                if (r.type==Done) { check(r.code==code,"manager completion"); complete=true; }
+            }
+            if (stage==0 && !engine.busy()) { request(SettingsRead,integers({1})); stage=1; }
+            else if (stage==1 && complete) {
+                check(!code,"manager READ"); choices(); key(FcitxKey_a); stage=2;
+            } else if (stage==2 && !engine.busy()) {
+                check(!ic->inputPanel().preedit().empty(),"composition before Apply");
+                request(SettingsApply,integers({revision,1,0,newValue})); stage=3;
+            } else if (stage==3 && complete) {
+                check(code==3,"Apply must reject preedit without disabling input");
+                key(FcitxKey_Escape); stage=4;
+            } else if (stage==4 && !engine.busy()) {
+                check(ic->inputPanel().preedit().empty(),"cancel composition");
+                request(SettingsRead,integers({1})); stage=5;
+            } else if (stage==5 && complete) {
+                check(!code,"resync READ"); revision=u32(lastSettings.data());
+                request(SettingsApply,integers({revision,1,0,newValue})); stage=6;
+            } else if (stage==6 && complete) {
+                check(!code,"Apply new enum"); revision=u32(lastSettings.data());
+                request(SettingsApply,integers({revision,1,0,oldValue})); stage=7;
+            } else if (stage==7 && complete) {
+                check(!code,"restore enum");
+                ic->focusOut(); fcitx::InputContextEvent e(ic.get(),fcitx::EventType::InputContextFocusOut);
+                engine.deactivate(entry,e); ic->focusIn(); engine.activate(entry,activation);
+                for (auto sym : {FcitxKey_k,FcitxKey_a,FcitxKey_n,FcitxKey_j,FcitxKey_i,FcitxKey_space,FcitxKey_space}) key(sym);
+                stage=8;
+            } else if (stage==8 && !engine.busy()) {
+                expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"input after Finish");
+                key(FcitxKey_Return); stage=9;
+            } else if (stage==9 && !engine.busy()) {
+                check(ic->commits==std::vector<std::string>({expected}),"commit routing after settings/focus");
+                ic.reset(); stage=10;
+            } else if (stage==10 && !engine.busy()) {
+                instance.eventLoop().exit(); return true;
+            }
+            timer->setNextInterval(5000); timer->setOneShot(); return true;
+        });
+    auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+15000000,1,
+        [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("settings integration hung"); });
+    check(instance.eventLoop().exec() && stage==10,"settings integration incomplete");
+    ::close(manager);
+    std::cout << "PASS real private addon broker READ/APPLY/restore; preedit refusal; focus and input continuation=" << expected << '\n';
+}
+void realSettingsService(const char *workerPath,const char *managerPath,const char *marker) {
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",workerPath,1);
+    setenv("ATOK_FCITX_SETTINGS_SOCKET",managerPath,1);
+    char arg0[]="atok-test",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn);
+    engine.activate(entry,activation);
+    unsigned stage=0; std::string expected;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (!engine.busy()) {
+                if (stage==0) {
+                    std::ofstream(std::string(marker)+".ready") << "ready\n"; stage=1;
+                } else if (stage==1 && access(marker,F_OK)==0) {
+                    for (auto sym : {FcitxKey_k,FcitxKey_a,FcitxKey_n,FcitxKey_j,FcitxKey_i,FcitxKey_space,FcitxKey_space}) {
+                        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym)); engine.keyEvent(entry,event);
+                        check(event.filtered(),"input continuation filtered");
+                    }
+                    stage=2;
+                } else if (stage==2) {
+                    expected=ic->inputPanel().preedit().toString(); check(!expected.empty(),"post Qt input");
+                    fcitx::KeyEvent event(ic.get(),fcitx::Key(FcitxKey_Return)); engine.keyEvent(entry,event); stage=3;
+                } else if (stage==3) {
+                    check(ic->commits==std::vector<std::string>({expected}),"post Qt commit"); ic.reset(); stage=4;
+                } else if (stage==4) { instance.eventLoop().exit(); return true; }
+            }
+            timer->setNextInterval(5000); timer->setOneShot(); return true;
+        });
+    auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+20000000,1,
+        [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("Qt service deadline"); });
+    check(instance.eventLoop().exec() && stage==4,"Qt service incomplete");
+    std::cout << "PASS Qt management client then headless addon input continuation=" << expected << '\n';
+}
 int main(int argc, char **argv) {
     std::cout << std::unitbuf;
     try {
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
+        if (argc==4 && std::string(argv[1])=="--real-settings") { realSettingsTest(argv[2],argv[3]); return 0; }
+        if (argc==5 && std::string(argv[1])=="--settings-service") { realSettingsService(argv[2],argv[3],argv[4]); return 0; }
         protocolTests(); normalTest();
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
         queueTest(); coreLifecycleTest();

@@ -86,13 +86,28 @@ Reply decode(const Bytes &frame) {
         break;
     }
     case Commit: r.text=in.text(); break;
+    case SettingsSnapshot: {
+        auto revision=in.word(), count=in.word();
+        if (!revision || !count || count>64) throw std::runtime_error("invalid settings snapshot");
+        for (uint32_t i=0;i<count;++i) {
+            for (int j=0;j<3;++j) {
+                auto text=in.text();
+                if (text.offsets.size()>257) throw std::runtime_error("oversized settings text");
+            }
+            auto choices=in.word();
+            if (!choices || choices>6) throw std::runtime_error("invalid enum count");
+            for (uint32_t j=0;j<choices;++j) { in.word(); in.text(); }
+        }
+        r.payload.assign(frame.begin()+20,frame.end());
+        break;
+    }
     case Forward:
         for (auto &v : r.key) { v=in.word(); if (v>65535) throw std::runtime_error("invalid key"); }
         if (r.key[1]>=0xd800 && r.key[1]<=0xdfff) throw std::runtime_error("surrogate key");
         break;
     case Error: case Done:
         r.code=in.word();
-        if (r.code>5 || (r.type==Error && !r.code)) throw std::runtime_error("invalid error code");
+        if (r.code>7 || (r.type==Error && !r.code)) throw std::runtime_error("invalid error code");
         break;
     default: throw std::runtime_error("unknown reply");
     }

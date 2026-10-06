@@ -30,6 +30,8 @@ Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の
 ホストに開発パッケージを導入せずCLI回帰を実行できます。
 Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
+schema生成Qt6設定の最小試作とaddon仲介は [設定試験](docs/qt6-settings-trial.md) を参照。
+検証済み編集対象は入力方法enumのみで、実データには接続しません。
 worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。

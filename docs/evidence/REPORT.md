@@ -1285,3 +1285,78 @@ Qt6共通widgetからフォームを生成する計画を `docs/qt6-schema-setti
 汎用設定一覧を先行させ、全画面のcontrol結合や旧配置の完全復元を開始条件にしない。
 APIでのテキスト往復実証→汎用worker protocol→Qt単独試験→addon仲介統合の工程を定義。
 本追記は計画策定のみ。コード実装・追加実LE試験・Qt起動・ホスト変更は行っていない。
+
+## schema正規化・Property CLI probe準備（2026-10-06、実装途中）
+
+計画を `eb28e59` にコミット後、`tools/settings/` に正規化処理と既知ELF hash限定の
+直接抽出器を追加。Docker内で54描画table・2009行を再生成した。
+ProfItem CSV経由は207個のsection/key付き項目＋31個のexcluded行。
+直接抽出では `g_DrmSearchProfItem2` も拾い12表241行。
+解析側CSV抽出器の名前filterがこの3行を除外するため、報告の238行とは差がある。
+全項目static-only・書込み不可。合成fixtureの単体試験5件はDocker内でPASS。
+製品由来の生成JSONは `/tmp/opencode/propertyaux-investigation/` に限定。
+
+既存LE probeにProperty登録とGet／Save／Finish／再Getの診断mode、専用fresh storeで
+再起動・復元するcheckerを追加した。ただし本追記時点では32bit開発imageの依存取得中で、
+probeのコンパイル・実LEテキスト往復は未検証。P1完了とは扱わない。
+初回Docker buildは120秒timeoutで停止し、timeoutなしのbackground buildとして再開。
+依存取得は開発imageのみで、製品実行試験はnetwork無効を維持する。
+worker protocol／Qt画面はまだ追加していない。ホストpackage・設定・実データ変更なし。
+
+## Property CLI／workerテキスト往復成功（2026-10-06）
+
+32bit開発imageのビルド完了後、公開LE AUX Get／Save／Finish／GetをCLIから実行。
+専用fresh store `property-d9cac75b3d5f` で初期「Ｒ漢」→変更「カナ漢」→別コンテナ
+再起動「カナ漢」→復元「Ｒ漢」→さらに再起動「Ｒ漢」を全てテキストで確認した。
+Get応答は7整数＋3文字列、Save／Finishは6整数・文字列なし、status[4]=1,[5]=0。
+最初のcontroller実行はDocker socketのgroup指定不足で126、製品を実行していない。
+既存controllerと同じsocket GIDのgroup-addを指定し成功。peer UID等は緩めていない。
+
+workerに汎用READ(group)／APPLY(revision,changes)を追加。外部policyで許可した項目に
+限定、現在s16 codec-2 enumのみ。項目ごとのAPIはない。変更なしのwire値は保存しない。
+revision・再Get競合・型／index／enum・重複・余剰を検査し、保存開始後の失敗では
+状態不明としてREAD必須。未確定入力中のApplyは拒否。raw AUX／Clear操作は未公開。
+
+専用fresh store `settings-a05b2fb67a5e` の実32bit workerでも保存→再起動→復元→再起動が
+PASS。不正index・範囲外値・stale revisionの負試験もPASS。
+既存adapter／wire単体（32bit＋native sanitizer）と新settings合成backendのnative
+ASan/UBSan、schema合成試験5件がPASS。実入力挙動・全context反映・原子性は別判定。
+証跡の原本は `tools/probe/property-d9cac75b3d5f-*.log` と `build/ipc/settings-a05b2fb67a5e-*.log`。
+Qt6試験用imageを準備中。Fcitx管理socket仲介は本追記時点では未実装。
+
+## Qt6フォーム／addon管理socketの最小縦切り（2026-10-06）
+
+P0〜P4の入力方法enumによる縦切りを実装・隔離検証した。
+`tools/settings/qt_settings.py`（Qt6/PyQt6、製品library非依存）はschemaから共通comboを生成。
+original／draft／保存結果を分離し、通信はQThreadで直列化。未知labelは保持し、
+未検証／未取得項目は読取専用。aliasされたsection/keyは自動結合・policy書込みを拒否。
+直接抽出の241行は209件＋excluded32件、重複wire keyは3組6行。codec内訳はschema仕様参照。
+bool／整数／text／bit bindingや全table配置の再現は未実装、工程5以降へ残す。
+
+addonにsame-UID private管理socketを追加。既存workerの唯一のAsyncClientへtypes8/9を
+仲介し、入力要求と直列化。第二worker／第二worker接続なし。管理要求中のキーは消費拒否。
+未確定入力中Applyはworkerで拒否し、この期待されるsettings errorではaddonを無効化しない。
+切断時は保存要求を再送せず、明示Readでのみ管理peerを再接続する。
+
+Qt offscreen合成試験がPASS。専用fresh store `qt-settings-de9870dc1ec0` で単独workerへの
+Qtフォーム編集→Apply→復元→別worker再起動Get一致を確認した。
+headless addon仲介でREAD→未確定入力中Apply拒否→取消し→変更Apply→復元Apply→focus往復→
+「漢字」変換・同じcontextへのLE commitがPASS。
+さらにQt→管理socket→addon→単一workerの実経路でも変更・復元後に同workerで「漢字」を確定。
+fresh store `qt-settings-1fb47a986456` と別worker再起動Getで復元値一致を確認した。
+
+再現runner `tools/docker/check-settings.sh` を追加し、全経路を再実行してPASS。
+最終runnerのschema/policyは外部 `connector-settings/check-P646yhv9/`、
+ログは `build/docker/settings-check-20261006-retry.log`。
+限定抜粋は `docs/evidence/settings-schema-2026-10-06/`。失敗した初回CMake path違い等も
+同READMEに記載し、証跡・cacheを削除せず修正した。
+既存workerの23選択例と2session／20反復／不正frame回帰もPASS。
+ホストpackage・通常Fcitx・実HOME・実データの変更なし。工程5の展開や実GUI試験は未実施。
+
+追記: 最終合成試験はschema8件／Qt4件、settings backendのnative ASan/UBSanがPASS。
+既知ELF hash以外を拒否する抽出器と共通validatorを採用。schema／policyの配布や
+製品版同一性の署名認証を実装したものではない。実機へ持ち込む際は試験文書の制限を維持する。
+
+追加負試験込みで統合runnerを再実行し全経路PASS。
+最終ログ `build/docker/settings-check-20261006-final.log`、生成物
+`investigation/connector-settings/check-XVcjQZm9/`。全named試験storeの成功往復は元値へ復元済み。

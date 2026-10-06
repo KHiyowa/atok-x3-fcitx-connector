@@ -4,6 +4,10 @@
 `propertyaux-schema-analysis-request-2026-10-06.md`、`evidence/REPORT.md`。
 本書は計画のみ。設定API／Qt UIの実装・検証完了を意味しない。
 
+2026-10-06追記: P0〜P4の入力方法enumによる最小縦切りを実装した。
+結果・未完範囲・実機手順は [qt6-settings-trial.md](qt6-settings-trial.md) とREPORTを参照。
+以下は策定時点の計画を保持する。全codec／全画面／実GUI確認の完了ではない。
+
 ## 1. 方針変更
 
 **PropertyAuxのクライアント部分を置換する。項目ごとのAPI・手書き画面は作らない。**

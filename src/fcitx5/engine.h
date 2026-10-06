@@ -1,6 +1,7 @@
 #ifndef ATOK_FCITX_ENGINE_H
 #define ATOK_FCITX_ENGINE_H
 #include "async_client.h"
+#include "settings_broker.h"
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -33,6 +34,8 @@ private:
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
+    std::unique_ptr<SettingsBroker> settingsBroker_;
+    bool settingsPending_=false;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;

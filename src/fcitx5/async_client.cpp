@@ -130,6 +130,9 @@ void AsyncClient::frames() {
         if ((r.type==Done || r.type==Error) && r.session!=current_->session)
             throw std::runtime_error("wrong completion session");
         if (r.type!=Done && r.type!=Error && !r.session) throw std::runtime_error("zero reply session");
+        if (r.type==SettingsSnapshot && (r.session!=current_->session ||
+            (current_->type!=SettingsRead && current_->type!=SettingsApply)))
+            throw std::runtime_error("unexpected settings snapshot");
         if (r.type==Error) {
             if (error_) throw std::runtime_error("duplicate ERROR");
             error_=r.code;

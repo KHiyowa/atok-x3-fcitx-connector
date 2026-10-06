@@ -503,6 +503,66 @@ static void send_aux_handshake(if_methods_t *methods, iml_session session)
     free(copy);
 }
 
+/* Property diagnostic: the key is deliberately supplied by the external schema.
+ * This does not expose arbitrary commands in the production worker. */
+static void property_probe(if_methods_t *methods, iml_session session)
+{
+    const char *section = getenv("PROBE_PROPERTY_SECTION");
+    const char *key = getenv("PROBE_PROPERTY_KEY");
+    const char *value = getenv("PROBE_PROPERTY_VALUE");
+    if (!section || !key) { fputs("property section/key required\n", stderr); _Exit(7); }
+    UTFCHAR texts[3][1024] = {{0}};
+    const char *inputs[3] = {section, key, value ? value : ""};
+    IMText strings[3] = {{0}};
+    for (int i = 0; i < 3; ++i) {
+        char *in = (char *)inputs[i], *out = (char *)texts[i];
+        size_t left = strlen(in), space = sizeof(texts[i]) - 2;
+        iconv_t cd = iconv_open("UTF-16LE", "UTF-8");
+        if (cd == (iconv_t)-1 || iconv(cd, &in, &left, &out, &space) == (size_t)-1) _Exit(7);
+        iconv_close(cd);
+        strings[i].encoding = UTF16_CODESET;
+        strings[i].text.utf_chars = texts[i];
+        strings[i].char_length = (sizeof(texts[i]) - 2 - space) / 2;
+    }
+    int identity[] = {5, 0, 1, 0, 4};
+    IMAuxDrawCallbackStruct aux = {"jp.co.justsystem.atokx3.GenericAux", 0, 5, identity, 0, NULL};
+    IMInputEvent event = {0};
+    event.aux.type = IM_EventAuxSet; event.aux.aux = &aux;
+    methods->if_SendEvent(session, &event);
+    session->If->m->iml_delete(session);
+    int commands[4] = {0x4200003, 0x4200004, 0x420000a, 0x4200003};
+    for (int step = 0; step < 4; ++step) {
+        if (!value && step) break;
+        int count = step == 1 ? 3 : 2;
+        int ints[] = {5, count, commands[step], step + 1, 1};
+        if (step == 2) { ints[0] = 4; ints[1] = 0; ints[3] = 0; count = 0; }
+        aux.aux_name = "jp.co.justsystem.atokx3.PropertyAux"; aux.aux_index = 4;
+        aux.integer_values = ints; aux.count_integer_values = ints[0];
+        aux.count_string_values = count; aux.string_values = count ? strings : NULL;
+        event.auxget.type = IM_EventAuxGet; event.auxget.fromaux = &aux; event.auxget.toaux = NULL;
+        printf("property_request step=%d command=%#x\n", step, commands[step]);
+        methods->if_SendEvent(session, &event);
+        IMAuxDrawCallbackStruct *reply = event.auxget.toaux;
+        if (!reply) { fputs("property reply missing\n", stderr); _Exit(8); }
+        if (reply->count_integer_values < 0 || reply->count_integer_values > 16 ||
+            reply->count_string_values < 0 || reply->count_string_values > 3 ||
+            (reply->count_integer_values && !reply->integer_values) ||
+            (reply->count_string_values && !reply->string_values)) _Exit(8);
+        printf("property_reply integers=%d strings=%d values=", reply->count_integer_values, reply->count_string_values);
+        for (int i = 0; i < reply->count_integer_values; ++i)
+            printf("%s%#x", i ? "," : "", (unsigned)reply->integer_values[i]);
+        putchar('\n');
+        for (int i = 0; i < reply->count_string_values; ++i) log_text("property_string", &reply->string_values[i]);
+        if (reply->count_integer_values < 6 || !reply->integer_values ||
+            (unsigned)reply->integer_values[2] != (unsigned)commands[step] + 0x100000u ||
+            reply->integer_values[4] != 1 || reply->integer_values[5] != 0) {
+            fputs("unexpected property response; refusing next operation\n", stderr);
+            _Exit(8);
+        }
+        session->If->m->iml_delete(session);
+    }
+}
+
 static void adapter_snapshot(const char *name, iml_session session)
 {
     atok_adapter *a = adapter_for(session);
@@ -724,7 +784,7 @@ int main(int argc, char **argv)
         puts("calling OpenIF (reference IML callbacks, local diagnostic backend)");
         Bool ok = methods->if_OpenIF(&interface);
         printf("OpenIF result=%d\n", ok);
-        int converting = !strncmp(argv[3], "convert", 7);
+        int converting = !strncmp(argv[3], "convert", 7) || !strcmp(argv[3], "property");
         if (ok && (!strcmp(argv[3], "desktop") || !strcmp(argv[3], "session") || converting)) {
             iml_desktop_t desktop = {0};
             desktop.If = &interface;
@@ -768,7 +828,9 @@ int main(int argc, char **argv)
                         printf("TriggerOn result=%d\n", methods->if_SetSCValues(&session, &trigger, 1));
                         if (getenv("PROBE_AUX_IDENTITY")) register_basic_aux(methods, &session);
                         send_aux_handshake(methods, &session);
-                        if (!strcmp(argv[3], "convert-two")) {
+                        if (!strcmp(argv[3], "property")) {
+                            property_probe(methods, &session);
+                        } else if (!strcmp(argv[3], "convert-two")) {
                             two_session_probe(methods, &session);
                         } else {
                             const char *input = getenv("PROBE_WORD");

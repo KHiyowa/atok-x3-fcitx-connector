@@ -66,6 +66,20 @@ Engine::Engine(fcitx::Instance *instance)
     traceLifecycle_ = trace && std::string_view(trace) == "1";
     FCITX_INFO() << "ATOK isolated prototype inline client preedit "
                  << (inlinePreedit_ ? "enabled" : "disabled");
+    if (const char *path=std::getenv("ATOK_FCITX_SETTINGS_SOCKET")) {
+        settingsBroker_=std::make_unique<SettingsBroker>(instance_->eventLoop(),
+            [this](uint32_t type,const Bytes &payload) {
+                if (failed_ || resetChecking_ || !created_ || !session_ || !client_.alive() || client_.busy() || settingsPending_)
+                    return false;
+                settingsPending_=true;
+                if (!client_.enqueue({type,session_,payload,epoch_})) { settingsPending_=false; return false; }
+                return true;
+            });
+        if (!settingsBroker_->listen(path)) {
+            FCITX_ERROR() << "ATOK private settings socket rejected";
+            settingsBroker_.reset();
+        }
+    }
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
         fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
             destroyContext(static_cast<fcitx::InputContextEvent &>(event).inputContext());
@@ -124,6 +138,8 @@ void Engine::failure(const std::string &reason) {
     resetChecking_=false; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
+    settingsPending_=false;
+    if (settingsBroker_) settingsBroker_->failure();
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
@@ -178,6 +194,8 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
+    // Reject (consume) keys during management requests. No buffering or automatic replay.
+    if (settingsPending_) { event.filterAndAccept(); return; }
     if (resetChecking_) {
         if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -218,6 +236,12 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.type==SettingsRead || q.type==SettingsApply) {
+        if (settingsBroker_) settingsBroker_->reply(r);
+        if (r.type==Done) settingsPending_=false;
+        // Expected settings errors do not disable the input connection.
+        if (r.type!=Snapshot) return;
+    }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     auto *ic=context_.get();

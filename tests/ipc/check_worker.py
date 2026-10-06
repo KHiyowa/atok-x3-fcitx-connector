@@ -25,7 +25,7 @@ def passed(message):
 
 
 @contextlib.contextmanager
-def worker(label, expected_exit=0):
+def worker(label, expected_exit=0, policy=None, store=None):
     if os.getuid() != 1000:
         raise RuntimeError("Current isolated test setup requires host UID 1000")
     external = assets()
@@ -39,8 +39,18 @@ def worker(label, expected_exit=0):
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=32",
             "--memory=256m", "--user=1000:1000", "--ulimit=core=0", "--ulimit=cpu=30",
             "--tmpfs=/tmp:rw,nosuid,nodev,size=16m", "--env=HOME=/tmp",
-            "--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000",
         ]
+        if store is None:
+            command += ["--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000"]
+        else:
+            from external_paths import outside
+            store = outside(store)
+            store.mkdir(parents=True, exist_ok=True)
+            command += ["--mount", f"type=bind,source={store},target=/var/lib/iiim/le/atokx3"]
+        if policy is not None:
+            from external_paths import outside
+            policy = outside(policy)
+            command += ["--mount", f"type=bind,source={policy},target=/policy,readonly"]
         for source, target in [
             (ROOT, "/work"), (external / "root", "/product"),
             (external / "root/opt/atokx3", "/opt/atokx3"),
@@ -54,7 +64,9 @@ def worker(label, expected_exit=0):
                     "--entrypoint=/lib32/ld-linux.so.2", test_image(),
                     "--library-path", "/lib32:/usr/lib32:/opt/atokx3/lib/server",
                     "/work/build/worker/atok-worker",
-                    "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"]
+                     "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"]
+        if policy is not None:
+            command += ["/policy"]
         with (out / f"{label}.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             try:
