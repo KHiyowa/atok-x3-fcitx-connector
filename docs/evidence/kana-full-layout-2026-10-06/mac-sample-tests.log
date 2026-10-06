@@ -1,0 +1,828 @@
+Tue Oct  6 03:51:57 UTC 2026
+5.1.19
+g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+Copyright (C) 2025 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+cmake	4.2.3-2ubuntu2
+fcitx5	5.1.19-1
+libfcitx5config-dev:amd64	5.1.19-1
+libfcitx5core-dev:amd64	5.1.19-1
+libfcitx5utils-dev:amd64	5.1.19-1
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/build/fcitx5
+[ 25%] Built target atok_ipc
+[ 43%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/engine.cpp.o
+[ 62%] Built target atokx3
+[ 75%] Built target test_fcitx_loader
+[ 81%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/kana_layout.cpp.o
+[ 87%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/keymap.cpp.o
+[ 93%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/tests/fcitx5/test_client.cpp.o
+[100%] Linking CXX executable test_fcitx_ipc
+[100%] Built target test_fcitx_ipc
+UpdateCTestConfiguration  from :/work/build/fcitx5/DartConfiguration.tcl
+Parse Config file:/work/build/fcitx5/DartConfiguration.tcl
+Test project /work/build/fcitx5
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: fcitx_ipc
+
+1: Test command: /work/build/fcitx5/test_fcitx_ipc
+1: Working Directory: /work/build/fcitx5
+1: Test timeout computed to be: 30
+1: PASS protocol / UTF16 / caret / limited key mapping
+1: PASS Mac-compatible US kana sample: all 47 keys / 94 normal-Shift assignments
+1: xkbcommon: ERROR: [XKB-769] (input string):1:1: syntax error, unexpected identifier
+1: xkbcommon: ERROR: [XKB-822] Failed to parse input xkb string
+1: I2026-10-06 03:52:01.735748 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:01.740608 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:01.741764 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: I2026-10-06 03:52:01.741782 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:01.741805 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:01.741809 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:01.741820 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:01.750048 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:01.755910 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:01.770995 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: xkbcommon: ERROR: [XKB-769] (input string):1:1: syntax error, unexpected identifier
+1: xkbcommon: ERROR: [XKB-822] Failed to parse input xkb string
+1: E2026-10-06 03:52:01.774960 engine.cpp:128] ATOK connector configuration rejected: invalid custom XKB keymap
+1: I2026-10-06 03:52:01.779236 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS Fcitx native connector config / custom template / validation / save-reload-restart / standard restore
+1: PASS delayed / fragmented / coalesced / serialized replies; event loop responsive
+1: I2026-10-06 03:52:01.860966 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:01.861031 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:01.864166 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: I2026-10-06 03:52:01.864220 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:01.864266 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:01.864278 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:01.864303 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:01.876032 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:01.876336 engine.cpp:331] ATOK input layout frontend/romaji
+1: PASS persisted input mode read before first physical key; kana=0 custom=0
+1: I2026-10-06 03:52:02.182359 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:02.182442 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:02.185791 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:02.185887 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:02.185901 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:02.185952 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:02.185968 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:02.186010 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:02.198986 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:02.199238 engine.cpp:331] ATOK input layout jp(kana)
+1: PASS persisted input mode read before first physical key; kana=1 custom=0
+1: I2026-10-06 03:52:02.681779 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:02.681842 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:02.685107 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:02.685206 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:02.685223 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:02.685278 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:02.685297 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:02.685335 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:02.698542 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:02.704315 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:02.704612 engine.cpp:331] ATOK input layout frontend/romaji
+1: I2026-10-06 03:52:03.187225 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS persisted input mode read before first physical key; kana=0 custom=1
+1: I2026-10-06 03:52:03.192291 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.192347 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.193622 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.193653 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.193657 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.193673 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.193678 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.193689 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.202004 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:03.207726 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:03.208303 engine.cpp:331] ATOK input layout custom XKB
+1: I2026-10-06 03:52:03.687953 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS persisted input mode read before first physical key; kana=1 custom=1
+1: PASS fail-closed id
+1: PASS fail-closed session
+1: PASS fail-closed error
+1: PASS fail-closed oversize
+1: PASS fail-closed partial
+1: PASS fail-closed commit-eof
+1: PASS fail-closed timeout
+1: PASS bounded queue
+1: I2026-10-06 03:52:03.846461 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.846485 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.847481 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.847515 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.847520 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.847538 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.847543 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.847562 instance.cpp:1430] Couldn't find keyboard-us
+1: PASS core lifecycle: plain auto-commit / DontCommit / ClientUnfocusCommit / reset-focus ordering
+1: I2026-10-06 03:52:03.850554 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.850581 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.851798 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.851882 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.851892 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.851916 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.851921 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.851939 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.860835 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:03.866125 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=0
+1: PASS reset STATE/internal Escape validation mode=0
+1: I2026-10-06 03:52:03.879591 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.879618 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.880679 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.880714 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.880720 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.880745 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.880750 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.880765 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.889130 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:03.894467 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS reset STATE/internal Escape validation mode=1
+1: I2026-10-06 03:52:03.907834 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.907858 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.908877 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.908908 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.908913 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.908932 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.908937 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.908950 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.917231 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:03.922497 engine.cpp:207] ATOK isolated prototype disabled: reset transaction missing LE snapshot
+1: PASS reset STATE/internal Escape validation mode=2
+1: I2026-10-06 03:52:03.930944 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.930974 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.932056 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.932092 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.932098 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.932118 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.932128 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.932146 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.941172 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:03.946500 engine.cpp:207] ATOK isolated prototype disabled: unexpected output during reset STATE validation
+1: PASS reset STATE/internal Escape validation mode=3
+1: I2026-10-06 03:52:03.954987 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.955010 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.956079 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.956112 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.956117 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.956138 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.956144 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.956158 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.964555 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:03.969987 engine.cpp:207] ATOK isolated prototype disabled: unexpected output during reset STATE validation
+1: PASS reset STATE/internal Escape validation mode=4
+1: I2026-10-06 03:52:03.978117 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:03.978138 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:03.979260 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:03.979288 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:03.979331 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:03.979349 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:03.979354 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:03.979366 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:03.987462 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:03.992963 engine.cpp:207] ATOK isolated prototype disabled: internal Escape did not clear LE composition
+1: PASS reset STATE/internal Escape validation mode=5
+1: I2026-10-06 03:52:04.001398 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.001422 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.002519 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.002559 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.002564 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.002582 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.002588 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.002600 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.010659 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:04.016223 engine.cpp:207] ATOK isolated prototype disabled: reset transaction missing LE snapshot
+1: PASS reset STATE/internal Escape validation mode=6
+1: I2026-10-06 03:52:04.024497 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.024519 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.025571 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.025623 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.025666 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.025684 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.025689 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.025701 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.034956 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:04.040339 engine.cpp:207] ATOK isolated prototype disabled: reset requires one focused LE snapshot
+1: PASS reset STATE/internal Escape validation mode=7
+1: I2026-10-06 03:52:04.048663 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.048684 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.049870 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.049898 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.049903 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.049959 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.049964 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.049978 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.057959 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.129225 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=0
+1: I2026-10-06 03:52:04.143958 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.144014 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.146603 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.146677 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.146690 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.146748 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.146768 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.146799 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.157682 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.228911 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=1
+1: I2026-10-06 03:52:04.239761 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.239830 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.242764 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.242844 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.242856 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.242899 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.242912 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.242942 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.252881 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.324434 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=2
+1: I2026-10-06 03:52:04.334082 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.334124 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.336701 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.336771 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.336782 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.336815 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.336824 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.336847 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.347441 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.418483 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=3
+1: I2026-10-06 03:52:04.431793 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.431843 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.435331 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.435448 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.435464 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.435504 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.435515 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.435546 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.445429 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.516532 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=4
+1: I2026-10-06 03:52:04.527552 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.527610 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.530414 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.530508 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.530530 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.530596 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.530612 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.530658 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.543405 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.615396 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=5
+1: I2026-10-06 03:52:04.630564 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.630625 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.633829 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.633933 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.633953 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.634017 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.634034 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.634080 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.646285 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.717357 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=6
+1: I2026-10-06 03:52:04.728788 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.728850 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.731819 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.731927 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.731954 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.732026 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.732046 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.732099 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.744622 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:04.820775 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=7
+1: I2026-10-06 03:52:04.831584 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:04.831653 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:04.834714 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:04.834822 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:04.834843 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:04.834906 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:04.834921 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:04.834967 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:04.847316 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:06.922694 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=8
+1: I2026-10-06 03:52:06.938608 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:06.938659 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:06.941459 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:06.941567 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:06.941590 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:06.941699 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:06.941729 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:06.941802 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:06.954482 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:06.954641 engine.cpp:207] ATOK isolated prototype disabled: reset input queue limit exceeded
+1: PASS reset deferred input limit / no replay on overflow
+1: I2026-10-06 03:52:06.958035 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:06.958060 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:06.959161 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:06.959191 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:06.959195 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:06.959212 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:06.959216 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:06.959228 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:06.967259 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: W2026-10-06 03:52:06.967394 engine.cpp:214] ATOK prototype supports only one input context; second context passes through
+1: PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-06 03:52:07.069685 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:07.069765 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:07.073753 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:07.073883 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:07.073911 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:07.073993 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:07.074018 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:07.074075 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:07.085874 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: W2026-10-06 03:52:07.085974 engine.cpp:214] ATOK prototype supports only one input context; second context passes through
+1: PASS headless Fcitx context: inline preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-06 03:52:07.189188 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:07.189238 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:07.192251 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:07.192343 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:07.192358 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:07.192408 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:07.192424 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:07.192457 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:07.204442 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS context destroyed before COMMIT / late output ignored; resetPending=0
+1: I2026-10-06 03:52:07.334983 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:07.335038 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:07.337948 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:07.338029 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:07.338043 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:07.338089 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:07.338105 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:07.338137 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:07.349369 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS context destroyed before COMMIT / late output ignored; resetPending=1
+1: I2026-10-06 03:52:07.478665 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:07.478718 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:07.481825 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:07.481926 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:07.481943 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:07.481999 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:07.482015 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:07.482054 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:07.495065 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards
+1: PASS private-directory / socket-mode / absolute-path validation
+1: I2026-10-06 03:52:08.432231 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:08.432256 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:08.434347 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:08.434485 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:08.434513 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:08.434595 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:08.434619 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:08.434674 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:08.447704 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: W2026-10-06 03:52:08.447920 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: W2026-10-06 03:52:08.448015 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: W2026-10-06 03:52:08.672763 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: PASS settings launcher argument capture
+1: PASS Fcitx settings action / initialized-idle-composition guards / literal argv / manager-only launch
+1/2 Test #1: fcitx_ipc ........................   Passed    7.48 sec
+test 2
+    Start 2: fcitx_loader
+
+2: Test command: /work/build/fcitx5/test_fcitx_loader
+2: Working Directory: /work/build/fcitx5
+2: Test timeout computed to be: 10
+2: I2026-10-06 03:52:09.185700 instance.cpp:1420] Override Enabled Addons: {atokx3}
+2: I2026-10-06 03:52:09.190291 instance.cpp:1421] Override Disabled Addons: {all}
+2: W2026-10-06 03:52:09.191506 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+2: I2026-10-06 03:52:09.191530 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+2: I2026-10-06 03:52:09.191548 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+2: I2026-10-06 03:52:09.191552 instance.cpp:401] Generated groups: [Default]
+2: E2026-10-06 03:52:09.191562 instance.cpp:1430] Couldn't find keyboard-us
+2: I2026-10-06 03:52:09.200654 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+2: I2026-10-06 03:52:09.200710 addonmanager.cpp:204] Loaded addon atokx3
+2: I2026-10-06 03:52:09.200742 addonmanager.cpp:306] Unloading addon atokx3
+2: PASS Fcitx SharedLibrary loader / factory / input method metadata (no worker, no GUI)
+2/2 Test #2: fcitx_loader .....................   Passed    0.02 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   7.50 sec
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.001s
+
+OK
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.275s
+
+OK
+..
+----------------------------------------------------------------------
+Ran 2 tests in 0.033s
+
+OK
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/build/fcitx5-sanitized
+[ 25%] Built target atok_ipc
+[ 50%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/engine.cpp.o
+[ 62%] Built target atokx3
+[ 68%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/kana_layout.cpp.o
+[ 75%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/src/fcitx5/keymap.cpp.o
+[ 81%] Building CXX object CMakeFiles/test_fcitx_ipc.dir/tests/fcitx5/test_client.cpp.o
+[ 93%] Built target test_fcitx_loader
+[100%] Linking CXX executable test_fcitx_ipc
+[100%] Built target test_fcitx_ipc
+UpdateCTestConfiguration  from :/work/build/fcitx5-sanitized/DartConfiguration.tcl
+Parse Config file:/work/build/fcitx5-sanitized/DartConfiguration.tcl
+Test project /work/build/fcitx5-sanitized
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: fcitx_ipc
+
+1: Test command: /work/build/fcitx5-sanitized/test_fcitx_ipc
+1: Working Directory: /work/build/fcitx5-sanitized
+1: Test timeout computed to be: 30
+1: PASS protocol / UTF16 / caret / limited key mapping
+1: PASS Mac-compatible US kana sample: all 47 keys / 94 normal-Shift assignments
+1: xkbcommon: ERROR: [XKB-769] (input string):1:1: syntax error, unexpected identifier
+1: xkbcommon: ERROR: [XKB-822] Failed to parse input xkb string
+1: I2026-10-06 03:52:17.799458 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:17.812864 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:17.816935 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: I2026-10-06 03:52:17.816991 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:17.817047 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:17.817061 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:17.817148 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:17.838117 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:17.854415 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:17.896042 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: xkbcommon: ERROR: [XKB-769] (input string):1:1: syntax error, unexpected identifier
+1: xkbcommon: ERROR: [XKB-822] Failed to parse input xkb string
+1: E2026-10-06 03:52:17.907366 engine.cpp:128] ATOK connector configuration rejected: invalid custom XKB keymap
+1: I2026-10-06 03:52:17.918344 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS Fcitx native connector config / custom template / validation / save-reload-restart / standard restore
+1: PASS delayed / fragmented / coalesced / serialized replies; event loop responsive
+1: I2026-10-06 03:52:18.016856 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:18.016913 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:18.022310 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: I2026-10-06 03:52:18.022421 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:18.022611 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:18.022660 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:18.022808 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:18.045194 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:18.046177 engine.cpp:331] ATOK input layout frontend/romaji
+1: PASS persisted input mode read before first physical key; kana=0 custom=0
+1: I2026-10-06 03:52:18.445810 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:18.445869 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:18.450712 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:18.450893 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:18.450912 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:18.451024 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:18.451040 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:18.451131 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:18.473027 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:18.473696 engine.cpp:331] ATOK input layout jp(kana)
+1: PASS persisted input mode read before first physical key; kana=1 custom=0
+1: I2026-10-06 03:52:18.939254 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:18.939312 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:18.945051 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:18.945180 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:18.945238 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:18.945329 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:18.945354 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:18.945440 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:18.967415 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:18.984025 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:18.984739 engine.cpp:331] ATOK input layout frontend/romaji
+1: I2026-10-06 03:52:19.448093 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS persisted input mode read before first physical key; kana=0 custom=1
+1: I2026-10-06 03:52:19.459471 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:19.459508 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:19.463591 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:19.463753 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:19.463771 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:19.464021 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:19.464043 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:19.464142 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:19.486266 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:19.503509 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: I2026-10-06 03:52:19.504208 engine.cpp:331] ATOK input layout custom XKB
+1: I2026-10-06 03:52:19.942047 engine.cpp:134] ATOK connector kana keymap updated; ATOK input mode unchanged
+1: PASS persisted input mode read before first physical key; kana=1 custom=1
+1: PASS fail-closed id
+1: PASS fail-closed session
+1: PASS fail-closed error
+1: PASS fail-closed oversize
+1: PASS fail-closed partial
+1: PASS fail-closed commit-eof
+1: PASS fail-closed timeout
+1: PASS bounded queue
+1: I2026-10-06 03:52:20.169659 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.169747 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.176075 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.176192 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.176207 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.176332 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.176355 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.176434 instance.cpp:1430] Couldn't find keyboard-us
+1: PASS core lifecycle: plain auto-commit / DontCommit / ClientUnfocusCommit / reset-focus ordering
+1: I2026-10-06 03:52:20.185035 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.185076 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.189031 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.189159 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.189220 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.189304 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.189321 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.189483 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.210962 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:20.217152 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=0
+1: PASS reset STATE/internal Escape validation mode=0
+1: I2026-10-06 03:52:20.237660 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.237695 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.241591 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.241692 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.241760 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.241838 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.241853 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.241901 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.262563 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: I2026-10-06 03:52:20.268642 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS reset STATE/internal Escape validation mode=1
+1: I2026-10-06 03:52:20.288881 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.288918 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.292742 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.292877 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.292891 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.292936 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.292945 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.292983 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.314418 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.320166 engine.cpp:207] ATOK isolated prototype disabled: reset transaction missing LE snapshot
+1: PASS reset STATE/internal Escape validation mode=2
+1: I2026-10-06 03:52:20.332475 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.332508 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.336502 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.336627 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.336639 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.336693 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.336704 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.336767 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.357431 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.364012 engine.cpp:207] ATOK isolated prototype disabled: unexpected output during reset STATE validation
+1: PASS reset STATE/internal Escape validation mode=3
+1: I2026-10-06 03:52:20.375847 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.375882 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.380112 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.380208 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.380223 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.380269 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.380284 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.380327 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.400877 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.406990 engine.cpp:207] ATOK isolated prototype disabled: unexpected output during reset STATE validation
+1: PASS reset STATE/internal Escape validation mode=4
+1: I2026-10-06 03:52:20.418854 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.418888 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.422858 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.423029 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.423117 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.423212 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.423224 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.423279 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.445542 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.452291 engine.cpp:207] ATOK isolated prototype disabled: internal Escape did not clear LE composition
+1: PASS reset STATE/internal Escape validation mode=5
+1: I2026-10-06 03:52:20.463864 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.463898 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.467698 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.467850 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.467863 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.467988 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.468006 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.468061 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.488615 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.494977 engine.cpp:207] ATOK isolated prototype disabled: reset transaction missing LE snapshot
+1: PASS reset STATE/internal Escape validation mode=6
+1: I2026-10-06 03:52:20.506927 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.506995 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.510719 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.510807 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.510818 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.510924 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.510944 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.510985 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.531591 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:20.538022 engine.cpp:207] ATOK isolated prototype disabled: reset requires one focused LE snapshot
+1: PASS reset STATE/internal Escape validation mode=7
+1: I2026-10-06 03:52:20.551667 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.551706 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.555886 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.556053 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.556075 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.556161 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.556185 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.556271 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.577404 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:20.651817 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=0
+1: I2026-10-06 03:52:20.684064 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.684113 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.688823 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.688906 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.688916 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.688961 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.689014 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.689052 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.709937 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:20.784592 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=1
+1: I2026-10-06 03:52:20.809275 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.809323 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.814045 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.814171 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.814185 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.814252 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.814266 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.814307 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.834867 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:20.909971 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=2
+1: I2026-10-06 03:52:20.939190 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:20.939248 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:20.944091 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:20.944218 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:20.944312 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:20.944382 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:20.944398 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:20.944444 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:20.965379 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:21.039833 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=3
+1: I2026-10-06 03:52:21.068201 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:21.068255 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:21.073210 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:21.073311 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:21.073324 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:21.073440 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:21.073453 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:21.073550 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:21.093945 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:21.168912 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=4
+1: I2026-10-06 03:52:21.197520 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:21.197572 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:21.202407 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:21.202503 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:21.202514 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:21.202566 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:21.202574 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:21.202655 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:21.223449 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:21.298707 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=5
+1: I2026-10-06 03:52:21.328205 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:21.328251 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:21.332943 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:21.333048 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:21.333061 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:21.333137 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:21.333151 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:21.333214 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:21.353710 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:21.428783 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=6
+1: I2026-10-06 03:52:21.460783 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:21.460826 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:21.465044 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:21.465154 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:21.465243 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:21.465344 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:21.465361 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:21.465416 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:21.485903 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:21.565753 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=7
+1: I2026-10-06 03:52:21.596775 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:21.596823 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:21.601297 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:21.601433 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:21.601449 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:21.601513 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:21.601531 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:21.601594 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:21.622215 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: I2026-10-06 03:52:23.701720 engine.cpp:373] ATOK reset confirmed empty LE state; connection retained; cancelled=1
+1: PASS pending CREATE/KEY/LOOKUP/STATE reset / immediate refocus / deferred input / stale output mode=8
+1: I2026-10-06 03:52:23.733745 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:23.733788 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:23.738254 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:23.738420 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:23.738441 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:23.738523 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:23.738535 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:23.738618 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:23.759663 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: E2026-10-06 03:52:23.760270 engine.cpp:207] ATOK isolated prototype disabled: reset input queue limit exceeded
+1: PASS reset deferred input limit / no replay on overflow
+1: I2026-10-06 03:52:23.775971 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:23.776010 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:23.780306 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:23.780493 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:23.780511 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:23.780647 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:23.780679 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:23.780763 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:23.801874 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: W2026-10-06 03:52:23.802183 engine.cpp:214] ATOK prototype supports only one input context; second context passes through
+1: PASS headless Fcitx context: panel preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-06 03:52:23.926706 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:23.926759 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:23.930759 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:23.930923 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:23.930945 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:23.931038 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:23.931053 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:23.931118 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:23.952527 engine.cpp:72] ATOK isolated prototype inline client preedit enabled
+1: W2026-10-06 03:52:23.952907 engine.cpp:214] ATOK prototype supports only one input context; second context passes through
+1: PASS headless Fcitx context: inline preedit / commit / ordered passthrough / FORWARD / unfocus / reset
+1: I2026-10-06 03:52:24.074349 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:24.074404 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:24.078775 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:24.078967 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:24.078991 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:24.079078 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:24.079093 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:24.079179 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:24.100931 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS context destroyed before COMMIT / late output ignored; resetPending=0
+1: I2026-10-06 03:52:24.256010 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:24.256053 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:24.260262 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:24.260395 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:24.260415 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:24.260620 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:24.260642 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:24.260728 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:24.281688 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS context destroyed before COMMIT / late output ignored; resetPending=1
+1: I2026-10-06 03:52:24.434352 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:24.434395 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:24.438729 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:24.438956 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:24.438976 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:24.439064 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:24.439083 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:24.439187 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:24.462589 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards
+1: PASS private-directory / socket-mode / absolute-path validation
+1: I2026-10-06 03:52:24.792965 instance.cpp:1420] Override Enabled Addons: {}
+1: I2026-10-06 03:52:24.793004 instance.cpp:1421] Override Disabled Addons: {all}
+1: W2026-10-06 03:52:24.797193 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+1: W2026-10-06 03:52:24.797313 inputmethodmanager.cpp:122] Group Default is empty. Removed.
+1: I2026-10-06 03:52:24.797367 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+1: I2026-10-06 03:52:24.797475 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+1: I2026-10-06 03:52:24.797503 instance.cpp:401] Generated groups: [Default]
+1: E2026-10-06 03:52:24.797587 instance.cpp:1430] Couldn't find keyboard-us
+1: I2026-10-06 03:52:24.819348 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+1: W2026-10-06 03:52:24.819844 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: W2026-10-06 03:52:24.820084 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: W2026-10-06 03:52:24.922823 engine.cpp:161] ATOK settings require an idle, initialized isolated input session
+1: PASS settings launcher argument capture
+1: PASS Fcitx settings action / initialized-idle-composition guards / literal argv / manager-only launch
+1/2 Test #1: fcitx_ipc ........................   Passed    7.60 sec
+test 2
+    Start 2: fcitx_loader
+
+2: Test command: /work/build/fcitx5-sanitized/test_fcitx_loader
+2: Working Directory: /work/build/fcitx5-sanitized
+2: Test timeout computed to be: 10
+2: I2026-10-06 03:52:25.316362 instance.cpp:1420] Override Enabled Addons: {atokx3}
+2: I2026-10-06 03:52:25.327167 instance.cpp:1421] Override Disabled Addons: {all}
+2: W2026-10-06 03:52:25.331179 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+2: I2026-10-06 03:52:25.331228 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+2: I2026-10-06 03:52:25.331318 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+2: I2026-10-06 03:52:25.331330 instance.cpp:401] Generated groups: [Default]
+2: E2026-10-06 03:52:25.331380 instance.cpp:1430] Couldn't find keyboard-us
+2: I2026-10-06 03:52:25.355872 engine.cpp:72] ATOK isolated prototype inline client preedit disabled
+2: I2026-10-06 03:52:25.356003 addonmanager.cpp:204] Loaded addon atokx3
+2: I2026-10-06 03:52:25.356203 addonmanager.cpp:306] Unloading addon atokx3
+2: PASS Fcitx SharedLibrary loader / factory / input method metadata (no worker, no GUI)
+2/2 Test #2: fcitx_loader .....................   Passed    0.07 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   7.67 sec
+Unapproved file type: docs/.gui-trial.md.swp
+Binary/archive data: docs/.gui-trial.md.swp
+Not UTF8 text: docs/.gui-trial.md.swp

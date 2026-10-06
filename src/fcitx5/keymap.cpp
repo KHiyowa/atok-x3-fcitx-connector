@@ -35,6 +35,15 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
     case FcitxKey_Home: return mapped(0x24,0xff50);
     case FcitxKey_End: return mapped(0x23,0xff57);
     case FcitxKey_Delete: return mapped(0x7f,0xffff);
+    case FcitxKey_at: return mapped(512,'@');
+    case FcitxKey_grave: return mapped(192,'`');
+    case FcitxKey_asciicircum: return mapped(514,'^');
+    case FcitxKey_colon: return mapped(513,':');
+    case FcitxKey_yen: return mapped(0x5c,0xa5);
+    case FcitxKey_minus: case FcitxKey_bracketleft: case FcitxKey_bracketright:
+    case FcitxKey_semicolon: case FcitxKey_comma:
+    case FcitxKey_period: case FcitxKey_slash: case FcitxKey_backslash:
+        return mapped(sym,sym);
     default: return {};
     }
 }

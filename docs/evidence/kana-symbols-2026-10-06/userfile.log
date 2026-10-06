@@ -1,0 +1,4 @@
+keycode=38 LE keyCode=65 keyChar=U+ff81
+keycode=49 LE keyCode=192 keyChar=U+ff9e
+keycode=51 LE keyCode=93 keyChar=U+ff9b
+PASS custom kana file compiled read-only

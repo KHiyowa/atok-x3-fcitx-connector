@@ -18,7 +18,7 @@ int main() {
     instance.initialize();
     auto *addon=instance.addonManager().addon("atokx3",true);
     auto *entry=instance.inputMethodManager().entry("atokx3");
-    if (!dynamic_cast<fcitx::InputMethodEngine *>(addon) || !entry || entry->addon()!="atokx3") {
+    if (!dynamic_cast<fcitx::InputMethodEngine *>(addon) || !addon->getConfig() || !entry || entry->addon()!="atokx3") {
         std::cerr << "FAIL addon factory / input method registration\n"; return 1;
     }
     std::cout << "PASS Fcitx SharedLibrary loader / factory / input method metadata (no worker, no GUI)\n";

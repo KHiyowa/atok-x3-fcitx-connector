@@ -30,5 +30,13 @@ export FCITX_ADDON_DIRS="$session/addon:$system_addons${FCITX_ADDON_DIRS:+:$FCIT
 export ATOK_FCITX_ALLOW_ISOLATED=1 ATOK_FCITX_SOCKET="$session/ipc/worker.sock"
 export ATOK_FCITX_INLINE_PREEDIT="$inline_preedit"
 printf 'ATOK inline client preedit: %s\n' "$inline_preedit"
+# Settings are opt-in and use only the addon-owned management endpoint.
+if [ -n "${ATOK_SETTINGS_SCHEMA:-}" ]; then
+    root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+    case "$ATOK_SETTINGS_SCHEMA" in /*) ;; *) echo 'ATOK_SETTINGS_SCHEMA must be absolute' >&2; exit 1 ;; esac
+    [ -r "$ATOK_SETTINGS_SCHEMA" ] || { echo 'Cannot read ATOK_SETTINGS_SCHEMA' >&2; exit 1; }
+    export ATOK_FCITX_SETTINGS_SOCKET="$session/ipc/settings.sock"
+    export ATOK_FCITX_SETTINGS_LAUNCHER="$root/tools/settings/launch_fcitx.py"
+fi
 set -C
 exec fcitx5 > "$session/fcitx.log" 2>&1

@@ -1,0 +1,9 @@
+'ヮ' preedit= 'ゎ' events= []
+'ヰ' preedit= 'ゐ' events= []
+'ヱ' preedit= 'ゑ' events= []
+'ヵ' preedit= 'ヵ' events= []
+'`' preedit= '｀' events= []
+'~' preedit= '〜' events= []
+'ｰ' preedit= 'ー' events= []
+'チ' preedit= 'ち' events= []
+PASS extended kana and symbols reading/LE commit

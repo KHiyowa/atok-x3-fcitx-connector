@@ -38,4 +38,5 @@ docker run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new
     --workdir "$root" atok-x3-settings:bookworm sh -c \
     '/usr/bin/python3 tests/unit/test_qt_settings.py && /usr/bin/python3 tests/ipc/check_property.py "$1/schema.json" --section "入力・変換" --key "漢字入力モード" && /usr/bin/python3 tests/ipc/check_settings_worker.py "$1/policy.bin" && /usr/bin/python3 tests/ipc/check_qt_settings.py "$1/schema.json" "$1/policy.bin" && /usr/bin/python3 tests/fcitx5/check_settings.py "$1/policy.bin" && /usr/bin/python3 tests/ipc/check_qt_settings.py "$1/schema.json" "$1/policy.bin" --broker && /usr/bin/python3 tools/audit_repository.py --working-tree' \
     sh "$output"
+python3 "$root/tools/settings/trial_assets.py" record "$external" "$output"
 printf 'PASS settings checks. External schema and policy: %s\n' "$output"

@@ -1,0 +1,15 @@
+// Copy this file into your own configuration directory, then edit the symbols.
+// Select its absolute path in Fcitx's ATOK connector configuration.
+// Only one group and standard evdev keycodes are supported. Use kana_* symbols
+// or halfwidth-kana Unicode symbols (UFF61..UFF9F); only normal/Shift levels.
+xkb_keymap {
+    xkb_keycodes { include "evdev+aliases(qwerty)" };
+    xkb_types { include "complete" };
+    xkb_compatibility { include "complete" };
+    xkb_symbols {
+        include "pc+jp(kana)+inet(evdev)"
+        // Example: replace key <AC01> { [ kana_KA ] }; // physical A -> ka
+        // Example: replace key <AD03> { [ kana_I, kana_i ] }; // E / Shift E
+        // Do not change the keycodes section or the number of groups.
+    };
+};

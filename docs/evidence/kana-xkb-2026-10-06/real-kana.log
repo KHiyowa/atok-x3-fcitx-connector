@@ -1,0 +1,15 @@
+PASS real private addon broker READ/APPLY/restore; preedit refusal; focus and input continuation=感じ
+I2026-10-06 01:45:05.035136 instance.cpp:1420] Override Enabled Addons: {}
+I2026-10-06 01:45:05.040577 instance.cpp:1421] Override Disabled Addons: {all}
+W2026-10-06 01:45:05.041663 inputmethodmanager.cpp:206] Failed to load input method addon: keyboard
+I2026-10-06 01:45:05.041681 inputmethodmanager.cpp:132] No valid input method group in configuration. Building a default one
+I2026-10-06 01:45:05.041706 instance.cpp:396] Items in Default: [InputMethodGroupItem(keyboard-us,layout=)]
+I2026-10-06 01:45:05.041715 instance.cpp:401] Generated groups: [Default]
+E2026-10-06 01:45:05.041738 instance.cpp:1430] Couldn't find keyboard-us
+I2026-10-06 01:45:05.045934 engine.cpp:70] ATOK isolated prototype inline client preedit disabled
+I2026-10-06 01:45:05.069903 engine.cpp:300] ATOK input layout frontend/romaji
+I2026-10-06 01:45:05.071343 engine.cpp:300] ATOK input layout frontend/romaji
+I2026-10-06 01:45:05.091978 engine.cpp:300] ATOK input layout frontend/romaji
+I2026-10-06 01:45:05.118633 engine.cpp:300] ATOK input layout jp(kana)
+I2026-10-06 01:45:05.159908 engine.cpp:300] ATOK input layout frontend/romaji
+

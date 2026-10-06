@@ -12,7 +12,16 @@ schemaの未検証項目は理由付き読取専用表示（現在値を未取�
 - Qt→private addon管理socket→単一workerで同じ変更・復元を確認。
   復元後、同じworkerのheadless Fcitx contextで「漢字」を変換・確定。
 - 未確定入力中のApply拒否、設定後のfocus往復・通知／commitの宛先もheadlessで確認。
-- Wayland／XWaylandの実GUI設定操作は未検証。カナ設定時の実入力keymapも未確認。
+- 利用者が実GUIで設定窓の表示、入力方法の切替・保存、窓を再表示したときの設定保持を確認。
+  アプリ名・Wayland／XWayland経路の詳細と、trial再起動後の保持は未採取。
+- 最新の利用者再確認では、英語配列キーボードで「カナ漢」に変更・Applyすると全角英数入力になり、
+  「Ｒ漢」へ戻してApplyするとローマ字入力が復旧する。
+  これはかなキー生成を追加する前の実機報告。現在は標準XKBかな配列を追加し、
+  Dockerの実LE headlessで設定連動・かな入力・変換・確定・Ｒ漢復帰を確認。
+  利用者から新実装で「かな動きました」と実機成功報告あり。個別操作結果・アプリ名・frontend経路は未採取。
+  さらに全段のカスタムUSかな配列と拡張文字対応後にも、利用者から実機動作成功の報告あり。
+- 「設定値がＲ漢のまま」という前の報告は、ApplyのつもりでRead/Resyncを押していた操作誤りと判明。
+  保存不具合の根拠とはしない。Read/Resyncは変更の保存ではなく再読込み。
 - 保存原子性・rollback・全context反映は未保証。実ホーム／実データには接続しない。
 
 ## Docker再検証
@@ -28,6 +37,94 @@ fresh store・外部生成schema/policyのdirectoryだけ書込み可。controll
 依存取得はimage buildだけ。Qt試験は `/usr/bin/python3`（APT版PyQt6）で動かす。
 Python imageの `/usr/local/bin/python3` にはAPT版PyQt6がないことに注意。
 生成schemaとpolicyをGitへ追加しない。
+
+## Fcitxから独立窓を開く（2026-10-06追加）
+
+利用者との相談により、**Fcitxの設定画面への埋込みではなく、Fcitx側のATOKメニューから
+Qt6独立窓を開く方式**を採用した。既存の管理socket仲介をそのまま使い、別workerは起動しない。
+表示する項目名は「ATOK設定（隔離試験）」。トレイ／パネルでの配置はFcitxのUIによる。
+
+`check-XXXXXXXX` は `tools/docker/check-settings.sh` が毎回作る生成先directory名。
+成功時の最後の出力に実際の名前が出る。schemaとpolicyは必ず同じdirectoryの組を使う。
+**以下の自動スクリプトなら、この名前を手で指定する必要はない。**
+
+まず準備だけ実行する（通常Fcitxを止めなくてもよい。GUIやtrial daemonは起動しない）:
+
+```sh
+export ATOK_EXTERNAL_DIR="/home/khiyowa/ATOK for Linux X3/investigation"
+sh tools/gui/start-settings-trial.sh --prepare-only
+```
+
+`docs/gui-trial.md` の通常Fcitxの手動停止・退避・復元手順を実施してから:
+
+```sh
+sh tools/gui/start-settings-trial.sh
+```
+
+スクリプトは直近の成功記録からschema／policyを選び、両方の環境変数を自動設定して
+`start-trial.sh` へ渡す。既存の古いschema／policy環境変数を手でunsetする必要はない。
+`ATOK_EXTERNAL_DIR` 未指定なら、このworkspaceの配置（repositoryの隣の `investigation/`）を使う。
+別環境では外部treeを明示指定する。
+
+成功記録 `connector-settings/last-successful.json` がない・組が変更された・ビルド成果物がない場合は、
+Docker設定統合試験を自動実行してworker／addonとschema／policyを準備する。
+途中失敗した `check-*` や単に更新時刻が新しいdirectoryは選ばない。
+以前の試験で作ったdirectoryには成功記録がないため、初回は一度再検証する。
+ソース変更後など、明示的に再ビルド・再検証したいときは `sh tools/docker/check-settings.sh` を実行する。
+以前の生成directoryや証跡は削除しない。通常Fcitxの自動停止・置換、ホストpackage導入は行わない。
+
+`tools/gui/fcitx.sh TRIAL` を個別に使う場合も、同じschema環境変数で起動導線が有効になる。
+schema未指定なら新しい導線は有効にしない（従来の手動Qt接続は可能）。
+起動Pythonは既定 `/usr/bin/python3`。PyQt6のある別のPythonを使うなら、その絶対パスを
+`ATOK_SETTINGS_PYTHON` に指定する。ホスト依存の導入は利用者判断であり自動導入しない。
+
+手動確認:
+
+1. 一つの新規入力アプリでATOKのローマ字変換・確定を行い、未確定入力をなくす。
+2. Fcitxのトレイ／パネルのATOKメニューから「ATOK設定（隔離試験）」を選ぶ。
+   初期化前・通信中・取得済み状態が未確定入力中なら起動要求を拒否し、`TRIAL/fcitx.log` に理由を残す。
+3. Qt独立窓が開き、初期Readが成功することを確認する。メニューを再度押しても別窓は開かない。
+   既存窓を前面に出す処理はないため、必要ならウィンドウ一覧から選ぶ。
+4. 初期値を控え、入力方法変更→Apply→Read、元値へ復元→Apply→Readを確認する。
+5. 窓を閉じ、元の入力アプリでローマ字変換・確定を確認。再度メニューから開けることも確認する。
+6. Qt窓を閉じてからtrialを停止し、通常環境を既存手順で復元する。
+
+launcherは同UID・private socketを検査し、socketごとのlockで通常の二重起動を防ぐ。
+Qt子プロセスにだけ `QT_IM_MODULE=compose`、`XMODIFIERS=@im=none` を設定し、設定窓自身の
+Fcitx入力module使用を避ける。元のFcitx／アプリ／セッション環境は変更しない。
+管理peer切断時に入力workerへSTOPを送らない。窓はFcitx停止で自動終了しないため手動で閉じる。
+PyQt6不足などの起動エラー・二重起動通知は `TRIAL/fcitx.log` を確認する。
+
+DockerのFcitx action起動試験、launcherのlock／引数／子環境試験は検証済み。
+**実Wayland／XWaylandのメニュー表示・窓起動・focus復帰は未検証**。上の手順を経路別に確認し、
+初期値／変更Read値／復元Read値・メニュー表示・再起動・入力先とlogを共有してほしい。
+2026-10-06に `main` のfocus/reset対応（`b784317`）上へrebaseした。
+focus離脱時のresetで接続を即停止する旧処理ではなく、mainの状態確認・内部取消し・即時復帰処理を使う。
+設定要求／設定窓の起動はreset確認中には拒否する。単一context制限は維持する。
+旧trialは停止し、再ビルドしたaddon／workerで新規trialを用意する。
+
+## 標準かな配列の実機確認（利用者が手動実施）
+
+2026-10-06追加。配列設定ファイルを変更する必要はない。旧trialには反映されないため、
+既存手順で旧trialを停止し、`sh tools/gui/start-settings-trial.sh` で新規trialを起動する。
+Dockerでビルド・設定統合試験済みの成果物を使用する。通常Fcitxの停止／復元は既存手順に従う。
+
+1. 同じ入力アプリでＲ漢のローマ字入力を確認し、入力を確定する。
+2. ATOK設定窓で「カナ漢」を選び、**Apply**を押す。Read/Resyncは保存ではない。
+3. 設定窓を閉じ、英語配列の物理キー `A` を押す。「ち」になることを確認し、Escで消す。
+4. `T → Y → D → [`（Shiftなし）で「かんじ」、Spaceで変換、Enterで確定する。
+   `[` は英語配列の左角括弧キー（標準JISでは濁点の位置）。候補順は学習で変わり得る。
+5. 未確定入力をなくし、設定を「Ｒ漢」へ戻してApply。窓を閉じて`kanji`のローマ字変換を確認する。
+6. アプリ名、native Wayland／XWaylandの別、各段階の結果、trialのfcitx.logを共有する。
+   失敗時は入力を続けずログを採取し、旧trialを停止して通常環境を既存手順で復元する。
+
+カナ漢の間だけconnector内のXKBかな配列を使用する。Ｒ漢ではfrontendのキーに戻る。
+既定は`jp(kana)`。その後追加した[Fcitx側のconnector設定](fcitx-kana-config.md)で、
+カスタムXKBファイルを選択できる。製品設定用Qt窓とは別の設定で、Fcitx入力グループも変更しない。
+ATOK設定の成功DONEを確認してから切り替える。policy有効時はsession作成直後に保存値を読み、
+同期中の入力を消費して拒否する。キーボード配列切替の専用キーは追加していない。
+Fcitx形式のXKB hardware keycodeが必要で、供給されない経路はログを残して入力接続を停止する。
+英語配列にはJISの一部の物理キーがないため、そのキーのかなはこの標準配置では入力できない。
 
 ## 実機での専用fresh-store trial（利用者が手動実施）
 
@@ -53,7 +150,7 @@ worker／addonを再ビルドし、まず上のDocker試験で生成した外部
    実際の絶対pathへ置換する。`--socket` は単独workerの専用接続用。
    **addonが所有するworker.sockへQtを直接接続しない。**
 6. 読込値を控え、入力方法を変更→Apply→Readで一致を確認。
-   カナ入力のキー挙動は別試験として記録し、未対応keymapの問題と保存成功を区別する。
+   カナ入力のキー挙動は上の標準かな配列試験で別に記録し、保存成功と区別する。
 7. 元値へ変更→Apply→Readで復元してから同じアプリでローマ字変換・確定を確認する。
 8. Qtを閉じ、専用trialを停止。fresh tmpfsは破棄される。通常環境の復元は既存手順どおり。
 
@@ -61,6 +158,8 @@ worker／addonを再ビルドし、まず上のDocker試験で生成した外部
 UIのDiscardは未送信draftの破棄だけ。Save開始後の失敗は状態不明であり、未保存とは言わない。
 明示Readで再同期する。管理peerの再接続はRead時だけ、Applyは自動再送しない。
 worker／addon自体が終了した場合は新規trialが必要。
+追加した配列連動では、保存結果が不確定（E_UNCERTAIN）の場合は配列を推測せずaddon入力接続を停止する。
+その場合はReadによる継続復旧ではなく、新規trialが必要。
 
 共有してほしい情報: Qt/PyQt/Fcitx版、Wayland/XWayland・アプリ名、初期値／変更後Read値／
 復元Read値、設定後の入力・確定先、trialのworker/fcitx log。実データは含めない。

@@ -90,9 +90,15 @@ Reply decode(const Bytes &frame) {
         auto revision=in.word(), count=in.word();
         if (!revision || !count || count>64) throw std::runtime_error("invalid settings snapshot");
         for (uint32_t i=0;i<count;++i) {
+            std::array<std::string,3> fields;
             for (int j=0;j<3;++j) {
                 auto text=in.text();
                 if (text.offsets.size()>257) throw std::runtime_error("oversized settings text");
+                fields[j]=text.utf8;
+            }
+            if (fields[0]=="入力・変換" && fields[1]=="漢字入力モード") {
+                if (fields[2]=="カナ漢") r.kanaMode=true;
+                else if (fields[2]=="Ｒ漢") r.kanaMode=false;
             }
             auto choices=in.word();
             if (!choices || choices>6) throw std::runtime_error("invalid enum count");

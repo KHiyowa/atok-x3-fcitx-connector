@@ -1360,3 +1360,273 @@ fresh store `qt-settings-1fb47a986456` と別worker再起動Getで復元値一�
 追加負試験込みで統合runnerを再実行し全経路PASS。
 最終ログ `build/docker/settings-check-20261006-final.log`、生成物
 `investigation/connector-settings/check-XVcjQZm9/`。全named試験storeの成功往復は元値へ復元済み。
+
+## FcitxメニューからQt6独立設定窓を起動（2026-10-06）
+
+利用者との相談で、Fcitx設定UIへの埋込みではなく、Fcitx側のATOKメニューから独立窓を
+開く方式を採用。`Engine` に `atokx3-settings` action（「ATOK設定（隔離試験）」）を追加した。
+既存管理brokerが有効で、絶対パスのlauncher／schema／Pythonが利用可能な場合だけ登録する。
+入力session初期化前、通信中、取得済みsnapshotに未確定入力／候補表示がある場合は起動を拒否。
+引数vectorで起動し、schemaパスの空白／セミコロンをshell構文として解釈しない。
+
+`tools/settings/launch_fcitx.py` は同UID・private socketとlockを検査し、同じ管理socketに
+対する通常の二重起動を防ぐ。Qt子プロセスだけcompose／XIM無効環境で起動する。
+起動先は既存 `qt_settings.py --manager-socket`。workerの追加起動・直接接続・STOPは行わない。
+`tools/gui/fcitx.sh` は `ATOK_SETTINGS_SCHEMA` 指定時にtrial内の管理socketとlauncherを設定。
+対応するpolicyは従来どおりworkerへ渡す。通常Fcitx／実ホーム／ユーザーデータは変更していない。
+
+`sh tools/docker/check-fcitx5.sh` が通常版・ASan/UBSan版ともCTest 2/2 PASS。
+追加action試験で登録／status areaへの配置／初期化前・通信中・未確定入力中の拒否／
+未確定状態解消後の起動／管理socketのみのliteral引数を確認した。
+launcherの製品非依存試験4件（lock競合・再開、private権限、symlink拒否、引数・子環境）がPASS。
+テスト初回はevent loop終了後に模擬contextの破棄が要求をenqueueし `Stale file handle` で失敗。
+テストの寿命順序を修正し、engineをcontextより先に破棄してPASS。
+製品の終了処理／入力中クラッシュ調査を再開したものではなく、それらの修正はしていない。
+
+Docker設定統合runnerもPASS。外部生成物 `connector-settings/check-FsQmpT4I/`。
+単独Qt store `qt-settings-93f3c8c8b12c`、broker経由Qt store `qt-settings-22570c142d11` で
+変更・元値復元・再起動Get一致を再確認し、同workerのheadless contextで「漢字」を確定した。
+この統合試験はメニューactionからQtを実起動するend-to-end試験ではなく、action起動と
+既存Qt/broker/worker経路を別々に確認したもの。最終actionの未確定guardは上のCTestで検証。
+実GUIのメニュー表示・窓起動・focus復帰、Wayland／XWaylandは未検証。
+専用fresh-store手順、共有してほしい値／log、通常環境の復元先を `docs/qt6-settings-trial.md` に追記。
+
+最終コードでも設定統合runnerを再実行し全経路PASS。ログ
+`build/docker/settings-menu-check-20261006.log`、外部生成物 `connector-settings/check-xa1iZHX3/`。
+単独Qt store `qt-settings-1dc020ca1324`、broker経由Qt store `qt-settings-bac782b2f460` は元値へ復元済み。
+
+## 設定trialの生成先選択を自動化（2026-10-06）
+
+利用者が絶対パスに直した設定試験文書を保持し、`check-XXXXXXXX` の手動置換を不要にした。
+`tools/gui/start-settings-trial.sh [--prepare-only]` を追加。直近の成功記録から同一directoryの
+schema／policyを選び、既存の環境変数より優先して専用trialへ渡す。
+`--prepare-only` は通常Fcitx稼働中でも使用可能で、GUI／trial daemonを起動しない。
+引数なし実行は通常Fcitx稼働中なら拒否し、PythonのPyQt6 importを事前確認する。
+ホストpackage導入・通常Fcitxの停止／置換は自動化しない。実GUI起動は利用者の手動操作。
+
+Docker統合試験がすべて成功した後にだけ `connector-settings/last-successful.json` を原子的に更新。
+`tools/settings/trial_assets.py` は生成directory名とschema／policyのSHA256を記録・検査する。
+途中失敗した新しいdirectoryを更新時刻だけで選ばず、未記録／不足／改変／path逸脱を拒否。
+使用可能な記録またはビルド成果物がない場合は統合Docker試験で準備し直す。
+旧生成directory・既存証跡は削除しない。ソース変更後の明示再検証は従来のcheck-settingsを使う。
+
+製品非依存Docker試験5件がPASS（成功組選択、改変・不足、途中失敗時の旧記録保持、
+path逸脱／symlink、wrapperの準備専用動作・自動準備成功／失敗伝播）。shell構文検査もPASS。
+実資産のDocker統合runnerを再実行しPASS、外部生成物は `connector-settings/check-xdchy49L/`。
+ログは `build/docker/settings-auto-check-20261006.log`。
+外部treeとrepositoryを読取専用mountしたDockerでも実生成物の `--prepare-only` 選択がPASS。
+実ホストのGUI／通常Fcitx／実ユーザーデータは変更していない。
+
+## mainのfocus/reset対応上へのrebase（2026-10-06）
+
+利用者から設定窓へのfocus移動でtrialが停止し、mainで対応済みとの報告・rebase指示を受けた。
+開始HEAD `21984a3`、対象はローカルmain `b784317`。origin/mainはfetch時点で `c1d4281` のため、
+origin/mainだけではなくローカルmainのreset対応2コミットを含む先端へrebaseした。
+main自体は変更していない。設定ブランチのrebase後HEADは `b1abca1`。
+
+未コミットの設定導線・自動準備スクリプト・利用者の絶対パス文書編集は一時stash後に復元。
+退避stash `4046ceef84d76e29ddd5a3b44e028b7d35a2d77b` は安全用に残した。
+REPORTの両系統追記、mainのinline preedit／reset barrier／epochによる旧出力隔離と設定brokerを保持して競合解消。
+管理要求はreset確認中に拒否し、epoch付きで既存入力queueへ送る。管理要求中のキー拒否はreset待機入力より優先。
+設定窓起動actionもreset確認中は拒否。remoteへのforce pushはしていない。
+
+`tools/docker/check-fcitx5.sh` の通常・ASan/UBSan CTestがPASS。
+main由来のidle取消し8ケース、処理待ちreset／即時focus復帰9ケース、queue上限、
+inline/panel入力、旧contextへの遅延出力遮断に加え、設定actionとlauncher／生成先選択試験もPASS。
+ログ `build/docker/settings-rebase-fcitx5-20261006.log`。実GUIは自動操作していない。
+
+最終コードのDocker設定統合runnerもPASS。外部生成物 `connector-settings/check-6WwF4AUZ/` を
+成功記録へ更新し、Qt/broker/workerの設定変更・元値復元と「漢字」確定を再確認した。
+さらに `check-fcitx5-real.sh --reset` の実LE headless6ケースで、reset／focus離脱／即時復帰／
+再入力後の「橋」確定がPASS。ログは `build/docker/settings-rebase-integration-20261006.log` と
+`build/docker/settings-rebase-reset-20261006.log`。新規GUI trialでの設定窓往復は利用者確認待ち。
+
+## 利用者の設定窓・保存保持確認とカナ漢入力の未解決挙動（2026-10-06）
+
+利用者が実GUIで設定画面表示、入力方法の切替・保存、設定窓の再表示後も設定が保持されることを確認。
+trial／workerの再起動後の保持を確認した報告ではない。アプリ・frontend経路・版・logは未採取。
+「カナ漢」へ変更して入力すると全角英字になったとの報告あり。実機は英語配列で、
+英字入力とかな漢字変換の切替専用キーがなく、利用者による現時点の追加切り分けは困難。
+
+現在の `src/fcitx5/keymap.cpp` は英字キーを英字keyCharとして送り、Kana／英数／全角半角の
+専用キー対応や英語配列でのカナ入力割当は実装していない。
+ただし全角英字になる原因がキー対応・LEの現在の入力モード・設定反映のいずれかは未確定。
+英語配列だけを原因と断定せず、保存・再読込の成功とカナ実入力の成功を分けて記録する。
+入力モード切替のLEキーイベントを隔離CLIで調べれば、実機の専用キーなしでも切り分けは可能。
+本報告ではキー割当変更や実ホームへの接続は行っていない。
+
+追加報告: カナ漢から「Ｒ漢」に戻しても全角英字入力が継続した。
+入力方法enumを元に戻すだけで元の入力動作に復旧するとは言えない。
+LEの現在の英字／かな漢字入力モード、既存入力sessionへの反映、設定値の再読込結果を
+分けて確認する必要がある。Ｒ漢へ戻した後のRead値と、新規fresh trialでの挙動は未採取。
+先の「当面Ｒ漢へ戻す」という案内は、この状態の復旧手順としては不十分だった。
+
+追加の切り分け報告: 現在の試行では「カナ漢」へ変更してApply→Readしても設定値が「Ｒ漢」のまま。
+設定窓の開閉後もローマ字入力は継続して可能。今回の試行は保存成功と扱わず、
+先の全角英字入力の報告とは分ける。Apply直後のstatus／送信有無／error codeは未採取。
+コード上はSave→Finish後の再Get一致を成功条件にし、不一致ならE_UNCERTAINを返す。
+明示Readは画面上部のエラー表示を同期完了表示で置き換えるため、Read前のApply結果の採取が必要。
+既存trialログには設定要求・結果の十分な記録がなく、今回の原因は未特定。
+本確認はコードと既存ログの読取りのみで、稼働中trialの接続／設定変更や実装変更はしていない。
+
+### 利用者による操作訂正と再確認（2026-10-06）
+
+利用者より、Applyを押すつもりでRead/Resyncを押していたと訂正があった。
+正しくApplyを押せば設定変更できることを再確認。「設定値がＲ漢のまま」という直前の報告は
+未送信draftの再読込みによるもので、保存処理の不具合の根拠にはしない。
+さらにカナ漢へ変更すると全角英数入力になり、Ｒ漢へ戻すとローマ字入力が再び可能になることを確認。
+先の「Ｒ漢へ戻しても全角英字が継続」という報告より、この最新の再確認を現在の動作として採用する。
+カナ漢の実入力は未解決で、LEの入力モードとカナ用keymapの原因切り分けはまだ行っていない。
+文書の現状要約を訂正し、時系列の旧報告は残した。実装変更・再ビルド・trial操作はしていない。
+
+### かなキー生成とFcitx/XKB再利用の調査（2026-10-06）
+
+外部IIIMFソースの`iiimgcf/IIIMGdkEventKey.c`と
+`iiimxcf/xiiimp.so/iiimp/KeyMap.c`に通常／Shift用かな対応表を確認。
+英字のkeyCodeを保持し、keyCharを半角カナへ変えるクライアント側処理がある。
+旧方式はHTT_GENERATES_KANAKEYとフロントエンドのカナ生成モードを使用し、
+LEの「カナ漢」設定だけで自動的に有効になるとは限らない。
+製品ソース／表はリポジトリへコピーしていない。
+
+新規tmpfs・network無効・製品mount読取専用の実LE診断
+`tests/ipc/check_kana_keychar.py`で、カナ漢のAキーについてASCII keyCharなら「ａ」、
+半角カナkeyCharなら「ち」を確認。濁点を含む「かんじ」→「漢字」の変換・確定もPASS。
+Ｒ漢へ復元してfocus往復後、ローマ字から「かんじ」の読みと変換・確定を確認。
+ログは`build/docker/kana-keychar-20261006-final.log`。
+先行2回の診断は復元後候補を「漢字」と固定したassertで失敗したが、再試行では
+読みが正常で候補が「感じ」になったことを確認し、読みと実際のpreedit／commit一致で検証した。
+これはworkerへの直接送信試験であり、Fcitxのかな入力実装／GUI成功ではない。
+
+利用者提案を受けFcitx5 5.1.19上流`src/lib/fcitx/instance.cpp`を確認。
+入力メソッド別layoutをXKBで変換し、結果をsetRawKeyで設定する既存機構がある。
+connectorが使用するrawKeyは配列変換後、origKeyは変換前のキー。
+ホストの`/usr/share/X11/xkb/symbols/jp`には`kana`配列があり、A位置はkana_CHI。
+したがって物理キー→かなの対応表はXKBを再利用する方針が有力。
+ただし現在のconnectorのmapKeyはかなkeysym未対応で、設定連動だけでは動かない。
+かなkeysym→LE keyChar／keyCodeのABI変換と、Ｒ漢／カナ漢に合わせた配列選択が別途必要。
+利用者の配列カスタマイズ先は通常Fcitx独自のかな表ではなくXKB symbols設定になる。
+ユーザー定義配列の探索・登録、Wayland/XWaylandでのhardware keycode供給と動作は未検証。
+今回のFcitx/XKB調査で実装や実機設定は変更していない。
+
+### 標準XKBかな配列の実装（2026-10-06）
+
+利用者依頼により、カナ漢／Ｒ漢に連動するキー経路とATOK ABI変換を追加。
+Fcitx入力グループのsetGroupは配列だけでも入力メソッド再切替を通知するため、
+focus/reset経路への介入やprofileの変更を避け、connector内に標準XKB `jp(kana)`を読み込む。
+物理キー→かな表は持たず、XKBを使用。IIIMFソース／表のコピーはしていない。
+ユーザー定義配列は利用者の指定により今回は設定・検証しない。
+
+`src/fcitx5/kana_layout.*`でXKB hardware keycodeとShiftからかなkeysymを取得。
+X11 JIS X0201かな領域を半角カナUnicodeへ変換し、同じ物理位置の標準jp(106)から
+IIIMF keyCodeを決める。濁点位置はAT(512)。Ctrl/Alt/Meta等のshortcutはかなにしない。
+protocol decoderはverified section/keyの設定値を識別し、Engineは成功DONE後に配列を更新。
+policy有効時の初期READでも保存値を同期し、管理同期中のキーは従来同様拒否。
+不確定保存、初期値同期失敗、かな配列不足、カナ漢でhardware keycode無しの場合は
+入力接続を停止し、値／配列を推測して続行しない。Ｒ漢では元のfrontendキー経路に戻る。
+ビルド依存libxkbcommon-devとxkb-dataは開発Dockerに追加し、ホストpackageは変更していない。
+
+通常・ASan/UBSanの模擬試験で、保存値Ｒ漢／カナ漢それぞれの初回キーを確認。
+通常kana、Shift小書き、単一levelキーのShift、濁点、shortcut、Spaceを確認。
+新規tmpfs実LE＋headless addonでApply→物理T/Y/D/[→「かんじ」→「漢字」変換・確定、
+Ｒ漢へのApply復元→ローマ字入力・変換・確定をPASS。
+Docker設定統合suite（worker保存／再起動、Qtフォーム、broker、Qt管理後の入力）もPASS。
+最新成功schema/policy生成先は外部`connector-settings/check-A156NN2O`に記録。
+証跡は`docs/evidence/kana-xkb-2026-10-06/`。先行試行ログはbuild/dockerに残し上書きしていない。
+稼働中trialは操作していない。新実装のGUI確認は利用者に依頼し、経路別結果は未採取。
+
+### 標準かな配列の利用者実機確認（2026-10-06）
+
+利用者より「かな動きました。切り分け済んだ」と成功報告。
+新実装のかな入力は実機確認済みとするが、各操作の結果、Ｒ漢復帰、アプリ名、
+native Wayland／XWaylandの別は今回の報告では個別に採取していない。
+利用者は後でかな配列をカスタマイズする予定。現在はconnectorがjp(kana)を固定選択するため、
+Fcitx側に別配列を登録するだけでは反映されず、選択対応が別途必要と案内した。
+今回の対応は文書更新のみ。追加実装・実機設定変更・trial操作はしていない。
+
+### Fcitx標準設定へのカスタムかな配列導線（2026-10-06）
+
+利用者依頼により、ATOK製品設定用Qt窓ではなくFcitx側のconnector設定として実装。
+addon／inputmethodのConfigurableを有効にし、EngineのgetConfig/setConfig/reloadConfigを追加。
+`KanaKeymap`はカスタムcomplete XKB keymapの絶対パス（空欄は標準jp(kana)）。
+Fcitx標準設定の`conf/atokx3.conf`へ保存し、入力グループ／システムXKBは変更しない。
+ATOKの設定成功DONE／初期Readから得るカナ漢の間だけこの配列を使用し、Ｒ漢は元の経路。
+カナ配列の設定からATOK本体の入力方法を変更する処理は追加していない。
+
+独自のincludeベース雛形`data/kana-custom.xkb`と、利用者用の作成script
+`tools/gui/create-kana-keymap.sh`を追加。既存ファイル／symlinkの上書きを拒否。
+製品IIIMFソース／配列表はコピーしていない。雛形のみauditの個別許可へ追加し、
+既存のbinary／製品資産・UTF8検査は維持。
+custom keymapはregular file、最大1 MiB、NULなし、単一group、標準evdev keycodesを検証。
+不正設定は保存・適用しない。未確定入力／通信／reset中も配列変更は拒否。
+保存済み配列の読込失敗時はカナ漢入力を停止し、黙って標準へ戻さない。
+GUI内の即時エラーダイアログは未実装で、拒否理由はログ、保存値は設定再表示で確認する。
+
+通常／ASan/UBSanの回帰と設定保存・reload・新Engine復元、標準への復帰、
+カスタム／標準×Ｒ漢／カナ漢の初回キー連動、不正／巨大／NUL／FIFO／複数group拒否をPASS。
+実LE headlessのFcitx設定APIでA→かのcustom配列を保存し、ATOKカナ漢へのApply後に「か」を確認。
+入力途中の配列変更拒否、かな読み「かんじ」→「漢字」確定、標準配列復元、Ｒ漢のローマ字継続もPASS。
+Qt管理・worker再起動／保持・brokerを含む設定統合suiteもPASS。
+最新成功schema/policyは外部`connector-settings/check-Otllhouc`。
+証跡は`docs/evidence/fcitx-kana-config-2026-10-06/`。
+試験は専用Fcitx config directoryを新規作成し、呼出し元の設定を読書きしない。
+実機設定ツールの表示／適用とnative Wayland／XWaylandの別は利用者確認待ち。
+今回も稼働中trial・実ホーム設定・ホストpackageは操作せず、version変更・commit／pushも行っていない。
+
+### 単独symbolsファイルの読込対応（2026-10-06）
+
+利用者よりFcitx設定画面の表示成功、絶対パスの配列指定後も保存値が空欄になると報告。
+最新trial `atok-gui-rVwkt5BZ/fcitx.log`に、symbolsだけをkeymapへcompileできないエラーと
+configuration rejectedを確認。保存先障害ではなく、loaderがcomplete keymapのみ対応していたため。
+利用者の指定は絶対パスであり、相対パス拒否が原因ではない。
+拒否理由をFcitx設定GUIに表示せず旧値を維持する点も既知の導線上の不足。
+
+利用者依頼により単一のxkb_symbols定義を検出し、標準evdev keycodes、complete types／
+compatibility、基本PCキーをメモリ内で組み合わせてcompileする処理を追加。
+セクションはそのまま使用し、複数symbols定義は拒否。complete keymapの既存対応と安全検査は維持。
+外部ファイルの変更・コピー・システム登録は行わない。
+USのTLDE位置はJISではモードキーなので、そこへかなを割り当てた場合はIIIMF grave keyCode(192)を使う。
+物理キー→かな表を追加したわけではなく、割当は引き続きXKB定義から取得する。
+
+利用者の`/home/khiyowa/.xkb/symbols/us`を読取り専用でDockerへmountし、compile成功と
+A=U+FF81、TLDE=U+FF9E、BKSL=U+FF9Bを確認。ファイル内容はrepoへコピーしていない。
+通常／ASan/UBSan、symbols形式の保存・reload・新Engine復元、複数定義拒否をPASS。
+模擬symbols定義の実LE headless試験で「か」＋TLDE濁点→「が」、BKSL→「ろ」、
+「かんじ」→「漢字」変換・確定、Ｒ漢への復元後のローマ字入力を確認。
+新addonの実GUI保存・再表示は利用者確認待ち。証跡は`docs/evidence/kana-symbols-2026-10-06/`。
+稼働中trial・実機設定・利用者ファイルは変更せず、先行試行ログも残した。
+
+### 利用者指定USかな配列の全段更新と拡張文字対応（2026-10-06）
+
+利用者の実機ファイル編集の明示承認に基づき`~/.xkb/symbols/us`を編集。
+最初に問題の4キーとAC12/BKSL aliasの衝突を訂正し、バックアップを作成。
+その後全47キーの通常／Shift指定が提示されたため、再度バックアップして全段を更新。
+Shift+]は利用者の追加訂正どおり長音「ー」。jp(kana)継承を外し、全47キーを明示した。
+全段更新前のバックアップは`us.backup-20261006-124022-303329`。
+Windows側106／kbdusの調査ではkbdusのsourceとDLLにかな表がなかったため、
+今回の配置は推測したWindows互換ではなく利用者の明示指定を正とする。
+利用者ファイル／Windows sourceやDLLはrepoへコピーしていない。
+
+隔離実LEで、全角ひらがなの直接keyCharはFORWARDされる一方、全角カタカナで送ると
+ヮ→ゎ、ヰ→ゐ、ヱ→ゑとなり、ヵも受け取れることを確認。
+connectorはU3041〜U3096を全角カタカナへ変換して送信し、全角カタカナ／ASCII記号も
+選択したXKB配列から送るよう拡張。graveとasciitildeはLE自身が｀／〜へ処理する。
+Fcitxで独自に文字をcommitする処理は追加していない。
+
+編集後の実ファイルを読取り専用Docker mountして47キー×2levelの94割当を取得し、
+利用者の4段の通常／Shift指定（Shift+]訂正を含む）と全件一致を確認。
+通常／ASan/UBSan回帰、隔離実LEの特殊文字読み／commit、headless addonからの
+Shift F/V/BKSL/T→「ゎゐゑヵ」読み／commit、通常かな変換とＲ漢復帰をPASS。
+証跡は`docs/evidence/kana-full-layout-2026-10-06/`。
+既存Fcitxへの再適用や稼働中trialは操作していない。addon変更があるため新規trialが必要。
+実GUIでの新配列全段確認は利用者に依頼。commit／push／version変更はしていない。
+
+### カスタムUSかな配列の実機成功とサンプル収録（2026-10-06）
+
+利用者より全段更新後に「動いた」と成功報告。新配列と拡張文字対応の実機動作を確認済みとする。
+個別キー全件のGUI結果・アプリ名・frontend経路の内訳は今回も未採取。
+利用者の明示許可により、実機配列の割当を`data/kana-us-mac.xkb`へサンプルとして収録。
+名称は「USキーボードのMacかな配列互換ファイル」。コメントと表示名以外の47キーの割当は
+実機ファイルと一致する。Windows版は提供せず、必要な利用者が独自配列を作成する方針。
+Windows source/DLL、製品バイナリ・辞書・設定、他の利用者データは収録しない。
+サンプル94割当の回帰試験と利用手順を追加。既存の設定統合・かな入力対応も利用者依頼でcommit対象とする。
+version変更・tag・pushはこの依頼の範囲に含めない。

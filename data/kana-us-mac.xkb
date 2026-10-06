@@ -1,0 +1,62 @@
+// USキーボードのMacかな配列互換ファイル。
+// 利用者の指定配列に基づく。Windows互換配列は提供しない。
+// Select this symbols file's absolute path in Fcitx ATOK connector settings.
+partial alphanumeric_keys
+xkb_symbols "kana" {
+    name[Group1] = "US (Mac Kana Compatible)";
+
+    // Number row: `1234567890-=
+    key <TLDE> { [ grave, asciitilde ] };
+    key <AE01> { [ kana_NU, kana_NU ] };
+    key <AE02> { [ kana_FU, kana_FU ] };
+    key <AE03> { [ kana_A, kana_a ] };
+    key <AE04> { [ kana_U, kana_u ] };
+    key <AE05> { [ kana_E, kana_e ] };
+    key <AE06> { [ kana_O, kana_o ] };
+    key <AE07> { [ kana_YA, kana_ya ] };
+    key <AE08> { [ kana_YU, kana_yu ] };
+    key <AE09> { [ kana_YO, kana_yo ] };
+    key <AE10> { [ kana_WA, kana_WO ] };
+    key <AE11> { [ kana_HO, kana_HO ] };
+    key <AE12> { [ semivoicedsound, kana_openingbracket ] };
+
+    // QWERTY row.
+    key <AD01> { [ kana_TA, kana_TA ] };
+    key <AD02> { [ kana_TE, kana_TE ] };
+    key <AD03> { [ kana_I, kana_i ] };
+    key <AD04> { [ kana_SU, kana_SU ] };
+    key <AD05> { [ kana_KA, U30F5 ] }; // Shift T: small katakana ka
+    key <AD06> { [ kana_N, kana_N ] };
+    key <AD07> { [ kana_NA, kana_NA ] };
+    key <AD08> { [ kana_NI, kana_NI ] };
+    key <AD09> { [ kana_RA, kana_RA ] };
+    key <AD10> { [ kana_SE, kana_SE ] };
+    key <AD11> { [ voicedsound, kana_closingbracket ] };
+    key <AD12> { [ kana_MU, prolongedsound ] }; // ] / Shift+]
+    key <BKSL> { [ kana_HE, U3091 ] };         // backslash / Shift: we
+
+    // Home row.
+    key <AC01> { [ kana_CHI, kana_CHI ] };
+    key <AC02> { [ kana_TO, kana_TO ] };
+    key <AC03> { [ kana_SHI, kana_SHI ] };
+    key <AC04> { [ kana_HA, U308E ] };         // Shift F: small wa
+    key <AC05> { [ kana_KI, kana_KI ] };
+    key <AC06> { [ kana_KU, kana_KU ] };
+    key <AC07> { [ kana_MA, kana_MA ] };
+    key <AC08> { [ kana_NO, kana_NO ] };
+    key <AC09> { [ kana_RI, kana_RI ] };
+    key <AC10> { [ kana_RE, kana_RE ] };       // ; (same on Shift)
+    key <AC11> { [ kana_KE, kana_RO ] };       // ' / Shift+'
+
+    // Bottom row and punctuation.
+    key <AB01> { [ kana_TSU, kana_tsu ] };
+    key <AB02> { [ kana_SA, kana_SA ] };
+    key <AB03> { [ kana_SO, kana_SO ] };
+    key <AB04> { [ kana_HI, U3090 ] };         // Shift V: wi
+    key <AB05> { [ kana_KO, kana_KO ] };
+    key <AB06> { [ kana_MI, kana_MI ] };
+    key <AB07> { [ kana_MO, kana_MO ] };
+    key <AB08> { [ kana_NE, kana_comma ] };
+    key <AB09> { [ kana_RU, kana_fullstop ] };
+    key <AB10> { [ kana_ME, kana_conjunctive ] };
+};

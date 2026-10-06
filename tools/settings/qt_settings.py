@@ -120,7 +120,7 @@ class SettingsWindow(QWidget):
         self.schema, self.backend = validate_schema(schema), backend
         self.original, self.draft, self.controls = None, {}, {}
         self.thread = None
-        self.setWindowTitle('ATOK isolated settings — schema diagnostic')
+        self.setWindowTitle('ATOK設定 — 隔離試験（Qt6）')
         layout = QVBoxLayout(self)
         self.status = QLabel('Not loaded'); layout.addWidget(self.status)
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)

@@ -2,12 +2,16 @@
 #include "keymap.h"
 #include "engine.h"
 #include <fcitx/inputpanel.h>
+#include <fcitx/userinterfacemanager.h>
 #include <fcitx-utils/event.h>
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
 #include <iostream>
 #include <fstream>
+#include <iterator>
+#include <sstream>
+#include <fcitx-config/iniparser.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -77,6 +81,40 @@ void run(fcitx::EventLoop &loop, uint64_t timeout=2000000) {
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("test hung"); });
     check(loop.exec(),"event loop failed");
 }
+void macKanaSampleTest() {
+    KanaLayout layout; std::string error;
+    check(layout.loadFile(ATOK_TEST_MAC_KANA_SAMPLE,error),"Mac-compatible US kana sample compiles");
+    struct Row { std::vector<uint32_t> codes; std::u32string normal,shift; };
+    const std::vector<Row> rows={
+        {{49,10,11,12,13,14,15,16,17,18,19,20,21}, U"｀ぬふあうえおやゆよわほ゜", U"〜ぬふぁぅぇぉゃゅょをほ「"},
+        {{24,25,26,27,28,29,30,31,32,33,34,35,51}, U"たていすかんなにらせ゛むへ", U"たてぃすヵんなにらせ」ーゑ"},
+        {{38,39,40,41,42,43,44,45,46,47,48}, U"ちとしはきくまのりれけ", U"ちとしゎきくまのりれろ"},
+        {{52,53,54,55,56,57,58,59,60,61}, U"つさそひこみもねるめ", U"っさそゐこみも、。・"}
+    };
+    // Unicode correspondence for JIS X0201, not a physical keyboard map.
+    const std::u32string halfwidth=U"。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜";
+    check(halfwidth.size()==63,"halfwidth Unicode correspondence size");
+    unsigned count=0;
+    for (const auto &row:rows) {
+        check(row.codes.size()==row.normal.size() && row.codes.size()==row.shift.size(),"sample row sizes");
+        for (unsigned shift=0;shift<2;++shift) {
+            const auto &plane=shift ? row.shift : row.normal;
+            for (size_t i=0;i<row.codes.size();++i) {
+                uint32_t expected=plane[i];
+                if (expected==U'｀') expected='`';
+                else if (expected==U'〜') expected='~';
+                else if (expected>=0x3041 && expected<=0x3096) expected+=0x60;
+                auto index=halfwidth.find(expected);
+                if (index!=std::u32string::npos) expected=0xff61+index;
+                auto mapped=layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyStates(shift),row.codes[i]));
+                check(mapped && (*mapped)[1]==expected && (*mapped)[2]==shift,"Mac-compatible sample assignment");
+                ++count;
+            }
+        }
+    }
+    check(count==94,"all sample key levels checked");
+    std::cout << "PASS Mac-compatible US kana sample: all 47 keys / 94 normal-Shift assignments\n";
+}
 void protocolTests() {
     Bytes q=encode({State,1,{}},1);
     auto decoded=decode(response(q,Snapshot,state()));
@@ -104,6 +142,20 @@ void protocolTests() {
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Alt)))[2]==8,"Alt translation");
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Meta)))[2]==4,"Meta translation");
     check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Super)),"Super must not be guessed as Meta");
+    KanaLayout kana;
+    check(kana.available(),"standard XKB kana layout");
+    auto kanaKey=[&](fcitx::KeySym sym,uint32_t code,fcitx::KeyStates mods=fcitx::KeyStates{}) {
+        auto result=kana.map(fcitx::Key(sym,mods,code));
+        check(bool(result),"kana key mapping missing"); return *result;
+    };
+    check(kanaKey(FcitxKey_a,38)==std::array<uint32_t,3>{65,0xff81,0},"A physical key -> chi");
+    check(kanaKey(FcitxKey_t,28)[1]==0xff76,"T -> ka");
+    check(kanaKey(FcitxKey_y,29)[1]==0xff9d,"Y -> n");
+    check(kanaKey(FcitxKey_bracketleft,34)==std::array<uint32_t,3>{512,0xff9e,0},"US bracket position -> dakuten");
+    check(kanaKey(FcitxKey_3,12,fcitx::KeyState::Shift)[1]==0xff67,"Shift 3 -> small a");
+    check(kanaKey(FcitxKey_A,38,fcitx::KeyState::Shift)[1]==0xff81,"single-level Shift fallback");
+    check(kanaKey(FcitxKey_a,38,fcitx::KeyState::Ctrl)==std::array<uint32_t,3>{65,97,2},"kana Ctrl shortcut unchanged");
+    check(kanaKey(FcitxKey_space,65)[1]==32,"kana space unchanged");
     std::cout << "PASS protocol / UTF16 / caret / limited key mapping\n";
 }
 void normalTest() {
@@ -607,6 +659,222 @@ void candidateTest() {
     mock.wait();
     std::cout << "PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards\n";
 }
+void connectorConfigTest() {
+    char temp[]="/tmp/opencode/atok-keymap-XXXXXX";
+    const char *dir=mkdtemp(temp); check(dir,"keymap temp directory");
+    std::string custom=std::string(dir)+"/custom.xkb";
+    std::ifstream input(ATOK_TEST_KANA_TEMPLATE);
+    std::string data((std::istreambuf_iterator<char>(input)),{});
+    check(!data.empty(),"custom keymap template exists");
+    KanaLayout templateLayout; std::string error;
+    check(templateLayout.loadFile(ATOK_TEST_KANA_TEMPLATE,error),"template compiles");
+    auto insert=data.find("// Example:"); check(insert!=std::string::npos,"template insertion point");
+    data.insert(insert,"replace key <AC01> { [ kana_KA ] };\n");
+    { std::ofstream out(custom); out << data; }
+    KanaLayout layout;
+    check(layout.loadFile(custom,error),"custom keymap compiles");
+    check((*layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyStates{},38)))[1]==0xff76,"custom A -> ka");
+    const std::string fragment=
+        "// xkb_keymap { is only a comment\n"
+        "// xkb_symbols \"unused\" { }\n"
+        "partial alphanumeric_keys xkb_symbols \"kana\" {\n"
+        "include \"jp(kana)\"\n"
+        "key <AC01> { [ kana_KA, kana_KA ] };\n"
+        "key <TLDE> { [ voicedsound, voicedsound ] };\n"
+        "key <BKSL> { [ kana_RO, kana_RO ] };\n"
+        "};\n";
+    { std::ofstream out(custom); out << fragment; }
+    check(layout.loadFile(custom,error),"standalone named symbols section compiles");
+    check((*layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyStates{},38)))[1]==0xff76,"symbols A -> ka");
+    check(*layout.map(fcitx::Key(FcitxKey_grave,fcitx::KeyStates{},49))==
+          std::array<uint32_t,3>{192,0xff9e,0},"US grave-position dakuten");
+    check((*layout.map(fcitx::Key(FcitxKey_backslash,fcitx::KeyStates{},51)))[1]==0xff9b,"US backslash-position ro");
+    auto special=fragment;
+    special.insert(special.rfind("};"),
+        "key <AC04> { [ kana_HA, U308E ] };\n"
+        "key <AB04> { [ kana_HI, U3090 ] };\n"
+        "key <BKSL> { [ kana_HE, U3091 ] };\n"
+        "key <AD05> { [ kana_KA, U30F5 ] };\n"
+        "key <TLDE> { [ grave, asciitilde ] };\n");
+    { std::ofstream out(custom); out << special; }
+    check(layout.loadFile(custom,error),"extended custom kana symbols compile");
+    for (auto [code,character] : {std::pair{41u,0x30eeu}, {55u,0x30f0u}, {51u,0x30f1u}, {28u,0x30f5u}, {49u,0x7eu}}) {
+        auto key=layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyState::Shift,code));
+        check(key && (*key)[1]==character,"extended Shift kana or tilde wire character");
+    }
+    check((*layout.map(fcitx::Key(FcitxKey_grave,fcitx::KeyStates{},49)))[1]=='`',"custom grave ASCII for LE width conversion");
+    { std::ofstream out(custom); out << fragment; }
+    check(layout.loadFile(custom,error),"restore base symbols test");
+    check(!layout.loadFile("relative.xkb",error),"reject relative path");
+    check(!layout.loadFile(std::string(dir)+"/missing.xkb",error),"reject missing file");
+    auto invalid=std::string(dir)+"/invalid.xkb";
+    { std::ofstream out(invalid); out << "invalid"; }
+    check(!layout.loadFile(invalid,error),"reject invalid syntax");
+    { std::ofstream out(invalid,std::ios::binary); out.write("bad\0map",7); }
+    check(!layout.loadFile(invalid,error),"reject embedded NUL");
+    { std::ofstream out(invalid); out << std::string(1048577,' '); }
+    check(!layout.loadFile(invalid,error),"reject oversized keymap");
+    auto fifo=std::string(dir)+"/fifo.xkb"; check(mkfifo(fifo.c_str(),0600)==0,"test FIFO");
+    check(!layout.loadFile(fifo,error),"reject FIFO without blocking"); unlink(fifo.c_str());
+    auto groups=data;
+    groups.replace(groups.find("pc+jp(kana)+inet(evdev)"),std::strlen("pc+jp(kana)+inet(evdev)"),"pc+jp(kana)+us:2+inet(evdev)");
+    { std::ofstream out(invalid); out << groups; }
+    check(!layout.loadFile(invalid,error),"reject multiple layout groups");
+    { std::ofstream out(invalid); out << fragment << fragment; }
+    check(!layout.loadFile(invalid,error),"reject ambiguous multiple symbols sections");
+    { std::ofstream out(invalid); out << "invalid"; }
+    check((*layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyStates{},38)))[1]==0xff76,"invalid keymap retains last working layout");
+    char arg0[]="atok-config-test",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    {
+        fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+        auto current=[&] {
+            fcitx::RawConfig raw; engine.getConfig()->save(raw);
+            auto node=raw.get("KanaKeymap"); check(bool(node),"Fcitx kana option exported"); return node->value();
+        };
+        fcitx::RawConfig description; engine.getConfig()->dumpDescription(description);
+        std::ostringstream output; check(fcitx::writeAsIni(description,output),"native configuration description");
+        check(output.str().find("KanaKeymap")!=std::string::npos &&
+              output.str().find("かな用XKB")!=std::string::npos,"native UI label and option exported");
+        check(current().empty(),"default standard layout");
+        fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",custom);
+        engine.setConfig(raw); check(current()==custom,"Fcitx setConfig");
+        engine.reloadConfig(); check(current()==custom,"Fcitx persisted reload");
+        {
+            Engine restarted(&instance); fcitx::RawConfig saved; restarted.getConfig()->save(saved);
+            check(saved.get("KanaKeymap")->value()==custom,"new engine restores Fcitx option");
+        }
+        raw.setValueByPath("KanaKeymap",invalid); engine.setConfig(raw);
+        check(current()==custom,"invalid Fcitx setting not accepted");
+        raw.setValueByPath("KanaKeymap",""); engine.setConfig(raw);
+        check(current().empty(),"restore standard through Fcitx");
+    }
+    unlink(custom.c_str()); unlink(invalid.c_str()); rmdir(dir);
+    std::cout << "PASS Fcitx native connector config / custom template / validation / save-reload-restart / standard restore\n";
+}
+void kanaStartupTest(bool kana,bool custom=false) {
+    Bytes settings=integers({1,1});
+    auto append=[&](const std::u16string &s) {
+        put(settings,s.size());
+        for (auto c:s) { settings.push_back(c>>8); settings.push_back(c); }
+    };
+    append(u"入力・変換"); append(u"漢字入力モード"); append(kana ? u"カナ漢" : u"Ｒ漢");
+    put(settings,2); put(settings,0); append(u"Ｒ漢"); put(settings,1); append(u"カナ漢");
+    auto parsed=decode(response(encode({SettingsRead,1,{}},1),SettingsSnapshot,settings));
+    check(parsed.kanaMode && *parsed.kanaMode==kana,"settings input mode decode");
+    Mock mock([&](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==Create,"startup CREATE");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==SettingsRead,"startup mode READ");
+        writeBytes(fd,response(q,SettingsSnapshot,settings)); writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==Focus,"startup FOCUS");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==Key,"startup physical KEY");
+        check(u32(q.data()+20)=='A' && u32(q.data()+24)==(kana ? (custom ? 0xff76u : 0xff81u) : uint32_t('a')),"persisted mode maps first key");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"startup extra request");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_SETTINGS_POLICY","worker-policy-enabled",1);
+    char arg0[]="atok-test",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    {
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); Engine engine(&instance); ic.focusIn();
+        fcitx::RawConfig customConfig;
+        if (custom) {
+            std::ifstream input(ATOK_TEST_KANA_TEMPLATE);
+            std::string data((std::istreambuf_iterator<char>(input)),{});
+            data.insert(data.find("// Example:"),"replace key <AC01> { [ kana_KA ] };\n");
+            auto path=mock.directory+"/custom.xkb";
+            { std::ofstream out(path); out << data; }
+            customConfig.setValueByPath("KanaKeymap",path); engine.setConfig(customConfig);
+        }
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy() && stage==0) {
+                    fcitx::KeyEvent event(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates{},38));
+                    engine.keyEvent(entry,event); check(event.accepted(),"startup key accepted"); stage=1;
+                } else if (!engine.busy() && stage==1) { instance.eventLoop().exit(); return true; }
+                timer->setNextInterval(1000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+        if (custom) {
+            customConfig.setValueByPath("KanaKeymap",""); engine.setConfig(customConfig);
+            unlink((mock.directory+"/custom.xkb").c_str());
+        }
+    }
+    unsetenv("ATOK_SETTINGS_POLICY"); mock.wait();
+    std::cout << "PASS persisted input mode read before first physical key; kana=" << kana << " custom=" << custom << '\n';
+}
+void settingsActionTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==Create,"settings action CREATE");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==Focus,"settings action FOCUS");
+        writeBytes(fd,response(q,Snapshot,state()));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==Key,"settings action clear composition");
+        writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"launcher must not send worker requests");
+    });
+    auto manager=mock.directory+"/settings.sock";
+    auto launcher=mock.directory+"/launcher with spaces.sh";
+    auto schema=mock.directory+"/schema with spaces;literal.json";
+    auto output=mock.directory+"/launched";
+    { std::ofstream file(schema); file << "{}"; }
+    { std::ofstream file(launcher); file << "printf '%s\\n' \"$@\" > '" << output << "'\n"; }
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_FCITX_SETTINGS_SOCKET",manager.c_str(),1);
+    setenv("ATOK_FCITX_SETTINGS_LAUNCHER",launcher.c_str(),1);
+    setenv("ATOK_SETTINGS_SCHEMA",schema.c_str(),1); setenv("ATOK_SETTINGS_PYTHON","/bin/sh",1);
+    char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    {
+        fcitx::Instance instance(2,args); instance.initialize();
+        auto ic=std::make_unique<TestContext>(instance.inputContextManager());
+        Engine engine(&instance);
+        auto *action=instance.userInterfaceManager().lookupAction("atokx3-settings");
+        check(action,"settings action registered");
+        action->activate(nullptr);
+        check(access(output.c_str(),F_OK)!=0,"uninitialized session must not launch");
+        ic->focusIn();
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        auto actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+        check(actions.size()==1 && actions.front()==action,"settings action exposed in ATOK status area");
+        action->activate(ic.get());
+        check(access(output.c_str(),F_OK)!=0,"busy session must not launch");
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy() && stage==0) {
+                    action->activate(ic.get());
+                    check(access(output.c_str(),F_OK)!=0,"composition must not launch settings");
+                    fcitx::KeyEvent key(ic.get(),fcitx::Key(FcitxKey_BackSpace));
+                    engine.keyEvent(entry,key); check(key.accepted(),"composition clear key accepted");
+                    ++stage;
+                } else if (!engine.busy() && stage==1) { action->activate(ic.get()); ++stage; }
+                std::ifstream file(output); std::string a,b,c;
+                if (std::getline(file,a) && std::getline(file,b) && std::getline(file,c)) {
+                    check(a==schema && b=="--manager-socket" && c==manager,"literal launcher argv / management endpoint");
+                    std::cout << "PASS settings launcher argument capture\n";
+                    instance.eventLoop().exit();
+                }
+                timer->setNextInterval(1000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    for (auto name : {"ATOK_FCITX_SETTINGS_SOCKET","ATOK_FCITX_SETTINGS_LAUNCHER","ATOK_SETTINGS_SCHEMA","ATOK_SETTINGS_PYTHON"})
+        unsetenv(name);
+    unlink(launcher.c_str()); unlink(schema.c_str()); unlink(output.c_str());
+    mock.wait();
+    std::cout << "PASS Fcitx settings action / initialized-idle-composition guards / literal argv / manager-only launch\n";
+}
 void securityTest() {
     Mock mock([](int) {});
     fcitx::EventLoop loop; unsigned failures=0;
@@ -854,11 +1122,25 @@ void realTest(const char *socket) {
     std::cout << "PASS real context destruction (headless; not GUI verification)\n";
 }
 void realSettingsTest(const char *workerPath,const char *managerPath) {
+    // The worker already has a policy; enable the engine's initial mode read.
+    setenv("ATOK_SETTINGS_POLICY","worker-policy-enabled",1);
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
     setenv("ATOK_FCITX_SOCKET",workerPath,1);
     setenv("ATOK_FCITX_SETTINGS_SOCKET",managerPath,1);
     char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
     fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    std::string customPath=std::string(managerPath).substr(0,std::string(managerPath).find_last_of('/'))+"/custom.xkb";
+    {
+        std::ofstream out(customPath);
+        out << "partial alphanumeric_keys xkb_symbols \"kana\" {\n"
+               "include \"jp(kana)\"\n"
+               "key <AC01> { [ kana_KA ] };\n"
+               "key <TLDE> { [ voicedsound ] };\n"
+               "key <BKSL> { [ kana_RO, U3091 ] };\n"
+               "key <AC04> { [ kana_HA, U308E ] };\n"
+               "key <AB04> { [ kana_HI, U3090 ] };\n"
+               "key <AD05> { [ kana_KA, U30F5 ] };\n};\n";
+    }
     auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
     fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
     fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn);
@@ -879,6 +1161,10 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
     auto key=[&](fcitx::KeySym sym) {
         fcitx::KeyEvent event(ic.get(),fcitx::Key(sym)); engine.keyEvent(entry,event);
         check(event.filtered()&&event.accepted(),"settings integration key rejected unexpectedly");
+    };
+    auto physical=[&](fcitx::KeySym sym,uint32_t code,fcitx::KeyStates mods=fcitx::KeyStates{}) {
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym,mods,code)); engine.keyEvent(entry,event);
+        check(event.filtered()&&event.accepted(),"physical kana key rejected");
     };
     auto choices=[&] {
         size_t pos=8;
@@ -918,7 +1204,12 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
                 if (r.type==Error) code=r.code;
                 if (r.type==Done) { check(r.code==code,"manager completion"); complete=true; }
             }
-            if (stage==0 && !engine.busy()) { request(SettingsRead,integers({1})); stage=1; }
+            if (stage==0 && !engine.busy()) {
+                fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",customPath); engine.setConfig(raw);
+                fcitx::RawConfig saved; engine.getConfig()->save(saved);
+                check(saved.get("KanaKeymap")->value()==customPath,"custom Fcitx config accepted before input");
+                request(SettingsRead,integers({1})); stage=1;
+            }
             else if (stage==1 && complete) {
                 check(!code,"manager READ"); choices(); key(FcitxKey_a); stage=2;
             } else if (stage==2 && !engine.busy()) {
@@ -935,6 +1226,48 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
                 request(SettingsApply,integers({revision,1,0,newValue})); stage=6;
             } else if (stage==6 && complete) {
                 check(!code,"Apply new enum"); revision=u32(lastSettings.data());
+                physical(FcitxKey_a,38); stage=600;
+            } else if (stage==600 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="か","custom Fcitx map A -> ka in ATOK kana mode");
+                physical(FcitxKey_grave,49); stage=603;
+            } else if (stage==603 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="が","symbols US grave-position dakuten in real LE");
+                // Changes during composition must not alter the accepted setting.
+                fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",""); engine.setConfig(raw);
+                fcitx::RawConfig saved; engine.getConfig()->save(saved);
+                check(saved.get("KanaKeymap")->value()==customPath,"reject layout change during composition");
+                physical(FcitxKey_Escape,9); stage=601;
+            } else if (stage==601 && !engine.busy()) {
+                check(ic->inputPanel().preedit().empty(),"cancel custom kana reading");
+                physical(FcitxKey_backslash,51); stage=604;
+            } else if (stage==604 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="ろ","symbols US backslash-position ro in real LE");
+                physical(FcitxKey_Escape,9); stage=605;
+            } else if (stage==605 && !engine.busy()) {
+                check(ic->inputPanel().preedit().empty(),"cancel ro reading");
+                physical(FcitxKey_F,41,fcitx::KeyState::Shift);
+                physical(FcitxKey_V,55,fcitx::KeyState::Shift);
+                physical(FcitxKey_bar,51,fcitx::KeyState::Shift);
+                physical(FcitxKey_T,28,fcitx::KeyState::Shift); stage=606;
+            } else if (stage==606 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="ゎゐゑヵ","extended Shift kana via addon and LE");
+                physical(FcitxKey_Return,36); stage=607;
+            } else if (stage==607 && !engine.busy()) {
+                check(ic->commits==std::vector<std::string>{"ゎゐゑヵ"},"extended kana LE commit");
+                ic->commits.clear();
+                physical(FcitxKey_t,28); physical(FcitxKey_y,29);
+                physical(FcitxKey_d,40); physical(FcitxKey_bracketleft,34);
+                stage=60;
+            } else if (stage==60 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="かんじ","XKB kana mode reading");
+                physical(FcitxKey_space,65); physical(FcitxKey_space,65); stage=61;
+            } else if (stage==61 && !engine.busy()) {
+                check(ic->inputPanel().preedit().toString()=="漢字","XKB kana conversion");
+                physical(FcitxKey_Return,36); stage=62;
+            } else if (stage==62 && !engine.busy()) {
+                check(ic->commits==std::vector<std::string>{"漢字"},"XKB kana commit");
+                ic->commits.clear();
+                fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",""); engine.setConfig(raw);
                 request(SettingsApply,integers({revision,1,0,oldValue})); stage=7;
             } else if (stage==7 && complete) {
                 check(!code,"restore enum");
@@ -957,6 +1290,7 @@ void realSettingsTest(const char *workerPath,const char *managerPath) {
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("settings integration hung"); });
     check(instance.eventLoop().exec() && stage==10,"settings integration incomplete");
     ::close(manager);
+    unlink(customPath.c_str());
     std::cout << "PASS real private addon broker READ/APPLY/restore; preedit refusal; focus and input continuation=" << expected << '\n';
 }
 void realSettingsService(const char *workerPath,const char *managerPath,const char *marker) {
@@ -995,19 +1329,45 @@ void realSettingsService(const char *workerPath,const char *managerPath,const ch
     std::cout << "PASS Qt management client then headless addon input continuation=" << expected << '\n';
 }
 int main(int argc, char **argv) {
+    // Never read or write the caller's existing Fcitx configuration in tests.
+    if (mkdir("/tmp/opencode",0700)<0 && errno!=EEXIST) {
+        std::cerr << "FAIL test temporary root\n"; return 1;
+    }
+    char home[]="/tmp/opencode/atok-test-config-XXXXXX";
+    if (!mkdtemp(home)) { std::cerr << "FAIL test config directory\n"; return 1; }
+    setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==2 && std::string(argv[1])=="--settings-action") { settingsActionTest(); return 0; }
+        if (argc==3 && std::string(argv[1])=="--check-kana-file") {
+            KanaLayout layout; std::string error;
+            check(layout.loadFile(argv[2],error),error.c_str());
+            for (auto code : {49u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,
+                              24u,25u,26u,27u,28u,29u,30u,31u,32u,33u,34u,35u,51u,
+                              38u,39u,40u,41u,42u,43u,44u,45u,46u,47u,48u,
+                              52u,53u,54u,55u,56u,57u,58u,59u,60u,61u}) {
+              for (auto modifier : {0u,1u}) {
+                auto mapped=layout.map(fcitx::Key(FcitxKey_a,fcitx::KeyStates(modifier),code));
+                check(bool(mapped),"selected physical key cannot be mapped");
+                std::cout << "keycode=" << code << " shift=" << modifier << " LE keyCode=" << (*mapped)[0]
+                          << " keyChar=U+" << std::hex << (*mapped)[1] << std::dec << '\n';
+              }
+            }
+            std::cout << "PASS custom kana file compiled read-only\n"; return 0;
+        }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
         if (argc==4 && std::string(argv[1])=="--real-settings") { realSettingsTest(argv[2],argv[3]); return 0; }
         if (argc==5 && std::string(argv[1])=="--settings-service") { realSettingsService(argv[2],argv[3],argv[4]); return 0; }
-        protocolTests(); normalTest();
+        protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); kanaStartupTest(false); kanaStartupTest(true);
+        kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
         queueTest(); coreLifecycleTest();
         for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
         engineTest(false); engineTest(true); lateReplyTest(); lateReplyTest(true); candidateTest(); securityTest();
+        settingsActionTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

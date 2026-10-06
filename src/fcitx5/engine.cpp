@@ -3,8 +3,12 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/misc.h>
+#include <fcitx/statusarea.h>
+#include <fcitx-config/iniparser.h>
 #include <cstdlib>
 #include <string_view>
+#include <unistd.h>
 
 namespace atok {
 namespace {
@@ -64,6 +68,7 @@ Engine::Engine(fcitx::Instance *instance)
     inlinePreedit_ = inlinePreedit && std::string_view(inlinePreedit) == "1";
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
+    reloadConfig();
     FCITX_INFO() << "ATOK isolated prototype inline client preedit "
                  << (inlinePreedit_ ? "enabled" : "disabled");
     if (const char *path=std::getenv("ATOK_FCITX_SETTINGS_SOCKET")) {
@@ -72,12 +77,33 @@ Engine::Engine(fcitx::Instance *instance)
                 if (failed_ || resetChecking_ || !created_ || !session_ || !client_.alive() || client_.busy() || settingsPending_)
                     return false;
                 settingsPending_=true;
+                pendingKanaMode_.reset();
                 if (!client_.enqueue({type,session_,payload,epoch_})) { settingsPending_=false; return false; }
                 return true;
             });
         if (!settingsBroker_->listen(path)) {
             FCITX_ERROR() << "ATOK private settings socket rejected";
             settingsBroker_.reset();
+        }
+        if (settingsBroker_) {
+            const char *launcher=std::getenv("ATOK_FCITX_SETTINGS_LAUNCHER");
+            const char *schema=std::getenv("ATOK_SETTINGS_SCHEMA");
+            const char *python=std::getenv("ATOK_SETTINGS_PYTHON");
+            settingsPython_=python ? python : "/usr/bin/python3";
+            if (launcher && launcher[0]=='/' && schema && schema[0]=='/' &&
+                settingsPython_.starts_with('/') && access(launcher,R_OK)==0 &&
+                access(schema,R_OK)==0 && access(settingsPython_.c_str(),X_OK)==0) {
+                settingsSocket_=path; settingsLauncher_=launcher; settingsSchema_=schema;
+                settingsAction_=std::make_unique<fcitx::SimpleAction>();
+                settingsAction_->setShortText("ATOK設定（隔離試験）");
+                settingsAction_->setIcon("preferences-system");
+                settingsAction_->connect<fcitx::SimpleAction::Activated>(
+                    [this](fcitx::InputContext *) { openSettings(); });
+                if (!settingsAction_->registerAction("atokx3-settings",&instance_->userInterfaceManager()))
+                    settingsAction_.reset();
+            } else if (launcher || schema || python) {
+                FCITX_WARN() << "ATOK settings launcher disabled: absolute launcher/schema/python paths required";
+            }
         }
     }
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
@@ -92,6 +118,32 @@ Engine::Engine(fcitx::Instance *instance)
         });
 }
 Engine::~Engine() { candidateLifetime_.reset(); client_.close(); }
+void Engine::setConfig(const fcitx::RawConfig &raw) {
+    if (client_.busy() || resetChecking_ || settingsPending_ || settingsComposition_) {
+        FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
+    }
+    ConnectorConfig next=config_; next.load(raw);
+    auto layout=std::make_unique<KanaLayout>(); std::string error;
+    if (!layout->loadFile(*next.kanaKeymap,error)) {
+        FCITX_ERROR() << "ATOK connector configuration rejected: " << error; return;
+    }
+    if (!fcitx::safeSaveAsIni(next,"conf/atokx3.conf")) {
+        FCITX_ERROR() << "ATOK connector configuration could not be saved"; return;
+    }
+    config_=next; kanaLayout_=std::move(layout); layoutConfigValid_=true;
+    FCITX_INFO() << "ATOK connector kana keymap updated; ATOK input mode unchanged";
+}
+void Engine::reloadConfig() {
+    if (client_.busy() || resetChecking_ || settingsPending_ || settingsComposition_) {
+        FCITX_WARN() << "ATOK connector reload rejected: input must be idle"; return;
+    }
+    ConnectorConfig next; fcitx::readAsIni(next,"conf/atokx3.conf");
+    auto layout=std::make_unique<KanaLayout>(); std::string error;
+    config_=next;
+    layoutConfigValid_=layout->loadFile(*next.kanaKeymap,error);
+    if (layoutConfigValid_) kanaLayout_=std::move(layout);
+    else FCITX_ERROR() << "ATOK connector custom keymap unavailable: " << error;
+}
 void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::EventType type) {
     if (!traceLifecycle_ || !ic) return;
     FCITX_INFO() << "ATOK lifecycle " << name << " event=" << static_cast<uint32_t>(type)
@@ -102,6 +154,16 @@ void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::Ev
                  << " deferredKeys=" << deferredKeys_.size()
                  << " clientUnfocusCommit=" << ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientUnfocusCommit)
                  << " preeditBytes=" << ic->inputPanel().clientPreedit().toString().size();
+}
+void Engine::openSettings() {
+    if (!settingsBroker_ || failed_ || !created_ || !session_ || !client_.alive() ||
+        client_.busy() || resetChecking_ || settingsPending_ || settingsComposition_) {
+        FCITX_WARN() << "ATOK settings require an idle, initialized isolated input session";
+        return;
+    }
+    // Argument vector only: paths are never interpreted as shell commands.
+    fcitx::startProcess({settingsPython_,settingsLauncher_,settingsSchema_,
+                         "--manager-socket",settingsSocket_});
 }
 void Engine::clearPanel() {
     ++candidateGeneration_; candidatesVisible_=false;
@@ -138,6 +200,7 @@ void Engine::failure(const std::string &reason) {
     resetChecking_=false; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
+    settingsComposition_=false;
     settingsPending_=false;
     if (settingsBroker_) settingsBroker_->failure();
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
@@ -161,9 +224,18 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         context_=ic->watch(); session_=nextSession_++; created_=false;
         if (!client_.alive() && !client_.connect(path)) return;
         if (!client_.enqueue({Create, session_, {}})) return;
+        const char *policy=std::getenv("ATOK_SETTINGS_POLICY");
+        if (policy && *policy) {
+            settingsInitializing_=true;
+            client_.enqueue({SettingsRead,session_,integers({1}),epoch_,true});
+        }
     }
     active_=true;
     if (!resetChecking_) client_.enqueue({Focus, session_, integers({1}), epoch_});
+    if (settingsAction_) {
+        ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,settingsAction_.get());
+        ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+    }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
@@ -187,7 +259,9 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
 void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (context_.get()!=ic || !session_) return;
+    settingsComposition_=false;
     active_=false; created_=false; clearPanel();
+    kanaMode_=false; settingsInitializing_=false; pendingKanaMode_.reset();
     resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
@@ -195,7 +269,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
     // Reject (consume) keys during management requests. No buffering or automatic replay.
-    if (settingsPending_) { event.filterAndAccept(); return; }
+    if (settingsPending_ || settingsInitializing_) { event.filterAndAccept(); return; }
     if (resetChecking_) {
         if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -220,7 +294,14 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
-    auto mapped=event.release ? std::nullopt : mapKey(event.raw);
+    if (kanaMode_ && !layoutConfigValid_) {
+        client_.abort("configured kana keymap unavailable"); return true;
+    }
+    if (kanaMode_ && !event.release && !event.raw.code()) {
+        client_.abort("kana input requires a frontend XKB hardware keycode"); return true;
+    }
+    auto mapped=event.release ? std::nullopt :
+        (kanaMode_ ? kanaLayout_->map(event.raw) : mapKey(event.raw));
     if (mapped) {
         ++candidateGeneration_;
         keys_.push_back({event.raw, event.time, *mapped, false});
@@ -237,13 +318,30 @@ bool Engine::submitKey(const DeferredKey &event) {
 }
 void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==SettingsRead || q.type==SettingsApply) {
-        if (settingsBroker_) settingsBroker_->reply(r);
-        if (r.type==Done) settingsPending_=false;
+        if (r.session==session_ && r.type==SettingsSnapshot) pendingKanaMode_=r.kanaMode;
+        if (r.type==Done && r.session==session_) {
+            if ((q.internal && (r.code || !pendingKanaMode_)) || r.code==7) {
+                client_.abort("cannot determine verified ATOK input mode"); return;
+            }
+            if (!r.code && pendingKanaMode_) {
+                if (*pendingKanaMode_ && (!layoutConfigValid_ || !kanaLayout_->available())) {
+                    client_.abort("standard XKB jp(kana) layout unavailable"); return;
+                }
+                kanaMode_=*pendingKanaMode_;
+                FCITX_INFO() << "ATOK input layout " << (kanaMode_ ?
+                    (config_.kanaKeymap->empty() ? "jp(kana)" : "custom XKB") : "frontend/romaji");
+            }
+            pendingKanaMode_.reset();
+            settingsInitializing_=false;
+        }
+        if (!q.internal && settingsBroker_) settingsBroker_->reply(r);
+        if (!q.internal && r.type==Done) settingsPending_=false;
         // Expected settings errors do not disable the input connection.
         if (r.type!=Snapshot) return;
     }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
+    if (r.type==Snapshot) settingsComposition_=!r.state.preedit.utf8.empty() || r.state.visible;
     auto *ic=context_.get();
     if (q.internal && q.type==Focus) {
         if (r.type!=Snapshot && r.type!=Done) client_.abort("unexpected output during reset focus barrier");

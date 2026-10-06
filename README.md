@@ -32,6 +32,14 @@ Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fci
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
 schema生成Qt6設定の最小試作とaddon仲介は [設定試験](docs/qt6-settings-trial.md) を参照。
 検証済み編集対象は入力方法enumのみで、実データには接続しません。
+かな配列は製品設定窓とは別の[Fcitx標準connector設定](docs/fcitx-kana-config.md)で選択できます。
+標準XKBまたはユーザー用XKBファイルをカナ漢の間だけ使用し、Ｒ漢の入力配列は変更しません。
+USキーボードのMacかな配列互換サンプルは `data/kana-us-mac.xkb`。
+Windows版の互換配列は同梱しません。必要な場合は独自のXKB配列を用意してください。
+`ATOK_SETTINGS_SCHEMA` と対応する `ATOK_SETTINGS_POLICY` を指定した専用trialでは、
+FcitxのATOKメニューからQt6独立窓を開けます（実GUIの導線は未検証）。
+`sh tools/gui/start-settings-trial.sh --prepare-only` で設定試験の準備、同スクリプトの
+引数なし実行で成功済みschema／policyを自動選択した専用trialを起動できます。
 worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
