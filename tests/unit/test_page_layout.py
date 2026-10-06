@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools/settings'))
-from page_layout import build, count, controls, name_page
+from page_layout import build, count, controls, name_page, PROPERTY_SHEETS, SHEET_ORDER, leftovers
 
 
 def widget(row, parent, klass, label='', control=0):
@@ -37,13 +37,23 @@ class PageLayoutTest(unittest.TestCase):
         result = build(page)
         self.assertTrue(any('missing parent row 7' in x for x in result['anomalies']))
 
-    def test_unknown_class_and_page_naming(self):
+    def test_unknown_class_and_declared_page_naming(self):
         page = dict(id='unmapped', widgets=[widget(0, 0, 0x777, '省入力データの内容')])
         result = build(page)
         self.assertEqual(result['root']['children'][0]['kind'], 'unknown')
         self.assertTrue(result['anomalies'])
-        self.assertEqual(name_page(page)[1], '省入力データ（自動）')
-        self.assertEqual(name_page(dict(id='raw', widgets=[])), ('未分類（診断）', 'raw'))
+        self.assertEqual(name_page(page), ('サブダイアログ（診断）', 'unmapped'))
+        self.assertEqual(name_page(dict(id='CInputCnvMain_MainGtkTable', widgets=[])), ('入力・変換', '基本'))
+        self.assertEqual(name_page(dict(id='raw', widgets=[])), ('サブダイアログ（診断）', 'raw'))
+
+    def test_declared_sheets_and_all_synthetic_pages_land_once(self):
+        self.assertEqual(SHEET_ORDER, ('入力・変換','辞書・学習','校正支援','パレット','キー・ローマ字','電子辞典検索'))
+        ids = ['CAtutDlg_MainGtkTable']
+        for spec in PROPERTY_SHEETS.values():
+            ids.extend(x for x in (spec.get('direct'), spec.get('shell')) if x)
+            ids.extend(prefix + '_MainGtkTable' for _, prefix in spec['tree'] + spec['dialogs'] if prefix)
+        pages = [dict(id=x, widgets=[]) for x in ids + ['Unlisted_MainGtkTable']]
+        self.assertEqual([x['id'] for x in leftovers(pages)], ['Unlisted_MainGtkTable'])
 
 
 if __name__ == '__main__':

@@ -67,16 +67,38 @@ class QtSettingsTest(unittest.TestCase):
                 dict(row=2, parent=0, widget_class=0x22, control_id=0x628, radio_group=0x627, label='カナ入力(_K)', flags=0)])])
         backend = MockBackend(doc)
         window = SettingsWindow(doc, backend); window.load(backend.read())
-        self.assertEqual(window.tree.topLevelItemCount(), 2)
-        self.assertEqual(window.stack.count(), 2)
+        self.assertEqual(window.tabs.count(), 8)
+        self.assertEqual([window.tabs.tabText(i) for i in range(6)], ['入力・変換','辞書・学習','校正支援','パレット','キー・ローマ字','電子辞典検索'])
         control = window.controls[0]
         self.assertIsInstance(control, RadioEnumControl)
         self.assertEqual(control.currentIndex(), 0)
         control.setCurrentIndex(1)
         self.assertEqual(window.draft, {0: 1})
-        window.load(backend.apply(window.original['revision'], list(window.draft.items())))
+        self.assertTrue(window.apply_button.isEnabled())
+        window.apply_button.click()
+        self.assertIsNotNone(window.thread)
+        window.thread.wait(2000)
+        self.app.processEvents()
         self.assertEqual(window.original['items'][0]['value'], 'カナ入力')
         self.assertFalse(window.draft)
+        self.assertFalse(window.apply_button.isEnabled())
+
+    def test_shell_layout_and_diagnostic_leftovers(self):
+        doc = dict(version=1, items=[], pages=[
+            dict(id='CInputCnvMain_MainGtkTable', widgets=[]),
+            dict(id='CAtutDlg_MainGtkTable', widgets=[]),
+            dict(id='CSearchDlg_MainGtkTable', widgets=[]),
+        ])
+        window = SettingsWindow(doc, MockBackend(doc)); window.load(MockBackend(doc).read())
+        shell = window.tabs.widget(0)
+        self.assertEqual(shell.count(), 2)
+        self.assertEqual(window.tabs.tabText(6), 'サブダイアログ（診断）')
+        diag = window.tabs.widget(6)
+        self.assertEqual(diag.layout().itemAt(0).widget().topLevelItemCount(), 1)
+        self.assertEqual(diag.layout().itemAt(0).widget().topLevelItem(0).text(0), 'CSearchDlg_MainGtkTable')
+        self.assertTrue(window.read_button.isEnabled())
+        self.assertFalse(window.keycard_ok.isEnabled())
+        self.assertEqual(window.keycard_ok.toolTip(), '未接続(再現デコレーション)')
 
 
 if __name__ == '__main__':

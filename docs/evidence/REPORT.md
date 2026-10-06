@@ -1642,3 +1642,13 @@ schemaの54ページ・2,009 widget行をQt非依存のツリーへ変換し、�
 合成fixtureによるunit試験はpage_layout 4/4、settings_schema 9/9、qt_settings 5/5がすべてPASS。実LE隔離試験ではproperty（Ｒ漢→カナ漢→復元、再起動往復）、settings worker（検証ガード含む）、Qt単独worker（read/apply/restore/restart）、private addon broker（restore後も「感じ」／「漢字」の入力継続）がPASS。`audit_repository.py --working-tree`は570ファイルPASS。実schemaを使わないdry-runで2,009/2,009行をattachし、親欠落anomaly 0件を確認した。schema/policy生成先はリポジトリ外の`investigation/connector-settings/check-9frCP27c`（items 209、excluded 32、pages 54）で、trial_assetsのlast-successful記録を更新した。
 
 Fcitx5イメージは初回にxkbcommon不足でcmcfgが失敗したが、Dockerfileを変更せず同じDockerfileからイメージを再構築してPASSした。54ページの実GUI目視、アクセラレータキー動作、ページ並び順の妥当性は利用者の実機確認待ち。表示レイアウトは推定再建であり、実GUI互換の保証ではない。
+
+## 設定窓を6タブ＋シート内ツリー構造へ再編(2026-10-06)
+
+同梱ヘルプ`at12_d_property`の各dindex冒頭と整合する最上位タブを、入力・変換／辞書・学習／校正支援／パレット／キー・ローマ字／電子辞典検索の順に再編した。入力・変換と校正支援は、それぞれ`CInputCnvDlg`／`CMeddlerDlg`を設定項目ツリーshellとして扱う。表示=`CNaviSet`、入力支援=`CJACSet`はページ内ラベルとヘルプ記述（[表示]の同音語用例・電子辞典ウィンドウ）から確定した。キー・ローマ字は`CStyleDlg`をmainとし、サブ14項目を灰色のダイアログノードとして配置した。電子辞典検索は`CDrmSearchDlg`をmainとする。
+
+ウィンドウ下部のkey-cardは`CAtutDlg`（ATOK プロパティ／OK／キャンセル／ヘルプ）に対応する再現デコレーションで、ボタンは非活性・未接続。Read／Apply／Discardは別の実操作行に置く。実schemaの54/54ページがdirect／tree／dialogs／サブダイアログ（診断）のいずれかに着地し、重複掲載はない。診断タブに残る4ページは`CDateAddDlg`、`CJACRetrySet`、`CJEMixedInputAddDlg`、`CSearchDlg`。
+
+Docker offscreen unit試験はpage_layout 5/5、settings_schema 9/9、qt_settings 6/6でPASS。既存統合試験ではread/apply/restore/restart、broker経由の継続入力（「感じ」／「漢字」）、repository audit 570ファイルがPASSしている。
+
+未確定事項: ツリーノード順のbinary証明（`InitCategoryTree`）は未実施。訂正学習ノードはページ未分離のプレースホルダ。`CSearchDlg`の親は不明で、バイナリ解析が必要。

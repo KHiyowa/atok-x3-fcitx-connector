@@ -1,13 +1,7 @@
-"""Rebuild page layout trees from schema pages. Qt-free, heuristics documented.
+"""Schema page-tree reconstruction and reviewed property-sheet declaration.
 
-The widget tables were recovered statically from the product ELF
-(docs/propertyaux-schema-analysis-2026-10-06.md). This module interprets them
-for diagnostic display only. Nesting follows the extracted parent index
-verbatim: ``parent == row`` descends into the deepest open container (the
-first-child chain), an explicit ``parent < row`` attaches to that row's node
-and rewinds the open-container stack. A row naming a leaf as its parent is
-reattached to the leaf's own parent and reported as an anomaly. This is not
-proof of the original builder's exact geometry.
+The structure is a best-effort reconstruction from the bundled at12_d_property
+help and in-page labels; binary proof of InitCategoryTree has not been done.
 """
 
 # class id -> kind, from the recovered widget class enum.
@@ -21,49 +15,48 @@ CLASS_KIND = {
 CONTAINER_KINDS = ('window', 'box', 'table', 'note', 'page', 'scroll', 'frame', 'event')
 PANEL_KINDS = CONTAINER_KINDS + ('unknown',)
 
-# Confirmed by in-page labels plus the verified schema join (report sec.4).
-SHEET = '入力・変換'
-PAGE_TITLES = {
-    'CInputCnvMain_MainGtkTable': (SHEET, '基本'),
-    'CInputCnvDlg_MainGtkTable': (SHEET, '入力・変換'),
-    'CCandidateSet_MainGtkTable': (SHEET, '候補ウィンドウ'),
-    'CAddCandidate_MainGtkTable': (SHEET, '追加する候補'),
-    'CPltDlg_MainGtkTable': ('パレット', 'ATOKパレット'),
-    'CKeyMainDlg_MainGtkTable': ('キー・ローマ字', 'キー割付'),
-    'CRmjMainDlg_MainGtkTable': ('キー・ローマ字', 'ローマ字'),
-    'CStyleDlg_MainGtkTable': ('キー・ローマ字', 'スタイル'),
-    'CDicGakuDlg_MainGtkTable': ('辞書・学習', '辞書・学習'),
-    'CMeddlerDlg_MainGtkTable': ('校正支援', '校正支援'),
-}
-# keyword -> (sheet, title). Applied only when a page really contains a label
-# holding the keyword, so a visible title never exceeds the extracted data.
-LABEL_TITLES = (
-    ('省入力データの内容', (SHEET, '省入力データ')),
-    ('確定履歴', (SHEET, '確定履歴')),
-    ('和英自動モード', (SHEET, '和英自動モード変更')),
-    ('半角全角', (SHEET, '半角全角変換')),
-    ('句読点', (SHEET, '句読点変換')),
-    ('文語', (SHEET, '文語')),
-    ('コメント', (SHEET, 'コメント形式')),
-    ('警告', (SHEET, '警告')),
-    ('環境依存', ('校正支援', '環境依存文字')),
-    ('印刷標準', ('校正支援', '印刷標準字体')),
-    ('誤りチェック', ('校正支援', '誤りチェック')),
-    ('校正支援', ('校正支援', '校正支援')),
-)
-SHEETS = ('入力・変換', '辞書・学習', '校正支援', 'パレット', 'キー・ローマ字',
-          '電子辞典検索', '未分類（診断）')
-
+SHEET_ORDER = ('入力・変換', '辞書・学習', '校正支援', 'パレット', 'キー・ローマ字', '電子辞典検索')
+SHEETS = SHEET_ORDER
+INPUT = [('基本','CInputCnvMain'),('入力補助','CInputDetail'),('コメント形式','CCommentSet'),
+ ('警告','CWarningSet'),('特殊','CSpecialSet'),('変換補助','CConvDetail'),('日付','CDateSet'),
+ ('表示','CNaviSet'),('入力支援','CJACSet'),('訂正学習',''),('文語','CBungo'),
+ ('半角全角変換','CHZCnvSet'),('句読点変換','CKutotenSet'),('省入力・推測変換','CAbbrevSet'),
+ ('確定履歴','CAbbrevHistSet'),('省入力データ','CAbbrevDataSet'),('和英自動モード変更','CJEMixedInputSet'),
+ ('候補ウィンドウ','CCandidateSet'),('追加する候補','CAddCandidate'),('ヘルプ','CHelpConf')]
+PROPERTY_SHEETS = {
+ '入力・変換': {'shell':'CInputCnvDlg_MainGtkTable','tree':INPUT,'dialogs':[]},
+ '辞書・学習': {'direct':'CDicGakuDlg_MainGtkTable','tree':[], 'dialogs':[
+  ('詳細設定','CDicGakuDetailDlg'),('辞書セット名の変更','CDicGakuChgNameDlg'),('追加・削除','CAddDicFileDialog')]},
+ '校正支援': {'shell':'CMeddlerDlg_MainGtkTable','tree':[
+  ('校正支援','CMeddlerSet'),('誤りチェック','CMeddlerMissSet'),('表現の洗練','CMeddlerExpSet'),
+  ('用語・用例','CMeddlerWordSet'),('環境依存文字','CMeddlerCharRestrictSet'),('印刷標準字体','CMeddlerPrintSet')],'dialogs':[]},
+ 'パレット': {'direct':'CPltDlg_MainGtkTable','tree':[],'dialogs':[]},
+ 'キー・ローマ字': {'direct':'CStyleDlg_MainGtkTable','tree':[],'dialogs':[
+  ('キーカスタマイズ','CKeyMainDlg'),('キーの変更','CKeyChangeAllDlg'),('機能一覧','CKeyChgAllFuncDlg'),
+  ('未使用のキーから選択','CAssignableDlg'),('キーボード入力から変更','CChgFromKeyDlg'),
+  ('ローマ字カスタマイズ','CRmjMainDlg'),('ローマ字の追加','CRmjAddDlg'),('ローマ字特殊設定','CSpecialRuleDlg'),
+  ('スタイルの追加','CStyleAddDlg'),('スタイルファイルの参照','CAddStyFileDialog'),('スタイル名の変更','CChgNameDlg'),
+  ('スタイルの読み込み','CStyLoadDlg'),('スタイルのファイル出力','CStyleFileOutDlg'),('新規スタイル','CNewStyleDlg')]},
+ '電子辞典検索': {'direct':'CDrmSearchDlg_MainGtkTable','tree':[],'dialogs':[('辞典の追加・削除','CEditDicSetDlg')]}}
 
 def name_page(page):
-    """(sheet, title) for a page id. Titles stay raw class names when unsure."""
-    if page['id'] in PAGE_TITLES:
-        return PAGE_TITLES[page['id']]
-    labels = [w['label'] for w in page['widgets'] if w['label']]
-    for keyword, (sheet, title) in LABEL_TITLES:
-        if any(keyword in x for x in labels):
-            return sheet, page['id'] if title == page['id'] else title + '（自動）'
-    return '未分類（診断）', page['id']
+    """Legacy compatibility: declared page name, otherwise diagnostic id."""
+    pid = page['id'].removesuffix('_MainGtkTable')
+    for sheet, spec in PROPERTY_SHEETS.items():
+        if spec.get('direct','').removesuffix('_MainGtkTable') == pid:
+            return sheet, sheet
+        for label, prefix in spec['tree'] + spec['dialogs']:
+            if prefix == pid:
+                return sheet, label
+    return 'サブダイアログ（診断）', page['id']
+
+def leftovers(pages):
+    used = {'CAtutDlg_MainGtkTable'}
+    used.update(spec.get('direct') for spec in PROPERTY_SHEETS.values())
+    used.update(spec.get('shell') for spec in PROPERTY_SHEETS.values())
+    for spec in PROPERTY_SHEETS.values():
+        used.update(prefix + '_MainGtkTable' for _, prefix in spec['tree'] + spec['dialogs'] if prefix)
+    return [page for page in pages if page['id'] not in used]
 
 
 def build(page):

@@ -12,6 +12,7 @@ import json
 import pathlib
 import sys
 from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
                             QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                             QListWidget, QPlainTextEdit, QPushButton, QRadioButton,
@@ -21,7 +22,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from ipc_client import Client, CREATE, STOP, SETTINGS_READ, SETTINGS_APPLY, integers
-from page_layout import SHEETS, build, name_page
+from page_layout import SHEET_ORDER, PROPERTY_SHEETS, build, leftovers, name_page
 from schema import validate_schema
 
 # Reviewed joins only: (section, key) -> (page id, ordered control ids).
@@ -166,21 +167,28 @@ class SettingsWindow(QWidget):
         layout = QVBoxLayout(self)
         self.status = QLabel('Not loaded'); layout.addWidget(self.status)
         self.scroll = None
+        self.tabs = None
         if schema.get('pages'):
-            self.splitter = QSplitter(); layout.addWidget(self.splitter, 1)
-            self.tree = QTreeWidget(); self.tree.setHeaderHidden(True)
-            self.stack = QStackedWidget()
-            self.splitter.addWidget(self.tree); self.splitter.addWidget(self.stack)
-            self.tree.currentItemChanged.connect(self.select_page)
+            self.tabs = QTabWidget(); layout.addWidget(self.tabs, 1)
+            self.tree, self.stack, self.splitter = None, None, None
         else:
             self.tree, self.stack = None, None
             self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
             layout.addWidget(self.scroll)
+        keycard = QHBoxLayout(); keycard.addWidget(QLabel('ATOK プロパティ')); keycard.addStretch(1)
+        self.keycard_ok = QPushButton('OK')
+        self.keycard_cancel = QPushButton('キャンセル')
+        self.keycard_help = QPushButton('ヘルプ(_H)')
+        for button in (self.keycard_ok, self.keycard_cancel, self.keycard_help):
+            button.setEnabled(False); button.setToolTip('未接続(再現デコレーション)'); keycard.addWidget(button)
+        layout.addLayout(keycard)
+        actions = QHBoxLayout()
         self.read_button = QPushButton('Read / resynchronize')
         self.apply_button = QPushButton('Apply changes')
         self.cancel_button = QPushButton('Discard unsent edits')
         for button in (self.read_button, self.apply_button, self.cancel_button):
-            layout.addWidget(button)
+            actions.addWidget(button)
+        layout.addLayout(actions)
         self.read_button.clicked.connect(lambda: self.start(self.backend.read))
         self.apply_button.clicked.connect(self.apply)
         self.cancel_button.clicked.connect(self.discard)
@@ -188,10 +196,13 @@ class SettingsWindow(QWidget):
 
     def update_buttons(self):
         busy = self.thread is not None
+        # The reconstructed key-card row is decoration only; its buttons remain inert.
+        for button in (self.keycard_ok, self.keycard_cancel, self.keycard_help):
+            button.setEnabled(False)
         self.read_button.setEnabled(not busy)
         self.apply_button.setEnabled(not busy and self.original is not None and bool(self.draft))
         self.cancel_button.setEnabled(not busy and bool(self.draft))
-        for area in (self.scroll, self.stack, self.tree):
+        for area in (self.scroll, self.stack, self.tree, self.tabs):
             if area is not None:
                 area.setEnabled(not busy)
 
@@ -248,31 +259,38 @@ class SettingsWindow(QWidget):
         self.update_buttons()
 
     def build_pages(self, backend_items):
-        self.tree.clear()
-        while self.stack.count():
-            widget = self.stack.widget(0)
-            self.stack.removeWidget(widget); widget.deleteLater()
-        groups = {}
-        first = None
-        for page in self.schema['pages']:
-            sheet, title = name_page(page)
-            if sheet not in groups:
-                groups[sheet] = QTreeWidgetItem([sheet])
-                self.tree.addTopLevelItem(groups[sheet])
-            node = QTreeWidgetItem([title])
-            groups[sheet].addChild(node)
-            node.setData(0, 0x0100, self.stack.addWidget(self.render_page(page, backend_items)))
-            if first is None:
-                first = node
-        diag = QTreeWidgetItem(['全項目（診断） — %d items' % len(self.schema['items'])])
-        self.tree.addTopLevelItem(diag)
-        diag.setData(0, 0x0100, self.stack.addWidget(self.items_table(backend_items)))
-        for sheet in SHEETS:
-            if sheet in groups:
-                groups[sheet].setExpanded(True)
-        target = first if first is not None else diag
-        self.tree.setCurrentItem(target)
-        self.stack.setCurrentIndex(target.data(0, 0x0100))
+        while self.tabs.count():
+            widget = self.tabs.widget(0); self.tabs.removeTab(0); widget.deleteLater()
+        pages = {p['id']: p for p in self.schema['pages']}
+        for sheet in SHEET_ORDER:
+            spec = PROPERTY_SHEETS[sheet]
+            if spec.get('direct'):
+                page = pages.get(spec['direct'])
+                widget = self.render_page(page, backend_items) if page else QLabel('ページ未取得')
+            else:
+                splitter = QSplitter(); tree = QTreeWidget(); tree.setHeaderHidden(True)
+                stack = QStackedWidget(); splitter.addWidget(tree); splitter.addWidget(stack)
+                for title, prefix in spec['tree']:
+                    pid = prefix + '_MainGtkTable' if prefix else None
+                    node = QTreeWidgetItem([title])
+                    content = self.render_page(pages[pid], backend_items) if pid in pages else QLabel('ページ未分離')
+                    node.setData(0, 0x0100, stack.addWidget(content)); tree.addTopLevelItem(node)
+                for title, prefix in spec['dialogs']:
+                    node = QTreeWidgetItem([title + '（ダイアログ）']); node.setForeground(0, QColor('gray'))
+                    pid = prefix + '_MainGtkTable'; content = self.render_page(pages[pid], backend_items) if pid in pages else QLabel('未取得')
+                    node.setData(0, 0x0100, stack.addWidget(content)); tree.addTopLevelItem(node)
+                tree.currentItemChanged.connect(lambda current, previous, s=stack: s.setCurrentIndex(current.data(0, 0x0100)) if current else None)
+                if tree.topLevelItemCount(): tree.setCurrentItem(tree.topLevelItem(0))
+                widget = splitter
+            self.tabs.addTab(widget, sheet)
+        diag = QWidget(); v = QVBoxLayout(diag); d_tree = QTreeWidget(); d_tree.setHeaderHidden(True); d_stack = QStackedWidget()
+        v.addWidget(d_tree); v.addWidget(d_stack)
+        for page in leftovers(self.schema['pages']):
+            node = QTreeWidgetItem([page['id']]); node.setData(0, 0x0100, d_stack.addWidget(self.render_page(page, backend_items))); d_tree.addTopLevelItem(node)
+        d_tree.currentItemChanged.connect(lambda current, previous: d_stack.setCurrentIndex(current.data(0, 0x0100)) if current else None)
+        if d_tree.topLevelItemCount(): d_tree.setCurrentItem(d_tree.topLevelItem(0))
+        self.tabs.addTab(diag, 'サブダイアログ（診断）')
+        self.tabs.addTab(self.items_table(backend_items), '全項目（診断）')
 
     def render_page(self, page, backend_items):
         tree = build(page)
