@@ -30,16 +30,10 @@ Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の
 ホストに開発パッケージを導入せずCLI回帰を実行できます。
 Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
-schema生成Qt6設定の最小試作とaddon仲介は [設定試験](docs/qt6-settings-trial.md) を参照。
-検証済み編集対象は入力方法enumのみで、実データには接続しません。
 かな配列は製品設定窓とは別の[Fcitx標準connector設定](docs/fcitx-kana-config.md)で選択できます。
 標準XKBまたはユーザー用XKBファイルをカナ漢の間だけ使用し、Ｒ漢の入力配列は変更しません。
 USキーボードのMacかな配列互換サンプルは `data/kana-us-mac.xkb`。
 Windows版の互換配列は同梱しません。必要な場合は独自のXKB配列を用意してください。
-`ATOK_SETTINGS_SCHEMA` と対応する `ATOK_SETTINGS_POLICY` を指定した専用trialでは、
-FcitxのATOKメニューからQt6独立窓を開けます（実GUIの導線は未検証）。
-`sh tools/gui/start-settings-trial.sh --prepare-only` で設定試験の準備、同スクリプトの
-引数なし実行で成功済みschema／policyを自動選択した専用trialを起動できます。
 worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
@@ -99,13 +93,13 @@ Backspace、矢印・ページキー・modifier、文節強調と伸縮、候補
 現行IPCはv3で、worker／アドオン／クライアントを同時再ビルドしてください。
 複数context・汎用resetは未対応です。
 inline preeditは標準動作です。LEのpreeditをFcitx client preeditへ表示します。
-headless試験とQt6 Kateでの実GUI表示を確認済みです。
+headless試験と実GUI表示を確認済みです。
 idle時resetはSTATEでLEを確認し、未確定なら内部Escで取消し結果を検査して接続を維持します。
 この追加処理は隔離headlessで検証済み。利用者はKate試験の続報で、focus離脱時の未確定消去と
 復帰後の再入力・確定の成功を確認しています（全frontendの確認ではありません）。
 処理待ちreset・取消し完了前の再入力／同じcontextへのfocus復帰にも対応を追加しました。
 旧応答の配信を遮断し、取消し確認後に新入力を送ります。通常／ASan/UBSanとfresh store実LE
-headlessはPASS。利用者はQt6 Kateで今回の対応の成功を確認しました（全frontendの確認ではありません）。
+headlessはPASS。利用者はKateで今回の対応の成功を確認しました（全frontendの確認ではありません）。
 単一context・inline preeditは維持します。
 
 ## 証跡と配布

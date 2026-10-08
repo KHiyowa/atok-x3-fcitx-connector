@@ -11,7 +11,7 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/probe'))
-from external_paths import assets, runtime, test_image, test_library_mounts, outside
+from external_paths import assets, runtime, test_image, test_library_mounts
 
 
 def command(session, name):
@@ -37,18 +37,10 @@ def command(session, name):
     for source, target in mounts:
         result += ['--mount', f'type=bind,source={source},target={target},readonly']
     result += test_library_mounts()
-    policy = os.environ.get('ATOK_SETTINGS_POLICY')
-    if policy:
-        policy = outside(policy)
-        if not policy.is_file():
-            raise RuntimeError('Missing external settings policy')
-        result += ['--mount', f'type=bind,source={policy},target=/settings-policy,readonly']
     result += ['--mount', f'type=bind,source={session / "ipc"},target=/ipc',
                '--entrypoint=/lib32/ld-linux.so.2', test_image(), '--library-path',
                '/lib32:/usr/lib32:/opt/atokx3/lib/server', '/worker/atok-worker',
                '/product/usr/lib/iiim/le/atokx3/atokx3.so', '/ipc/worker.sock']
-    if policy:
-        result += ['/settings-policy']
     return result
 
 

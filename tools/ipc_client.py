@@ -2,42 +2,11 @@
 import socket
 import struct
 import json
-import os
-import pathlib
-import stat
 
 CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
 SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
 MAX_FRAME = 1048576
 VERSION = 3
-SETTINGS_READ, SETTINGS_APPLY, SETTINGS_SNAPSHOT = 8, 9, 106
-
-
-def settings_snapshot(data):
-    if len(data) < 8:
-        raise ValueError('short settings snapshot')
-    revision, count = struct.unpack_from('!2I', data)
-    if not revision or not 1 <= count <= 64:
-        raise ValueError('invalid settings snapshot')
-    items, offset = [], 8
-    for i in range(count):
-        section, offset = text(data, offset)
-        key, offset = text(data, offset)
-        value, offset = text(data, offset)
-        choices = struct.unpack_from('!I', data, offset)[0]; offset += 4
-        if not 1 <= choices <= 6:
-            raise ValueError('invalid choice count')
-        enum = []
-        for _ in range(choices):
-            number = struct.unpack_from('!i', data, offset)[0]; offset += 4
-            label, offset = text(data, offset)
-            enum.append(dict(value=number, label=label))
-        items.append(dict(index=i, section=section, key=key, value=value, enum=enum))
-    if offset != len(data):
-        raise ValueError('trailing settings data')
-    return dict(revision=revision, items=items)
-
-
 def integers(*values):
     return struct.pack("!" + "I" * len(values), *values)
 
@@ -96,25 +65,12 @@ def snapshot(data):
 
 
 class Client:
-    def __init__(self, path, transcript=None, secure=False):
-        if secure:
-            path = pathlib.Path(path)
-            parent, target = path.parent.lstat(), path.lstat()
-            if (not path.is_absolute() or not stat.S_ISDIR(parent.st_mode) or
-                    not stat.S_ISSOCK(target.st_mode) or parent.st_uid != os.getuid() or
-                    target.st_uid != os.getuid() or parent.st_mode & 0o77 or target.st_mode & 0o77):
-                raise ValueError('same-UID socket in a private directory required')
+    def __init__(self, path, transcript=None):
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.socket.settimeout(15)
         self.socket.connect(str(path))
-        if secure:
-            _, uid, _ = struct.unpack('3i', self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            if uid != os.getuid():
-                self.socket.close()
-                raise ValueError('wrong peer UID')
         self.request_id = 0
         self.states = {}
-        self.settings = None
         self.transcript = transcript
 
     def record(self, **entry):
@@ -149,11 +105,6 @@ class Client:
             if response == SNAPSHOT:
                 self.states[sid] = snapshot(data)
                 self.record(state=self.states[sid], session=sid)
-            elif response == SETTINGS_SNAPSHOT:
-                if sid != session or kind not in (SETTINGS_READ, SETTINGS_APPLY):
-                    raise ValueError('unexpected settings reply')
-                self.settings = settings_snapshot(data)
-                self.record(settings=self.settings, session=sid)
             elif response == COMMIT:
                 value, end = text(data)
                 if end != len(data):

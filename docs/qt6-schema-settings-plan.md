@@ -1,11 +1,12 @@
-# schema駆動Qt6設定クライアント：実装計画
+# schema駆動Qt6設定クライアント：撤回済み実装計画
 
 更新: 2026-10-06。根拠: `propertyaux-schema-analysis-2026-10-06.md`、
 `propertyaux-schema-analysis-request-2026-10-06.md`、`evidence/REPORT.md`。
 本書は計画のみ。設定API／Qt UIの実装・検証完了を意味しない。
 
 2026-10-06追記: P0〜P4の入力方法enumによる最小縦切りを実装した。
-結果・未完範囲・実機手順は [qt6-settings-trial.md](qt6-settings-trial.md) とREPORTを参照。
+このQt6設定試作と専用PropertyAux worker APIは撤去済み。過去の実行証跡は
+`docs/evidence/REPORT.md` と保存済みログに残す。schema抽出・正規化ツールは静的調査用に保持する。
 以下は策定時点の計画を保持する。全codec／全画面／実GUI確認の完了ではない。
 
 ## 1. 方針変更

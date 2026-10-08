@@ -17,6 +17,5 @@ exec docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --env "ATOK_EXTERNAL_DIR=$external" --env "ATOK_RUNTIME_DIR=$runtime" \
     --env "ATOK_TEST_IMAGE=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     --env ATOK_TEST_CONTAINER_LIBS=1 --env PYTHONDONTWRITEBYTECODE=1 \
-    --env "ATOK_SETTINGS_POLICY=${ATOK_SETTINGS_POLICY:-}" \
     --workdir "$root" "${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     python3 tools/gui/worker.py "$1"

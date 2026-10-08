@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #include "../host/le_host.h"
 #include "../ipc/wire.h"
-#include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +11,6 @@
 
 static int peer=-1;
 static uint32_t request_id;
-static settings_state settings;
 static void send_message(uint32_t type,uint32_t session,const void *data,uint32_t n)
 {
     if (wire_send(peer,type,request_id,session,data,n)<0) {
@@ -70,26 +68,6 @@ static void error(uint32_t session,uint32_t code)
 {
     unsigned char data[4]; wire_put(data,code); send_message(W_ERROR,session,data,4);
 }
-static void settings_snapshot(uint32_t session)
-{
-    /* Worst case: 64 items with section/key/value and six enum labels. */
-    unsigned char *buffer=malloc(WIRE_MAX-16);
-    if (!buffer) _Exit(9);
-    wire_put(buffer,settings.revision); wire_put(buffer+4,settings.count);
-    size_t n=8;
-    for (uint32_t i=0;i<settings.count;++i) {
-        settings_item *item=&settings.items[i];
-        n+=put_text(buffer+n,item->section.data,item->section.length);
-        n+=put_text(buffer+n,item->key.data,item->key.length);
-        n+=put_text(buffer+n,item->value.data,item->value.length);
-        wire_put(buffer+n,item->choices); n+=4;
-        for (uint32_t j=0;j<item->choices;++j) {
-            wire_put(buffer+n,(uint32_t)item->numbers[j]); n+=4;
-            n+=put_text(buffer+n,item->labels[j].data,item->labels[j].length);
-        }
-    }
-    send_message(W_SETTINGS_SNAPSHOT,session,buffer,(uint32_t)n); free(buffer);
-}
 static int dispatch(const wire_message *m)
 {
     uint32_t err=0; int stop=0;
@@ -128,24 +106,8 @@ static int dispatch(const wire_message *m)
     case W_DESTROY:
         if (n) err=E_REQUEST;
         else if (host_destroy(m->session)<0) err=E_ENGINE;
-        if (!err && settings.owner==m->session) settings.valid=0;
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
-    case W_SETTINGS_READ:
-        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
-        else if (!settings.count) err=E_STATE;
-        else err=settings_read(&settings,m->session,host_property);
-        if (!err) settings_snapshot(m->session);
-        break;
-    case W_SETTINGS_APPLY:
-        if (!settings.count) { err=E_STATE; break; }
-        for (int i=0;i<HOST_SESSIONS;++i) {
-            host_session *item=host_slot(i);
-            if (item && (item->ui.preedit.length || item->ui.visible)) err=E_STATE;
-        }
-        if (!err) err=settings_apply(&settings,m->session,p,n,host_property);
-        if (!err) settings_snapshot(m->session);
-        break;
     default: err=E_REQUEST;
     }
     if (err) error(m->session,err);
@@ -162,10 +124,7 @@ static int dispatch(const wire_message *m)
 }
 int main(int argc,char **argv)
 {
-    if (argc!=3 && argc!=4) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [external-policy]\n",argv[0]); return 2; }
-    if (argc==4 && settings_load(&settings,argv[3])<0) {
-        fputs("invalid external settings policy\n",stderr); return 2;
-    }
+    if (argc!=3) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock\n",argv[0]); return 2; }
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;
     char *parent=strdup(argv[2]);

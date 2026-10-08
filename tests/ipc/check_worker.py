@@ -25,7 +25,7 @@ def passed(message):
 
 
 @contextlib.contextmanager
-def worker(label, expected_exit=0, policy=None, store=None):
+def worker(label, expected_exit=0, store=None):
     if os.getuid() != 1000:
         raise RuntimeError("Current isolated test setup requires host UID 1000")
     external = assets()
@@ -47,10 +47,6 @@ def worker(label, expected_exit=0, policy=None, store=None):
             store = outside(store)
             store.mkdir(parents=True, exist_ok=True)
             command += ["--mount", f"type=bind,source={store},target=/var/lib/iiim/le/atokx3"]
-        if policy is not None:
-            from external_paths import outside
-            policy = outside(policy)
-            command += ["--mount", f"type=bind,source={policy},target=/policy,readonly"]
         for source, target in [
             (ROOT, "/work"), (external / "root", "/product"),
             (external / "root/opt/atokx3", "/opt/atokx3"),
@@ -65,8 +61,6 @@ def worker(label, expected_exit=0, policy=None, store=None):
                     "--library-path", "/lib32:/usr/lib32:/opt/atokx3/lib/server",
                     "/work/build/worker/atok-worker",
                      "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"]
-        if policy is not None:
-            command += ["/policy"]
         with (out / f"{label}.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             try:

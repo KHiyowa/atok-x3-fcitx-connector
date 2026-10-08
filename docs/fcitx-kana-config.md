@@ -1,8 +1,8 @@
 # Fcitx側のかな配列設定
 
 ATOK本体の設定窓とは独立した、connectorのFcitx標準設定。
-ATOKの「カナ漢」では選択した配列を使用し、「Ｒ漢」ではfrontendの元のキー経路に戻る。
-Fcitx設定からATOKの入力方法を書き換えない。ATOK側のApply成功／初期Readで得た値と連動する。
+ATOKの入力モードに合わせて`KanaMode`を明示し、有効時は選択した配列を使う。
+Fcitx設定からATOK本体の入力方法は変更しない。
 Fcitx入力グループやシステムのXKBファイルは変更しない。
 
 ## 設定場所
@@ -12,11 +12,12 @@ Fcitx入力グループやシステムのXKBファイルは変更しない。
 - 入力メソッド一覧の「ATOK X3 Isolated Prototype」を選び、設定ボタンを開く。
 - またはアドオン一覧の同アドオンの設定を開く。
 
+ATOK本体が「カナ漢」のときだけ`KanaMode`を有効にし、「Ｒ漢」では無効にする。
 「かな用XKBキーマップファイル（空欄は標準）」にXKB symbolsファイル、または完全なkeymapファイルの**絶対パス**を指定する。
 空欄なら標準 `jp(kana)`。`~`の展開、相対パス、layout名のみの指定は行わない。
-これはFcitxが生成する標準設定画面で、製品設定用のQt独立窓には追加しない。
+これはFcitxが生成する標準設定画面を使う。
 
-保存先はFcitxの設定ディレクトリの `conf/atokx3.conf`（key: `KanaKeymap`）。
+設定キーは`KanaMode`と`KanaKeymap`。保存先はFcitxの設定ディレクトリの `conf/atokx3.conf`。
 通常は `~/.config/fcitx5/conf/atokx3.conf`、隔離trialでは `TRIAL/config/conf/atokx3.conf`。
 trialの設定は他のtrialへ自動移行しない。配列ファイル自体は任意のユーザー用ディレクトリに保存できる。
 
@@ -108,12 +109,12 @@ replace key <AD03> { [ kana_I, kana_i ] };
 Docker通常／ASan/UBSan、Fcitx設定の保存・再読込・新Engine復元、実LE headlessでカスタム配列連動を確認済み。
 Fcitx設定ツールの実GUI表示・適用は利用者が確認する。
 
-1. 旧trialを既存手順で停止し、`sh tools/gui/start-settings-trial.sh`で新規trialを起動する。
-2. まずFcitxのATOK設定を開き、空欄＝標準であることを確認する。
+1. `docs/gui-trial.md`の手順で専用trialを起動する。
+2. FcitxのATOK設定でATOK本体のモードと一致するよう`KanaMode`を設定する。
 3. 任意で上の雛形を作成し、A→かの行を追加して絶対パスを適用する。
-4. 製品設定窓でカナ漢へ変更しApply。入力アプリへ戻り、Aで「か」を確認する。
-5. 製品設定窓でＲ漢へ変更しApply。通常のローマ字入力ができることを確認する。
-6. 入力を確定し、Fcitxの配列パスを空欄にして適用する。カナ漢ではA→「ち」に戻る。
+4. ATOK本体をカナ漢に切り替え、Fcitx設定のKanaModeも有効にしてAで「か」を確認する。
+5. ATOK本体をＲ漢に切り替え、KanaModeを無効にして通常のローマ字入力を確認する。
+6. 配列を標準へ戻す場合はKanaKeymapを空欄にする。
 
 アプリ名、Wayland／XWaylandの別、Fcitx設定画面の表示・保存値、入力結果、trialのfcitx.logを共有する。
 復元は配列パスを空欄にし、製品設定をＲ漢へ戻す。問題時はtrialを停止して既存手順で通常環境を復元する。

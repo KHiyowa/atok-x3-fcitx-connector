@@ -1,7 +1,6 @@
 #ifndef ATOK_FCITX_ENGINE_H
 #define ATOK_FCITX_ENGINE_H
 #include "async_client.h"
-#include "settings_broker.h"
 #include "kana_layout.h"
 #include "connector_config.h"
 #include <fcitx/inputmethodengine.h>
@@ -38,19 +37,13 @@ private:
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
     bool submitKey(const DeferredKey &);
-    void openSettings();
     fcitx::Instance *instance_;
     AsyncClient client_;
-    std::unique_ptr<SettingsBroker> settingsBroker_;
-    std::unique_ptr<fcitx::SimpleAction> settingsAction_;
-    std::string settingsSocket_, settingsLauncher_, settingsSchema_, settingsPython_;
-    bool settingsPending_=false;
-    bool settingsComposition_=false;
+    bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();
     bool layoutConfigValid_=true;
-    bool kanaMode_=false, settingsInitializing_=false;
-    std::optional<bool> pendingKanaMode_;
+    bool kanaMode_=false;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;

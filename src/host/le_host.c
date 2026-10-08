@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
 #include "le_host.h"
-#include "property.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,52 +178,6 @@ int host_lookup(uint32_t id,int action,int ordinal)
     if (!s || atok_adapter_lookup(&s->ui,action,ordinal,&r)<0) return -1;
     methods->if_SendEvent(&s->le,&r.event); callbacks.iml_delete(&s->le);
     return 0;
-}
-int host_property(uint32_t id,const property_text *section,const property_text *key,
-                  const property_text *value,property_text *result,int finish)
-{
-    host_session *s=host_find(id);
-    if (!s) return -1;
-    int identity[]={5,0,1,0,4};
-    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.GenericAux",0,5,identity,0,NULL};
-    IMInputEvent event={0}; event.aux.type=IM_EventAuxSet; event.aux.aux=&aux;
-    methods->if_SendEvent(&s->le,&event); callbacks.iml_delete(&s->le);
-    const property_text *input[]={section,key,value};
-    IMText strings[3]={{0}};
-    int count=finish ? 0 : value ? 3 : 2;
-    for (int i=0;i<count;++i) {
-        if (!input[i] || input[i]->length>PROPERTY_TEXT_MAX) return -1;
-        strings[i].encoding=UTF16_CODESET; strings[i].char_length=input[i]->length;
-        strings[i].text.utf_chars=(UTFCHAR *)input[i]->data;
-    }
-    unsigned command=finish ? 0x420000a : value ? 0x4200004 : 0x4200003;
-    int ints[]={finish ? 4 : 5,count,(int)command,finish ? 0 : 1,1};
-    aux=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.PropertyAux",4,ints[0],ints,count,strings};
-    event=(IMInputEvent){0}; event.auxget.type=IM_EventAuxGet;
-    event.auxget.fromaux=&aux;
-    methods->if_SendEvent(&s->le,&event);
-    IMAuxDrawCallbackStruct *r=event.auxget.toaux;
-    int ok=r && r->integer_values && r->count_integer_values==(value || finish ? 6 : 7) &&
-        r->integer_values[0]==r->count_integer_values &&
-        r->integer_values[1]==r->count_string_values &&
-        (unsigned)r->integer_values[2]==command+0x100000 && r->integer_values[3]==ints[3] &&
-        r->integer_values[4]==1 && r->integer_values[5]==0;
-    if (ok && !value && !finish) {
-        ok=r->count_string_values==3 && r->string_values && r->integer_values[6]==1;
-        for (int i=0;ok && i<3;++i) {
-            IMText *t=&r->string_values[i];
-            ok=t->encoding==UTF16_CODESET && t->char_length<=PROPERTY_TEXT_MAX &&
-                (!t->char_length || t->text.utf_chars);
-            if (ok && i<2) ok=t->char_length==input[i]->length &&
-                !memcmp(t->text.utf_chars,input[i]->data,t->char_length*2);
-        }
-        if (ok && result) {
-            result->length=r->string_values[2].char_length;
-            if (result->length) memcpy(result->data,r->string_values[2].text.utf_chars,result->length*2);
-        }
-    } else if (ok) ok=r->count_string_values==0;
-    callbacks.iml_delete(&s->le);
-    return ok ? 0 : -1;
 }
 int host_destroy(uint32_t id)
 {

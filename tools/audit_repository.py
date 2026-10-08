@@ -14,7 +14,7 @@ if options.working_tree:
 names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".cpp", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
 special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "tools/docker/Dockerfile",
-           "tools/docker/fcitx5/Dockerfile", "tools/docker/settings/Dockerfile",
+           "tools/docker/fcitx5/Dockerfile",
             "data/atokx3-addon.conf", "data/atokx3-inputmethod.conf", "data/kana-custom.xkb",
             "data/kana-us-mac.xkb"}
 errors = []
@@ -25,12 +25,14 @@ for raw in names:
     name = raw.decode("utf-8")
     count += 1
     path = pathlib.PurePosixPath(name)
+    file = root / name
+    if options.working_tree and not file.exists() and not file.is_symlink():
+        continue  # Intentionally removed tracked files are absent from the worktree.
     if name not in special and path.suffix not in allowed:
         errors.append(f"Unapproved file type: {name}")
     if any(part in {"build", "runtime", "stores", "external", "media", "root", "update", "source"} for part in path.parts):
         errors.append(f"Excluded asset/output directory: {name}")
     if options.working_tree:
-        file = root / name
         if file.is_symlink() or not file.is_file():
             errors.append(f"Non-regular working file: {name}")
             continue

@@ -2,7 +2,7 @@
 test:
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
-	sh tests/unit/test_settings.sh
+	python3 tests/unit/test_no_settings_prototype.py
 probe:
 	sh tools/probe/build_probe.sh
 check-probe:

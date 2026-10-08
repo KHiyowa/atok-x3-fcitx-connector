@@ -8,8 +8,7 @@
 
 namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop,
-                        SettingsRead, SettingsApply,
-                        Snapshot=101, Commit, Forward, Error, Done, SettingsSnapshot };
+                       Snapshot=101, Commit, Forward, Error, Done };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -38,8 +37,6 @@ struct Reply {
     Text text;
     SnapshotData state;
     std::array<uint32_t, 3> key{};
-    Bytes payload; // Validated settings payload for private management forwarding.
-    std::optional<bool> kanaMode;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

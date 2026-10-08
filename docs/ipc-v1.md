@@ -3,9 +3,6 @@
 ファイル名は旧版から維持。v2はpreedit decoration、v3は候補コメントを追加した非互換変更。
 workerとクライアントを同時に再ビルドし、新規trialを使用する。旧版への自動fallbackはない。
 
-opt-in設定workerの追加types 8/9/106は [settings-protocol.md](settings-protocol.md) を参照。
-通常入力のframing/versionは変更せず、設定snapshotは設定要求への応答だけに送る。
-
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
 変更可能な試作仕様であり、既存Fcitx5 addonとの互換仕様ではない。
