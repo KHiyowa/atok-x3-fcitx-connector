@@ -1630,3 +1630,19 @@ Shift F/V/BKSL/T→「ゎゐゑヵ」読み／commit、通常かな変換とＲ�
 Windows source/DLL、製品バイナリ・辞書・設定、他の利用者データは収録しない。
 サンプル94割当の回帰試験と利用手順を追加。既存の設定統合・かな入力対応も利用者依頼でcommit対象とする。
 version変更・tag・pushはこの依頼の範囲に含めない。
+
+### Qt6設定試作の除去と回帰確認（2026-10-08）
+
+利用者の選択に基づき、`feature/propertyaux-gtk2-runtime`でQt6設定画面と専用の設定API／brokerを除去した（`6d4221e`）。`main`の`0e049b0`は変更していない。後続コミットに混在するXKBかな配列対応とinline preeditを残すため、履歴から元コミットを抜かず、除去・調整コミットで対応した。過去の証跡とschema抽出・正規化ツールは保持。
+
+Qt設定APIによるATOK入力モードの自動取得・連動もなくなるため、暫定的にFcitx側の`KanaMode`でかな配列の使用を指定する。これはATOK本体のローマ字／かな設定を変更する機能ではなく、両者を一致させる必要がある。純正PropertyAuxとの連携は未実装。
+
+親エージェントが外部資産パスを指定して`tools/docker/check.sh`を実行し、32bit worker/probeビルド、adapter／wire通常・sanitizer、fresh storeの実LE IPC・選択23/23・内部Esc6ケース、probe選択24/24・AUX交渉14/14・反復20/20・2session試験、資産混入検査の成功を確認した。依存取得はDocker build内だけで行い、実LE試験の既存隔離条件を維持した。
+
+既存`atok-x3-fcitx5:26.04`イメージ内で`tools/docker/run-fcitx5.sh`も再実行し、通常・ASan/UBSanのCTest各2/2、Qt設定除去検査、schema8件、かなテンプレート2件を確認した。ログは`build/docker/check.log`と`build/fcitx5/check.log`。かなの新しい手動指定経路を実LEと組み合わせた入力およびホスト実GUIは今回未検証。ホストの入力設定・実ホーム・製品原本は変更していない。
+
+## 追加調査：PropertyAux最小GTK2ランタイム予備調査（2026-10-08）
+
+`main` の `0e049b0` を起点とする `feature/propertyaux-gtk2-runtime` で、既存の隔離Dockerイメージを用いて PropertyAux のローダー依存を調査した。既存イメージ内の libc `2.41-12+deb13u4`、GTK2 `2.24.33-7` と pangox 補助を用い、`/lib/ld-linux.so.2 --list` で依存解決を確認した。`jsgtkext.so` は間接ロードされるため、依存列挙に含める必要がある。
+
+これは予備調査であり、今回の GUI は起動していない。IIIMCF bridge と最小配布ランタイムは未完成。ホスト環境への変更、実ユーザーデータの利用、保存操作は行っていない。詳細と再現条件は [`../propertyaux-gtk2-runtime-investigation-2026-10-08.md`](../propertyaux-gtk2-runtime-investigation-2026-10-08.md) を参照。
