@@ -15,6 +15,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 }
 Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
+    if (r.type==AuxGet && !r.session) throw std::runtime_error("invalid AUX GET");
     Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
     return out;
@@ -94,6 +95,30 @@ Reply decode(const Bytes &frame) {
         r.code=in.word();
         if (r.code>5 || (r.type==Error && !r.code)) throw std::runtime_error("invalid error code");
         break;
+    case AuxReply: {
+        // Public-data AUX schema: index, integer count, string count, integers,
+        // then UTF-16BE strings each prefixed with a code-unit count.
+        auto index=in.word(), ni=in.word(), ns=in.word();
+        (void)index;
+        if (ni>4096 || ns>4096 || in.pos>frame.size() || uint64_t(ni)*4>frame.size()-in.pos)
+            throw std::runtime_error("invalid AUX reply counts");
+        for (uint32_t i=0;i<ni;++i) in.word();
+        for (uint32_t i=0;i<ns;++i) {
+            const auto units=in.word();
+            if (units>32768 || in.pos>frame.size() || uint64_t(units)*2>frame.size()-in.pos)
+                throw std::runtime_error("invalid AUX reply string");
+            uint32_t high=0;
+            for (uint32_t j=0;j<units;++j) {
+                uint32_t c=uint32_t(frame[in.pos])<<8|frame[in.pos+1]; in.pos+=2;
+                if (!c || (c>=0xdc00 && c<=0xdfff && !high) || (high && (c<0xdc00 || c>0xdfff)))
+                    throw std::runtime_error("invalid AUX UTF-16");
+                high=c>=0xd800 && c<=0xdbff;
+            }
+            if (high) throw std::runtime_error("unpaired AUX surrogate");
+        }
+        r.opaqueBytes.assign(frame.begin()+20,frame.end());
+        break;
+    }
     default: throw std::runtime_error("unknown reply");
     }
     if (in.pos!=frame.size()) throw std::runtime_error("trailing payload");

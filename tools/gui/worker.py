@@ -28,6 +28,7 @@ def command(session, name):
     for source, _ in mounts:
         if not source.exists():
             raise RuntimeError(f'Missing prerequisite: {source}')
+    runtime_image = os.environ.get('ATOK_PROPERTYAUX_RUNTIME_IMAGE')
     result = ['docker', 'run', '--rm', '--init', '--pull=never', '--name', name,
               '--network=none', '--read-only', '--cap-drop=ALL',
               '--security-opt=no-new-privileges', '--pids-limit=32', '--memory=256m',
@@ -36,11 +37,17 @@ def command(session, name):
               '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000']
     for source, target in mounts:
         result += ['--mount', f'type=bind,source={source},target={target},readonly']
-    result += test_library_mounts()
+    result += test_library_mounts() if not runtime_image else []
     result += ['--mount', f'type=bind,source={session / "ipc"},target=/ipc',
-               '--entrypoint=/lib32/ld-linux.so.2', test_image(), '--library-path',
-               '/lib32:/usr/lib32:/opt/atokx3/lib/server', '/worker/atok-worker',
-               '/product/usr/lib/iiim/le/atokx3/atokx3.so', '/ipc/worker.sock']
+               '--env=LANG=C.UTF-8']
+    if runtime_image:
+        result += ['--entrypoint=/lib/ld-linux.so.2', runtime_image,
+                   '--library-path', '/opt/atokx3/lib/server', '/worker/atok-worker',
+                   '/product/usr/lib/iiim/le/atokx3/atokx3.so', '/ipc/worker.sock']
+    else:
+        result += ['--entrypoint=/lib32/ld-linux.so.2', test_image(), '--library-path',
+                   '/lib32:/usr/lib32:/opt/atokx3/lib/server', '/worker/atok-worker',
+                   '/product/usr/lib/iiim/le/atokx3/atokx3.so', '/ipc/worker.sock']
     return result
 
 

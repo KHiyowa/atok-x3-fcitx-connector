@@ -10,6 +10,6 @@ for name in SunIMSubr SunIMSubr2 IMUtil; do
 done
 gcc -m32 -std=c11 -Wall -Wextra -Werror -g -rdynamic -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" src/host/atok_adapter.c src/host/le_host.c \
-    src/host/local_fop.c src/ipc/wire.c src/worker/main.c \
+    src/host/local_fop.c src/ipc/wire.c src/ipc/aux_wire.c src/worker/main.c \
     build/worker/SunIMSubr.o build/worker/SunIMSubr2.o build/worker/IMUtil.o \
     -ldl -pthread -o build/worker/atok-worker

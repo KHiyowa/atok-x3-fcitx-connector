@@ -179,6 +179,23 @@ int host_lookup(uint32_t id,int action,int ordinal)
     methods->if_SendEvent(&s->le,&r.event); callbacks.iml_delete(&s->le);
     return 0;
 }
+int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
+{
+    host_session *s=host_find(id);
+    if (!s || index!=4 || integer_count<1 || integer_count>4096 ||
+        string_count<0 || string_count>4096 || !integers ||
+        (string_count && !strings) || !reply) return -1;
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.PropertyAux",index,
+        integer_count,(int *)integers,string_count,strings};
+    IMInputEvent event={0};
+    event.auxget.type=IM_EventAuxGet; event.auxget.fromaux=&aux; event.auxget.toaux=NULL;
+    methods->if_SendEvent(&s->le,&event);
+    *reply=event.auxget.toaux;
+    return 0;
+}
+void host_aux_get_done(uint32_t id)
+{ host_session *s=host_find(id); if (s) callbacks.iml_delete(&s->le); }
 int host_destroy(uint32_t id)
 {
     host_session *s=host_find(id);

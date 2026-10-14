@@ -1,0 +1,81 @@
+#define _GNU_SOURCE
+#define main readonly_worker_entry
+#include "../../src/worker/main.c"
+#undef main
+#include <assert.h>
+#include "iml/iml_fop.h"
+
+static host_session session;
+static IMAuxDrawCallbackStruct reply;
+static iml_fop_basic_fopset_t *fops;
+static uint32_t sent_types[8];
+static uint32_t sent_codes[8];
+static unsigned sent_count;
+host_session *host_find(uint32_t id) { return id==1 ? &session : NULL; }
+host_session *host_slot(int index) { (void)index; return NULL; }
+int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
+int host_create(uint32_t id) { (void)id; return -1; }
+int host_destroy(uint32_t id) { (void)id; return -1; }
+int host_focus(uint32_t id,int focused) { (void)id; (void)focused; return -1; }
+int host_key(uint32_t id,int code,int character,int modifiers)
+{ (void)id; (void)code; (void)character; (void)modifiers; return -1; }
+int host_lookup(uint32_t id,int action,int ordinal)
+{ (void)id; (void)action; (void)ordinal; return -1; }
+int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings,IMAuxDrawCallbackStruct **out)
+{
+    (void)id; (void)index; (void)integer_count; (void)integers;
+    (void)string_count; (void)strings; *out=&reply; return 0;
+}
+void host_aux_get_done(uint32_t id)
+{
+    (void)id;
+    assert(fops->fop_write(NULL,-1,"x",1)<0 && errno==EROFS);
+}
+void host_close(void) {}
+uint32_t wire_u32(const unsigned char *p)
+{ return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
+void wire_put(unsigned char *p,uint32_t n)
+{ p[0]=n>>24; p[1]=n>>16; p[2]=n>>8; p[3]=n; }
+int wire_send(int fd,uint32_t type,uint32_t request,uint32_t sid,const void *data,uint32_t n)
+{
+    (void)fd; (void)request; (void)sid;
+    assert(sent_count<sizeof(sent_types)/sizeof(sent_types[0]));
+    sent_types[sent_count]=type;
+    sent_codes[sent_count]=data && n==4 ? wire_u32(data) : 0;
+    ++sent_count; return 0;
+}
+
+int main(void)
+{
+    uint16_t good[]={'a','/','b'}, nul[]={'a',0}, bad_high[]={0xd800}, traversal[]={'a','/','.','.','/','b'};
+    assert(readonly_style_units(good,3));
+    assert(!readonly_style_units(nul,2) && !readonly_style_units(bad_high,1));
+    assert(readonly_style_units(traversal,6));
+    assert(!readonly_style_units(good,4097));
+    assert(readonly_open_flags(O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW|O_DIRECTORY|O_LARGEFILE));
+#ifdef O_PATH
+    assert(readonly_open_flags(O_RDONLY|O_PATH));
+#endif
+#ifdef O_DIRECT
+    assert(readonly_open_flags(O_RDONLY|O_DIRECT));
+#endif
+    assert(!readonly_open_flags(O_WRONLY) && !readonly_open_flags(O_RDWR|O_CLOEXEC));
+    assert(!readonly_open_flags(O_RDONLY|O_CREAT) && !readonly_open_flags(O_RDONLY|O_TRUNC));
+#ifdef O_TMPFILE
+    assert(!readonly_open_flags(O_RDONLY|O_TMPFILE));
+#endif
+    uint32_t ints[]={4,1,0x04200005u,7};
+    uint16_t unit[]={'x'};
+    aux_value text={1,unit};
+    unsigned char *payload=NULL; size_t length=0;
+    assert(aux_wire_encode(4,ints,4,&text,1,&payload,&length)==0);
+    fops=host_file_function("_fop_basicfopset");
+    peer=1; request_id=9; ipc_diag=0;
+    wire_message m={W_AUX_GET,9,1,(uint32_t)length,payload};
+    assert(dispatch(&m)==0);
+    assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
+    assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
+    free(payload);
+    return 0;
+}

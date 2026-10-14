@@ -1,6 +1,7 @@
 #ifndef ATOK_FCITX_ENGINE_H
 #define ATOK_FCITX_ENGINE_H
 #include "async_client.h"
+#include "aux_service.h"
 #include "kana_layout.h"
 #include "connector_config.h"
 #include <fcitx/inputmethodengine.h>
@@ -39,6 +40,7 @@ private:
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
+    std::unique_ptr<AuxService> auxService_;
     bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();

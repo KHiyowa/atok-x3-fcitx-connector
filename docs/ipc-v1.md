@@ -117,3 +117,21 @@ RESET、実環境のuser/config mapping、長時間稼働、Fcitx5接続は別�
 
 Fcitx addonのresetは既存FOCUS/STATE/KEYで取消し確認するクライアント側処理。
 Requestのepoch/internalは64bit client内だけの配信用情報で、wireには含めずIPC v3は変更しない。
+
+## PropertyAux bridge拡張
+
+PropertyAux専用のworker接続は通常IPCとは別socket・別プロトコルを使い、通常の
+11-byte IPC handshakeや既存session IDを変更しない。AuxServiceはsession 1/2を
+GUIローカルの識別子として扱う。CREATEされたGUI session 1が動的に割り当てられた
+worker contextを作成し、GUI session 2は同じcontextへの別名として扱う。
+実際のFcitx input contextの識別・focus・寿命は別に管理し、workerへの要求は既存の
+直列dispatch queueを通す。応答は要求元GUI sessionへ戻し、AUX以外の入力操作を中継しない。
+方向はGUI→workerのAUX_GET=8、worker→GUIのAUX_REPLY=106。payloadは
+`index:u32(4), integer_count:u32, string_count:u32, integers[integer_count]:u32,`
+続けて各文字列を`unit_count:u32`とUTF-16BE code unit列で表す。文字数上限は
+32768 UTF-16単位。workerが返した実LE結果のみをGUIへ返す。
+
+GUI要求は既知のclass/shapeとoperation allowlistで検査し、未知shape・保存や変更要求は
+拒否する。GUI表示用ローカルprotocolのoperation 5/6はni=4, ns=1を要求する。
+このguardは対象FOPの読み取り専用制御であり、filesystem sandboxではない。
+PropertyAux bridgeの概要・隔離ビルド手順は [runtime guide](propertyaux-runtime.md)。

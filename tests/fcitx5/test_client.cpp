@@ -5,14 +5,17 @@
 #include <fcitx/userinterfacemanager.h>
 #include <fcitx-utils/event.h>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <cerrno>
 #include <iostream>
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <string_view>
 #include <fcitx-config/iniparser.h>
 #include <stdexcept>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -38,6 +41,9 @@ void writeBytes(int fd, const Bytes &data, bool fragmented=false) {
 }
 Bytes response(const Bytes &q, uint32_t type, const Bytes &payload={}) {
     return encode({type, u32(q.data()+16), payload}, u32(q.data()+12));
+}
+Bytes responseSession(const Bytes &q,uint32_t type,uint32_t session,const Bytes &payload={}) {
+    return encode({type,session,payload},u32(q.data()+12));
 }
 Bytes text(std::initializer_list<uint16_t> units) {
     Bytes data=integers({uint32_t(units.size())});
@@ -116,6 +122,16 @@ void macKanaSampleTest() {
     std::cout << "PASS Mac-compatible US kana sample: all 47 keys / 94 normal-Shift assignments\n";
 }
 void protocolTests() {
+    auto get=encode({AuxGet,2,integers({0x70000001})},7);
+    check(u32(get.data()+8)==AuxGet && u32(get.data()+16)==2,"AUX GET wire type/session");
+    Bytes aux=integers({0x70000001,2,1,0x88100003,42,1});
+    aux.push_back(0x00); aux.push_back(0x41);
+    auto parsed=decode(response(get,AuxReply,aux));
+    check(parsed.opaqueBytes==aux,"AUX payload retained opaquely after validation");
+    for (auto bad : {integers({1,1,0}), integers({1,0,1,5000}), integers({1,0,1,1,0xd800})}) {
+        bool rejected=false; try { decode(response(get,AuxReply,bad)); } catch (const std::exception &) { rejected=true; }
+        check(rejected,"malformed AUX reply accepted");
+    }
     Bytes q=encode({State,1,{}},1);
     auto decoded=decode(response(q,Snapshot,state()));
     check(decoded.state.preedit.utf8=="あ😀", "UTF16 decode");
@@ -190,6 +206,39 @@ void normalTest() {
     check(events==std::vector<uint32_t>({Snapshot,Done,Commit,Forward,Done}),"reply order");
     std::cout << "PASS delayed / fragmented / coalesced / serialized replies; event loop responsive\n";
 }
+void diagnosticIdTest() {
+    FILE *capture=tmpfile(); check(capture,"diagnostic capture");
+    int saved=dup(STDERR_FILENO); check(saved>=0,"save stderr");
+    check(dup2(fileno(capture),STDERR_FILENO)>=0,"redirect stderr");
+    setenv("ATOK_IPC_DIAG","1",1);
+    try {
+        Mock mock([](int fd) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==Create,"diagnostic mock CREATE");
+            writeBytes(fd,response(q,Done,integers({0})));
+            uint8_t b; check(recv(fd,&b,1,0)==0,"diagnostic mock extra request");
+        });
+        fcitx::EventLoop loop;
+        AsyncClient client(loop,[&](const Request &,const Reply &r) { if (r.type==Done) loop.exit(); },
+            [&](const std::string &) { loop.exit(); });
+        check(client.connect(mock.path),"diagnostic connect");
+        check(client.enqueue({Create,1,integers({0xdeadbeef})}),"diagnostic enqueue");
+        run(loop); client.close(); mock.wait();
+        unsetenv("ATOK_IPC_DIAG");
+        check(dup2(saved,STDERR_FILENO)>=0,"restore stderr"); close(saved);
+        std::rewind(capture); std::string logs; char buffer[512];
+        while (auto n=std::fread(buffer,1,sizeof(buffer),capture)) logs.append(buffer,n);
+        check(logs.find("event=request_accepted id=1 session=1 type=CREATE")!=std::string::npos,
+              "diagnostic request ID missing");
+        check(logs.find("event=done id=1 session=1 type=CREATE")!=std::string::npos,
+              "diagnostic DONE ID missing");
+        check(logs.find("deadbeef")==std::string::npos && logs.find("payload")==std::string::npos,
+              "diagnostic leaked request payload");
+        std::fclose(capture);
+    } catch (...) {
+        unsetenv("ATOK_IPC_DIAG"); dup2(saved,STDERR_FILENO); close(saved); std::fclose(capture); throw;
+    }
+    std::cout << "PASS diagnostics expose mock request/DONE IDs without payload\n";
+}
 void failureTest(const std::string &mode) {
     Mock mock([&](int fd) {
         auto q=readFrame(fd);
@@ -224,6 +273,28 @@ void queueTest() {
     for (int i=0;i<258;++i) client.enqueue({State,1,{}});
     check(!client.alive() && failures==1,"queue must be bounded"); mock.wait();
     std::cout << "PASS bounded queue\n";
+}
+void cancelQueuedAuxTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input request remains first in shared queue");
+        usleep(30000); writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==State,"ordinary input state survives AUX cancellation");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"cancelled AUX request must not reach worker");
+    });
+    fcitx::EventLoop loop; unsigned completed=0; bool failed=false;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) { if (r.type==Done && ++completed==2) loop.exit(); },
+        [&](const std::string &) { failed=true; loop.exit(); });
+    check(client.connect(mock.path),"connect queue cancellation mock");
+    check(client.enqueue({Key,1,integers({65,97,0})}),"enqueue input key");
+    Request aux{AuxGet,2,integers({0xff200006})}; aux.auxTag=991;
+    check(client.enqueue(aux),"enqueue tagged AUX request");
+    check(client.enqueue({State,1,{}}),"enqueue following input STATE");
+    check(client.cancelQueuedAux(991),"queued AUX request cancellation");
+    check(!client.cancelQueuedAux(991),"AUX cancellation is idempotent");
+    run(loop); client.close(); mock.wait();
+    check(!failed&&completed==2,"AUX queue cancellation preserves input transaction sequence");
+    std::cout << "PASS queued AUX cancellation leaves input work ordered and intact\n";
 }
 class TestContext : public fcitx::InputContext {
 public:
@@ -654,6 +725,91 @@ void candidateTest() {
     mock.wait();
     std::cout << "PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards\n";
 }
+void auxEngineCoexistenceTest() {
+    Mock mock([](int fd) {
+        auto done=[&](const Bytes &q,uint32_t code=0) { writeBytes(fd,response(q,Done,integers({code}))); };
+        auto next=[&]() { auto frame=readFrame(fd); while(u32(frame.data()+8)==State) {
+            writeBytes(fd,responseSession(frame,Snapshot,u32(frame.data()+16),candidateState(0,true))); done(frame); frame=readFrame(fd);
+        } return frame; };
+        auto q=next(); check(u32(q.data()+8)==Create&&u32(q.data()+16)==1,"input session CREATE first"); done(q);
+        q=next(); check(u32(q.data()+8)==Focus&&u32(q.data()+16)==1,"input FOCUS only");
+        writeBytes(fd,responseSession(q,Snapshot,1,candidateState(0,true))); done(q);
+        q=next(); check(u32(q.data()+8)==Key&&u32(q.data()+16)==1,"input key before GUI");
+        writeBytes(fd,responseSession(q,Snapshot,1,candidateState(0,true))); done(q);
+        q=next(); check(u32(q.data()+8)==Create&&u32(q.data()+16)==2,"GUI context allocated from shared ID sequence"); done(q);
+        q=next(); check(u32(q.data()+8)==AuxGet&&u32(q.data()+16)==2,"GUI AUX GET targets GUI worker session");
+        auto auxReply=integers({4,1,1,0x1234});
+        auto utf16=text({0x3042}); auxReply.insert(auxReply.end(),utf16.begin(),utf16.end());
+        Bytes events=responseSession(q,AuxReply,2,auxReply);
+        auto stateFrame=responseSession(q,Snapshot,2,candidateState(0,true)); events.insert(events.end(),stateFrame.begin(),stateFrame.end());
+        auto doneFrame=responseSession(q,Done,2,integers({0})); events.insert(events.end(),doneFrame.begin(),doneFrame.end()); writeBytes(fd,events);
+        q=next(); check(u32(q.data()+8)==AuxGet&&u32(q.data()+16)==2,"second AUX GET remains on GUI worker session");
+        auto error=responseSession(q,Error,2,integers({1})); writeBytes(fd,error); done(q,1);
+        q=next(); check(u32(q.data()+8)==Destroy&&u32(q.data()+16)==2,"GUI destroy only"); done(q);
+        q=next(); check(u32(q.data()+8)==Key&&u32(q.data()+16)==1,"input continues after GUI close");
+        writeBytes(fd,responseSession(q,Commit,1,text({'o','k'}))); done(q);
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"GUI lifecycle must not STOP/destroy input worker");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    const auto auxPath=mock.directory+"/aux.sock"; setenv("ATOK_AUX_SOCKET",auxPath.c_str(),1);
+    {
+        char arg0[]="atok-aux-engine",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+        unsigned stage=0; pid_t guiChild=-1;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (stage==0 && !engine.busy()) {
+                    fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key); check(key.accepted(),"initial input key accepted"); stage=1;
+                } else if (stage==1 && !engine.busy()) {
+                    check(ic.hasFocus() && ic.inputPanel().clientPreedit().toString()=="a" && ic.inputPanel().candidateList(),
+                          "input preedit/candidates established before GUI");
+                    guiChild=fork(); check(guiChild>=0,"fork GUI mock");
+                    if (!guiChild) {
+                        try {
+                            int gui=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0); check(gui>=0,"GUI socket");
+                            sockaddr_un address{}; address.sun_family=AF_UNIX; std::strcpy(address.sun_path,auxPath.c_str());
+                            check(connect(gui,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0,"GUI service connect");
+                            auto request=[&](uint32_t type,uint32_t id,uint32_t sid,const Bytes &payload=Bytes{}) { writeBytes(gui,encode({type,sid,payload},id)); };
+                            auto expect=[&](uint32_t id,uint32_t type,uint32_t sid) { auto r=decode(readFrame(gui)); check(r.request==id&&r.type==type&&r.session==sid,"GUI reply mapping"); return r; };
+                            request(Create,1,1); expect(1,Done,1);
+                            Bytes batch=encode({Create,2,{}},2), f1=encode({Focus,1,integers({1})},3), f2=encode({Focus,2,integers({1})},4);
+                            batch.insert(batch.end(),f1.begin(),f1.end()); batch.insert(batch.end(),f2.begin(),f2.end()); writeBytes(gui,batch);
+                            expect(2,Done,2); expect(3,Done,1); expect(4,Done,2);
+                            const Bytes get=integers({4,5,0,5,0,0xff200006,0,0});
+                            request(AuxGet,5,2,get); expect(5,AuxReply,2); expect(5,Done,2);
+                            request(AuxGet,6,2,get); auto failed=expect(6,Error,2); check(failed.code==1,"worker AUX error remains GUI-local");
+                            expect(6,Done,2);
+                            request(AuxGet,7,2,integers({4,5,0,5,0,0x04200004,0,0})); expect(7,Error,2); expect(7,Done,2);
+                            request(Key,8,2,integers({65,97,0})); expect(8,Error,2); expect(8,Done,2);
+                            request(Destroy,9,1); expect(9,Done,1);
+                            request(Destroy,10,2); expect(10,Done,2);
+                            close(gui); _exit(0);
+                        } catch (const std::exception &e) { std::cerr<<"GUI mock: "<<e.what()<<'\n'; _exit(2); }
+                    }
+                    stage=2;
+                } else if (stage==2) {
+                    int status=0; auto waited=waitpid(guiChild,&status,WNOHANG);
+                    if (waited==guiChild) {
+                        check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"GUI mock requests/replies passed");
+                        check(ic.hasFocus() && ic.inputPanel().clientPreedit().toString()=="a" && ic.inputPanel().candidateList(),
+                              "AUX requests preserve input focus/preedit/candidates");
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,key); check(key.accepted(),"input after GUI close accepted"); stage=3;
+                    }
+                } else if (stage==3 && !engine.busy()) {
+                    check(ic.commits==std::vector<std::string>({"ok"}),"actual worker commit remains input-owned");
+                    check(ic.hasFocus(),"GUI metadata focus never stole Fcitx input focus");
+                    instance.eventLoop().exit(); return true;
+                }
+                timer->setNextInterval(1000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),8000000);
+    }
+    unsetenv("ATOK_AUX_SOCKET"); mock.wait();
+    std::cout << "PASS Engine/AuxService coexistence: input focus/preedit/candidates survive GUI AUX GET, GUI errors, close, and input commit\n";
+}
 void connectorConfigTest() {
     char temp[]="/tmp/opencode/atok-keymap-XXXXXX";
     const char *dir=mkdtemp(temp); check(dir,"keymap temp directory");
@@ -1038,7 +1194,118 @@ void realTest(const char *socket) {
     auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+20000000,1,
         [](fcitx::EventSourceTime *,uint64_t) -> bool { throw std::runtime_error("real worker test hung"); });
      check(instance.eventLoop().exec(),"real event loop failed"); check(stage==18,"real test incomplete");
-    std::cout << "PASS real context destruction (headless; not GUI verification)\n";
+     std::cout << "PASS real context destruction (headless; not GUI verification)\n";
+}
+void realAuxCoexistenceTest(const char *workerSocket,const char *auxSocket,const char *controlPath, const char *mode="converting") {
+    struct stat dir{};
+    check(lstat(controlPath,&dir)==0&&S_ISDIR(dir.st_mode)&&dir.st_uid==geteuid()&&(dir.st_mode&077)==0,
+          "AUX control directory must be same-UID private 0700");
+    const std::string control=controlPath;
+    auto marker=[&](const char *name) {
+        struct stat st{}; auto path=control+"/"+name;
+        return lstat(path.c_str(),&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==geteuid()&&(st.st_mode&077)==0;
+    };
+    for (const char *name:{"engine-ready","gui-ready","gui-closed","aux-input-checked"}) {
+        struct stat st{}; auto path=control+"/"+name;
+        check(lstat(path.c_str(),&st)<0&&errno==ENOENT,"AUX handshake markers must be fresh");
+    }
+    const auto readyPath=control+"/engine-ready";
+    auto writeReady=[&] {
+        int fd=open(readyPath.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+        check(fd>=0,"engine-ready marker must not preexist");
+        const std::string readyText=std::string(mode)=="cancel-before" ?
+            "Escape cancelled input before GUI launch; focused empty input is ready\n" :
+            "focused input composition is ready\n";
+        check(write(fd,readyText.data(),readyText.size())==ssize_t(readyText.size()),"write engine-ready marker"); close(fd);
+    };
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",workerSocket,1); setenv("ATOK_AUX_SOCKET",auxSocket,1);
+    char arg0[]="atok-aux-real",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+    auto key=[&](fcitx::KeySym sym) {
+        fcitx::KeyEvent event(&ic,fcitx::Key(sym)); engine.keyEvent(entry,event);
+        check(event.accepted()&&event.filtered(),"real AUX coexistence input key accepted");
+    };
+    auto type=[&](std::string_view value) { for (unsigned char c:value) key(static_cast<fcitx::KeySym>(c)); };
+    const bool guiOnly=std::string(mode)=="gui-only";
+    const bool empty=std::string(mode)=="empty";
+    const bool cancelBeforeGui=std::string(mode)=="cancel-before";
+    check(guiOnly||empty||cancelBeforeGui||std::string(mode)=="converting","unknown real AUX mode");
+    if (!guiOnly && !empty) { type("kanji"); key(FcitxKey_space); key(FcitxKey_space); }
+    if (guiOnly || empty) writeReady();
+    enum class Stage { WaitComposition, WaitGuiOpen, WaitCancel, WaitGuiClosed, WaitCommit, Finished };
+    Stage stage=(guiOnly||empty)?Stage::WaitGuiOpen:Stage::WaitComposition; std::string beforePreedit,expectedCommit;
+    std::vector<std::string> beforeCandidates;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (!engine.busy()) {
+                if (stage==Stage::WaitComposition) {
+                    beforePreedit=ic.inputPanel().clientPreedit().toString();
+                    auto list=ic.inputPanel().candidateList();
+                    check(!beforePreedit.empty()&&list&&list->size()>0,"real worker must establish input preedit and candidates first");
+                    for (int i=0;i<list->size();++i) beforeCandidates.push_back(list->candidate(i).text().toString());
+                    if (cancelBeforeGui) {
+                        std::cout << "PHASE composition-established preedit=" << beforePreedit << " candidates=" << beforeCandidates.size() << '\n';
+                        key(FcitxKey_Escape);
+                        stage=Stage::WaitCancel;
+                        timer->setNextInterval(5000); timer->setOneShot(); return true;
+                    }
+                    writeReady();
+                    stage=Stage::WaitGuiOpen;
+                } else if (stage==Stage::WaitGuiOpen && marker("gui-ready")) {
+                    auto list=ic.inputPanel().candidateList();
+                    if (guiOnly||empty||cancelBeforeGui) check(ic.hasFocus()&&ic.inputPanel().clientPreedit().empty()&&!list,
+                          "GUI-only AUX observation must preserve empty focused input state");
+                    else {
+                      check(ic.hasFocus()&&ic.inputPanel().clientPreedit().toString()==beforePreedit&&list&&
+                            list->size()==int(beforeCandidates.size()),"GUI AUX requests preserve live input state/focus");
+                      for (int i=0;i<list->size();++i) check(list->candidate(i).text().toString()==beforeCandidates[i],"GUI request preserves candidate page");
+                    }
+                    if (!guiOnly && !empty && !cancelBeforeGui) key(FcitxKey_Escape);
+                    if (cancelBeforeGui) {
+                        check(ic.commits.empty()&&ic.forwards.empty(),"GUI opening after cancellation must not synthesize input output");
+                        int fd=open((control+"/aux-input-checked").c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+                        check(fd>=0,"aux-input-checked marker must be fresh and safe");
+                        constexpr char checked[]="gui-ready verified focused empty input after pre-GUI Escape; no commit or forward\n";
+                        check(write(fd,checked,sizeof(checked)-1)==ssize_t(sizeof(checked)-1),"write aux-input-checked marker"); close(fd);
+                        struct stat checkedStat{};
+                        check(lstat((control+"/aux-input-checked").c_str(),&checkedStat)==0&&S_ISREG(checkedStat.st_mode)&&
+                              checkedStat.st_uid==geteuid()&&(checkedStat.st_mode&0777)==0600,"aux-input-checked must be owner-only 0600");
+                        stage=Stage::WaitGuiClosed; return true;
+                    }
+                    stage=Stage::WaitCancel;
+                } else if (stage==Stage::WaitCancel) {
+                    check(ic.commits.empty()&&ic.hasFocus()&&ic.inputPanel().clientPreedit().empty(),
+                          "input Escape cancels without fake commit while GUI is open");
+                    if (cancelBeforeGui) {
+                        check(!ic.inputPanel().candidateList()&&ic.forwards.empty(),"Escape cancellation clears candidates without commit/forward");
+                        std::cout << "PHASE cancel-before-gui-confirmed focus=1 preedit=empty candidates=absent commits=0 forwards=0\n";
+                        stage=Stage::WaitGuiOpen;
+                        writeReady();
+                    } else {
+                        stage=Stage::WaitGuiClosed;
+                    }
+                } else if (stage==Stage::WaitGuiClosed && marker("gui-closed")) {
+                     if (guiOnly||empty) { instance.eventLoop().exit(); return true; }
+                     type("hashi"); key(FcitxKey_space); key(FcitxKey_space); stage=Stage::WaitCommit;
+                } else if (stage==Stage::WaitCommit) {
+                    expectedCommit=ic.inputPanel().clientPreedit().toString();
+                    check(!expectedCommit.empty()&&ic.hasFocus(),"input conversion resumes after GUI closes");
+                    key(FcitxKey_Return); stage=Stage::Finished;
+                } else if (stage==Stage::Finished) {
+                    check(ic.commits==std::vector<std::string>({expectedCommit})&&ic.forwards.empty(),
+                          "post-GUI result is exactly the real LE input commit");
+                    if (cancelBeforeGui) std::cout << "PHASE post-close-real-commit text=" << expectedCommit << " commits=1 forwards=0\n";
+                    instance.eventLoop().exit(); return true;
+                }
+            }
+            timer->setNextInterval(5000); timer->setOneShot(); return true;
+        });
+    run(instance.eventLoop(),180000000);
+    unsetenv("ATOK_AUX_SOCKET");
+    std::cout<<"PASS real worker + Engine + AUX endpoint: input focus/preedit/candidates, Escape, close, resumed LE commit\n";
 }
 int main(int argc, char **argv) {
     // Never read or write the caller's existing Fcitx configuration in tests.
@@ -1068,14 +1335,19 @@ int main(int argc, char **argv) {
         }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
-        protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); kanaStartupTest(false); kanaStartupTest(true);
+        if (argc==2 && std::string(argv[1])=="--aux-coexist") { auxEngineCoexistenceTest(); return 0; }
+        if (argc==5 && std::string(argv[1])=="--real-aux") { realAuxCoexistenceTest(argv[2],argv[3],argv[4]); return 0; }
+        if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }
+        if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
+        if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
+        protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
-        queueTest(); coreLifecycleTest();
+        queueTest(); cancelQueuedAuxTest(); coreLifecycleTest();
         for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
-        engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); securityTest();
+        engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

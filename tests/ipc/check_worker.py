@@ -16,6 +16,16 @@ sys.path.insert(0, str(ROOT / "tools/probe"))
 from external_paths import assets, runtime, test_image, test_library_mounts
 from ipc_client import Client, integers, CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP, COMMIT, FORWARD, VERSION
 
+AUX_GET = 8
+
+def aux_request(values, strings=()):
+    payload = struct.pack(">III", 4, len(values), len(strings))
+    payload += b"".join(struct.pack(">I", value) for value in values)
+    for text in strings:
+        encoded = text.encode("utf-16-be")
+        payload += struct.pack(">I", len(encoded) // 2) + encoded
+    return payload
+
 lines = []
 
 
@@ -40,6 +50,8 @@ def worker(label, expected_exit=0, store=None):
             "--memory=256m", "--user=1000:1000", "--ulimit=core=0", "--ulimit=cpu=30",
             "--tmpfs=/tmp:rw,nosuid,nodev,size=16m", "--env=HOME=/tmp",
         ]
+        if os.environ.get("ATOK_IPC_DIAG") == "1":
+            command += ["--env=ATOK_IPC_DIAG=1"]
         if store is None:
             command += ["--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000"]
         else:
@@ -100,6 +112,15 @@ def normal():
         try:
             c.request(CREATE, 11, fragmented=True)
             c.request(CREATE, 22)
+            help_reply = c.request(AUX_GET, 22, aux_request(
+                [0, 0, 0xff200001, 0, 0], ["日本", "", "😀"]))
+            assert any(event[0] == 106 and event[1] == 22 for event in help_reply), help_reply
+            passed("HelpInfo AUX8 accepts observed 5-integer / 3-string UTF-16 payload")
+            c.request(AUX_GET, 22, aux_request([1, 0, 0xff200004]), expected_error=1)
+            c.request(AUX_GET, 22, aux_request([7, 0, 0xff200004]), expected_error=1)
+            c.request(AUX_GET, 22, aux_request([7, 0, 0xff200002]), expected_error=1)
+            c.request(AUX_GET, 22, aux_request([5, 0, 0x04200004]), expected_error=1)
+            c.request(AUX_GET, 22, struct.pack(">III", 3, 0, 0), expected_error=1)
             c.request(CREATE, 11, expected_error=2)
             c.request(STATE, 99, expected_error=2)
             c.request(FOCUS, 11, b"", expected_error=1)

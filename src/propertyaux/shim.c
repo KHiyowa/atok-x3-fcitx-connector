@@ -1,0 +1,347 @@
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <iiimcf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static int diagnostics_enabled(void) {
+    const char *v=getenv("ATOK_IPC_DIAG");
+    return v && !strcmp(v,"1");
+}
+#define fprintf(stream, ...) do { if (diagnostics_enabled()) fprintf(stream, __VA_ARGS__); } while (0)
+
+/* GLib is provided by the GTK host process. Declare only the GIO surface used
+ * here so the build needs no host/container development package. */
+typedef struct _GIOChannel GIOChannel;
+typedef unsigned int guint;
+typedef int gboolean;
+typedef unsigned int GIOCondition;
+typedef gboolean (*GIOFunc)(GIOChannel *, GIOCondition, void *);
+typedef void *gpointer;
+extern GIOChannel *g_io_channel_unix_new(int);
+extern void g_io_channel_set_close_on_unref(GIOChannel *, gboolean);
+extern guint g_io_add_watch(GIOChannel *, GIOCondition, GIOFunc, void *);
+extern void g_io_channel_unref(GIOChannel *);
+extern gboolean g_source_remove(guint);
+enum { G_IO_IN=1, G_IO_ERR=8, G_IO_HUP=16, G_IO_NVAL=32 };
+#define FALSE 0
+#define G_SOURCE_CONTINUE 1
+
+/* Product ABI import set is intentionally limited to abi-plan.md's 18 names. */
+typedef struct { int timeout; void *private_data; } ShimStream;
+typedef struct { int flags; int fd; int timeout; } ShimSocket;
+typedef struct { ShimStream *stream; unsigned char opaque[0x30]; } ShimHandle;
+typedef struct { ShimHandle *handle; int ic_id; } ShimContext;
+
+typedef struct { int property, kind; int integer; char *string; } AttrItem;
+struct IIIMCF_attr_rec { AttrItem *items; size_t count, capacity; };
+struct IIIMCF_event_rec {
+    IIIMCF_event_type type;
+    IIIMP_card16 *name;
+    IIIMP_card32 class_idx;
+    int ni, ns;
+    IIIMP_card32 *ints;
+    IIIMP_card16 **strings;
+    struct IIIMCF_event_rec *next;
+};
+typedef struct { uint32_t length; uint16_t *units; } TextValue;
+
+/* Rename implementations internally so the public ABI wrappers below can
+ * report every call without changing product-visible return values. */
+#define iiimcf_initialize shim_impl_initialize
+#define iiimcf_create_handle shim_impl_create_handle
+#define iiimcf_destroy_handle shim_impl_destroy_handle
+#define iiimcf_create_context shim_impl_create_context
+#define iiimcf_destroy_context shim_impl_destroy_context
+#define iiimcf_create_attr shim_impl_create_attr
+#define iiimcf_destroy_attr shim_impl_destroy_attr
+#define iiimcf_attr_put_string_value shim_impl_attr_put_string_value
+#define iiimcf_attr_put_integer_value shim_impl_attr_put_integer_value
+#define iiimcf_get_event_type shim_impl_get_event_type
+#define iiimcf_create_seticfocus_event shim_impl_create_seticfocus_event
+#define iiimcf_create_aux_setvalues_event shim_impl_create_aux_setvalues_event
+#define iiimcf_create_aux_getvalues_event shim_impl_create_aux_getvalues_event
+#define iiimcf_get_aux_event_value shim_impl_get_aux_event_value
+#define iiimcf_forward_event shim_impl_forward_event
+#define iiimcf_get_next_event shim_impl_get_next_event
+#define iiimcf_peek_next_event shim_impl_peek_next_event
+#define iiimcf_ignore_event shim_impl_ignore_event
+
+enum { W_CREATE=1, W_DESTROY=5, W_AUX_GET=8, W_ERROR=104, W_DONE=105,
+       W_AUX_REPLY=106, W_SNAPSHOT=101, W_COMMIT=102, W_FORWARD=103 };
+static ShimHandle *g_handle;
+static ShimContext *g_context;
+static ShimSocket *g_socket;
+static IIIMCF_attr g_handle_attr, g_context_attr;
+static int g_worker=-1, g_pipe_read=-1, g_pipe_write=-1, g_notify[2]={-1,-1};
+static uint32_t g_request=1, g_pipe_seq=1;
+static guint g_pipe_source;
+static IIIMCF_event g_head, g_tail;
+static int g_launch_queued, g_launch_sent;
+static int g_generic_registered;
+static unsigned char *g_pipe_buffer;
+static size_t g_pipe_buffer_len;
+static uint32_t g_snapshot_1_count, g_snapshot_2_count, g_commit_count, g_forward_count;
+static void api_diag(const char *api,int status){fprintf(stderr,"PAUX_BRIDGE event=api api=%s status=%d\n",api,status);}
+static uint32_t g_api_calls;
+static size_t queued_events(void){size_t n=0;for(IIIMCF_event e=g_head;e;e=e->next)n++;return n;}
+static int context_number(IIIMCF_context c){return c?((ShimContext*)c)->ic_id:0;}
+static void api_trace(const char *api,int status,int context,IIIMCF_event e,int property){
+    if(!diagnostics_enabled())return;
+    if(!strcmp(api,"iiimcf_forward_event")&&e&&e->type==0x80003&&e->class_idx==0&&e->ni==5&&e->ns==0&&e->ints&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1&&((e->ints[3]==1&&e->ints[4]==4)||(e->ints[3]==0&&e->ints[4]==1)))
+        fprintf(stderr,"PAUX_CONTROL_REG event_type=0x%08x class=%u ni=%d ns=%d i0=%u i1=%u i2=%u i3=%u i4=%u\n",
+            (uint32_t)e->type,e->class_idx,e->ni,e->ns,e->ints[0],e->ints[1],e->ints[2],e->ints[3],e->ints[4]);
+    fprintf(stderr,"PAUX_HOOK call=%u api=%s status=%d context=%d event_type=0x%08x class=%u command=0x%08x ni=%d ns=%d attr_property=%d queue=%zu\n",
+        ++g_api_calls,api,status,context,e?(uint32_t)e->type:0,e?e->class_idx:0,
+        e&&e->ni>=3?e->ints[2]:0,e?e->ni:0,e?e->ns:0,property,queued_events());
+}
+void propertyaux_shim_get_counters(uint32_t *snapshot1,uint32_t *snapshot2,uint32_t *commits,uint32_t *forwards) {
+    if(snapshot1)*snapshot1=g_snapshot_1_count;if(snapshot2)*snapshot2=g_snapshot_2_count;
+    if(commits)*commits=g_commit_count;if(forwards)*forwards=g_forward_count;
+}
+
+static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
+static void putbe32(unsigned char *p,uint32_t v) { p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v; }
+static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
+static void putle32(unsigned char *p,uint32_t v) { p[0]=v;p[1]=v>>8;p[2]=v>>16;p[3]=v>>24; }
+static int io_all(int fd, void *buf, size_t n, int writing) {
+    unsigned char *p=buf;
+    while(n) { ssize_t r=writing?write(fd,p,n):read(fd,p,n); if(r<0&&errno==EINTR)continue; if(r<=0)return -1; p+=r;n-=(size_t)r; }
+    return 0;
+}
+static int valid_utf16(const uint16_t *s,size_t n) {
+    for(size_t i=0;i<n;i++) { if(s[i]>=0xd800&&s[i]<=0xdbff) { if(++i>=n||s[i]<0xdc00||s[i]>0xdfff)return 0; } else if(s[i]>=0xdc00&&s[i]<=0xdfff)return 0; }
+    return 1;
+}
+static int valid_worker_text(const uint16_t *s,size_t n){for(size_t i=0;i<n;i++)if(!s[i])return 0;return valid_utf16(s,n);}
+static void free_event(IIIMCF_event e) {
+    if(!e)return; free(e->name);free(e->ints);if(e->strings){for(int i=0;i<e->ns;i++)free(e->strings[i]);free(e->strings);}free(e);
+}
+static IIIMCF_event make_event(IIIMCF_event_type type,IIIMP_card32 cls,const IIIMP_card32 *iv,int ni,const IIIMP_card16 **sv,int ns) {
+    if(ni<0||ns<0||ni>4096||ns>4096||(ni&&!iv)||(ns&&!sv))return NULL;
+    IIIMCF_event e=calloc(1,sizeof(*e));if(!e)return NULL;e->type=type;e->class_idx=cls;e->ni=ni;e->ns=ns;
+    if(ni){e->ints=malloc((size_t)ni*sizeof(*e->ints));if(!e->ints)goto fail;memcpy(e->ints,iv,(size_t)ni*sizeof(*iv));}
+    e->strings=calloc(ns?(size_t)ns:1,sizeof(*e->strings));if(!e->strings)goto fail;
+    for(int i=0;i<ns;i++){if(!sv[i])goto fail;size_t n=0;while(n<=32768&&sv[i][n])n++;if(n>32768)goto fail;e->strings[i]=malloc((n+1)*sizeof(uint16_t));if(!e->strings[i])goto fail;memcpy(e->strings[i],sv[i],(n+1)*sizeof(uint16_t));if(!valid_utf16((uint16_t*)e->strings[i],n))goto fail;}
+    return e;
+fail:free_event(e);return NULL;
+}
+static void copy_name(IIIMCF_event e,const IIIMP_card16 *name){if(!e||!name)return;size_t n=0;while(n<256&&name[n])n++;if(n==256)return;e->name=malloc((n+1)*sizeof(uint16_t));if(e->name)memcpy(e->name,name,(n+1)*sizeof(uint16_t));}
+static void queue_event(IIIMCF_event e) {
+    if(!e)return;e->next=NULL;if(g_tail)g_tail->next=e;else g_head=e;g_tail=e;
+    if(g_notify[0]>=0){unsigned char b=1;(void)write(g_notify[0],&b,1);}
+}
+static void enqueue_starts(void) {
+    queue_event(make_event(0x80001,0,NULL,0,NULL,0));
+    queue_event(make_event(0x80001,4,NULL,0,NULL,0));
+    fprintf(stderr,"PAUX_BRIDGE event=start_queued generic_class=0 property_class=4 type=0x80001\n");
+}
+
+/* Worker v3 framing uses the GUI-facing local session IDs 1 and 2 only. */
+static int worker_connect(void) {
+    const char *path=getenv("ATOK_AUX_SOCKET"); if(!path)path=getenv("PAUX_WORKER_SOCKET"); if(!path||path[0]!='/'||strlen(path)>=sizeof(((struct sockaddr_un*)0)->sun_path))return -1;
+    struct stat st,parent;char dir[sizeof(((struct sockaddr_un*)0)->sun_path)];strncpy(dir,path,sizeof(dir)-1);dir[sizeof(dir)-1]=0;char *slash=strrchr(dir,'/');if(!slash||slash==dir)return -1;*slash=0;
+    if(lstat(dir,&parent)<0||!S_ISDIR(parent.st_mode)||parent.st_uid!=geteuid()||(parent.st_mode&077)||lstat(path,&st)<0||!S_ISSOCK(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077))return -1;
+    int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return -1;struct timeval tv={.tv_sec=10};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
+    struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,path);
+    if(connect(fd,(struct sockaddr*)&a,sizeof(a))<0){close(fd);return -1;}
+    struct ucred c;socklen_t n=sizeof(c);if(getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&c,&n)<0||c.uid!=geteuid()){close(fd);return -1;}
+    return fd;
+}
+static int send_frame(uint32_t type,uint32_t id,uint32_t sid,const unsigned char *payload,uint32_t n) {
+    unsigned char h[20];putbe32(h,n+16);putbe32(h+4,3);putbe32(h+8,type);putbe32(h+12,id);putbe32(h+16,sid);
+    return io_all(g_worker,h,sizeof(h),1)<0||(n&&io_all(g_worker,(void*)payload,n,1)<0)?-1:0;
+}
+static int read_frame(uint32_t *type,uint32_t *id,uint32_t *sid,unsigned char **payload,uint32_t *n) {
+    unsigned char h[4],meta[16];if(io_all(g_worker,h,4,0)<0)return -1;uint32_t len=be32(h);if(len<16||len>1048576)return -1;
+    if(io_all(g_worker,meta,16,0)<0||be32(meta)!=3)return -1;*type=be32(meta+4);*id=be32(meta+8);*sid=be32(meta+12);*n=len-16;
+    *payload=*n?malloc(*n):NULL;if(*n&&(!*payload||io_all(g_worker,*payload,*n,0)<0)){free(*payload);return -1;}return 0;
+}
+static int worker_request(uint32_t type,uint32_t sid,const unsigned char *p,uint32_t n,unsigned char **reply,uint32_t *rn) {
+    if(g_worker<0||!g_request)return -1;uint32_t id=g_request++;if(send_frame(type,id,sid,p,n)<0)return -1;
+    if(type!=W_AUX_GET)fprintf(stderr,"PAUX_BRIDGE event=worker_control id=%u type=%u session=%u\n",id,type,sid);
+    uint32_t command=0,request_ni=0,request_ns=0;
+    if(type==W_AUX_GET&&p&&n>=12&&be32(p)==4){request_ni=be32(p+4);request_ns=be32(p+8);if(request_ni>=3&&request_ni<=(n-12)/4)command=be32(p+20);}
+    if(type==W_AUX_GET)fprintf(stderr,"PAUX_BRIDGE event=request id=%u session=%u command=0x%08x ni=%u ns=%u\n",id,sid,command,request_ni,request_ns);
+    int reply_count=0,got_error=0,invalid_reply=0;if(reply)*reply=NULL;if(rn)*rn=0;
+    for(;;){uint32_t t,ri,rs,sz;unsigned char *body=NULL;if(read_frame(&t,&ri,&rs,&body,&sz)<0)return -1;
+        if(ri!=id){free(body);return -1;}
+        if(rs!=sid){free(body);return -1;}
+        if(t==W_SNAPSHOT){if(rs==1)g_snapshot_1_count++;else if(rs==2)g_snapshot_2_count++;else{free(body);return -1;}free(body);continue;}
+        if(t==W_COMMIT||t==W_FORWARD){if(t==W_COMMIT)g_commit_count++;else g_forward_count++;free(body);continue;}
+        if(t==W_ERROR){if(sz!=4||got_error){free(body);return -1;}got_error=1;fprintf(stderr,"PAUX_BRIDGE event=error id=%u session=%u code=%u\n",id,rs,be32(body));free(body);continue;}
+        if(t==W_AUX_REPLY&&type==W_AUX_GET){reply_count++;if(reply_count>1){invalid_reply=1;free(body);continue;}uint32_t rni=sz>=12?be32(body+4):0,rns=sz>=12?be32(body+8):0;fprintf(stderr,"PAUX_BRIDGE event=reply id=%u session=%u command=0x%08x ni=%u ns=%u\n",id,rs,command,rni,rns);if(reply&&rn){*reply=body;*rn=sz;}else free(body);continue;}
+        if(t==W_DONE&&rs==sid&&sz==4){uint32_t error=be32(body);if(type==W_AUX_GET)fprintf(stderr,"PAUX_BRIDGE event=done id=%u session=%u command=0x%08x code=%u\n",id,rs,command,error);free(body);if(error||got_error||invalid_reply||(type==W_AUX_GET&&reply_count!=1)){if(reply&&*reply){free(*reply);*reply=NULL;}if(rn)*rn=0;return -1;}return 0;}
+        free(body);return -1;
+    }
+}
+static int worker_create(uint32_t sid) { return worker_request(W_CREATE,sid,NULL,0,NULL,NULL); }
+static int key_query_shape(const uint32_t *v, int ni, int ns, IIIMCF_event e) {
+    if (!v || ni != 4 || ns != 1 || v[0] != 4 || v[1] != 1 ||
+        (v[2] != 0x04200005u && v[2] != 0x04200006u) || !e || !e->strings || !e->strings[0]) return 0;
+    size_t n=0;
+    while (n <= 4096 && e->strings[0][n]) n++;
+    if (n > 4096) return 0;
+    return valid_utf16((const uint16_t *)e->strings[0],n);
+}
+static int allowed_command(uint32_t c) {
+    return c==0x04200003||c==0xff200000||c==0xff200001||c==0xff200004||c==0xff200006||c==0xff200007||c==0xff200009||c==0xff200012||c==0xff200013;
+}
+
+static int encode_aux(uint32_t cls,const uint32_t *ints,uint32_t ni,const TextValue *ss,uint32_t ns,unsigned char **out,uint32_t *olen) {
+    (void)cls;if(ni>4096||ns>4096||(ni&&!ints)||(ns&&!ss))return -1;size_t n=12+(size_t)ni*4;
+    for(uint32_t i=0;i<ns;i++){if(ss[i].length>32768||(ss[i].length&&!ss[i].units)||n>1048576-20-4-2*(size_t)ss[i].length)return -1;n+=4+2*(size_t)ss[i].length;}
+    unsigned char *p=malloc(n);if(!p)return -1;putbe32(p,4);putbe32(p+4,ni);putbe32(p+8,ns);size_t off=12;
+    for(uint32_t i=0;i<ni;i++,off+=4)putbe32(p+off,ints[i]);for(uint32_t i=0;i<ns;i++){putbe32(p+off,ss[i].length);off+=4;for(uint32_t j=0;j<ss[i].length;j++,off+=2){p[off]=ss[i].units[j]>>8;p[off+1]=ss[i].units[j];}}
+    *out=p;*olen=(uint32_t)n;return 0;
+}
+static int decode_reply(const unsigned char *p,uint32_t n,IIIMCF_event *e) {
+    if(n<12||be32(p)!=4)return -1;uint32_t ni=be32(p+4),ns=be32(p+8);if(ni>4096||ns>4096||ni>(n-12)/4)return -1;
+    size_t off=12+(size_t)ni*4;uint32_t *iv=ni?malloc((size_t)ni*4):NULL;const IIIMP_card16 **sv=ns?calloc(ns,sizeof(*sv)):NULL;IIIMP_card16 **owned=ns?calloc(ns,sizeof(*owned)):NULL;
+    if((ni&&!iv)||(ns&&(!sv||!owned)))goto bad;for(uint32_t i=0;i<ni;i++)iv[i]=be32(p+12+4*i);
+    for(uint32_t i=0;i<ns;i++){if(n-off<4)goto bad;uint32_t l=be32(p+off);off+=4;if(l>32768||l>(n-off)/2)goto bad;owned[i]=calloc((size_t)l+1,2);if(!owned[i])goto bad;for(uint32_t j=0;j<l;j++)owned[i][j]=(uint16_t)((p[off+2*j]<<8)|p[off+2*j+1]);if(!valid_worker_text((uint16_t*)owned[i],l))goto bad;sv[i]=owned[i];off+=2*(size_t)l;}
+    if(off!=n)goto bad;*e=make_event(0x80005,4,iv,(int)ni,sv,(int)ns);for(uint32_t i=0;i<ns;i++)free(owned[i]);free(owned);free(sv);free(iv);return *e?0:-1;
+bad:if(owned){for(uint32_t i=0;i<ns;i++)free(owned[i]);}free(owned);free(sv);free(iv);return -1;
+}
+
+/* 128-byte little-endian PropertyAux pipe header and bounded UTF-16 body. */
+static int pipe_write_frame(uint32_t cls,uint32_t opcode,const uint32_t *iv,uint32_t ni,const TextValue *ss,uint32_t ns) {
+    if(g_pipe_write<0||!g_pipe_seq||ni>4096||ns>4096)return -1;size_t total=128+(size_t)ni*4;
+    for(uint32_t i=0;i<ns;i++){size_t n=(size_t)ss[i].length+1;if(n>32768||total>1048576-2*n)return -1;total+=2*n;}
+    unsigned char *b=calloc(1,total);if(!b)return -1;putle32(b,0x12345678);putle32(b+4,0x41545832);putle32(b+8,128);putle32(b+16,0x10000);putle32(b+20,0x10000);putle32(b+24,g_pipe_seq++);putle32(b+28,cls);putle32(b+32,1);putle32(b+36,2);putle32(b+40,opcode);putle32(b+44,(uint32_t)(total-128));putle32(b+48,ni);putle32(b+52,ns);
+    size_t o=128;for(uint32_t i=0;i<ni;i++,o+=4)putle32(b+o,iv[i]);for(uint32_t i=0;i<ns;i++){for(uint32_t j=0;j<ss[i].length;j++,o+=2){b[o]=ss[i].units[j];b[o+1]=ss[i].units[j]>>8;}o+=2;}
+    int rc=io_all(g_pipe_write,b,total,1);free(b);return rc;
+}
+static int parse_pipe(const unsigned char *b,size_t total,uint32_t *cls,uint32_t *op,uint32_t **iv,uint32_t *ni,TextValue **ss,uint32_t *ns) {
+    if(total<128||le32(b)!=0x12345678||le32(b+4)!=0x41545832||le32(b+8)!=128)return -1;uint32_t body=le32(b+44);*ni=le32(b+48);*ns=le32(b+52);*cls=le32(b+28);*op=le32(b+40);
+    if(body!=total-128||*ni>4096||*ns>4096||*ni>(body/4))return -1;size_t off=128;*iv=*ni?calloc(*ni,4):NULL;*ss=*ns?calloc(*ns,sizeof(**ss)):NULL;if((*ni&&!*iv)||(*ns&&!*ss))goto fail;
+    for(uint32_t i=0;i<*ni;i++,off+=4)(*iv)[i]=le32(b+off);
+    for(uint32_t i=0;i<*ns;i++){size_t start=off;while(off+1<total&&(b[off]||b[off+1]))off+=2;if(off+1>=total)goto fail;uint32_t l=(uint32_t)((off-start)/2);if(l>32768)goto fail;uint16_t *u=l?malloc((size_t)l*2):NULL;if(l&&!u)goto fail;for(uint32_t j=0;j<l;j++)u[j]=(uint16_t)(b[start+2*j]|(uint16_t)b[start+2*j+1]<<8);if(l&&!valid_utf16(u,l)){free(u);goto fail;}(*ss)[i].length=l;(*ss)[i].units=u;off+=2;}
+    if(off!=total)goto fail;return 0;
+fail:free(*iv);*iv=NULL;if(*ss){for(uint32_t i=0;i<*ns;i++)free((*ss)[i].units);free(*ss);*ss=NULL;}return -1;
+}
+static void free_texts(TextValue *s,uint32_t n){if(s){for(uint32_t i=0;i<n;i++)free(s[i].units);free(s);}}
+
+static void send_launch(void) {
+    if(g_launch_sent||!g_launch_queued||!g_generic_registered)return;uint32_t q[5]={5,0,0xff100003,0,0};if(pipe_write_frame(4,0x5c,q,5,NULL,0)==0)g_launch_sent=1;
+}
+static void handle_pipe_request(uint32_t cls,uint32_t op,uint32_t *iv,uint32_t ni,TextValue *ss,uint32_t ns) {
+    if(cls==0&&ni==5&&iv[0]==5&&iv[1]==0&&iv[2]==1){g_generic_registered=1;return;}
+    if(cls!=4||ni<3)return;uint32_t cmd=iv[2];
+    /* Registration is local metadata only. Never claim persistence succeeded. */
+    if(op==0x5c&&ni==5&&iv[0]==5&&iv[1]==0&&cmd==1)return;
+    /* Native opcode 0x62 is used by the product for read-only settings
+     * requests too; the command allowlist, not the transport opcode, decides
+     * whether it may reach the worker. Replies always use GET opcode 0x63. */
+    if((op!=0x62&&op!=0x63)||!allowed_command(cmd))return;
+    unsigned char *payload=NULL,*reply=NULL;uint32_t plen=0,rlen=0;
+    if(encode_aux(4,iv,ni,ss,ns,&payload,&plen)<0)return;
+    int rc=worker_request(W_AUX_GET,context_number((IIIMCF_context)g_context)==2?2:1,payload,plen,&reply,&rlen);free(payload);if(rc<0){free(reply);return;}
+    IIIMCF_event e=NULL;if(decode_reply(reply,rlen,&e)==0){
+        TextValue *values=e->ns?calloc((size_t)e->ns,sizeof(*values)):NULL;
+        if(!e->ns||values){for(int i=0;i<e->ns;i++){size_t l=0;while(e->strings[i][l])l++;values[i].length=(uint32_t)l;values[i].units=(uint16_t*)e->strings[i];}
+            (void)pipe_write_frame(4,0x63,e->ints,(uint32_t)e->ni,values,(uint32_t)e->ns);free(values);}
+        free_event(e);
+        if(cmd==0xff200000){g_launch_queued=1;send_launch();}}
+    free(reply);
+}
+static gboolean pipe_readable(GIOChannel *ch,GIOCondition cond,gpointer data) {
+    (void)ch;(void)data;if(cond&(G_IO_ERR|G_IO_HUP|G_IO_NVAL))return FALSE;
+    unsigned char chunk[8192];for(;;){ssize_t r=read(g_pipe_read,chunk,sizeof(chunk));if(r<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))break;if(r<=0)break;
+        if(g_pipe_buffer_len+(size_t)r>1048576+128){g_pipe_buffer_len=0;break;}unsigned char *nb=realloc(g_pipe_buffer,g_pipe_buffer_len+(size_t)r);if(!nb)break;g_pipe_buffer=nb;memcpy(nb+g_pipe_buffer_len,chunk,(size_t)r);g_pipe_buffer_len+=(size_t)r;
+        for(;;){if(g_pipe_buffer_len<128)break;uint32_t body=le32(g_pipe_buffer+44);if(body>1048576-128){g_pipe_buffer_len=0;break;}size_t total=128+(size_t)body;if(g_pipe_buffer_len<total)break;
+            uint32_t cls=0,op=0,ni=0,ns=0,*iv=NULL;TextValue *ss=NULL;if(parse_pipe(g_pipe_buffer,total,&cls,&op,&iv,&ni,&ss,&ns)==0){fprintf(stderr,"PAUX_BRIDGE event=pipe_in sequence=%u class=%u opcode=0x%08x command=0x%08x ni=%u ns=%u\n",le32(g_pipe_buffer+24),cls,op,ni>=3?iv[2]:0,ni,ns);handle_pipe_request(cls,op,iv,ni,ss,ns);}
+            free(iv);free_texts(ss,ns);memmove(g_pipe_buffer,g_pipe_buffer+total,g_pipe_buffer_len-total);g_pipe_buffer_len-=total;
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+static int start_pipe_watch(void) {
+    const char *r=getenv("PAUX_PIPE_READ_PEER"),*w=getenv("PAUX_PIPE_WRITE_PEER");if(!r||!w)return -1;char *e1,*e2;long a=strtol(r,&e1,10),b=strtol(w,&e2,10);if(*e1||*e2||a<10||b<10||a==b||a>INT_MAX||b>INT_MAX)return -1;
+    struct stat ar,br;if(fstat((int)a,&ar)<0||fstat((int)b,&br)<0||!S_ISFIFO(ar.st_mode)||!S_ISFIFO(br.st_mode)||ar.st_ino==br.st_ino)return -1;
+    g_pipe_write=(int)a;g_pipe_read=(int)b;int fl=fcntl(g_pipe_read,F_GETFL);if(fl>=0)fcntl(g_pipe_read,F_SETFL,fl|O_NONBLOCK);
+    GIOChannel *c=g_io_channel_unix_new(g_pipe_read);g_io_channel_set_close_on_unref(c,FALSE);g_pipe_source=g_io_add_watch(c,G_IO_IN|G_IO_ERR|G_IO_HUP,pipe_readable,NULL);g_io_channel_unref(c);return g_pipe_source?0:-1;
+}
+
+/* Exported IIIMCF subset. Attrs use the public property IDs and own strings. */
+IIIMF_status iiimcf_initialize(IIIMCF_attr a){(void)a;api_diag("initialize",0);return 0;}
+IIIMF_status iiimcf_create_attr(IIIMCF_attr *a){if(!a)return 12;*a=calloc(1,sizeof(**a));return *a?0:11;}
+IIIMF_status iiimcf_destroy_attr(IIIMCF_attr a){if(!a)return 12;for(size_t i=0;i<a->count;i++)free(a->items[i].string);free(a->items);free(a);return 0;}
+static IIIMF_status attr_add(IIIMCF_attr a,int p,int kind,int v,const char *s){if(!a)return 12;if(a->count==a->capacity){size_t n=a->capacity?a->capacity*2:8;AttrItem *q=realloc(a->items,n*sizeof(*q));if(!q)return 11;a->items=q;a->capacity=n;}AttrItem *x=&a->items[a->count++];*x=(AttrItem){.property=p,.kind=kind,.integer=v,.string=s?strdup(s):NULL};if(s&&!x->string){a->count--;return 11;}return 0;}
+static IIIMCF_attr clone_attr(IIIMCF_attr src){IIIMCF_attr dst=calloc(1,sizeof(*dst));if(!dst)return NULL;if(src)for(size_t i=0;i<src->count;i++)if(attr_add(dst,src->items[i].property,src->items[i].kind,src->items[i].integer,src->items[i].string)!=0){iiimcf_destroy_attr(dst);return NULL;}return dst;}
+IIIMF_status iiimcf_attr_put_integer_value(IIIMCF_attr a,int p,int v){return attr_add(a,p,1,v,NULL);}
+IIIMF_status iiimcf_attr_put_string_value(IIIMCF_attr a,int p,const char *s){return s?attr_add(a,p,2,0,s):12;}
+IIIMF_status iiimcf_create_handle(IIIMCF_attr a,IIIMCF_handle *out){if(!out){api_diag("create_handle",12);return 12;}ShimHandle *h=calloc(1,sizeof(*h));ShimStream *st=calloc(1,sizeof(*st));ShimSocket *so=calloc(1,sizeof(*so));if(!h||!st||!so)goto fail;g_handle_attr=clone_attr(a);if(!g_handle_attr)goto fail;
+    if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,g_notify)<0)goto fail;fcntl(g_notify[1],F_SETFL,fcntl(g_notify[1],F_GETFL)|O_NONBLOCK);fcntl(g_notify[0],F_SETFL,fcntl(g_notify[0],F_GETFL)|O_NONBLOCK);so->fd=g_notify[1];st->private_data=so;h->stream=st;g_handle=h;g_socket=so;*out=(IIIMCF_handle)h;api_diag("create_handle",0);return 0;
+fail:if(g_handle_attr){iiimcf_destroy_attr(g_handle_attr);g_handle_attr=NULL;}free(h);free(st);free(so);api_diag("create_handle",11);return 11;}
+IIIMF_status iiimcf_destroy_handle(IIIMCF_handle x){ShimHandle *h=(ShimHandle*)x;if(!h)return 12;if(g_worker>=0){(void)worker_request(W_DESTROY,1,NULL,0,NULL,NULL);close(g_worker);g_worker=-1;}if(g_pipe_source){g_source_remove(g_pipe_source);g_pipe_source=0;}if(g_notify[0]>=0)close(g_notify[0]);if(g_notify[1]>=0)close(g_notify[1]);free(g_pipe_buffer);g_pipe_buffer=NULL;g_pipe_buffer_len=0;free(h->stream->private_data);free(h->stream);free(h);g_handle=NULL;g_context=NULL;g_socket=NULL;if(g_handle_attr){iiimcf_destroy_attr(g_handle_attr);g_handle_attr=NULL;}if(g_context_attr){iiimcf_destroy_attr(g_context_attr);g_context_attr=NULL;}while(g_head){IIIMCF_event e=g_head;g_head=e->next;free_event(e);}g_tail=NULL;return 0;}
+IIIMF_status iiimcf_create_context(IIIMCF_handle h,IIIMCF_attr a,IIIMCF_context *out){if(!h||!out){api_diag("create_context",12);return 12;}g_context_attr=clone_attr(a);if(!g_context_attr){api_diag("create_context",11);return 11;}int first=g_worker<0;if(first){g_worker=worker_connect();if(g_worker<0){iiimcf_destroy_attr(g_context_attr);g_context_attr=NULL;api_diag("create_context_connect",1001);api_diag("create_context",1001);return 1001;}if(worker_create(1)<0){close(g_worker);g_worker=-1;iiimcf_destroy_attr(g_context_attr);g_context_attr=NULL;api_diag("create_context_worker_create",1001);api_diag("create_context",1001);return 1001;}}else if(worker_request(W_CREATE,2,NULL,0,NULL,NULL)<0){api_diag("create_context_alias",1001);return 1001;}
+     ShimContext *c=calloc(1,sizeof(*c));if(!c){api_diag("create_context",11);return 11;}c->handle=(ShimHandle*)h;c->ic_id=first?1:2;g_context=c;*out=(IIIMCF_context)c;if(first&&start_pipe_watch()<0){(void)worker_request(W_DESTROY,1,NULL,0,NULL,NULL);close(g_worker);g_worker=-1;free(c);g_context=NULL;*out=NULL;api_diag("create_context_pipe_watch",1001);api_diag("create_context",1001);return 1001;}if(first)enqueue_starts();api_diag("create_context",0);return 0;}
+IIIMF_status iiimcf_destroy_context(IIIMCF_context c){if(!c)return 12;int sid=context_number(c);if(sid==2&&g_worker>=0)(void)worker_request(W_DESTROY,2,NULL,0,NULL,NULL);free(c);g_context=NULL;if(g_context_attr){iiimcf_destroy_attr(g_context_attr);g_context_attr=NULL;}return 0;}
+IIIMF_status iiimcf_create_seticfocus_event(IIIMCF_event *e){if(!e)return 12;*e=make_event(0x3000,0,NULL,0,NULL,0);return *e?0:11;}
+IIIMF_status iiimcf_create_aux_getvalues_event(const IIIMP_card16 *name,IIIMP_card32 cls,int ni,const IIIMP_card32 *iv,int ns,const IIIMP_card16 **sv,IIIMCF_event *out){if(!out)return 12;*out=make_event(0x80005,cls,iv,ni,sv,ns);copy_name(*out,name);return *out?0:12;}
+IIIMF_status iiimcf_create_aux_setvalues_event(const IIIMP_card16 *name,IIIMP_card32 cls,int ni,const IIIMP_card32 *iv,int ns,const IIIMP_card16 **sv,IIIMCF_event *out){if(!out)return 12;*out=make_event(0x80003,cls,iv,ni,sv,ns);copy_name(*out,name);return *out?0:12;}
+IIIMF_status iiimcf_get_aux_event_value(IIIMCF_event x,const IIIMP_card16 **name,IIIMP_card32 *cls,int *ni,const IIIMP_card32 **iv,int *ns,const IIIMP_card16 ***sv){(void)name;if(!x||!cls||!ni||!iv||!ns||!sv)return 12;*cls=x->class_idx;*ni=x->ni;*iv=x->ints;*ns=x->ns;*sv=(const IIIMP_card16**)x->strings;return 0;}
+IIIMF_status iiimcf_get_event_type(IIIMCF_event e,IIIMCF_event_type *t){if(!e||!t)return 12;*t=e->type;return 0;}
+IIIMF_status iiimcf_peek_next_event(IIIMCF_context c,IIIMCF_event *e){(void)c;if(!e)return 12;if(!g_head)return 10003;*e=g_head;return 0;}
+IIIMF_status iiimcf_get_next_event(IIIMCF_context c,IIIMCF_event *e){(void)c;if(!e)return 12;if(!g_head)return 10003;*e=g_head;g_head=g_head->next;if(!g_head)g_tail=NULL;unsigned char b;(void)read(g_notify[1],&b,1);return 0;}
+IIIMF_status iiimcf_ignore_event(IIIMCF_event e){if(!e)return 12;IIIMCF_event *p=&g_head;while(*p&&*p!=e)p=&(*p)->next;if(*p){*p=e->next;if(g_tail==e){g_tail=NULL;for(IIIMCF_event x=g_head;x;x=x->next)g_tail=x;}}free_event(e);return 0;}
+IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){if(!c||!e){api_diag("forward_event",12);return 12;}if(e->type==0x3000){api_diag("forward_event_focus_local",0);return 0;}if(e->type==0x80003){if(e->class_idx==0&&e->ni==5&&e->ns==0&&e->ints&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1&&e->ints[3]==1&&e->ints[4]==4){g_generic_registered=1;send_launch();api_diag("forward_event_generic_registration_set",0);return 0;}api_diag("forward_event_setvalues_rejected",12);return 12;}if(e->type!=0x80005){api_diag("forward_event_unknown_type",12);return 12;}if(e->class_idx==0&&e->ni==5&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1){g_generic_registered=1;send_launch();api_diag("forward_event_generic_registration",0);return 0;}if(e->class_idx!=4||e->ni<3){api_diag("forward_event_invalid_property",12);return 12;}uint32_t cmd=e->ints[2];fprintf(stderr,"PAUX_BRIDGE event=forward class=%u command=0x%08x ni=%d ns=%d\n",e->class_idx,cmd,e->ni,e->ns);if(cmd==1){api_diag("forward_event_property_registration",0);return 0;}if(cmd==0x04200005u||cmd==0x04200006u){if(!key_query_shape(e->ints,e->ni,e->ns,e)){api_diag("forward_event_key_query_rejected",12);return 12;}}else if(!allowed_command(cmd)){api_diag("forward_event_mutation_rejected",12);return 12;}
+    unsigned char *p=NULL,*reply=NULL;uint32_t n=0,rn=0;
+    /* Convert event-owned UTF-16 strings to counted worker values. */
+    TextValue *ss=e->ns?calloc((size_t)e->ns,sizeof(*ss)):NULL;if(e->ns&&!ss)return 11;for(int i=0;i<e->ns;i++){size_t l=0;while(e->strings[i][l])l++;ss[i].length=(uint32_t)l;ss[i].units=(uint16_t*)e->strings[i];}
+    if(encode_aux(4,e->ints,(uint32_t)e->ni,ss,(uint32_t)e->ns,&p,&n)<0){free(ss);return 12;}free(ss);
+    int rc=worker_request(W_AUX_GET,context_number(c)==2?2:1,p,n,&reply,&rn);free(p);if(rc<0){free(reply);return 1001;}IIIMCF_event r=NULL;if(decode_reply(reply,rn,&r)<0){free(reply);return 1001;}free(reply);
+     queue_event(r);
+    if(cmd==0xff200000){g_launch_queued=1;send_launch();}api_diag("forward_event_aux_get",0);return 0;}
+
+__attribute__((constructor)) static void shim_constructor(void){
+    const char *r=getenv("PAUX_PIPE_READ_PEER"),*w=getenv("PAUX_PIPE_WRITE_PEER");if(r&&w){char *a,*b;long x=strtol(r,&a,10),y=strtol(w,&b,10);if(!*a&&!*b&&x>=10&&y>=10&&x!=y){g_pipe_write=(int)x;g_pipe_read=(int)y;}}
+}
+
+#undef iiimcf_initialize
+#undef iiimcf_create_handle
+#undef iiimcf_destroy_handle
+#undef iiimcf_create_context
+#undef iiimcf_destroy_context
+#undef iiimcf_create_attr
+#undef iiimcf_destroy_attr
+#undef iiimcf_attr_put_string_value
+#undef iiimcf_attr_put_integer_value
+#undef iiimcf_get_event_type
+#undef iiimcf_create_seticfocus_event
+#undef iiimcf_create_aux_setvalues_event
+#undef iiimcf_create_aux_getvalues_event
+#undef iiimcf_get_aux_event_value
+#undef iiimcf_forward_event
+#undef iiimcf_get_next_event
+#undef iiimcf_peek_next_event
+#undef iiimcf_ignore_event
+
+IIIMF_status iiimcf_initialize(IIIMCF_attr a){int r=shim_impl_initialize(a);api_trace("iiimcf_initialize",r,0,NULL,-1);return r;}
+IIIMF_status iiimcf_create_handle(IIIMCF_attr a,IIIMCF_handle *o){int r=shim_impl_create_handle(a,o);api_trace("iiimcf_create_handle",r,0,NULL,-1);return r;}
+IIIMF_status iiimcf_destroy_handle(IIIMCF_handle h){int r=shim_impl_destroy_handle(h);api_trace("iiimcf_destroy_handle",r,0,NULL,-1);return r;}
+IIIMF_status iiimcf_create_context(IIIMCF_handle h,IIIMCF_attr a,IIIMCF_context *o){int r=shim_impl_create_context(h,a,o);api_trace("iiimcf_create_context",r,context_number(r==0&&o?*o:NULL),NULL,-1);return r;}
+IIIMF_status iiimcf_destroy_context(IIIMCF_context c){int id=context_number(c),r=shim_impl_destroy_context(c);api_trace("iiimcf_destroy_context",r,id,NULL,-1);return r;}
+IIIMF_status iiimcf_create_attr(IIIMCF_attr *o){int r=shim_impl_create_attr(o);api_trace("iiimcf_create_attr",r,0,NULL,-1);return r;}
+IIIMF_status iiimcf_destroy_attr(IIIMCF_attr a){int r=shim_impl_destroy_attr(a);api_trace("iiimcf_destroy_attr",r,0,NULL,-1);return r;}
+IIIMF_status iiimcf_attr_put_string_value(IIIMCF_attr a,int p,const char *s){int r=shim_impl_attr_put_string_value(a,p,s);api_trace("iiimcf_attr_put_string_value",r,0,NULL,p);return r;}
+IIIMF_status iiimcf_attr_put_integer_value(IIIMCF_attr a,int p,int v){int r=shim_impl_attr_put_integer_value(a,p,v);api_trace("iiimcf_attr_put_integer_value",r,0,NULL,p);return r;}
+IIIMF_status iiimcf_create_seticfocus_event(IIIMCF_event *o){int r=shim_impl_create_seticfocus_event(o);api_trace("iiimcf_create_seticfocus_event",r,0,r==0&&o?*o:NULL,-1);return r;}
+IIIMF_status iiimcf_create_aux_getvalues_event(const IIIMP_card16 *n,IIIMP_card32 c,int ni,const IIIMP_card32 *iv,int ns,const IIIMP_card16 **sv,IIIMCF_event *o){int r=shim_impl_create_aux_getvalues_event(n,c,ni,iv,ns,sv,o);api_trace("iiimcf_create_aux_getvalues_event",r,context_number((IIIMCF_context)g_context),r==0&&o?*o:NULL,-1);return r;}
+IIIMF_status iiimcf_create_aux_setvalues_event(const IIIMP_card16 *n,IIIMP_card32 c,int ni,const IIIMP_card32 *iv,int ns,const IIIMP_card16 **sv,IIIMCF_event *o){int r=shim_impl_create_aux_setvalues_event(n,c,ni,iv,ns,sv,o);api_trace("iiimcf_create_aux_setvalues_event",r,context_number((IIIMCF_context)g_context),r==0&&o?*o:NULL,-1);return r;}
+IIIMF_status iiimcf_get_aux_event_value(IIIMCF_event e,const IIIMP_card16 **n,IIIMP_card32 *c,int *ni,const IIIMP_card32 **iv,int *ns,const IIIMP_card16 ***sv){int r=shim_impl_get_aux_event_value(e,n,c,ni,iv,ns,sv);api_trace("iiimcf_get_aux_event_value",r,context_number((IIIMCF_context)g_context),e,-1);return r;}
+IIIMF_status iiimcf_get_event_type(IIIMCF_event e,IIIMCF_event_type *t){int r=shim_impl_get_event_type(e,t);api_trace("iiimcf_get_event_type",r,context_number((IIIMCF_context)g_context),e,-1);return r;}
+IIIMF_status iiimcf_peek_next_event(IIIMCF_context c,IIIMCF_event *o){int r=shim_impl_peek_next_event(c,o);api_trace("iiimcf_peek_next_event",r,context_number(c),r==0&&o?*o:NULL,-1);return r;}
+IIIMF_status iiimcf_get_next_event(IIIMCF_context c,IIIMCF_event *o){int r=shim_impl_get_next_event(c,o);api_trace("iiimcf_get_next_event",r,context_number(c),r==0&&o?*o:NULL,-1);return r;}
+IIIMF_status iiimcf_ignore_event(IIIMCF_event e){int r=shim_impl_ignore_event(e);api_trace("iiimcf_ignore_event",r,context_number((IIIMCF_context)g_context),NULL,-1);return r;}
+IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){int r=shim_impl_forward_event(c,e);api_trace("iiimcf_forward_event",r,context_number(c),e,-1);return r;}

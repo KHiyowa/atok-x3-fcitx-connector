@@ -5,7 +5,8 @@
 #define WIRE_VERSION 3u
 #define WIRE_MAX 1048576u
 enum { W_CREATE=1, W_FOCUS, W_KEY, W_LOOKUP, W_DESTROY, W_STATE, W_STOP,
-       W_SNAPSHOT=101, W_COMMIT, W_FORWARD, W_ERROR, W_DONE };
+       W_AUX_GET=8, W_SNAPSHOT=101, W_COMMIT, W_FORWARD, W_ERROR, W_DONE,
+       W_AUX_REPLY=106 };
 enum { E_REQUEST=1, E_SESSION, E_STATE, E_LIMIT, E_ENGINE };
 typedef struct {
     uint32_t type, request, session, length;

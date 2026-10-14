@@ -29,6 +29,8 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の手順で、
 ホストに開発パッケージを導入せずCLI回帰を実行できます。
 Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
+PropertyAux GTK2 bridgeの隔離ビルド・単体検証と手動GUI試験の制限は
+[PropertyAux runtime](docs/propertyaux-runtime.md) を参照。
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
 かな配列は製品設定窓とは別の[Fcitx標準connector設定](docs/fcitx-kana-config.md)で選択できます。
 標準XKBまたはユーザー用XKBファイルをカナ漢の間だけ使用し、Ｒ漢の入力配列は変更しません。
@@ -110,3 +112,7 @@ headlessはPASS。利用者はKateで今回の対応の成功を確認しまし�
 
 公開ライセンスはまだ指定していません。外部IIIMFソースを将来同梱する場合は、
 そのライセンスと通知義務を別途確認してください。ATOK資産は今後も同梱しません。
+
+### PropertyAux bridge（2026-10-14）
+
+PropertyAux用AuxService、workerの動的GUI context割当て、GTK2実行shim／launcherと読み取り専用guardを統合しました。隔離ビルド・guard検査、通常／ASan試験はPASS。Xvfbで製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認しましたが、GUI後の入力確定・正常停止は未確認です。試験は更新前workerのため、更新版バイナリでのGUI統合成功とは扱いません。native Wayland／XWayland・ホストFcitx5での手動確認も未実施です。詳細と制限は[PropertyAux runtime](docs/propertyaux-runtime.md)および[調査記録](docs/evidence/REPORT.md)を参照してください。

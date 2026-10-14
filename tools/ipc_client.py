@@ -5,6 +5,7 @@ import json
 
 CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
 SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
+AUX_REPLY = 106
 MAX_FRAME = 1048576
 VERSION = 3
 def integers(*values):
@@ -115,6 +116,8 @@ class Client:
                 if len(data) != 12:
                     raise ValueError("invalid forwarded key")
                 events.append((response, sid, struct.unpack("!3I", data)))
+            elif response == AUX_REPLY:
+                events.append((response, sid, data))
             elif response == ERROR:
                 if len(data) != 4 or sid != session:
                     raise ValueError("invalid error")

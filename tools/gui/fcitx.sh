@@ -23,5 +23,6 @@ done
 [ -n "$system_addons" ] || { echo 'Cannot locate packaged Fcitx5 addon libraries under /usr/lib' >&2; exit 1; }
 export FCITX_ADDON_DIRS="$session/addon:$system_addons${FCITX_ADDON_DIRS:+:$FCITX_ADDON_DIRS}"
 export ATOK_FCITX_ALLOW_ISOLATED=1 ATOK_FCITX_SOCKET="$session/ipc/worker.sock"
+export ATOK_AUX_SOCKET="$session/ipc/aux.sock"
 set -C
 exec fcitx5 > "$session/fcitx.log" 2>&1

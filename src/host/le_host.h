@@ -1,6 +1,7 @@
 #ifndef ATOK_LE_HOST_H
 #define ATOK_LE_HOST_H
 #include "atok_adapter.h"
+#include <stdint.h>
 #define HOST_SESSIONS 16
 typedef struct host_session {
     uint32_t id;
@@ -17,6 +18,12 @@ int host_destroy(uint32_t id);
 int host_focus(uint32_t id, int focused);
 int host_key(uint32_t id, int code, int character, int modifiers);
 int host_lookup(uint32_t id, int action, int ordinal);
+/* reply is borrowed and valid only until host_aux_get_done(id). */
+int host_aux_get(uint32_t id, int index, int integer_count, const int *integers,
+                 int string_count, IMText *strings, IMAuxDrawCallbackStruct **reply);
+void host_aux_get_done(uint32_t id);
 void host_close(void);
 void *host_file_function(const char *name);
+int host_readonly_begin(uint32_t command);
+int host_readonly_end(void);
 #endif

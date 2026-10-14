@@ -16,6 +16,7 @@ public:
     ~AsyncClient();
     bool connect(const std::string &path);
     bool enqueue(Request request);
+    bool cancelQueuedAux(uint64_t tag);
     bool enqueueLocal(std::function<void()> callback);
     void close();
     bool alive() const { return fd_>=0; }

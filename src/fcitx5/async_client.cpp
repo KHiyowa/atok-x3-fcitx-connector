@@ -2,6 +2,8 @@
 #include "async_client.h"
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -9,6 +11,21 @@
 #include <unistd.h>
 
 namespace atok {
+namespace {
+bool diag() { const char *v=std::getenv("ATOK_IPC_DIAG"); return v && std::strcmp(v,"1")==0; }
+const char *typeName(uint32_t type) {
+    switch (type) {
+    case Create: return "CREATE"; case Focus: return "FOCUS"; case Key: return "KEY";
+    case Lookup: return "LOOKUP"; case Destroy: return "DESTROY"; case State: return "STATE";
+    case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case Snapshot: return "SNAPSHOT";
+    case Commit: return "COMMIT"; case Forward: return "FORWARD"; case Error: return "ERROR";
+    case Done: return "DONE"; case AuxReply: return "AUX_REPLY"; default: return "UNKNOWN";
+    }
+}
+void log(const char *event,uint32_t id=0,uint32_t session=0,uint32_t type=0,uint32_t code=0,size_t queue=0) {
+    if (diag()) { std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=%s id=%u session=%u type=%s errorcode=%u queue=%zu\n",event,id,session,typeName(type),code,queue); std::fflush(stderr); }
+}
+}
 AsyncClient::AsyncClient(fcitx::EventLoop &loop, ReplyHandler reply, FailureHandler failure, uint64_t timeout)
     : loop_(loop), reply_(std::move(reply)), failure_(std::move(failure)), timeout_(timeout) {}
 AsyncClient::~AsyncClient() { close(); }
@@ -41,6 +58,7 @@ bool AsyncClient::connect(const std::string &path) {
         auto rc=::connect(fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
         if (rc<0 && errno!=EINPROGRESS) throw std::runtime_error("connect failed");
         connecting_=rc<0;
+        log("connect",0,0,0,0,queue_.size());
         source_=loop_.addIOEvent(fd_, {fcitx::IOEventFlag::In, fcitx::IOEventFlag::Out},
             [this](fcitx::EventSourceIO *, int, fcitx::IOEventFlags flags) {
                 try { io(flags); } catch (const std::exception &e) { abort(e.what()); }
@@ -59,12 +77,26 @@ void AsyncClient::connected() {
     ucred cred{}; size=sizeof(cred);
     if (getsockopt(fd_, SOL_SOCKET, SO_PEERCRED, &cred, &size)<0 || cred.uid!=geteuid())
         throw std::runtime_error("wrong peer UID");
-    connecting_=false; timer_->setEnabled(false); pump();
+    connecting_=false; timer_->setEnabled(false); log("connected",0,0,0,0,queue_.size()); pump();
 }
 bool AsyncClient::enqueue(Request r) {
     if (!alive()) return false;
-    if (queue_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
-    queue_.push_back({std::move(r), {}}); pump(); return alive();
+    if (queue_.size()>=256) {
+        if (r.auxTag) return false;
+        abort("IPC queue limit exceeded"); return false;
+    }
+    const auto session=r.session, type=static_cast<uint32_t>(r.type);
+    queue_.push_back({std::move(r), {}}); log("request_enqueued",0,session,type,0,queue_.size()); pump(); return alive();
+}
+bool AsyncClient::cancelQueuedAux(uint64_t tag) {
+    if (!tag) return false;
+    bool removed=false;
+    for (auto it=queue_.begin();it!=queue_.end();) {
+        if (it->request && it->request->auxTag==tag) { it=queue_.erase(it); removed=true; }
+        else ++it;
+    }
+    if (removed && diag()) std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=cancel auxTag=%llu queue=%zu\n",(unsigned long long)tag,queue_.size());
+    return removed;
 }
 bool AsyncClient::enqueueLocal(std::function<void()> callback) {
     if (!alive()) return false;
@@ -78,7 +110,7 @@ void AsyncClient::pump() {
         if (!work.request) { work.local(); if (!alive()) return; continue; }
         if (serial_==UINT32_MAX) { abort("request ID exhausted"); return; }
         current_=std::move(work.request); error_=0; sent_=0;
-        outgoing_=encode(*current_, ++serial_); deadline(); break;
+        outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;
     }
     interest();
 }
@@ -113,7 +145,7 @@ void AsyncClient::receive() {
         auto n=recv(fd_, buffer, std::min(budget, sizeof(buffer)), 0);
         if (n<0 && errno==EINTR) continue;
         if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return;
-        if (n<=0) throw std::runtime_error("worker disconnected; pending requests discarded");
+        if (n<=0) { int err=n<0 ? errno : 0; if (diag()) { std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=read_eof id=%u session=%u type=%s errno=%d\n",serial_,current_ ? current_->session : 0,current_ ? typeName(static_cast<uint32_t>(current_->type)) : "UNKNOWN",err); std::fflush(stderr); } throw std::runtime_error("worker disconnected; pending requests discarded"); }
         incoming_.insert(incoming_.end(), buffer, buffer+n); budget-=n; frames();
     }
 }
@@ -136,6 +168,7 @@ void AsyncClient::frames() {
         } else if (r.type==Done && r.code!=error_) throw std::runtime_error("ERROR/DONE mismatch");
         auto request=*current_;
         if (r.type==Done) {
+            log("done",r.request,r.session,static_cast<uint32_t>(current_->type),r.code,queue_.size());
             current_.reset(); outgoing_.clear(); sent_=0; timer_->setEnabled(false);
         }
         reply_(request, r);

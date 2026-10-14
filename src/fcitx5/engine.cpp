@@ -65,6 +65,23 @@ Engine::Engine(fcitx::Instance *instance)
         [this](const std::string &reason) { failure(reason); }) {
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
+    if (const char *path=std::getenv("ATOK_AUX_SOCKET"); path && *path) {
+        auxService_=std::make_unique<AuxService>(instance_->eventLoop(),
+            [this](Request q) { return client_.enqueue(std::move(q)); },
+            [this]() -> std::optional<AuxService::Binding> {
+                if (failed_ || !active_ || !created_ || !session_ || !context_.get()) return std::nullopt;
+                return AuxService::Binding{session_,epoch_};
+            },
+            [this]() -> uint32_t {
+                if (!nextSession_) return 0;
+                return nextSession_++;
+            },
+            [this](uint64_t tag) { return client_.cancelQueuedAux(tag); });
+        if (!auxService_->start(path)) {
+            FCITX_WARN() << "ATOK AUX endpoint unavailable; input service remains active";
+            auxService_.reset();
+        }
+    }
     reloadConfig();
     FCITX_INFO() << "ATOK isolated prototype uses inline client preedit";
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
@@ -78,7 +95,7 @@ Engine::Engine(fcitx::Instance *instance)
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
 }
-Engine::~Engine() { candidateLifetime_.reset(); client_.close(); }
+Engine::~Engine() { if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -150,6 +167,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
 void Engine::failure(const std::string &reason) {
+    if (auxService_) auxService_->close();
     resetChecking_=false; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
@@ -182,6 +200,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
     active_=false; ++epoch_; deferredKeys_.clear(); clearPanel();
+    if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
     if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0}), epoch_});
 }
@@ -189,6 +208,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
     ++epoch_; deferredKeys_.clear(); clearPanel();
+    if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
@@ -201,6 +221,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (context_.get()!=ic || !session_) return;
     active_=false; created_=false; clearPanel();
+    if (auxService_) auxService_->invalidateBinding();
     kanaMode_=config_.kanaMode.value();
     resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear();
@@ -255,6 +276,8 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (auxService_ && auxService_->onReply(q,r)) return;
+    if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     if (r.type==Snapshot) compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;

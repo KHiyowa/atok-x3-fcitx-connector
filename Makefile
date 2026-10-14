@@ -1,7 +1,10 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux
 test:
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
+	mkdir -p build/unit
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g tests/unit/test_aux_wire.c src/ipc/aux_wire.c src/ipc/wire.c -o build/unit/test_aux_wire
+	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
 probe:
 	sh tools/probe/build_probe.sh
@@ -23,3 +26,11 @@ fcitx5:
 	cmake --build build/fcitx5 -j2
 check-fcitx5: fcitx5
 	ctest --test-dir build/fcitx5 --output-on-failure
+propertyaux:
+	sh tools/build_propertyaux.sh
+check-propertyaux: propertyaux
+	python3 tests/unit/test_propertyaux_plan.py
+	cd build/propertyaux && ./propertyaux-launcher ./test_style_queries
+	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract
+	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract badid
+	sh tests/unit/test_readonly_fop.sh

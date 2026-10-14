@@ -47,6 +47,13 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新追記（2026-10-14）: PropertyAux用AuxService、GUIローカルsession 1/2の動的worker
+context割当て、GTK2 shim／launcherと読み取り専用guardを統合。コンテナbuild・guard検査、
+通常／ASan試験PASS。Xvfbでは製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認。
+ただし試験workerは読み取り方針拡張前の版で、後続入力確定・STOP/DONE正常停止も未確認。
+このため更新版のGUI統合成功とは扱わない。native Wayland／XWaylandおよびホストFcitx5の
+手動確認は未実施。手順・制限は [`docs/propertyaux-runtime.md`](propertyaux-runtime.md)。
+
 最新（reset競合対応）: 下記idle限定の実装を拡張。処理待ちresetも先行要求をDONEまで読み切り、
 内部FOCUS=1→STATE→必要ならEscで取消し確認。旧世代COMMIT/FORWARD/SNAPSHOTとlocal keyを配信しない。
 同じcontextへの即時activateは停止せず、取消し中の新キーは最大256件保持し、確認後に直列送信する。
