@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "le_host.h"
+#include "native_store.h"
 #include "iml/iml_fop.h"
 #include "readonly_policy.h"
 #include <stdarg.h>
@@ -61,38 +62,42 @@ static int local_open(void *ctx,const char *path,int flags,...)
     if (flags & (O_CREAT|O_TMPFILE)) {
         va_list ap; va_start(ap,flags); mode=(mode_t)va_arg(ap,int); va_end(ap);
     }
-    return open(path,flags,mode);
+    struct host_path resolved;
+    int writing=(flags&O_ACCMODE)!=O_RDONLY || (flags&(O_CREAT|O_TRUNC|O_APPEND));
+    if (host_resolve_path(&resolved,path,writing)<0) return -1;
+    int fd=open(resolved.name,flags|(host_native_mode()?O_NOFOLLOW:0),mode);
+    host_release_path(&resolved); return fd;
 }
 #define LOCAL(ret,name,params,call) \
     static ret local_##name params { (void)ctx; return name call; }
 LOCAL(int,close,(void *ctx,int fd),(fd))
-static int local_creat(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("creat")) return -1; return creat(p,m); }
+static int local_creat(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("creat")) return -1; struct host_path r; if(host_resolve_path(&r,p,1)<0)return -1; int v=creat(r.name,m);host_release_path(&r);return v; }
 static int local_ftruncate(void *ctx,int fd,off_t n) { (void)ctx; if (deny_mutation("ftruncate")) return -1; return ftruncate(fd,n); }
 LOCAL(off_t,lseek,(void *ctx,int fd,off_t n,int w),(fd,n,w))
 static ssize_t local_read(void *ctx,int fd,void *b,size_t n) { (void)ctx; if (atomic_load(&readonly_active)) atomic_fetch_add(&readonly_reads,1); return read(fd,b,n); }
-static int local_truncate(void *ctx,const char *p,off_t n) { (void)ctx; if (deny_mutation("truncate")) return -1; return truncate(p,n); }
+static int local_truncate(void *ctx,const char *p,off_t n) { (void)ctx; if (deny_mutation("truncate")) return -1; struct host_path r; if(host_resolve_path(&r,p,1)<0)return -1; int v=truncate(r.name,n);host_release_path(&r);return v; }
 static ssize_t local_write(void *ctx,int fd,const void *b,size_t n) { (void)ctx; if (deny_mutation("write")) return -1; return write(fd,b,n); }
-static int local_link(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("link")) return -1; return link(a,b); }
-LOCAL(int,readlink,(void *ctx,const char *p,char *b,size_t n),(p,b,n))
-static int local_rename(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("rename")) return -1; return rename(a,b); }
-static int local_symlink(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("symlink")) return -1; return symlink(a,b); }
-static int local_unlink(void *ctx,const char *p) { (void)ctx; if (deny_mutation("unlink")) return -1; return unlink(p); }
-static int local_chmod(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("chmod")) return -1; return chmod(p,m); }
-static int local_chown(void *ctx,const char *p,uid_t u,gid_t g) { (void)ctx; if (deny_mutation("chown")) return -1; return chown(p,u,g); }
+static int local_link(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("link")) return -1; if(host_native_mode()){errno=EACCES;return -1;} return link(a,b); }
+static int local_readlink(void *ctx,const char *p,char *b,size_t n) { (void)ctx; struct host_path r; if(host_resolve_path(&r,p,0)<0)return -1; ssize_t v=readlink(r.name,b,n);host_release_path(&r);return (int)v; }
+static int local_rename(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("rename")) return -1; struct host_path x,y;if(host_resolve_path(&x,a,1)<0)return -1;if(host_resolve_path(&y,b,1)<0){host_release_path(&x);return -1;}int v=rename(x.name,y.name);host_release_path(&x);host_release_path(&y);return v; }
+static int local_symlink(void *ctx,const char *a,const char *b) { (void)ctx; if (deny_mutation("symlink")) return -1; if(host_native_mode()){errno=EACCES;return -1;} return symlink(a,b); }
+static int local_unlink(void *ctx,const char *p) { (void)ctx; if (deny_mutation("unlink")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=unlink(r.name);host_release_path(&r);return v; }
+static int local_chmod(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("chmod")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=chmod(r.name,m);host_release_path(&r);return v; }
+static int local_chown(void *ctx,const char *p,uid_t u,gid_t g) { (void)ctx; if (deny_mutation("chown")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=chown(r.name,u,g);host_release_path(&r);return v; }
 static int local_fchmod(void *ctx,int fd,mode_t m) { (void)ctx; if (deny_mutation("fchmod")) return -1; return fchmod(fd,m); }
 static int local_fchown(void *ctx,int fd,uid_t u,gid_t g) { (void)ctx; if (deny_mutation("fchown")) return -1; return fchown(fd,u,g); }
-static int local_utime(void *ctx,const char *p,const struct utimbuf *t) { (void)ctx; if (deny_mutation("utime")) return -1; return utime(p,t); }
-static int local_utimes(void *ctx,const char *p,const struct timeval *t) { (void)ctx; if (deny_mutation("utimes")) return -1; return utimes(p,t); }
+static int local_utime(void *ctx,const char *p,const struct utimbuf *t) { (void)ctx; if (deny_mutation("utime")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=utime(r.name,t);host_release_path(&r);return v; }
+static int local_utimes(void *ctx,const char *p,const struct timeval *t) { (void)ctx; if (deny_mutation("utimes")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=utimes(r.name,t);host_release_path(&r);return v; }
 LOCAL(int,fstat,(void *ctx,int fd,struct stat *s),(fd,s))
-LOCAL(int,lstat,(void *ctx,const char *p,struct stat *s),(p,s))
-LOCAL(int,stat,(void *ctx,const char *p,struct stat *s),(p,s))
-LOCAL(int,access,(void *ctx,const char *p,int m),(p,m))
+static int local_lstat(void *ctx,const char *p,struct stat *s) { (void)ctx; struct host_path r;if(host_resolve_path(&r,p,0)<0)return -1;int v=lstat(r.name,s);host_release_path(&r);return v; }
+static int local_stat(void *ctx,const char *p,struct stat *s) { (void)ctx; struct host_path r;if(host_resolve_path(&r,p,0)<0)return -1;int v=stat(r.name,s);host_release_path(&r);return v; }
+static int local_access(void *ctx,const char *p,int m) { (void)ctx; struct host_path r;if(host_resolve_path(&r,p,(m&W_OK)!=0)<0)return -1;int v=access(r.name,m);host_release_path(&r);return v; }
 LOCAL(int,closedir,(void *ctx,DIR *d),(d))
-LOCAL(DIR *,opendir,(void *ctx,const char *p),(p))
+static DIR *local_opendir(void *ctx,const char *p) { (void)ctx; struct host_path r;if(host_resolve_path(&r,p,0)<0)return NULL;DIR *v=opendir(r.name);host_release_path(&r);return v; }
 LOCAL(struct dirent *,readdir,(void *ctx,DIR *d),(d))
 LOCAL(long,telldir,(void *ctx,DIR *d),(d))
-static int local_mkdir(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("mkdir")) return -1; return mkdir(p,m); }
-static int local_rmdir(void *ctx,const char *p) { (void)ctx; if (deny_mutation("rmdir")) return -1; return rmdir(p); }
+static int local_mkdir(void *ctx,const char *p,mode_t m) { (void)ctx; if (deny_mutation("mkdir")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=mkdir(r.name,m);host_release_path(&r);return v; }
+static int local_rmdir(void *ctx,const char *p) { (void)ctx; if (deny_mutation("rmdir")) return -1; struct host_path r;if(host_resolve_path(&r,p,1)<0)return -1;int v=rmdir(r.name);host_release_path(&r);return v; }
 static void local_rewinddir(void *ctx,DIR *d) { (void)ctx; rewinddir(d); }
 static void local_seekdir(void *ctx,DIR *d,long n) { (void)ctx; seekdir(d,n); }
 

@@ -1,5 +1,5 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile
-test: test-kana-baseline test-dicset-profile
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile check-stage check-install nativeunit check-native-worker
+test: test-kana-baseline test-dicset-profile nativeunit
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
 	mkdir -p build/unit
@@ -7,6 +7,14 @@ test: test-kana-baseline test-dicset-profile
 	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
 	python3 tests/unit/test_repository_audit.py
+	python3 tests/unit/test_installer_main_port.py
+check-stage:
+	sh tools/docker/check-stage.sh
+check-install:
+	sh tools/docker/check-install.sh
+nativeunit:
+	python3 -m unittest tests.unit.test_native_worker_port
+check-native-worker: nativeunit
 test-kana-save-policy:
 	mkdir -p build/unit
 	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g tests/unit/test_kana_save_policy.c src/ipc/kana_save_policy.c -o build/unit/test_kana_save_policy

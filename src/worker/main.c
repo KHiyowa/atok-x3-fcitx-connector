@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "../host/le_host.h"
+#include "../host/native_store.h"
 #include "../host/readonly_policy.h"
 #include "../ipc/wire.h"
 #include "../ipc/aux_wire.h"
@@ -332,7 +333,7 @@ static int aux_get(const wire_message *m, int saving)
     if (!integers) { result=-2; goto done; }
     for (uint32_t i=0;i<ni;++i) integers[i]=wire_u32(m->data+12+4*i);
     if (saving==2) {
-        if (!allow_native_save || !fresh_store_attested || !gui_session(m->session)) { result=-3; goto done; }
+        if (host_native_mode() || !allow_native_save || !fresh_store_attested || !gui_session(m->session)) { result=-3; goto done; }
         if (native_save_pending && native_save_owner!=m->session) { result=-3; goto done; }
         if (ni<3 || ((integers[2]==0x0420000a || integers[2]==0x0420000b) &&
             (!native_save_pending || native_save_owner!=m->session)) ||
@@ -340,9 +341,10 @@ static int aux_get(const wire_message *m, int saving)
             (integers[2]!=0x04200004 && integers[2]!=0x04200008 && integers[2]!=0x04200009 &&
              integers[2]!=0x0420000a && integers[2]!=0x0420000b)) goto done;
     } else if (saving==3) {
-        if (!allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session) ||
+        if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session) ||
             ni<4 || integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) { result=-3; goto done; }
-    } else if (saving) {
+        } else if (saving) {
+        if (host_native_mode()) { result=-3; goto done; }
         const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
         if (ni<3) goto done;
@@ -497,7 +499,7 @@ static int aux_set_dicut(const wire_message *m)
     uint32_t index=0,ni=0,ns=0; aux_value *values=NULL;
     uint32_t *integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     int result=-1;
-    if (!allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session)) return -3;
+    if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session)) return -3;
     if (aux_wire_decode(m->data,m->length,&index,&ni,&values,&ns)<0) return -1;
     if (index!=5 || ni<4) goto done;
     integers=calloc(ni,sizeof(*integers));
@@ -537,8 +539,8 @@ static int dispatch(const wire_message *m)
     } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
-        else if (m->type==W_CREATE_GUI && ((!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
-        else if (m->type==W_CREATE_DICUT && (!allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
+        else if (m->type==W_CREATE_GUI && (host_native_mode() || (!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
+        else if (m->type==W_CREATE_DICUT && (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
@@ -620,8 +622,12 @@ int main(int argc,char **argv)
     allow_native_save=native_env && strcmp(native_env,"1")==0;
     const char *dicut_env=getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     allow_dicut_initial_view=dicut_env && strcmp(dicut_env,"1")==0;
-    fresh_store_attested=(allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
-    if (argc!=3) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock\n",argv[0]); return 2; }
+    fresh_store_attested=0;
+    if (argc!=3 && !(argc==5 && !strcmp(argv[3],"--native-store"))) {
+        fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store]\n",argv[0]); return 2;
+    }
+    if (argc==5 && host_native_store(argv[4])<0) { perror("private native store"); return 2; }
+    fresh_store_attested=!host_native_mode() && (allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;
     char *parent=strdup(argv[2]);

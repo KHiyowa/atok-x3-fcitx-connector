@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Build an isolated ATOK runtime tree from externally extracted product assets.
+
+This is a staging/validation tool, not a host installer. It never invokes the
+vendor installer, package manager, or Fcitx registration and refuses an
+existing destination.
+"""
+import argparse
+import hashlib
+import pathlib
+import shutil
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+OVERLAY = ("atokx3core.so", "atokx3de.so")
+RUNTIME_DIRS = ("lib/server", "share")
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def no_symlinks(path):
+    if path.is_symlink():
+        raise ValueError(f"symlink is not allowed in staged product paths: {path}")
+    if path.is_dir():
+        for entry in path.iterdir():
+            no_symlinks(entry)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("external", type=pathlib.Path, help="external investigation tree")
+    parser.add_argument("destination", type=pathlib.Path, help="new isolated staging root")
+    parser.add_argument("--addon", type=pathlib.Path,
+                        default=ROOT / "build/fcitx5/atokx3.so",
+                        help="built 64-bit Fcitx addon module")
+    parser.add_argument("--worker", type=pathlib.Path,
+                        default=ROOT / "build/worker/atok-worker",
+                        help="built native 32-bit worker")
+    parser.add_argument("--fcitx-addon-dir", default="/usr/lib/fcitx5",
+                        help="absolute Fcitx addon library directory")
+    parser.add_argument("--fcitx-data-dir", default="/usr/share/fcitx5",
+                        help="absolute Fcitx metadata directory")
+    parser.add_argument("--lib-dir", default="/usr/lib",
+                        help="absolute architecture-specific system library directory")
+    parser.add_argument("--data-dir", default="/usr/share",
+                        help="absolute system data directory")
+    parser.add_argument("--dry-run", action="store_true", help="validate sources and print planned stage paths only")
+    args = parser.parse_args()
+    external = args.external.expanduser().resolve(strict=True)
+    destination_arg = args.destination.expanduser()
+    if destination_arg.is_symlink():
+        raise ValueError("staging destination must not be a symlink")
+    destination = destination_arg.resolve()
+    if external == ROOT or ROOT in external.parents:
+        raise ValueError("product assets must remain outside the source repository")
+    if destination == ROOT or ROOT in destination.parents:
+        raise ValueError("staging destination must remain outside the source repository")
+    if destination == external or destination in external.parents or external in destination.parents:
+        raise ValueError("staging destination must not overlap original product assets")
+    for name in ("root", "update"):
+        product = (external / name).resolve(strict=True)
+        if destination == product or destination in product.parents or product in destination.parents:
+            raise ValueError(f"staging destination overlaps {name} product tree")
+    if destination.exists():
+        raise ValueError("destination must not exist; refusing to overwrite staged/user files")
+
+    if args.addon.expanduser().is_symlink():
+        raise ValueError(f"built addon must not be a symlink: {args.addon}")
+    addon = args.addon.expanduser().resolve(strict=True)
+    if not addon.is_file():
+        raise ValueError(f"built addon must be a regular file: {addon}")
+    if args.worker.expanduser().is_symlink():
+        raise ValueError(f"native worker must not be a symlink: {args.worker}")
+    worker = args.worker.expanduser().resolve(strict=True)
+    if not worker.is_file():
+        raise ValueError(f"native worker must be a regular file: {worker}")
+    for value, label in ((args.fcitx_addon_dir, "Fcitx addon directory"),
+                         (args.fcitx_data_dir, "Fcitx data directory"),
+                         (args.lib_dir, "system library directory"),
+                         (args.data_dir, "system data directory")):
+        if not pathlib.Path(value).is_absolute() or ".." in pathlib.Path(value).parts:
+            raise ValueError(f"{label} must be an absolute normalized path")
+    base_opt = external / "root/opt/atokx3"
+    base_etc = external / "root/etc/opt/atokx3"
+    le = external / "root/usr/lib/iiim/le/atokx3/atokx3.so"
+    update_server = external / "update/opt/atokx3/lib/server"
+    for required in (base_opt, base_etc, le, update_server):
+        if not required.exists():
+            raise ValueError(f"required extracted asset is missing: {required}")
+    for relative in RUNTIME_DIRS:
+        no_symlinks(base_opt / relative)
+    no_symlinks(base_etc)
+    no_symlinks(le)
+    no_symlinks(update_server)
+
+    server = base_opt / "lib/server"
+    for name in OVERLAY:
+        if not (server / name).is_file() or not (update_server / name).is_file():
+            raise ValueError(f"base/update library pair missing: {name}")
+
+    if args.dry_run:
+        print(f"DRY-RUN: would create new isolated stage {destination}")
+        for relative in RUNTIME_DIRS:
+            count = sum(1 for path in (base_opt / relative).rglob("*") if path.is_file())
+            print(f"DRY-RUN: copy {base_opt / relative} -> {destination / 'opt/atokx3' / relative} ({count} files)")
+        print(f"DRY-RUN: copy {base_etc} -> {destination / 'etc/opt/atokx3'}")
+        print(f"DRY-RUN: copy {le} -> {destination / 'usr/lib/iiim/le/atokx3/atokx3.so'}")
+        for name in OVERLAY:
+            print(f"DRY-RUN: overlay {update_server / name} -> {destination / 'opt/atokx3/lib/server' / name}")
+        print(f"DRY-RUN: install {addon} -> {destination / args.fcitx_addon_dir.lstrip('/') / 'atokx3.so'}")
+        print(f"DRY-RUN: install Fcitx metadata under {destination / args.fcitx_data_dir.lstrip('/')}/ and kana XKB under {destination / args.data_dir.lstrip('/')}/atokx3/")
+        print(f"DRY-RUN: install {worker} -> {destination / args.lib_dir.lstrip('/') / 'atokx3/atok-worker'}")
+        print("DRY-RUN: Qt settings broker/client assets are not part of this package")
+        print("DRY-RUN: no files written; no host path, package database, or Fcitx configuration accessed")
+        return
+
+    destination.mkdir(parents=True)
+    try:
+        staged_opt = destination / "opt/atokx3"
+        for relative in RUNTIME_DIRS:
+            shutil.copytree(base_opt / relative, staged_opt / relative, symlinks=False)
+        shutil.copytree(base_etc, destination / "etc/opt/atokx3", symlinks=False)
+        le_target = destination / "usr/lib/iiim/le/atokx3/atokx3.so"
+        le_target.parent.mkdir(parents=True)
+        shutil.copy2(le, le_target, follow_symlinks=False)
+
+        for name in OVERLAY:
+            source = update_server / name
+            target = destination / "opt/atokx3/lib/server" / name
+            if target.is_symlink() or not target.is_file():
+                raise ValueError(f"unsafe update destination: {target}")
+            shutil.copy2(source, target, follow_symlinks=False)
+        fcitx_lib = destination / args.fcitx_addon_dir.lstrip("/")
+        fcitx_lib.mkdir(parents=True)
+        shutil.copy2(addon, fcitx_lib / "atokx3.so", follow_symlinks=False)
+        for relative in ("data/atokx3-addon.conf", "data/atokx3-inputmethod.conf"):
+            source = ROOT / relative
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f"Fcitx metadata missing or unsafe: {source}")
+            name = "addon" if "-addon." in source.name else "inputmethod"
+            target = destination / args.fcitx_data_dir.lstrip("/") / name / "atokx3.conf"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target, follow_symlinks=False)
+        kana_target = destination / args.data_dir.lstrip("/") / "atokx3/kana-us-mac.xkb"
+        kana_target.parent.mkdir(parents=True, exist_ok=True)
+        kana_source = ROOT / "data/kana-us-mac.xkb"
+        if kana_source.is_symlink() or not kana_source.is_file():
+            raise ValueError(f"kana XKB sample missing or unsafe: {kana_source}")
+        shutil.copy2(kana_source, kana_target, follow_symlinks=False)
+
+        worker_target = destination / args.lib_dir.lstrip("/") / "atokx3/atok-worker"
+        worker_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(worker, worker_target, follow_symlinks=False)
+
+        manifest = []
+        for path in sorted(p for p in destination.rglob("*") if p.is_file()):
+            relative = path.relative_to(destination)
+            origin = "update-overlay" if relative.parts[-1] in OVERLAY and relative.parts[:3] == ("opt", "atokx3", "lib") else "base"
+            manifest.append(f"{digest(path)}  {relative}  {origin}")
+        (destination / "STAGING-MANIFEST.txt").write_text("\n".join(manifest) + "\n", encoding="utf-8")
+    except Exception:
+        # Destination is a new caller-selected scratch path, but leave it intact
+        # on failure so evidence can be inspected instead of silently deleting.
+        raise
+    print(f"PASS staged isolated runtime: {destination}")
+    print("Included: ATOK runtime, Fcitx addon and metadata, worker artifact, kana XKB sample")
+    print("Not included: Qt settings broker/client or GTK2 PropertyAux client; native worker integration is not declared ready")
+    print("Excluded: IIIMF packages, host package database, /opt/run, system daemon/config registration, PyQt6 dependency installation")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        raise SystemExit(2)

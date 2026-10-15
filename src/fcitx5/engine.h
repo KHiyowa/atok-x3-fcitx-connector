@@ -4,6 +4,7 @@
 #include "aux_service.h"
 #include "kana_layout.h"
 #include "connector_config.h"
+#include "native_worker.h"
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -42,6 +43,11 @@ private:
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
+    std::unique_ptr<NativeWorker> nativeWorker_;
+    std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
+    uint64_t workerReadyDeadline_=0;
+    bool workerStarting_=false;
+    std::deque<DeferredKey> startupKeys_;
     std::unique_ptr<AuxService> auxService_;
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;

@@ -192,7 +192,7 @@ void Engine::openDicUT() {
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); }
+Engine::~Engine() { workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -316,12 +316,62 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     if (!session_) {
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
         const char *path=std::getenv("ATOK_FCITX_SOCKET");
-        if (!allow || std::string_view(allow)!="1" || !path) {
-            FCITX_WARN() << "ATOK requires explicit isolated-worker opt-in and socket path"; return;
+        const char *native=std::getenv("ATOK_FCITX_ENABLE_NATIVE");
+        const bool useNative=(!allow || std::string_view(allow)!="1" || !path) && native && std::string_view(native)=="1";
+        if ((!allow || std::string_view(allow)!="1" || !path) && !useNative) {
+            FCITX_WARN() << "ATOK requires an explicit isolated socket or native-worker opt-in"; return;
         }
         if (!nextSession_) { client_.abort("session IDs exhausted"); return; }
         context_=ic->watch(); session_=nextSession_++; created_=false;
-        if (!client_.alive() && !client_.connect(path)) return;
+        if (!client_.alive()) {
+            if (useNative) {
+                if (!nativeWorker_) nativeWorker_=std::make_unique<NativeWorker>();
+                std::string error;
+                if (!nativeWorker_->start(error)) { FCITX_ERROR() << "ATOK native worker: " << error; session_=0; return; }
+                workerStarting_=true; active_=true;
+                const uint32_t startupSession=session_;
+                const uint64_t startupEpoch=epoch_;
+                workerReadyDeadline_=fcitx::now(CLOCK_MONOTONIC)+4000000;
+                workerReadyTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+                    fcitx::now(CLOCK_MONOTONIC)+20000,0,[this,startupSession,startupEpoch](fcitx::EventSourceTime *timer,uint64_t) {
+                        if (!workerStarting_ || session_!=startupSession || epoch_!=startupEpoch) return false;
+                        if (nativeWorker_ && nativeWorker_->ready()) {
+                            workerStarting_=false;
+                            if (!client_.connect(nativeWorker_->socketPath()) || !client_.enqueue({Create,session_,{}}))
+                                client_.abort("native worker connection failed");
+                            else {
+                                const bool focused=active_;
+                                client_.enqueue({Focus,session_,integers({focused ? 1u : 0u}),epoch_});
+                                if (focused && (propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_) {
+                                    Request query{AuxGet,session_,modeQueryPayload(),epoch_}; query.inputModeQuery=true;
+                                    modeQueryPending_=client_.enqueue(std::move(query)); modeReplySeen_=false; queriedMode_=-1;
+                                    if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
+                                }
+                                auto queued=std::move(startupKeys_); startupKeys_.clear();
+                                for (const auto &key:queued) if (key.epoch==epoch_ && focused) {
+                                    if (modeQueryPending_) deferredKeys_.push_back(key);
+                                    else submitKey(key);
+                                }
+                                if (auto *ic=context_.get()) {
+                                    if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+                                    if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+                                }
+                            }
+                            return false;
+                        }
+                        if (!nativeWorker_ || nativeWorker_->exited() || fcitx::now(CLOCK_MONOTONIC)>=workerReadyDeadline_) {
+                            workerStarting_=false; startupKeys_.clear(); active_=false; created_=false; failed_=true;
+                            session_=0; context_.unwatch(); keys_.clear();
+                            if (nativeWorker_) nativeWorker_->stop();
+                            FCITX_ERROR()<<"ATOK native worker failed to become ready before the startup deadline";
+                            return false;
+                        }
+                        timer->setNextInterval(20000); timer->setOneShot(); return true;
+                    });
+                return;
+            }
+            if (!client_.connect(path)) return;
+        }
         if (!client_.enqueue({Create, session_, {}})) return;
     }
     active_=true;
@@ -333,15 +383,20 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
         }
     }
+    if (workerStarting_) return;
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
+    if (workerStarting_) {
+        workerStarting_=false; active_=false; startupKeys_.clear(); ++epoch_; session_=0; created_=false;
+        context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); return;
+    }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
-    active_=false; ++epoch_; deferredKeys_.clear(); clearPanel();
+    active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
     handoffReady_=false;
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
@@ -373,6 +428,10 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
+    if (workerStarting_) {
+        workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
+        context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
+    }
     pendingHandoffTarget_.unwatch(); handoffCancel_=false;
     active_=false; created_=false;
     // The pre-input-method destroy watcher runs while the frontend is tearing
@@ -385,6 +444,11 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
+    if (workerStarting_ && context_.get()==event.inputContext()) {
+        if (startupKeys_.size()>=256) { if (client_.alive()) client_.abort("native worker startup input queue limit exceeded"); return; }
+        startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        event.filterAndAccept(); return;
+    }
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
     if (resetChecking_) {
         if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }

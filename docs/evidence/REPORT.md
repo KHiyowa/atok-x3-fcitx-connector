@@ -3112,3 +3112,79 @@ fcitx.log末尾のSignal2/15、GUIprocess exit143は保存しており、製品�
 全終了経路のcrash修正証明にはしない。従前のコンテナ1文節試験の根拠とは分離する。
 realhome／既存辞書へ接続せず、trial終了時にfresh辞書を破棄する方針は不変。
 host通常起動・KWin・自動起動・全体envの変更やcommit/pushは行わない。
+
+### 2026-10-15 現行main向けinstaller staging移植（synthetic Docker試験）
+
+旧installer実装を現行Engine/Aux/GTK/DicUT sourceへ単純cherry-pickせず、Qt設定UI/brokerを
+再導入しない形で移植。stageは外部製品treeのserver/share/config/LE、updaterのcore/de overlay、
+現行addon metadataとworker artifactを扱う。外部資産・製品binaryはrepositoryへ追加していない。
+
+Docker `atok-x3-test:bookworm`（network無効、read-only container）で親提供の
+`tests/unit/test_installer_main_port.py`を2 tests PASS。さらに合成stageのみを使い、
+`tests/package/check_install.py`でisolated `--root` dry-run/apply/uninstall、manifest SHA256・
+inode/mode検査、changed/replaced拒否、途中失敗rollback、symlink拒否、`/var/run -> /run`と
+unrelated/user data保持をPASS。いずれも使い捨て`/tmp/opencode` rootでありsystem rootへ適用なし。
+
+これはstage/installerのCLI・filesystem safety testで、製品runtimeを起動した結果ではない。
+現製品assetを使ったstage検証、native worker/store integration、製品client GTKの実動作は未確認。
+旧`installer-staging-investigation.md`および保存済みinstaller logsは旧日時・旧実装のhistorical
+evidenceであり、現mainへの再実行結果として引用しない。詳細は`docs/HANDOFF.md`。
+
+追記: reviewで発見されたmultiarch install path欠落を修正。installerはCMake出力
+`build/fcitx5/atokx3-install-paths.txt`から4つの固有キーを読み、addon/data/lib pathをstageへ渡す。
+親追加のmetadata unit testを含むDocker check-install 3 tests PASS。
+CMake metadata生成自体は別作業で未確認のため、実asset staging・bundle build・native worker/store
+・install readinessは依然未達。bundle Docker image defaultを現行`atok-x3-fcitx5:resolute`へ合わせ、
+既存`ATOK_FCITX_TEST_IMAGE`/`ATOK_TEST_IMAGE` overrideを受ける。旧VM手順のQt窓記述は
+`docs/vm-install-test-historical-20261006.md`へ隔離し、`docs/vm-install-test.md`は未承認gateと
+rollbackの現行手順に差替えた。system-root/VM操作は引き続き行っていない。
+
+親の追加確認: `ATOK_EXTERNAL_DIR=<外部investigation> sh tools/docker/check-stage.sh`がPASS。
+実製品資産はread-only mountし、stageはコンテナ内の使い捨てtmpfsのみ。
+base/updaterのデータ抽出、core/de overlay、既存destination拒否、dry-run不変、
+`/var/run`と無関係ファイル保持、旧Qt assets不在を確認した。
+これは配置内容の検証であり、native workerによる実LE動作やインストール後GUI成功ではない。
+親によるDicUT単体試験30件もDocker内で再実行PASS。
+
+native担当の初回報告はnormal/ASan CTest各10/10、spawn単体PASSだが、親reviewで
+ready待機が無期限である点、legacy tmpfs attestationを別のnative storeへ誤用し得る点、
+unused mockに旧SETTINGS wire importが残る点、readonly FOP試験のlink依存不足を発見。
+親が起動timeout・現IPC mock・native時GUIrole拒否のREDを追加し、coderCへ修正を依頼した。
+この段階は載せ替え完了・ホスト導入可能とは扱わない。
+
+### 2026-10-15 installer branchの現mainへの載せ替え最終検証
+
+旧`investigation/installer-staging`先端`3f4d2cf`を
+`backup/installer-staging-before-main-port-20261015`へ保存し、main `1ec24b1`から再構成。
+旧Qt client／policy/schema／broker／SETTINGS IPCは復活させず、現Engineの非同期IPC、
+mode query、frontend handoff、GTK2/DicUT trial経路を維持した。
+
+親REDに対しcoderCが、現IPC mock、native起動4秒deadline、focus/破棄時の起動世代無効化、
+native store時のGUI role／Save拒否、readonly FOPのlink依存を修正。
+bundleのworker出力も`ATOK_WORKER_BUILD_DIR`へ統一し、旧二重worker directory問題を解消。
+32bit workerはmultilib入りBookworm containerでビルドできた。初回の別containerでの
+headers不足はホストへ依存を追加せず解消した。
+
+親が最終sourceを独立してビルドし、証跡を
+`/tmp/opencode/installer-main-port-final-20261015/`へ保存。
+normal/asanそれぞれconfigure/buildログとCTestログを保持し、各11/11PASS。
+起動timeout、native store境界、実Engine＋現IPC mockのnative初期入力も含む。
+generic `build/fcitx5`／`-sanitized`には古い9件版が残っていたため、そちらの再実行PASSは
+新sourceの根拠とせず、独立directoryの11件版を最終根拠とした。
+metadataのaddonは`/usr/lib/x86_64-linux-gnu/fcitx5`、LIBDIRは
+`/usr/lib/x86_64-linux-gnu`でcompile-time worker pathと一致。
+最新addonと32bit workerを実製品ro treeから同証跡directory内のstageへ配置しPASS。
+
+親が追加でnative supervisorをBookworm内でbuildし、既存Tríxie i386 runtime container内で
+`tests/package/check_native_worker.py`を実行、実LEのCREATE/FOCUS/KEY/STOPがPASS。
+通常の読みから変換・確定された標準語をwire COMMITで確認し、private scratch storeへ限定。
+製品ro・network無効・UID1000・fresh tmpfs・実home非接続を維持した。
+この環境はhost `/lib32`を持たないため、既存のcontainer内32bit依存を使用。
+初回の誤ったruntime mount path、host library mount要求はDockerが起動前に拒否し、
+ホスト依存を導入せず正しい既存runtimeへ切り替えた。
+native実LE結果は`native-real-le.log`に保存。実Engine＋実LEのnative GUI試験ではない。
+
+installer隔離CLI・親unit3件とnative unit2件も親が再実行PASS、DicUT回帰30件PASS。
+readonly FOP／worker-scope試験は担当のDocker再実行でPASS。
+GTK2 PropertyAux/DicUTはpackageに含めず、引き続きfresh-trial限定。
+実デスクトップ導入・VM操作・実home／既存辞書接続は行っていない。

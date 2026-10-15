@@ -1,5 +1,34 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-15 mainへのinstaller移植状況
+
+installer staging/system install toolingをmain `1ec24b1`を土台に移植済み。
+旧先端`3f4d2cf`は`backup/installer-staging-before-main-port-20261015`へ退避。
+旧Qt/brokerを戻さず、現IPC v3・AsyncClient・GTK2/DicUT・serial handoffを維持した。
+`tools/package/stage_runtime.py`は現行addon metadata・worker artifact・LE・製品server/share/config
+を含むstageを作り、core/deだけupdater由来にoverlayする。Qt settings/broker assetsは含めない。
+`install_system.py --stage ... --root /tmp/opencode/...`は合成stageによる隔離CLI検証用。
+host rootへのinstall/uninstallは実行していない。
+
+追加reviewでCMakeの4 install directory metadataを`cmake_paths()`で読み、multiarchを含む
+addon/data/lib destinationsをstage toolへ渡すよう修正。重複key・不正値を拒否するunit test 3件PASS。
+CMake metadata生成とcompile時worker既定パスの一致も確認済み。bundle builderは既定
+`atok-x3-fcitx5:resolute`、overrideは`ATOK_FCITX_TEST_IMAGE`、worker imageは
+`ATOK_TEST_IMAGE`を使う。VM手順は旧Qt提案をhistorical fileへ隔離し、現行ファイルを
+fresh-trial限定・VM/system操作未承認・事前gate/rollback中心へ置換した。
+
+Docker `atok-x3-test:bookworm`で新RED test、synthetic isolated installer CLI（rollback、hash/inode、
+symlink拒否、/var/run保持、unrelated/user data保持）をPASS。実製品assetをread-onlyでstageし、
+最新addonと32bit workerをmultiarch配置した。native起動は明示opt-inのみ、隔離socket経路を優先。
+起動待ちは4秒で打ち切り、focus離脱／context破棄時は保留キーと起動世代を無効化する。
+native storeではfresh attestation・GUI role／Saveを許可せず、従来fresh GUI経路の検査を維持。
+親の独立Dockerビルドで通常／ASan CTest各11/11、native unit2件、installer unit3件PASS。
+native supervisor＋実LEのCREATE/FOCUS/KEY/STOPで標準変換・確定・終了もfresh scratch内でPASS。
+証跡は`/tmp/opencode/installer-main-port-final-20261015/`。GTK2 GUIはpackage同梱せずfresh trial限定。
+host install／VM操作／導入後GUIは未実施で、通常運用readyとは称さない。
+`docs/installer-staging-investigation.md`内の旧日付・Qt/broker関連検証は当時の履歴であり、
+現mainの機能／検証結果ではない。
+
 更新日: 2026-10-14。プロジェクト名: **ATOK X3 Fcitx Connector**。
 最終対象はKubuntu / Fcitx5。まずこの文書、`README.md`、`docs/ipc-v1.md` を読むこと。
 

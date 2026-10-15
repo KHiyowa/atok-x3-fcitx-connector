@@ -11,6 +11,19 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 
 ## 構成
 
+2026-10-15: 現行mainを土台にinstaller stagingとisolated-root installer toolingを移植しました。
+Qt settings/brokerは含めず、stageは製品server/share/config/LEとupdater core/de overlay、
+current addon metadataおよびworker artifactを対象にします。Docker内で配布・撤去、multiarch配置、
+実製品asset staging、native workerの実LE起動・変換・確定・終了を確認しました。
+Fcitx Engineのnative起動はmockで検証し、通常／ASan CTest各11件PASSです。
+native起動は`ATOK_FCITX_ENABLE_NATIVE=1`の明示指定時のみで、既存の隔離socket接続を優先します。
+GTK2 PropertyAux/DicUTはfresh-trial限定で、installer同梱物ではありません。
+host install・VM操作・導入後GUIは未検証です。常用可能という意味ではありません。
+Docker bundle buildは既定`atok-x3-fcitx5:resolute`を使い、
+`ATOK_FCITX_TEST_IMAGE`（およびworker用`ATOK_TEST_IMAGE`）で差替え可能です。
+詳細・後続接続点は[installer移植記録](docs/installer-staging-investigation.md)と
+[引き継ぎ](docs/HANDOFF.md)を参照。
+
 - `src/host/`: 実環境向け実装の基礎となるCアダプター。
 - `src/worker/`, `src/ipc/`: 診断用介入を含まないworkerとIPC framing。
 - `src/fcitx5/`: 64bit C++アドオン、非同期IPC、限定キー変換。
