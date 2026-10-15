@@ -6,7 +6,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 [ "$#" -le 1 ] || { echo 'Usage: sh tools/gui/prepare.sh [--path-only]' >&2; exit 2; }
 path_only=${1:-}
 [ -z "$path_only" ] || [ "$path_only" = --path-only ] || { echo 'Unknown option' >&2; exit 2; }
-[ -f "$root/build/fcitx5/atokx3.so" ] || { echo 'Run check-fcitx5.sh first' >&2; exit 1; }
+fcitx_build=${ATOK_FCITX_BUILD_DIR:-$root/build/fcitx5}
+[ -f "$fcitx_build/atokx3.so" ] || { echo 'Selected addon build is missing atokx3.so' >&2; exit 1; }
 mkdir -p /tmp/opencode
 session=$(mktemp -d /tmp/opencode/atok-gui-XXXXXXXX)
 mkdir "$session/config" "$session/data" "$session/addon" "$session/backup" "$session/ipc"
@@ -19,7 +20,7 @@ if [ -e "$original" ] || [ -L "$original" ]; then
 else
     printf 'absent\n' > "$session/backup/state"
 fi
-cp -- "$root/build/fcitx5/atokx3.so" "$session/addon/atokx3.so"
+cp -- "$fcitx_build/atokx3.so" "$session/addon/atokx3.so"
 mkdir "$session/data/addon" "$session/data/inputmethod"
 cp -- "$root/data/atokx3-addon.conf" "$session/data/addon/atokx3.conf"
 cp -- "$root/data/atokx3-inputmethod.conf" "$session/data/inputmethod/atokx3.conf"

@@ -1,0 +1,90 @@
+#include "dicset_profile.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PROFILE_LIMIT (1024u * 1024u)
+#define PROFILE_ENTRY_LIMIT 4096u
+#define PROFILE_SECTION_LIMIT 128u
+typedef struct entry { char *section, *key, *value; struct entry *next; } entry;
+typedef struct section_name { char *name; struct section_name *next; } section_name;
+struct dicset_profile { entry *head; section_name *sections; size_t entries, section_count; };
+
+static int valid_utf8(const unsigned char *s, size_t n)
+{
+    for (size_t i=0;i<n;) {
+        unsigned c=s[i++]; if (!c) return 0;
+        if (c<0x80) continue;
+        unsigned need; uint32_t cp;
+        if ((c&0xe0)==0xc0) { need=1; cp=c&31; if(cp<2)return 0; }
+        else if ((c&0xf0)==0xe0) { need=2; cp=c&15; }
+        else if ((c&0xf8)==0xf0) { need=3; cp=c&7; }
+        else return 0;
+        if (n-i<need) return 0;
+        for(unsigned j=0;j<need;j++){unsigned d=s[i++];if((d&0xc0)!=0x80)return 0;cp=(cp<<6)|(d&63);}
+        if ((need==2 && cp<0x800)||(need==3 && cp<0x10000)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return 0;
+    }
+    return 1;
+}
+static char *copy(const char *s,size_t n)
+{ char *p=malloc(n+1); if(p){memcpy(p,s,n);p[n]=0;} return p; }
+static int canonical_suffix(const char *s,const char *prefix)
+{
+    size_t p=strlen(prefix),n=strlen(s);if(n<=p||memcmp(s,prefix,p))return 0;
+    const unsigned char*q=(const unsigned char*)s+p;size_t r=n-p;
+    return r==3&&q[0]==0xef&&q[1]==0xbc&&q[2]>=0x90&&q[2]<=0x99;
+}
+static int target_key(const char *section,size_t sn,const char *key,size_t kn)
+{
+    char *s=copy(section,sn),*k=copy(key,kn);if(!s||!k){free(s);free(k);return 0;}
+    int yes=canonical_suffix(s,"辞書セット")&&
+        (canonical_suffix(k,"システム辞書")||!strcmp(k,"辞書セット名称"));free(s);free(k);return yes;
+}
+static void clear(dicset_profile *p)
+{ entry *e=p->head;while(e){entry *n=e->next;free(e->section);free(e->key);free(e->value);free(e);e=n;}section_name *s=p->sections;while(s){section_name*n=s->next;free(s->name);free(s);s=n;}free(p); }
+static int add_section(dicset_profile *p,const char *s,size_t n)
+{ if(p->section_count>=PROFILE_SECTION_LIMIT)return -1;for(section_name*x=p->sections;x;x=x->next)if(strlen(x->name)==n&&!memcmp(x->name,s,n))return -1;section_name*x=calloc(1,sizeof(*x));if(!x)return -1;x->name=copy(s,n);if(!x->name){free(x);return -1;}x->next=p->sections;p->sections=x;++p->section_count;return 0; }
+static int add(dicset_profile *p,const char *section,size_t sn,const char *key,size_t kn,const char *value,size_t vn)
+{
+    if(p->entries>=PROFILE_ENTRY_LIMIT)return -1;
+    for(entry *e=p->head;e;e=e->next) if(strlen(e->section)==sn&&!memcmp(e->section,section,sn)&&strlen(e->key)==kn&&!memcmp(e->key,key,kn))return -1;
+    entry *e=calloc(1,sizeof(*e));if(!e)return -1;
+    e->section=copy(section,sn);e->key=copy(key,kn);e->value=copy(value,vn);
+    if(!e->section||!e->key||!e->value){free(e->section);free(e->key);free(e->value);free(e);return -1;}
+    e->next=p->head;p->head=e;++p->entries;return 0;
+}
+dicset_profile *dicset_profile_parse(const char *buf,size_t bytes)
+{
+    if(!buf||bytes>PROFILE_LIMIT||!valid_utf8((const unsigned char*)buf,bytes))return NULL;
+    dicset_profile *p=calloc(1,sizeof(*p));if(!p)return NULL;
+    char *section=NULL;size_t sn=0,pos=0;
+    while(pos<bytes){size_t end=pos;while(end<bytes&&buf[end]!='\n')end++;size_t n=end-pos;if(n&&buf[pos+n-1]=='\r')n--;
+        const char *line=buf+pos;pos=end<bytes?end+1:end;
+        if(!n)continue;
+        if(line[0]=='#'||line[0]==';')continue;
+        if(line[0]=='['){if(n<3||line[n-1]!=']'||memchr(line+1,']',n-2)||memchr(line+1,'[',n-2)||add_section(p,line+1,n-2)<0)goto bad;
+            free(section);sn=n-2;section=copy(line+1,sn);if(!section)goto bad;continue;}
+        const char *eq=memchr(line,'=',n);if(!eq||!section||eq==line)goto bad;
+        size_t kn=(size_t)(eq-line),vn=n-kn-1;const char *v=eq+1;
+        if(memchr(line,'[',kn)||memchr(line,']',kn))goto bad;
+        int known=target_key(section,sn,line,kn);
+        if(known&&memchr(v,'\\',vn))goto bad;
+        if(vn&&v[0]=='"'){
+            if(vn<2||v[vn-1]!='"')goto bad;
+            if(known&&memchr(v+1,'"',vn-2))goto bad;
+            v++;vn-=2;
+        } else if(known&&memchr(v,'"',vn))goto bad;
+        if(add(p,section,sn,line,kn,v,vn)<0)goto bad;
+    }
+    free(section);return p;
+bad: free(section);clear(p);return NULL;
+}
+void dicset_profile_free(dicset_profile *p){if(p)clear(p);}
+int dicset_profile_lookup(const dicset_profile *p,const char *section,const char *key,const char **out)
+{
+    if(!p||!section||!key||!out)return -1;
+    if(!canonical_suffix(section,"辞書セット")||
+       (!canonical_suffix(key,"システム辞書")&&strcmp(key,"辞書セット名称")))return -1;
+    for(entry *e=p->head;e;e=e->next)if(!strcmp(e->section,section)&&!strcmp(e->key,key)){if(!*e->value)return 1;*out=e->value;return 0;}
+    return 1;
+}

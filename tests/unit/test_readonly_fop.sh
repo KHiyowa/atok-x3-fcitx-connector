@@ -15,6 +15,6 @@ build/unit/test_readonly_guard_failures
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_readonly_worker_scope.c src/host/local_fop.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c \
+    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_readonly_worker_scope
 build/unit/test_readonly_worker_scope

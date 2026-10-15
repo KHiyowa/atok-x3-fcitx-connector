@@ -1,5 +1,5 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux
-test:
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile
+test: test-kana-baseline test-dicset-profile
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
 	mkdir -p build/unit
@@ -7,6 +7,18 @@ test:
 	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
 	python3 tests/unit/test_repository_audit.py
+test-kana-save-policy:
+	mkdir -p build/unit
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g tests/unit/test_kana_save_policy.c src/ipc/kana_save_policy.c -o build/unit/test_kana_save_policy
+	build/unit/test_kana_save_policy
+test-kana-baseline:
+	mkdir -p build/unit
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isrc/ipc tests/unit/test_kana_baseline.c src/ipc/kana_baseline.c -o build/unit/test_kana_baseline
+	build/unit/test_kana_baseline
+test-dicset-profile:
+	mkdir -p build/unit
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isrc/ipc tests/unit/test_dicset_profile.c src/ipc/dicset_profile.c -o build/unit/test_dicset_profile
+	build/unit/test_dicset_profile
 probe:
 	sh tools/probe/build_probe.sh
 check-probe:
@@ -35,4 +47,8 @@ check-propertyaux: propertyaux
 	cd build/propertyaux && ./propertyaux-launcher ./test_style_queries
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract badid
+	cd build/propertyaux && ./propertyaux-launcher ./test_shim_kana
+	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ./propertyaux-launcher ./test_shim_kana
+	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ATOK_TEST_GET_SAVE=1 ./propertyaux-launcher ./test_shim_kana
+	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ATOK_TEST_ROUTED_GUI=1 ATOK_TEST_GET_SAVE=1 ./propertyaux-launcher ./test_shim_kana
 	sh tests/unit/test_readonly_fop.sh

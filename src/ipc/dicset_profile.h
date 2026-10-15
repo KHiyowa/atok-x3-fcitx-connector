@@ -1,0 +1,21 @@
+#ifndef ATOK_DICSET_PROFILE_H
+#define ATOK_DICSET_PROFILE_H
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct dicset_profile dicset_profile;
+
+dicset_profile *dicset_profile_parse(const char *buf, size_t bytes);
+void dicset_profile_free(dicset_profile *p);
+int dicset_profile_lookup(const dicset_profile *p, const char *section,
+                          const char *key, const char **out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

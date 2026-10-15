@@ -7,7 +7,7 @@
 #include <optional>
 
 namespace atok {
-enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8,
+enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
                        Snapshot=101, Commit, Forward, Error, Done, AuxReply=106 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
@@ -32,6 +32,7 @@ struct Request {
     uint64_t epoch=0;
     bool internal=false;
     uint64_t auxTag=0; // Local AuxService routing token; never encoded.
+    bool inputModeQuery=false; // Client-local classification for mode readback.
 };
 struct Reply {
     uint32_t type=0, request=0, session=0, code=0;

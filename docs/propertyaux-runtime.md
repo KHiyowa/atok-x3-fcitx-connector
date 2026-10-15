@@ -140,3 +140,89 @@ STOP/DONE正常停止、native Waylandでの製品GUI表示、設定保存／変
 製品設定・ユーザーデータを変更せず、実ユーザーデータにも
 接続していません。調査経緯は
 [`docs/evidence/REPORT.md`](evidence/REPORT.md) を参照してください。
+# Historical kana input-mode screen trial (2026-10-14)
+
+`build/kana-screen-ready-20261014-01/` は今回の入力方式保存画面確認用に分離した
+buildです。通常の `build/fcitx5`, `build/worker`, `build/propertyaux` は上書きしていません。
+bridgeの保存は明示opt-inの実験機能です。保存は対象kana設定だけに限定し、完全な純正GUI
+bulk保存互換を保証しません。baseline全keysetと送信catalogが一致しない場合や必須値を
+省略した場合は拒否します。native Save要求が全カテゴリを送信するGUIでは拒否される可能性が
+あり、guardを弱めて回避しないでください。
+
+mainの旧実装との照合では、Fcitx設定変更はATOKへ書き込まず、ATOK側の保存要求が成功し、
+DONEと実LE読戻しでモードが確定してからFcitx入力方式を更新します。不明な結果ではfail-closed、
+自動再送なしです。KanaKeymapのカスタム値は維持されます。
+
+この節の旧strict stageは現在の起動手順ではありません。
+
+## 入力方式だけ保存するisolated trial（2026-10-15）
+
+`build/input-method-only-ready-20261015-02/` は既存stageを上書きせず作成したimmutable
+stageです。addon・worker・PropertyAux artifactsを含み、stage rootの`SHA256SUMS`を検証します。
+`tools/gui/start-kana-screen-trial.sh`と`start-dicset-screen-trial.sh`はこのstageを既定にします。
+
+利用者が保存を明示opt-inしたこのtrialではnative bulk Saveから入力・変換のnamed mode
+（漢字入力モード）だけを保存します。その他の項目はGUI上で変更されていても保存されません。
+Fcitx menu labelは「ATOKプロパティ（入力方法だけ保存・他は破棄）」で、launcher terminalにも
+同じ制限を表示します。GUI起動時は`ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1`と
+`ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1`を明示します。通常・旧strict起動は既定で変更しません。
+
+Dockerでpure policy 1件、CTest 8/8、PropertyAux plan/menu/guard、direct/routed shim fixtureを確認。
+fixtureでは追加のother値が変化したnative Saveがmode-only worker requestになり、legacy strictでは
+拒否されます。さらにfresh tmpfs storeの実LE shim helperでnative GET/Save/Finish、kana readback、
+restoreを確認しました。実LE fixture自身はother-key差分を持たないため、その差分分離の根拠はpure/mock
+fixtureです。これはheadless検証でありnative GUIのSave操作や実アプリの入力確認ではありません。
+GUI試験は利用者のみが新しいfresh trialで実施してください。native GUI Save後のFcitx実LE readback
+同期・「あ/ち」入力・無関係profile値不変の確認は未実施です。
+
+実LE確認時もnetwork無効、製品mount read-only、UID 1000、private socket/storeを維持します。
+製品binaryを変更せず、実ホームや既存ユーザーデータを使いません。保存したログを上書きせず、
+今回の調査記録は `docs/evidence/REPORT.md` に追記します。
+
+過去の辞書セット画面限定Get互換試験にはimmutable stage
+`build/dicset-compat-ready-20261015-01/` を使用します。`tools/gui/start-kana-screen-trial.sh`
+の当時のdefaultもこのstageでした。現在は上記input-method-only stageがdefaultです。
+`ATOK_KANA_SCREEN_STAGE`で明示上書きできます。
+起動launcherは必要なaddon/worker/PropertyAux artifactの存在を確認後、stage内
+`SHA256SUMS`をstage相対pathで検証します。manifestが欠落・不一致なら起動しません。
+別cwdから起動してもrepo rootとstageを解決して検証し、既存stage artifactは変更しません。
+trial controllerへも選択済み`ATOK_WORKER_BUILD_DIR`を明示転送し、controllerから実worker containerへ
+同じworker buildをmountします。`ATOK_IPC_DIAG=1`は明示opt-in時だけcontrollerとworker containerへ
+伝搬し、通常起動では無効です。診断はprotocol metadataのみでpayload／辞書値を記録しません。
+
+互換範囲はsource-only GUI roleのknown-shape Getです。実LEの既知system-dictionary空値と、
+利用者が明示承認したcanonical `辞書セット名称` keyのみ、安全に読んだfresh profile値で補完します。
+名称は実LE値が空または厳密に`""`の時だけ補い、非空実値・user dictionary・学習値・他keyは
+変更しません。名称を含む設定保存も追加許可しません。Get互換はnative GUIでの保存成功を意味せず、
+ATOK保存後にFcitxから実LE readbackしmode同期できることも未確認です。製品binaryは変更していません。
+辞書画面validation解消も未確認のため成功扱いしません。40/40名称replyが`""`（二重引用符2文字）
+だった事実を「実名称あり」とした過去記述は誤りとして撤回済みです。
+
+当時のこのstageにはsourceのaddon・worker・PropertyAux artifactがあり、Docker通常
+CTest 7/7、ASan CTest 7/7（`ASAN_OPTIONS=detect_leaks=0`）、および実LE headless kana-save/readback
+回帰がPASSしています。これはcompiled＋headless passまでのscreen-trial準備であってGUI成功保証では
+ありません。LSanを無効化しているためリーク検証成功とは扱いません。native GUI保存、readbackによる
+mode同期、validation解消は利用者確認待ちです。
+
+上記dicset stageの過去の画面試験案内です。現在の画面試験は必ず入力方式だけ保存するpolicyと
+明示を伴う最新sectionの手順を優先してください。画面試験は利用者が行ってください。既存Fcitx5を手動で終了し、古いtrialがあればそのterminalで
+Ctrl+Cしてから、新しいfresh trialのみを使います。他の設定を編集したり、未確定入力中に操作したり
+しないでください。辞書セット画面で基本的なdictset errorが解消するかは未確認です。表示停止時は
+無言で繰り返し試さず中止し、trialのlog pathと表示されたerrorを共有してください。再表示成功は
+保証しません。製品設定保存はこの試験の確認対象ではありません。
+
+一行の起動コマンド（実行は利用者のみ）:
+
+```sh
+ATOK_EXTERNAL_DIR=/absolute/external/investigation sh "/path/to/atok-x3-fcitx-connector/tools/gui/start-kana-screen-trial.sh"
+```
+
+ATOK設定変更を試す場合でも、画面の表示だけから成功と判断せず、保存後のFcitx実LE readbackとmode
+同期を別途確認してください。現時点では未確認です。
+
+過去の案内として記載した入力方法画面では、PropertyAuxメニューの「ATOKプロパティ（入力方法の保存）」を使いました。
+入力・変換の基本入力方法を「Kanaのみ」にしてOK、閉じて再度開き、Kanaが保持されたことを確認。
+キャンセルで閉じ、入力欄で `Aち` を確定できることを確認します。次にRomanへ変更・保存し、
+再表示でRomanを確認してから `Aあ` を入力・確定します。未確定文字列には触れず、他の設定や
+Style Editorは変更しません。native Waylandアプリ入力とPropertyAuxのXWayland画面は別々の
+経路として報告してください。これは試験版の手順で、保存成功を保証しません。

@@ -52,8 +52,101 @@ struct TempDir {
     ~TempDir() { rmdir(path.c_str()); }
 };
 }
+void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
+    TempDir dir;
+    fcitx::EventLoop loop;
+    std::vector<Request> worker;
+    std::vector<bool> outcomes;
+    AuxService service(loop,[&](Request q) { worker.push_back(std::move(q)); return true; },
+        [] { return std::optional<AuxService::Binding>{{11,1}}; },[] { return 42u; },{},true,
+        [&](bool ok) { outcomes.push_back(ok); });
+    const auto path=dir.path+"/aux.sock";
+    check(service.start(path),"save reply fixture endpoint");
+    int gui=connectGui(path);
+    writeAll(gui,frame(Create,1,1));
+    Bytes saved=integers({4,5,3,5,3,0x04200004,17,1});
+    for (const std::vector<uint16_t> &units : {std::vector<uint16_t>{0x5165,0x529b,0x30fb,0x5909,0x63db},
+                                              std::vector<uint16_t>{0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9},
+                                              std::vector<uint16_t>{0x30ab,0x30ca,0x6f22}}) {
+        put(saved,uint32_t(units.size()));
+        for (auto unit:units) { saved.push_back(unit>>8); saved.push_back(unit); }
+    }
+    Bytes noop=integers({4,5,1,5,1,0x04200004,31,0});
+    put(noop,3);for (uint16_t c : {uint16_t('F'),uint16_t('I'),uint16_t('X')}) { noop.push_back(c>>8);noop.push_back(c); }
+    if(noopOnly)saved=noop;
+    Bytes received; std::vector<Reply> replies;
+    size_t handled=0; unsigned phase=0,ticks=0,noopRequests=0;
+    const uint32_t finishId=includeNoop?4u:3u;
+    auto timer=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,1000,
+        [&](fcitx::EventSourceTime *source,uint64_t) {
+            check(++ticks<1000,"save reply fixture timeout");
+            while (handled<worker.size()) {
+                auto q=worker[handled++];
+                Reply done{}; done.type=Done; done.session=q.session;
+                if (q.type==CreateGui) service.onReply(q,done);
+                else if (q.type==AuxSave) {
+                    if (u32(q.payload.data()+20)==0x04200004) {
+                        if(u32(q.payload.data()+8)==1){
+                            check(u32(q.payload.data()+28)==0,"no-op must remain a zero-pair worker request");++noopRequests;
+                        }
+                        Reply actual{}; actual.type=AuxReply; actual.session=q.session;
+                        actual.opaqueBytes=integers({4,6,0,6,0,0x04300004,u32(q.payload.data()+24),1,0});
+                        service.onReply(q,actual); service.onReply(q,done);
+                    } else {
+                        // No real LE Finish reply: DONE=0 is not a valid save acknowledgement.
+                        if(includeNoop){
+                            Reply actual{};actual.type=AuxReply;actual.session=q.session;
+                            actual.opaqueBytes=integers({4,6,0,6,0,0x0430000a,0,1,0});
+                            service.onReply(q,actual);
+                        }
+                        service.onReply(q,done);
+                        check(outcomes==std::vector<bool>{includeNoop},"Finish requires real acknowledgement after the complete save sequence");
+                        phase=3;
+                    }
+                } else if (q.type==Destroy) service.onReply(q,done);
+                else check(false,"unexpected save reply fixture operation");
+            }
+            uint8_t buffer[4096];
+            for (;;) {
+                auto n=recv(gui,buffer,sizeof(buffer),0);
+                if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+                if (n<=0) break;
+                received.insert(received.end(),buffer,buffer+n);
+            }
+            while (received.size()>=4) {
+                auto n=u32(received.data()); if (received.size()<size_t(n)+4) break;
+                replies.push_back(decode(Bytes(received.begin(),received.begin()+n+4)));
+                received.erase(received.begin(),received.begin()+n+4);
+            }
+            if (phase==0 && !replies.empty()) { writeAll(gui,frame(AuxSave,2,1,saved)); phase=1; }
+            if (phase==1 && replies.size()>=3) {
+                check(outcomes.empty(),"Save alone must not confirm final input mode");
+                if(includeNoop){writeAll(gui,frame(AuxSave,3,1,noop));phase=4;}
+                else {writeAll(gui,frame(AuxSave,3,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;}
+            }
+            if(phase==4 && replies.size()>=5){
+                check(noopRequests==(noopOnly?2u:1u),"no-op must be forwarded to the worker, not rejected or synthesized");
+                bool reply=false,done=false;
+                for(const auto &r:replies)if(r.request==3){check(r.type!=Error,"valid no-op Save must not be rejected");reply|=r.type==AuxReply;done|=r.type==Done&&r.code==0;}
+                check(reply&&done,"no-op needs actual worker reply and successful DONE");
+                check(outcomes.empty()&&service.savePending(),"no-op must preserve the pending transaction until Finish");
+                writeAll(gui,frame(AuxSave,finishId,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;
+            }
+            if (phase==3 && std::any_of(replies.begin(),replies.end(),[&](const Reply &r) { return r.request==finishId && r.type==Done; })) {
+                for (const auto &r:replies)
+                    if (r.request==finishId && r.type==Done) check(includeNoop?r.code==0:r.code!=0,"GUI Finish result must match the worker acknowledgement");
+                loop.exit();
+            }
+            source->setNextInterval(1000); source->setOneShot(); return true;
+        });
+    check(loop.exec(),"save reply fixture event loop");
+    close(gui);
+    std::cout<<"PASS Save/Finish requires actual LE AUX reply and successful DONE\n";
+}
 int main() {
     try {
+        missingSaveReplyTest();
+        missingSaveReplyTest(true);missingSaveReplyTest(true,true);
         TempDir dir; const auto sock=dir.path+"/aux.sock";
         std::vector<Request> worker; std::optional<Request> heldAux; bool holdNextAux=false;
         fcitx::EventLoop loop;

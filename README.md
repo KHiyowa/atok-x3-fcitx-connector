@@ -31,6 +31,8 @@ Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の
 Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
 PropertyAux GTK2 bridgeの隔離ビルド・単体検証、Fcitx右クリックメニューによる閲覧専用起動と手動GUI試験の制限は
 [PropertyAux runtime](docs/propertyaux-runtime.md) を参照。
+GTK2 shimのkana Save/Finishをfresh-store実LEへ接続するGUIなし試験は、
+`tools/docker/check-propertyaux-real-kana.sh` を参照（`docs/evidence/REPORT.md`にmock試験と実LE試験を区別して記録）。
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
 かな配列は製品設定窓とは別の[Fcitx標準connector設定](docs/fcitx-kana-config.md)で選択できます。
 標準XKBまたはユーザー用XKBファイルをカナ漢の間だけ使用し、Ｒ漢の入力配列は変更しません。
@@ -116,3 +118,9 @@ headlessはPASS。利用者はKateで今回の対応の成功を確認しまし�
 ### PropertyAux bridge（2026-10-14）
 
 PropertyAux用AuxService、workerの動的GUI context割当て、GTK2実行shim／launcherと読み取り専用guardを統合しました。隔離ビルド・guard検査、通常／ASan試験はPASS。Xvfbで製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認済みです。2026-10-14、利用者がfresh trial `MCxOrDYz`のtrixie-diagnostic runtimeでホストXWayland上のPropertyAux表示（ログ：`ff200000/config03/style05/06/wininfoDONE0`）も手動確認し、worker更新漏れを以前の表示失敗の主因と判断しました。この成功窓のgeometryは未観測です。さらに利用者はXWayland上でメニュー表示2回、キャンセル後の再表示、2度目のキャンセル後の入力再開を確認しました（trial名・入力アプリは未報告）。native Waylandでの製品GUI表示、設定保存／変更、GUI後の確定文字列一致・STOP/DONE正常停止は未確認で、実ユーザーデータにも接続していません。詳細と制限は[PropertyAux runtime](docs/propertyaux-runtime.md)および[調査記録](docs/evidence/REPORT.md)を参照してください。
+
+入力方式画面試験の既定stageは`build/input-method-only-ready-20261015-02/`です。明示opt-in trialでは入力方式だけを保存し、他項目は破棄します。起動scriptはstage manifestのSHA256を検証し、stage artifactを上書きしません。native GUIでの保存とGUI後のFcitx readback同期は未確認です。手順と未確認範囲は[PropertyAux runtime](docs/propertyaux-runtime.md)を参照してください。
+
+2026-10-15更新: 最新sourceではprofile lookupを全角数字１文字０〜９および利用者承認済みのcanonical `辞書セット名称` keyに制限し、opaque構文を含むprofile全体にも4096 entry／128 section上限を適用します。辞書名称補完はGUI Getの実値が空／厳密な`""`の場合だけです。normal/ASan CTest 8/8、shim direct/routed fixture、fresh-store実LE kana Save/Finish/readback/restoreはPASSしています。新stage `build/input-method-only-ready-20261015-02/` はaddon・worker・PropertyAuxを含み、SHA256SUMSで検証します。PropertyAuxは明示opt-in時、入力方式のnamed modeのみを保存し、他項目は変更されていても破棄します。今回追加したno-op Save→Finish経路もnormal/ASan CTestとfresh-store実LE Engine/AuxService試験でPASSしました。GUIメニュー・起動terminalでこの制限を明示します。headless検証はnative GUI実操作やGUI後のFcitx readback同期を証明しません。製品binaryは変更していません。根拠・範囲は `docs/evidence/REPORT.md` を参照してください。
+
+利用者報告では辞書セットは10個で、標準辞書セット、人名変換辞書セット、郵便番号辞書セット、アクセサリ辞書セット、オプション辞書セット、一文字入力辞書セット、辞書セット7/8/9/0の順に表示され、正規Linuxインストールでは通常表示されます。connector隔離環境は純正バイナリを使っていても正規インストールのIIIMF環境そのものではありません。したがって正規環境でも非表示／製品不具合と断定せず、まずconnector初期化・接続差を疑います。profile補完は既存profile値を実LEの空値に限って使う限定source compatibilityであり、純正経路再現や表示名のhardcode/fake Getではありません。

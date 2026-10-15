@@ -6,6 +6,11 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 external=$(CDPATH= cd -- "$ATOK_EXTERNAL_DIR" && pwd)
 runtime=$(CDPATH= cd -- "${ATOK_RUNTIME_DIR:-$external/connector-runtime}" && pwd)
+worker_build=${ATOK_WORKER_BUILD_DIR:-$root/build/worker}
+save_optin=
+[ "${ATOK_PROPERTYAUX_ALLOW_KANA_SAVE:-}" = 1 ] && save_optin=--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1
+diag_optin=
+[ "${ATOK_IPC_DIAG:-}" = 1 ] && diag_optin=--env=ATOK_IPC_DIAG=1
 exec docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --security-opt=no-new-privileges --user="$(id -u):$(id -g)" \
     --group-add="$(stat -c %g /var/run/docker.sock)" \
@@ -15,8 +20,10 @@ exec docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --mount "type=bind,source=$runtime,target=$runtime,readonly" \
     --mount type=bind,source=/tmp/opencode,target=/tmp/opencode \
     --env "ATOK_EXTERNAL_DIR=$external" --env "ATOK_RUNTIME_DIR=$runtime" \
+    --env "ATOK_WORKER_BUILD_DIR=$worker_build" \
     --env "ATOK_TEST_IMAGE=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     --env "ATOK_PROPERTYAUX_RUNTIME_IMAGE=${ATOK_PROPERTYAUX_RUNTIME_IMAGE:-}" \
+    $save_optin $diag_optin \
     --env ATOK_TEST_CONTAINER_LIBS=1 --env PYTHONDONTWRITEBYTECODE=1 \
     --workdir "$root" "${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     python3 tools/gui/worker.py "$1"

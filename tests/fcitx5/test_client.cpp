@@ -1308,6 +1308,187 @@ void realAuxCoexistenceTest(const char *workerSocket,const char *auxSocket,const
     unsetenv("ATOK_AUX_SOCKET");
     std::cout<<"PASS real worker + Engine + AUX endpoint: input focus/preedit/candidates, Escape, close, resumed LE commit\n";
 }
+void realKanaSaveTest(const char *workerSocket, bool inactive=false) {
+    char directory[]="/tmp/opencode/atok-kana-e2e-XXXXXX";
+    check(mkdtemp(directory),"kana test private GUI endpoint");
+    const std::string auxSocket=std::string(directory)+"/aux.sock";
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",workerSocket,1);
+    setenv("ATOK_AUX_SOCKET",auxSocket.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    auto payload=[](bool save,bool kana) {
+        Bytes result=integers({4,5,save ? 3u : 2u,5,save ? 3u : 2u,
+                              save ? 0x04200004u : 0x04200003u,17,1});
+        for (const auto &value : {text({0x5165,0x529b,0x30fb,0x5909,0x63db}),
+                                  text({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9})})
+            result.insert(result.end(),value.begin(),value.end());
+        if (save) {
+            auto value=kana ? text({0x30ab,0x30ca,0x6f22}) : text({0xff32,0x6f22});
+            result.insert(result.end(),value.begin(),value.end());
+        }
+        return result;
+    };
+    auto modeReply=[&](bool kana) {
+        Bytes result=integers({4,7,3,7,3,0x04300003,17,1,0,1});
+        auto fields=payload(true,kana);
+        result.insert(result.end(),fields.begin()+32,fields.end());
+        return result;
+    };
+    char arg0[]="atok-kana-real",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+    engine.activate(entry,activation);
+    auto key=[&](fcitx::KeySym symbol,uint32_t hardware) {
+        fcitx::KeyEvent event(&ic,fcitx::Key(symbol,fcitx::KeyStates(),hardware));
+        engine.keyEvent(entry,event); check(event.accepted(),"real kana test key accepted");
+    };
+    auto gui=[&](bool save,bool expectedBefore) {
+        pid_t child=fork(); check(child>=0,"kana GUI protocol peer fork");
+        if (child) return child;
+        try {
+            alarm(10);
+            int peer=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0); check(peer>=0,"kana GUI socket");
+            sockaddr_un address{}; address.sun_family=AF_UNIX; std::strcpy(address.sun_path,auxSocket.c_str());
+            check(connect(peer,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0,"kana GUI endpoint connect");
+            uint32_t id=0;
+            auto request=[&](uint32_t type,const Bytes &body=Bytes{}) {
+                writeBytes(peer,encode({type,1,body},++id));
+                Bytes actual;
+                for (;;) {
+                    auto r=decode(readFrame(peer));
+                    check(r.request==id && r.session==1,"kana GUI response owner/id");
+                    check(r.type!=Error,"kana GUI protocol must not fail");
+                    if (r.type==AuxReply) { check(actual.empty(),"one real AUX response"); actual=r.opaqueBytes; }
+                    else if (r.type==Done) { check(r.code==0,"successful real worker DONE"); return actual; }
+                    else check(false,"unexpected GUI response kind");
+                }
+            };
+            request(Create);
+            check(request(AuxGet,payload(false,false))==modeReply(expectedBefore),"reopened GUI reads actual saved input method");
+            if (save) {
+                auto saved=request(9,payload(true,true));
+                check(saved.size()==36 && u32(saved.data()+20)==0x04300004 && u32(saved.data()+28)==1 && u32(saved.data()+32)==0,
+                      "real Save reply success, not a synthesized acknowledgement");
+                Bytes ignored=integers({4,5,1,5,1,0x04200004,31,0});
+                auto ignoredSection=text({0x7701,0x5165,0x529b,0x30c7,0x30fc,0x30bf});
+                ignored.insert(ignored.end(),ignoredSection.begin(),ignoredSection.end());
+                auto noop=request(9,ignored);
+                check(noop.size()==36 && u32(noop.data()+20)==0x04300004 && u32(noop.data()+24)==31 &&
+                      u32(noop.data()+28)==1 && u32(noop.data()+32)==0,
+                      "real AuxService must route ignored-property no-op before Finish");
+                auto finished=request(9,integers({4,4,0,4,0,0x0420000a,0}));
+                check(finished.size()>=36 && u32(finished.data()+20)==0x0430000a && u32(finished.data()+28)==1 && u32(finished.data()+32)==0,
+                      "real Finish reply after verified readback");
+                check(request(AuxGet,payload(false,false))==modeReply(true),"save readback is kana");
+            }
+            request(Destroy); close(peer); _exit(0);
+        } catch (const std::exception &e) { std::cerr<<"kana GUI protocol peer: "<<e.what()<<'\n'; _exit(2); }
+    };
+    unsigned stage=0; pid_t child=-1;
+    auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+        [&](fcitx::EventSourceTime *timer,uint64_t) {
+            if (!engine.busy()) {
+                if (stage==0) { key(FcitxKey_a,38); stage=1; }
+                else if (stage==1) {
+                    check(ic.inputPanel().clientPreedit().toString()=="あ","initial real LE roman input");
+                    key(FcitxKey_Return,36); stage=2;
+                } else if (stage==2) {
+                    check(ic.commits==std::vector<std::string>{"あ"},"initial real roman commit");
+                    if (inactive) {
+                        ic.focusOut();
+                        fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                    }
+                    child=gui(true,false); stage=3;
+                } else if (stage==3 || stage==4) {
+                    int status=0;
+                    if (waitpid(child,&status,WNOHANG)==child) {
+                        child=-1;
+                        check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"real GUI save/readback peer success");
+                        if (stage==3) { child=gui(false,true); stage=4; }
+                        else {
+                            if (inactive) { ic.focusIn(); engine.activate(entry,activation); }
+                            key(FcitxKey_a,38); stage=5;
+                        }
+                    }
+                } else if (stage==5) {
+                    check(ic.inputPanel().clientPreedit().toString()=="ち","same input context automatically maps kana after GUI Finish");
+                    key(FcitxKey_Return,36); stage=6;
+                } else {
+                    check(ic.commits==std::vector<std::string>({"あ","ち"}) && ic.forwards.empty(),"actual LE commits after mode change, no guessed text");
+                    check(ic.hasFocus(),"GUI protocol must not steal input focus");
+                    instance.eventLoop().exit();
+                }
+            }
+            timer->setNextInterval(5000); timer->setOneShot(); return true;
+        });
+    run(instance.eventLoop(),15000000);
+    if (child>0) { kill(child,SIGTERM); waitpid(child,nullptr,0); }
+    std::cout<<"PASS real Engine/AuxService Save/Finish/reopen readback: roman あ -> kana ち inactive="<<inactive<<"\n";
+}
+
+void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
+    Mock mock([kana,invalid](int fd) {
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"automatic mode initialization order");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto get=readFrame(fd);
+        check(u32(get.data()+8)==AuxGet,"automatic mode comes from real LE property query");
+        check(u32(get.data()+40)==0x04200003,"mode query must be read-only GetProperty");
+        uint32_t token=u32(get.data()+44);
+        Bytes aux=integers({4,7,3,7,3,0x04300003,token,1,0,1});
+        for (const Bytes &value : {text({0x5165,0x529b,0x30fb,0x5909,0x63db}),
+                                  text({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9}),
+                                  invalid ? text({0x003f}) : kana ? text({0x30ab,0x30ca,0x6f22}) : text({0xff32,0x6f22})})
+            aux.insert(aux.end(),value.begin(),value.end());
+        writeBytes(fd,response(get,AuxReply,aux));
+        writeBytes(fd,response(get,Done,integers({0})));
+        if (!invalid) {
+            auto key=readFrame(fd);
+            check(u32(key.data()+8)==Key && u32(key.data()+24)==(kana ? 0xff81u : uint32_t('a')),
+                  "deferred first key uses verified mode, not the manual default");
+            Bytes snap=integers({1,0,0,0,0,0,0,1});
+            auto value=kana ? text({0x3061}) : text({0x3042});
+            snap.insert(snap.end(),value.begin(),value.end());
+            auto decoration=integers({1,2}); snap.insert(snap.end(),decoration.begin(),decoration.end());
+            writeBytes(fd,response(key,Snapshot,snap));
+            writeBytes(fd,response(key,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unknown mode must not guess or replay a key");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-mode-test",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        fcitx::KeyEvent first(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+        engine.keyEvent(entry,first);
+        check(first.accepted(),"first key is held until actual input mode is known");
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    check(ic.inputPanel().clientPreedit().toString()==(invalid ? "" : kana ? "ち" : "あ"),
+                          "verified mode controls frontend kana mapping");
+                    check(ic.commits.empty() && ic.forwards.empty(),"mode probe must not create input output");
+                    instance.eventLoop().exit();
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout<<"PASS verified automatic input mode kana="<<kana<<" invalid="<<invalid<<"\n";
+}
+
 void propertyAuxMenuTest() {
     Mock mock([](int fd) {
         for (auto type : {Create,Focus}) {
@@ -1401,12 +1582,15 @@ int main(int argc, char **argv) {
         }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-kana-save") { realKanaSaveTest(argv[2]); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-kana-save-inactive") { realKanaSaveTest(argv[2],true); return 0; }
         if (argc==2 && std::string(argv[1])=="--aux-coexist") { auxEngineCoexistenceTest(); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux") { realAuxCoexistenceTest(argv[2],argv[3],argv[4]); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
         propertyAuxMenuTest();
+        propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);

@@ -3,12 +3,18 @@
 #include "../host/readonly_policy.h"
 #include "../ipc/wire.h"
 #include "../ipc/aux_wire.h"
+#include "../ipc/kana_save_policy.h"
+#include "../ipc/dicset_profile.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
+#include <fcntl.h>
+#include <linux/magic.h>
+#include <limits.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -16,13 +22,177 @@ static int peer=-1;
 static uint32_t request_id;
 static int ipc_diag;
 static uint32_t diag_type, diag_session;
+static uint32_t save_owner;
+static int save_unknown;
+static int save_expected_mode=-1;
+static int allow_kana_save;
+static int fresh_store_attested;
+static unsigned char gui_role[HOST_SESSIONS];
+static int open_store_root(void)
+{
+    static const char *parts[]={"var","lib","iiim","le","atokx3"};
+    int dir=open("/",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if (dir<0) return -1;
+    for (size_t i=0;i<sizeof(parts)/sizeof(parts[0]);++i) {
+        int next=openat(dir,parts[i],O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+        if (next<0) { close(dir); return -1; }
+        struct stat st;
+        if (fstat(next,&st)<0 || !S_ISDIR(st.st_mode)) { close(next); close(dir); errno=ENOTDIR; return -1; }
+        close(dir); dir=next;
+    }
+    return dir;
+}
+static int attest_fresh_store(void)
+{
+    struct statfs fs; struct stat st;
+    int root=open_store_root();
+    if (root<0) return 0;
+    if (fstat(root,&st)<0 || st.st_uid!=geteuid() || fstatfs(root,&fs)<0 ||
+        (unsigned long)fs.f_type!=(unsigned long)TMPFS_MAGIC) { close(root); return 0; }
+    int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); int saved=errno; close(root);
+    if (users<0) return saved==ENOENT;
+    if (fstat(users,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(users); return 0; }
+    int probe=openat(users,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); saved=errno; close(users);
+    if (probe<0) return saved==ENOENT;
+    if (fstat(probe,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(probe); return 0; }
+    int fd=openat(probe,"atokx3.aen",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    int absent=fd<0 && errno==ENOENT; if (fd>=0) close(fd); close(probe); return absent;
+}
+static int gui_session(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]!=0; }
+    return 0;
+}
+static int read_profile(dicset_profile **out)
+{
+    *out=NULL;
+    int root=open_store_root();
+    if (root<0) return -1;
+    struct stat st; struct statfs fs;
+    if (fstat(root,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0022) || fstatfs(root,&fs)<0 ||
+        (unsigned long)fs.f_type!=(unsigned long)TMPFS_MAGIC) { close(root); return -1; }
+    int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(root);
+    if (users<0) return -1;
+    if (fstat(users,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(users); return -1; }
+    int probe=openat(users,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(users);
+    if (probe<0) return -1;
+    if (fstat(probe,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(probe); return -1; }
+    int fd=openat(probe,"atokx3.aen",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd<0) { close(probe); return -1; }
+    if (fstat(fd,&st)<0 || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1 ||
+        (st.st_mode&077) || st.st_size<0 || st.st_size>1048576) { close(fd); close(probe); return -1; }
+    size_t size=(size_t)st.st_size; char *buf=malloc(size ? size : 1); if (!buf) { close(fd); close(probe); return -1; }
+    size_t used=0; while (used<size) { ssize_t n=read(fd,buf+used,size-used); if (n<0 && errno==EINTR) continue; if (n<=0) { free(buf); close(fd); close(probe); return -1; } used+=(size_t)n; }
+    struct stat after,pathst; if (fstat(fd,&after)<0 || after.st_dev!=st.st_dev || after.st_ino!=st.st_ino || after.st_size!=st.st_size ||
+        after.st_mtim.tv_sec!=st.st_mtim.tv_sec || after.st_mtim.tv_nsec!=st.st_mtim.tv_nsec ||
+        after.st_ctim.tv_sec!=st.st_ctim.tv_sec || after.st_ctim.tv_nsec!=st.st_ctim.tv_nsec ||
+        fstatat(probe,"atokx3.aen",&pathst,AT_SYMLINK_NOFOLLOW)<0 || pathst.st_dev!=st.st_dev || pathst.st_ino!=st.st_ino ||
+        pathst.st_size!=st.st_size || pathst.st_mtim.tv_sec!=st.st_mtim.tv_sec || pathst.st_mtim.tv_nsec!=st.st_mtim.tv_nsec ||
+        pathst.st_ctim.tv_sec!=st.st_ctim.tv_sec || pathst.st_ctim.tv_nsec!=st.st_ctim.tv_nsec) { free(buf); close(fd); close(probe); return -1; }
+    close(fd); close(probe); *out=dicset_profile_parse(buf,size); free(buf); return *out ? 0 : -1;
+}
+static char *utf8_from_units(const uint16_t *s,size_t n)
+{
+    if (n>32768) return NULL;
+    char *out=malloc(4*n+1); if (!out) return NULL; size_t k=0;
+    for (size_t i=0;i<n;++i) { uint32_t c=s[i]; if (!c) { free(out); return NULL; }
+        if (c>=0xd800 && c<=0xdbff) { if (++i>=n || s[i]<0xdc00 || s[i]>0xdfff) { free(out); return NULL; } c=0x10000+((c-0xd800)<<10)+(s[i]-0xdc00); }
+        else if (c>=0xdc00 && c<=0xdfff) { free(out); return NULL; }
+        if (c<0x80) out[k++]=(char)c;
+        else if (c<0x800) { out[k++]=0xc0|(c>>6); out[k++]=0x80|(c&63); }
+        else if (c<0x10000) { out[k++]=0xe0|(c>>12); out[k++]=0x80|((c>>6)&63); out[k++]=0x80|(c&63); }
+        else { out[k++]=0xf0|(c>>18); out[k++]=0x80|((c>>12)&63); out[k++]=0x80|((c>>6)&63); out[k++]=0x80|(c&63); }
+    }
+    out[k]=0; return out;
+}
+static uint16_t *utf8_to_units(const char *s,uint32_t *length)
+{
+    size_t n=strlen(s); if (n>65536) return NULL;
+    uint16_t *out=malloc((n+1)*sizeof(*out)); if (!out) return NULL;
+    size_t i=0,u=0;
+    while(i<n){
+        unsigned char c=(unsigned char)s[i++]; uint32_t cp; unsigned need;
+        if(c<0x80){cp=c;need=0;}
+        else if((c&0xe0)==0xc0){cp=c&31;need=1;}
+        else if((c&0xf0)==0xe0){cp=c&15;need=2;}
+        else if((c&0xf8)==0xf0){cp=c&7;need=3;}
+        else {free(out);return NULL;}
+        for(unsigned j=0;j<need;++j){if(i>=n){free(out);return NULL;}unsigned char d=(unsigned char)s[i++];if((d&0xc0)!=0x80){free(out);return NULL;}cp=(cp<<6)|(d&63);}
+        if((need==1&&cp<0x80)||(need==2&&cp<0x800)||(need==3&&cp<0x10000)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)){free(out);return NULL;}
+        if(cp<0x10000)out[u++]=(uint16_t)cp;
+        else {if(u+2>32768){free(out);return NULL;}cp-=0x10000;out[u++]=(uint16_t)(0xd800+(cp>>10));out[u++]=(uint16_t)(0xdc00+(cp&1023));}
+        if(u>32768){free(out);return NULL;}
+    }
+    if(!u){free(out);return NULL;}
+    *length=(uint32_t)u;return out;
+}
+static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
+                            aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
+                            aux_value *values,unsigned *emitted,uint16_t **allocated)
+{
+    *emitted=0;
+    if (ni!=5 || ns!=24 || request[0]!=5 || request[1]!=24 || request[2]!=0x04200003 ||
+        request[3]<5 || request[3]>14 || request[4]!=23 || out_ni!=7 || out_ns!=47 ||
+        ints[0]!=7 || ints[1]!=47 || ints[2]!=request[2]+0x00100000 ||
+        ints[3]!=request[3] || ints[4]!=1 || ints[5]!=0 || ints[6]!=23) return -1;
+    for (uint32_t i=0;i<47;i++) if (!values[i].units && values[i].length) return -1;
+    if (values[0].length!=input[0].length || (values[0].length && memcmp(values[0].units,input[0].units,values[0].length*sizeof(uint16_t)))) return -1;
+    for (uint32_t i=0;i<23;i++) {
+        if (values[2*i+1].length!=input[i+1].length ||
+            (values[2*i+1].length && memcmp(values[2*i+1].units,input[i+1].units,values[2*i+1].length*sizeof(uint16_t)))) return -1;
+        for (uint32_t j=0;j<i;j++) if (input[i+1].length==input[j+1].length &&
+            (!input[i+1].length || !memcmp(input[i+1].units,input[j+1].units,input[i+1].length*sizeof(uint16_t)))) return -1;
+    }
+    dicset_profile *profile=NULL;
+    if (read_profile(&profile)<0) return -1;
+    char *section=utf8_from_units(input[0].units,input[0].length);
+    if (!section) { dicset_profile_free(profile); return -1; }
+    unsigned known_system_keys=0,known_name_keys=0;
+    unsigned cat=request[3]-4;
+    static const char *sections[]={"辞書セット１","辞書セット２","辞書セット３","辞書セット４","辞書セット５","辞書セット６","辞書セット７","辞書セット８","辞書セット９","辞書セット０"};
+    if(cat<1||cat>10||strcmp(section,sections[cat-1])){free(section);dicset_profile_free(profile);return -1;}
+    for (uint32_t i=0;i<23;++i) {
+        char *key=utf8_from_units(input[i+1].units,input[i+1].length); const char *value=NULL;
+        if (!key) { free(section); dicset_profile_free(profile); return -1; }
+        int found=dicset_profile_lookup(profile,section,key,&value);
+        if(found>=0&&!strcmp(key,"辞書セット名称")){
+            ++known_name_keys;
+            int empty_actual=values[2*i+2].length==0 ||
+                (values[2*i+2].length==2&&values[2*i+2].units&&
+                 values[2*i+2].units[0]=='"'&&values[2*i+2].units[1]=='"');
+            if(empty_actual&&found==0&&value&&*value){
+                uint32_t title_length=0;uint16_t *title=utf8_to_units(value,&title_length);
+                if(!title){free(key);free(section);dicset_profile_free(profile);return -1;}
+                values[2*i+2].units=title;values[2*i+2].length=title_length;allocated[i]=title;++*emitted;
+            }
+        } else if(found>=0) {
+            ++known_system_keys;
+            if (found==0 && value && *value && !values[2*i+2].length) {
+                size_t n=strlen(value); uint16_t *units=malloc((n+1)*sizeof(*units)); if (!units) { free(key); free(section); dicset_profile_free(profile); return -1; }
+                size_t u=0;
+                for (size_t j=0;j<n;) { unsigned char c=value[j++]; uint32_t cp; unsigned need;
+                    if (c<0x80) { cp=c; need=0; } else if ((c&0xe0)==0xc0) { cp=c&31; need=1; } else if ((c&0xf0)==0xe0) { cp=c&15; need=2; } else if ((c&0xf8)==0xf0) { cp=c&7; need=3; } else { free(units); free(key); free(section); dicset_profile_free(profile); return -1; }
+                    for (unsigned x=0;x<need;++x) { if (j>=n) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; } unsigned char d=value[j++]; if (!d || (d&0xc0)!=0x80) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; } cp=(cp<<6)|(d&63); }
+                    if ((cp<0x80 && need) || (cp<0x800 && need>1) || (cp<0x10000 && need>2) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; }
+                    if (cp<0x10000) units[u++]=(uint16_t)cp; else { cp-=0x10000; units[u++]=0xd800+(cp>>10); units[u++]=0xdc00+(cp&1023); }
+                }
+                values[2*i+2].units=units; values[2*i+2].length=(uint32_t)u;
+                allocated[i]=units;
+                ++*emitted;
+            }
+        }
+        free(key);
+    }
+    if (known_system_keys!=10||known_name_keys!=1) { free(section); dicset_profile_free(profile); return -1; }
+    free(section); dicset_profile_free(profile); (void)sid; return 0;
+}
 static const char *type_name(uint32_t type)
 {
     switch (type) {
-    case W_CREATE: return "CREATE"; case W_FOCUS: return "FOCUS";
+    case W_CREATE: return "CREATE"; case W_CREATE_GUI: return "CREATE_GUI"; case W_FOCUS: return "FOCUS";
     case W_KEY: return "KEY"; case W_LOOKUP: return "LOOKUP";
     case W_DESTROY: return "DESTROY"; case W_STATE: return "STATE";
-    case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET";
+    case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -109,12 +279,13 @@ static int aux_command_allowed(const uint32_t *v,uint32_t ni,uint32_t ns)
         return ni>=2 && v[0]==ni && v[1]==ns;
     return 0;
 }
-static int aux_get(const wire_message *m)
+static int aux_get(const wire_message *m, int saving)
 {
     uint32_t index=0,ni=0,ns=0; aux_value *input=NULL,*output_values=NULL;
     uint32_t out_ni=0,out_ns=0; IMAuxDrawCallbackStruct *reply=NULL;
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
-    unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, guard=0;
+    unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
+    uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
     /* Decode strings separately from the integer prefix; all offsets are bounded by codec. */
     if (m->length<12 || wire_u32(m->data)!=4) goto done;
     ni=wire_u32(m->data+4); ns=wire_u32(m->data+8); index=4;
@@ -123,8 +294,33 @@ static int aux_get(const wire_message *m)
     integers=calloc(ni,sizeof(*integers));
     if (!integers) { result=-2; goto done; }
     for (uint32_t i=0;i<ni;++i) integers[i]=wire_u32(m->data+12+4*i);
-    if (!aux_command_allowed(integers,ni,ns)) goto done;
+    if (saving) {
+        const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+        int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
+        if (ni<3) goto done;
+        if (save_unknown) { result=-3; goto done; }
+        if (integers[2]==0x04200004) {
+            if (ni==5 && ns==1) {
+                if (save_owner && save_owner!=m->session) { result=-3; goto done; }
+                if (integers[0]!=5 || integers[1]!=1 || integers[3]==0 || integers[4]!=0) goto done;
+            } else if (save_owner || ni!=5 || ns!=3 || integers[0]!=5 || integers[1]!=3 ||
+                integers[3]==0 || integers[4]!=1) goto done;
+            if (!enabled) { result=-3; goto done; }
+        } else if (integers[2]==0x0420000a) {
+            if (!enabled && ni==4 && ns==0 && integers[0]==4 && integers[1]==0 &&
+                integers[2]==0x0420000a) { result=-3; goto done; }
+            if (!kana_finish_allowed(integers,ni,ns,enabled,1)) goto done;
+            if (save_owner!=m->session) { result=-3; goto done; }
+        } else goto done;
+    } else if (!aux_command_allowed(integers,ni,ns)) goto done;
     if (aux_wire_decode(m->data,m->length,&index,&ni,&input,&ns)<0) goto done;
+    if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14 &&
+        (ni!=5 || ns!=24 || integers[0]!=5 || integers[1]!=24 || integers[4]!=23)) { result=-3; goto done; }
+    if (saving && integers[2]==0x04200004) {
+        const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+        int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
+        if (ns==1 ? !kana_noop_save_allowed(integers,ni,input,ns,enabled) : !kana_save_allowed(integers,ni,input,ns,enabled)) goto done;
+    }
     if (readonly_style_query_shape(integers,ni,ns) &&
         !readonly_style_units(input[0].units,input[0].length)) goto done;
     texts=calloc(ns ? ns : 1,sizeof(*texts)); storage=calloc(ns ? ns : 1,sizeof(*storage));
@@ -142,6 +338,7 @@ static int aux_get(const wire_message *m)
         if (host_readonly_begin(integers[2])<0) { result=-2; goto done; }
         guard=1;
     }
+    attempted=1;
     if (host_aux_get(m->session,4,(int)ni,(const int *)integers,(int)ns,texts,&reply)<0) { result=-2; goto done; }
     called=1;
     if (!reply || reply->count_integer_values<0 || reply->count_integer_values>4096 ||
@@ -154,6 +351,19 @@ static int aux_get(const wire_message *m)
         if (!out_integers) { result=-2; goto done; }
         for (uint32_t i=0;i<out_ni;++i) out_integers[i]=(uint32_t)reply->integer_values[i];
     }
+    if (saving) {
+        uint32_t command=integers[2];
+        int noop=command==0x04200004 && ns==1;
+        if ((command==0x04200004 && (out_ni!=6 || out_ns!=0)) ||
+            (command==0x0420000a && ((out_ni!=6 && out_ni!=7) || out_ns!=0)) ||
+            out_ni<6 || out_integers[0]!=out_ni || out_integers[1]!=out_ns ||
+            out_integers[2]!=command+0x00100000u || out_integers[4]!=1 || out_integers[5]!=0 ||
+            out_integers[3]!=integers[3]) { result=-2; goto done; }
+        if (command==0x04200004 && !noop) {
+            save_owner=m->session;
+            save_expected_mode=(input[2].length==3 && input[2].units[0]==0x30ab) ? 1 : 0;
+        }
+    }
     output_values=calloc(out_ns ? out_ns : 1,sizeof(*output_values));
     if (!output_values) { result=-2; goto done; }
     for (uint32_t i=0;i<out_ns;++i) {
@@ -163,7 +373,40 @@ static int aux_get(const wire_message *m)
         output_values[i].length=(uint32_t)t->char_length;
         output_values[i].units=(uint16_t *)t->text.utf_chars;
     }
+    if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
+        if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
+    }
     if (aux_wire_encode(4,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
+    if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
+    if (saving && integers[2]==0x0420000a) {
+        static uint16_t section_units[]={0x5165,0x529b,0x30fb,0x5909,0x63db};
+        static uint16_t key_units[]={0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9};
+        uint32_t get[]={5,2,0x04200003,19,1};
+        IMText query[2]={{.encoding=UTF16_CODESET,.char_length=5},
+                         {.encoding=UTF16_CODESET,.char_length=7}};
+        query[0].text.utf_chars=section_units; query[1].text.utf_chars=key_units;
+        IMAuxDrawCallbackStruct *readback=NULL;
+        host_aux_get_done(m->session); called=0;
+        int read_rc=host_aux_get(m->session,4,5,(const int *)get,2,query,&readback);
+        int mode=-1, valid=0;
+        if (read_rc>=0 && readback && readback->count_integer_values==7 &&
+            readback->count_string_values==3 && readback->integer_values && readback->string_values) {
+            uint32_t ints[7]; aux_value values[3];
+            for (int i=0;i<7;++i) ints[i]=(uint32_t)readback->integer_values[i];
+            for (int i=0;i<3;++i) {
+                IMText *t=&readback->string_values[i];
+                if (t->encoding!=UTF16_CODESET || t->char_length>32768 ||
+                    (t->char_length && !t->text.utf_chars)) break;
+                values[i].length=(uint32_t)t->char_length;
+                values[i].units=(uint16_t *)t->text.utf_chars;
+                if (i==2 && kana_mode_from_reply(ints,7,values,3,19,&mode)==0 && mode==save_expected_mode)
+                    valid=1;
+            }
+        }
+        if (read_rc>=0) host_aux_get_done(m->session);
+        if (!valid) { save_unknown=1; result=-2; goto done; }
+        save_owner=0; save_expected_mode=-1;
+    }
     if (ipc_diag) {
         fprintf(stderr,"IPC_DIAG stage=aux_reply_ints request=%u session=%u cmd=0x%08x ni=%u ns=%u ints=",
                 m->request,m->session,integers[2],out_ni,out_ns);
@@ -174,7 +417,9 @@ static int aux_get(const wire_message *m)
     }
     result=0;
 done:
+    if (saving && attempted && result<0) save_unknown=1;
     if (called) host_aux_get_done(m->session);
+    for (size_t i=0;i<23;++i) free(profile_allocations[i]);
     if (guard && host_readonly_end()<0) result=-2;
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);
@@ -194,14 +439,16 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_STOP) {
         if (m->session || n) err=E_REQUEST;
         else stop=1;
-    } else if (m->type==W_CREATE) {
+    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
+        else if (m->type==W_CREATE_GUI && (!allow_kana_save || !fresh_store_attested)) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
+            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI); } }
         }
     } else if (!s) err=E_SESSION;
     else switch (m->type) {
@@ -224,9 +471,18 @@ static int dispatch(const wire_message *m)
         else if (host_destroy(m->session)<0) err=E_ENGINE;
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
-    case W_AUX_GET: {
-        int rc=aux_get(m);
-        if (rc<0) err=rc==-2 ? E_ENGINE : E_REQUEST;
+    case W_AUX_GET: case W_AUX_SAVE: {
+        int saving=m->type==W_AUX_SAVE;
+        if (saving) {
+            int busy=0;
+            for (int i=0;i<HOST_SESSIONS;++i) {
+                host_session *item=host_slot(i);
+                if (item && (item->ui.preedit.length || item->ui.visible)) busy=1;
+            }
+            if (busy) { err=E_STATE; break; }
+        }
+        int rc=aux_get(m,saving);
+        if (rc<0) err=rc==-2 ? E_ENGINE : rc==-3 ? E_STATE : E_REQUEST;
         break;
     }
     default: err=E_REQUEST;
@@ -249,6 +505,9 @@ int main(int argc,char **argv)
     setvbuf(stderr,NULL,_IONBF,0);
     const char *diag_env=getenv("ATOK_IPC_DIAG");
     ipc_diag=diag_env && strcmp(diag_env,"1")==0;
+    const char *save_env=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    allow_kana_save=save_env && strcmp(save_env,"1")==0;
+    fresh_store_attested=allow_kana_save && attest_fresh_store();
     if (argc!=3) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock\n",argv[0]); return 2; }
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;

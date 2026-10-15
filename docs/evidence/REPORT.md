@@ -1724,3 +1724,480 @@ Docker内でPython計画5件・メニュー7件、通常／ASan/UBSanのCTest各
 ### メニュー反復起動とキャンセル後の入力復帰の実機確認
 
 利用者が「入力→プロパティ表示→キャンセルボタン→プロパティ表示→キャンセルボタン→入力」を実機で試せたと報告。Fcitxメニュー経由の表示、キャンセル後の再表示、および2回目のキャンセル後の入力再開を利用者確認済みとする。今回のtrial ID・入力文字列・確定文字列・終了コードは追加採取していないため、GUI後の確定文字列一致、STOP/DONE正常停止、保存／設定変更、native Wayland製品GUI対応の証明には拡張しない。既知の実行経路はホストXWayland。利用者の依頼によりメニュー追加分もコミットする。
+
+### kana-mode保存のshim接続と隔離検証（2026-10-14）
+
+opt-in `ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1`時に限り、PropertyAux shimが実LEの`04300003` Get replyを借用値から所有copyしてbaseline化し、native bulk Saveをbaselineの完全一致key setと比較して対象の「漢字入力モード」だけへ絞る処理を接続した。同値ならsectionのみのN=0 no-op Save、対象値だけが「カナ漢」／「Ｒ漢」間で異なる場合はN=1 Saveとし、その他の差分・未知key・不正shapeは拒否する。workerの実AUX_REPLYだけをnative replyとして返し、N=1成功後・同じownerのFinish時のみW_AUX_SAVEを送る。通信不確定時に再送せず、既定読み取り専用と他のPropertyAux書込み拒否を維持する。製品資産のrepo内コピーは行っていない。
+
+隔離staging `/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/build/kana-native-ready-20261014-02/`に32bit worker、GTK2 shim、Fcitx addon/clientを構築。通常CTest 6/6、ASan/UBSan CTest 6/6、PropertyAux plan 6件・menu 7件、style query、shim ABI contract、bad worker ID拒否がPASS。fresh store実LE worker試験ではdefault save拒否、invalid label／preedit拒否、Save→wrong-owner Finish拒否→no-op ACK→Finish→Get／別GUI context／input context再読出し→「ち」commit→restart後restoreを確認。Fcitx Engine/AuxServiceはactive・inactive双方でSave/Finish/reopen readbackと「ち」commitがPASS。証跡は`build/kana-save-e2e-9adbb91ccd47/`、`build/kana-save-e2e-b4ebbb4233e5/`、およびstaging直下のactive/inactive controller log。
+
+既存`tests/propertyaux/test_shim_contract.c`はopt-out/default read-only、GET経路、shim ABIとID不一致を確認するが、opt-in native bulk Save／Finish経路は実行しない。そのためshim native Save/Finish→実LE ACKの一連試験は未実施であり、native GUI保存の成功とは扱わない。baselineの正確なkey setに一致しないnative omission（例: LE側のpair省略）はfail-closedの制限として残し、codec／未知encodingを推測していない。`test_readonly_fop.sh`はworker-scope fixtureのlink時にkana policy関数未解決で失敗した（fixture link行にpolicy実装がない）；このtest／fixtureは変更していない。GUI、native Wayland、ホスト設定、通常ユーザーデータは試していない。
+
+### kana baselineのmulti-section保持とshim opt-in mock契約（2026-10-14）
+
+親セッションが作成したREDの`test_kana_baseline.c`／`test_shim_kana.c`を変更せず利用した。失敗原因はGet replyを`ni=5`として扱っていたshimと、baselineが直近section一つを保持していたこと。shimは`ni=7`のGet replyを受け、worker replyのrequest ID/session IDおよびreply tokenと元のGet要求tokenの一致を照合する。baselineは借用値をcopyし、section単位で最大64件、baseline管理領域込み累積1 MiBまで保持する。Save時にsection名、完全なkey集合、変更差分を照合し、重複・既知key omission・他sectionの値変更を拒否する。対象canonical「入力・変換」sectionの「漢字入力モード」以外の差分は拒否する。他sectionの既知keyは値を完全維持する場合のみscalar N=0 no-opへ通す。対象モードはRoman baselineから「カナ漢」への変更のみ許可し、値をSave成功扱いでbaselineへ先行反映しない。取得・検証・容量失敗はfail-closed。
+
+新規staging `build/kana-native-ready-20261014-03/`で32bit shim／launcher／mock契約を構築。multi-section C unit、opt-in shim pipe契約（Get `ni=7`→不許可他設定差分→bulk `0x62`をN=1対象Saveへ縮約→同値bulkをN=0へ縮約→Finish ACK）、既存shim ABI contract／bad worker ID、PropertyAux plan 6件・menu 7件、readonly FOP 3 fixtureをPASS。標準CTest 6/6、ASan/UBSan CTest 6/6、既存unit suiteおよびkana policy/baseline sanitizer試験PASS。readonly worker-scope fixtureの許可されたrunner link行へkana policy実装を追加した。mock shim契約が検証するACKはfixture workerが作るもので、製品LEからのACKではない。
+
+同stagingのworkerとFcitx addon/clientによるfresh-store実LE Engine/AuxService試験はactive／inactive双方PASS（Save／Finish／reopen readback、`あ`→`ち`）。これはFcitx addon経路の実worker確認であり、GTK2 shimを通したnative PropertyAux Save/Finish実LE往復、製品GUI保存、ユーザーデータ保存の証拠ではない。試行ログは`build/kana-save-e2e-89e0bac6f140/`、`build/kana-save-e2e-52cdc8b5501b/`。native GUI、native Wayland、通常ユーザーデータは未試験。既知key omissionや未知encodingは引き続き拒否する。
+
+### GTK2 shim kana Save/Finishのfresh-store実LE往復（2026-10-14）
+
+親セッションが作成した`tests/propertyaux/test_shim_real_kana.c`を変更せず、`tools/build_propertyaux.sh`から`test_shim_real_kana`を32bit `-Wall -Wextra -Werror`で追加buildした。専用`tools/docker/check-propertyaux-real-kana.sh`はtrusted controllerだけにDocker socketを渡し、worker／shim clientを別containerで実行する。両containerはnetwork無効・UID 1000・cap-drop ALL・no-new-privileges。実LE workerはfresh store tmpfs、元製品mount readonly、外部runtime overlay readonly、workerとshim client双方でkana-save opt-inを明示。clientはstage `/test`をreadonly mountし、Docker socket・製品GUI・host GUIへ接続しない。`/tmp/opencode`配下のprivate 0700 socket dirはworker/client間で共有し、run後に消去する。workerは`build/kana-native-ready-20261014-03/worker/atok-worker`、GTK2 bridge/test binaryは新規`build/kana-native-ready-20261014-04/propertyaux/`を使用した。ログは`build/propertyaux-real-kana/{shim,worker}.log`。
+
+実LE試験はPASS。GTK2 shimのnative pipe経由GetでRoman初期値を読み、kana bulk Saveをworkerへ送り、同baseline unchanged RomanをN=0 no-op Save、Finish、再Getでkanaを検査し、そのfresh read baselineからRomanへ戻すSave／Finish、最終GetでRomanを照合した。`iiimcf_destroy_handle`後にworkerはsocket EOFを正常処理しexit 0。これは隔離fresh storeにおける実LEのshim往復であり、製品GUI操作・native Wayland・通常ユーザーデータへの保存成功ではない。
+
+初回は古い`build/worker/atok-worker`を誤選択し、workerがSave requestをE_REQUESTで拒否した（ログ上、初回Getは成功、Saveはcode 1）。runnerをstage `-03` worker指定に修正した後、Save/Finish/N=0/再Getまで成功したが、restore Saveがworkerへ届かずtest alarm=20秒で停止した。shim logはrestore前の実Getによりkana stateがbaseline化された後、Roman restore pipe requestで停止していた。根因は`kana_baseline_prepare_save`が初回Roman modeのみを許容し、fresh read後のkana→Roman復元を拒否すること。既知の二つのmode（Roman／kana）のいずれをfresh readで観測しても、次のSaveではその現modeからもう一方へ変える場合だけ対象keyを通すようruntime policyを修正し、再Getのcurrent baselineを維持した。`test_shim_real_kana.c`のassertionやfixtureは変更していない。新しいbaseline unit assertionでkana再読出し後のRoman restoreも確認した。
+
+再実行ではshim logにGet / bulk kana Save（N=1）/ unchanged Roman N=0 / Finish / Get kana / restore Roman Save（N=1）/ Finish / Get Romanが順に記録され、worker logでは対応するAUX_GET/AUX_SAVE全件DONE=0とEOF disconnectを確認。mock回帰は別に`test_style_queries`、`test_shim_contract`、bad worker ID拒否、`test_shim_kana`がPASS。これらmockのACKはfixture由来で、実LE試験の代用として扱わない。baseline unitは通常実行とASan/UBSanでPASS。save-policy unitは通常実行でPASSしたが、単体ASan/UBSan実行では`AddressSanitizer:DEADLYSIGNAL`連続表示・exit 139が発生し、verbosity有効の再試行はruntime interceptor警告（printf/pthread/xdr/crypt等）後に初期化・終了0となったため、この単体sanitizer結果は不安定／inconclusiveとしてPASS扱いしない。既存のstage -03でのCTest通常6/6・ASan/UBSan 6/6は別の過去検証であり、この単体再試行の代替証拠ではない。実LE成功とmock成功を別証拠として扱い、GUI／ユーザーデータの試験範囲は拡張しない。
+# 2026-10-14 — kana input-mode screen-test stage
+
+Compared the current settings/PropertyAux path with `main`'s older Fcitx config and
+readback flow: changing the connector XKB setting does not write ATOK settings. The
+experimental PropertyAux save remains scoped to the Kana mode keyset. Fcitx input
+mode changes only after successful Save/Finish completion and an actual LE readback;
+unknown completion/readback fails closed, with no automatic replay. KanaKeymap remains
+customizable. Strict baseline keyset/catalog validation is retained; a native GUI bulk
+save may therefore be rejected. No schema/codec allowance was broadened.
+
+Added environment-based build selection for the GUI launcher and a user-run screen
+trial wrapper. Built a separate `build/kana-screen-ready-20261014-01/` stage (addon,
+32-bit worker, GTK2 bridge) in Docker; normal addon CTest 6/6, propertyaux plan tests
+7/7, menu plan tests 7/7. `tests/unit` discovery on the host was not a valid run: the
+host lacks `make` and the IIIMF build environment; do not interpret its 2 errors as
+product test failures. Real-shim fresh-store integration passed using this worker and
+bridge, with a unique log directory. SHA256SUMS is stored alongside the staged output.
+The output directories are write-protected against accidental edits, not cryptographic
+immutability.
+
+Manual GUI save, restart/readback through the actual product window, native Wayland
+input, and full native GUI bulk-save compatibility remain unverified. Screen procedure
+is in `docs/propertyaux-runtime.md`; do not alter the strict reject path to force a GUI
+save.
+
+### GUI IPC diagnostic environment propagation (2026-10-14)
+
+The kana screen-trial wrapper exports `ATOK_IPC_DIAG=1`, but the normal (non-strace)
+PropertyAux Docker plan previously forwarded that flag only for `--trace-startup`.
+Consequently this trial path did not enable the bridge's metadata diagnostics. Updated
+the argv planner to forward the diagnostic flag when the host environment explicitly
+sets it, without enabling strace or changing the default environment. This makes
+metadata-only shim command-count/status logging available on a subsequent launch;
+payloads, dictionary names, and values are not logged. This is a diagnostic plumbing
+fix only, not a finding about the kana-save rejection cause. No existing GUI container
+was restarted and no new GUI trial was run; there is no new trial log or screen result.
+
+### PropertyAux dictionary-set catalog Get against fresh LE (2026-10-14)
+
+Used the exact external fixture `/tmp/opencode/paux-dicset-fixture-20261014a/dicset-get-request-fixture.json` (SHA256 `f5f8bda02ae0ebedabe8e5d5ba280237dc714597161ff4dd8e23a8a4a344db`) without copying it into the repository or substituting any section/key. The fixture generated the ten `0x04200003` Get requests, each with 23 keys; every AUX_REPLY matched reply shape, request category echo, section marker, and all 23 requested key positions, and every request completed without worker/protocol error. No values, dictionary names, or paths were written to output.
+
+Ran the current `src/worker/main.c` build `build/dicset-get-20261014a/worker/atok-worker` (SHA256 `b6ef1d17f0e75bb3abf6923343c13e4e4ec4c48364872830256b53e0e60d2c36`) in `atok-x3-test:bookworm`: trusted host controller only, worker UID 1000, network disabled, read-only root/product/config/runtime mounts, fresh 32 MiB store tmpfs, private UID-owned socket directory, no kana-save opt-in, and no SAVE/Finish request. Get was the only PropertyAux operation after CREATE/focus. Worker transcript: `/tmp/opencode/dicset-get-investigation-20261014b/worker-current-source.log`; metadata-only harness: `/tmp/opencode/dicset-get-investigation-20261014b/run5.py`.
+
+Metadata totals across ten sections: `has_name=10/10`, name length 2 UTF-16 units each, dictionary slots nonempty 20/110, empty returned values 100, and normalized dictionary paths resolving to files under the read-only product root 0. The required native-GUI basic-name gate (all empty or all ten present) therefore passes; this does not establish that a GUI's own catalog or dictionary path resolution is identical. Existing product config files were inspected by path/stat only; `/opt/atokx3/share/original/atokx3.aen` exists as a possible profile seed source, while no `.aen` existed in the fresh store immediately before Get and one existed immediately after the ten Gets. This count transition is observed, but the exact seed/open/copy source for that fresh-store file was not traced, so it is not attributed to the catalog values. No GUI, profile edit, dictionary read, or user store was involved. Current evidence does not explain why GUI had reported a basic-dictionary rejection; a GUI-side/catalog-comparison trace or read-only resolution of the returned slot values would be needed before assigning that cause.
+
+#### Slot-value shape and worker-build cross-check (2026-10-14)
+
+Repeated the exact ten-section/23-key Get fixture with `build/kana-screen-ready-20261014-01/worker/atok-worker` (SHA256 `6e5103c628154a3298e4f9b9a7ccddb8848e5c46a65fb14c18ebbc6229713b9e`) in a separate fresh store, using the same network-disabled, UID-1000, private-socket, read-only product/config/runtime setup; no SAVE/Finish request was sent. It produced the same shape and totals as the source build: 10/10 names present, 20/110 nonempty dictionary slots, 100 empty returned values, and 0 product-root file resolutions. Fixture echo/shape checks passed for all ten requests. Transcript and metadata-only harness are `/tmp/opencode/dicset-get-investigation-20261014b/worker-screenstage.log` and `run-screenstage.py` (outside the repository).
+
+Without recording any slot strings, the 20 nonempty values classify syntactically as 10 basenames and 10 composite values; none is absolute, relative-with-directory, or numeric. None could be normalized as an absolute path beneath the product root. Thus the prior “0 files exist” result is not evidence of missing dictionaries: these strings have not been established as filesystem paths, and `fileexists=0` has no diagnostic meaning if they are names/IDs or composite metadata. No product format decoder or path interpretation was attempted. Existing `/etc/opt/atokx3` files and `/opt/atokx3` tree were only read/stat inspected; dictionary contents were not read. Whether composites contain aliases/IDs and how either shape maps to a GUI dictionary entry remain pending the independent GetFileInfo/catalog contract investigation.
+
+The two worker binaries differ by hash. The current source diff adds the kana-save command path/guards, while the ordinary AUX_GET path used here remains the same apart from a `saving=false` parameter and conditional save-only branches; the observed equal reply counts corroborate no count effect for this fixture, not full equivalence. Denominators are distinct: 23 keys were requested in each of 10 requests (230 key positions), whereas the reported slot total is 11 slots × 10 sections = 110. The `empty returned values=100` metric is the harness's separate reply-value counter, not `110 - 20` and not a count of missing files; the response also carries name/key-associated values, so it must not be presented as the complement of the slot count. Cause of the GUI rejection remains unresolved.
+
+#### Native dictionary-file catalog Get and sysdic-key comparison (2026-10-14)
+
+Extended the existing metadata-only host controller outside the repository at `/tmp/opencode/catalog-dicset-investigation-20261014a/run.py`; it read the exact catalog fixture `/tmp/opencode/paux-dicset-fixture-20261014a/catalog-request.json` and the exact ten-section fixture above. It ran `build/kana-screen-ready-20261014-01/worker/atok-worker` (SHA256 `6e5103c628154a3298e4f9b9a7ccddb8848e5c46a65fb14c18ebbc6229713b9e`) in `atok-x3-test:bookworm`, UID 1000, network disabled, read-only product/config/runtime mounts, fresh 32 MiB store tmpfs and private socket directory. The only PropertyAux operations were CREATE/focus, one catalog Get (`0xff200007`, category `0x14`), ten fixture Gets (`0x04200003`), and STOP; no Save/Finish was sent. No GUI or user store was involved.
+
+The real catalog reply arrived through the worker with integer header `[7,48,0xff300007,0x14,1,0,12]`, 48 strings and thus 12 four-string records. This records the observed bounded shape; version/kind integer meanings were not decoded. Catalog record names were held in memory only and compared as exact UTF-16BE bytes against the returned sysdic slot values; no normalization, splitting, path interpretation, or names/values were printed. All ten fixture Gets retained the expected reply shape, section marker, 23 keys, and successful status. Per section the byte-exact comparison found 0 matching and 1 unmatched nonempty candidate slot; totals were `match_count=0`, `unmatched_count=10`. The 10/10 two-unit set names remained present. The reply record count and category/status fields demonstrate the catalog request completed, but do not alone prove how a live GUI's request reaches this worker.
+
+This is new positive evidence for a catalog/slot-key disagreement under the exact fresh-LE fixture, consistent with the separately confirmed GUI strcmp contract; it is not proof of the original GUI failure's complete cause. In particular, the other dictionary slot values were empty, and the nonempty unmatched value's format/meaning is still unknown. No dictionary paths were resolved or dictionary contents read; earlier `fileexists=0` results remain non-diagnostic. The run did not capture per-operation FOP enumeration/denial diagnostics, so whether the read-only FOP affects catalog construction remains untested. Next RED should exercise the actual catalog response through the GUI/worker forwarding path and assert byte-exact sysdic matching with metadata-only output; do not synthesize catalog records or weaken the guard. If matching stays zero, request independent expert decoding of the opaque slot/library mapping before proposing a code change.
+
+#### Expanded read-only AUX Get run (2026-10-14)
+
+Created and ran the external metadata-only harness `/tmp/opencode/paux-dicset-fixture-20261014a/readget_harness.py`; raw replies and worker log are saved beside it (`*.reply.bin`, `readget-worker.log`). It uses the exact three contract fixtures in that directory and the screen-stage worker `build/kana-screen-ready-20261014-01/worker/atok-worker`. The controller alone has Docker access. Worker ran UID 1000, network disabled, read-only root/product/config/runtime mounts, fresh 32 MiB store tmpfs, and private mode-0700 socket directory. No SAVE/Finish codes 04/0a/08/09/0b were issued; `0xff200004` is the distinct read-only dictionary-attribute Get. No GUI or user store was involved.
+
+Sequence on one fresh worker: CREATE(session 1), catalog `0xff200007` (`[4,0,cmd,0x14]`), attributes `0xff200004` (fixture-derived `[5,N,cmd,0x18,N]`, N exact catalog names), WinInfo `0xff200006` (`[4,0,cmd,0x1c]`), ten exact `0x04200003` fixture Gets, one read-only negative-control Get with category 15 (outside fixture set range 5–14), then STOP. Catalog AUX_REPLY had integers `[7,48,0xff300007,0x14,1,0,12]`, 48 strings / 12 records. Attribute reply had ni=79, ns=12, existence true=12/12, nonzero version=12/12, system kind=0, user kind=12 (classification follows the supplied contract: kind integer 2=system, other=user). WinInfo reply integers were `[4,0,0xff200006,0x1c]`; discriminator `ints[3]==0x1d` was false. Each of ten valid dicset Gets had the expected reply header/echo, 47 strings, and successful DONE (10/10); each reported a meaningful non-whitespace set name, one nonempty sysdic slot, and nonempty userdict value. Exact comparison after stripping a pair of surrounding quote bytes found zero matches across the 11 compared sysdic candidates per set (0/110; 11 misses each). The category-15 negative control returned AUX_REPLY with ni=7, ns=47, echo=15, status field=1 and successful worker DONE; this records the bounded status only and does not assign undocumented semantics to status 1. Only booleans/counts and reply hashes were printed; values/names were not included.
+
+This run directly establishes those read replies/statuses for this worker and fresh store. The negative control changed only the category selector and stayed within the same read-only Get command; it is not a malformed wire-shape test. It does not establish GUI propagation, opaque slot-value meaning, or cause of any GUI error. A malformed-shape Get was not sent because no independent byte-level malformed request contract was supplied. No current-dictionary-index inference was made (the fixture explicitly leaves its writer unresolved). No source, tests, or guard was changed by the harness run; the REPORT entry is metadata-only.
+
+#### Correction: screen-stage dicset wire decode (2026-10-14)
+
+The preceding paragraph's `one nonempty sysdic slot` and `0/110` comparison are invalid: its consumer selected the wrong string positions from the 47-string reply. Do not use that comparison as evidence of catalog/slot disagreement. The exact saved replies were re-parsed by an external metadata-only harness at `/tmp/opencode/paux-dicset-wiredecode-20261014T2015/analyze.py` (summary: `metadata-summary.json`); no worker restart was needed. The codec7 behavior used is C `strtok(value, ",")`: runs of commas/empty fields are skipped, at most seven nonempty tokens are retained, and token contents are not whitespace-trimmed or quote-decoded. System keys are the ten schema entries at indices 2–11 of the 23-key fixture; selected means ASCII case-insensitive token 0 equals `ON`, and catalog matching uses bounded token 2 followed by POSIX basename and exact string equality.
+
+Verified metadata: catalog shape is 12 records (all 12 names nonempty); the saved attribute reply has 12/12 existence and 12/12 nonzero version per the earlier contract decode. All ten section Gets have valid expected shape and successful DONE. For each slot 0–9, all ten system-dictionary key/value pairs are present but their returned values are empty; each slot therefore has `sys_selected=0`, `selected_matched=0`, `selected_unmatched=0`, `selected_name_empty=0`, `sys_value_empty=10`, `sys_keys_missing=0`. Across all slots: 100 empty system values and no selected names to compare. This is a wire-state observation, not evidence that catalog records mismatch, and it does not establish which profile/default source produced the empty values. Synthetic codec7 checks passed 8/8 (normal, repeated/leading/trailing commas, empty-token skipping, ASCII case, no quote processing, no whitespace trim, seven-token bound); POSIX basename trailing-slash and root edges also passed. Only synthetic inputs were used for these cases. No SAVE/Finish, GUI, repository source/test/guard change, product-value output, or user data was involved.
+
+Static decoding confirms the supported comparison mechanics but does not locate the consumer-side state initialization/default-profile source. The dictionary-configuration question remains unresolved: empty Get values explain the absence of selected dictionaries in this wire reply, while why those ten fields are empty and whether the GUI's initial manager fields differ remain unproven. The previous recommendation to investigate raw-name/catalog mismatches is superseded. Smallest next RED: drive the exact read-only Get reply through the isolated GUI/worker forwarding contract and assert that empty dictionary fields stay unselected while the 12-record catalog remains intact; separately capture metadata-only initial GUI manager selection state before user action. Do not edit/save profile data or modify source/guards before that test distinguishes initial-field/default seeding from reply-forwarding behavior.
+
+#### Read-only source-profile key-count control (2026-10-14)
+
+Privately parsed only exact UTF-8 INI section/key names from the external
+`root/opt/atokx3/share/original/atokx3.aen`; no profile values or section contents
+were emitted or copied. All ten exact dictionary-set sections and all ten
+`辞書セット名称` keys exist and have nonempty values. Against the exact ten
+`システム辞書１`…`システム辞書０` keys used by the read-only wire fixture, the
+source profile contains 20/100 keys and 15/100 nonempty values (per section,
+present-key counts are 3,4,3,4,1,1,1,1,1,1; nonempty counts are 3,4,3,4,1,0,0,0,0,0).
+The fresh-LE Get result above instead has all 100 requested keys present and
+100/100 returned values empty. Thus the external source profile is not wholly
+empty, but a direct comparison does not prove the LE should source those values
+for this PropertyAux query or that this file seeded the generated user profile.
+
+`local_fop.c` passes the requested path directly to POSIX `open` (no profile
+path rewrite) and the current host does not set `ATOKCONFDIR`. Existing read-only
+diagnostic transcript `docs/evidence/fcitx5-keyboard-comments-2026-10-05/taishou-comments-end-20261005.log`
+records successful opens of both `/opt/atokx3/share/original/atokx3.aen` and
+`/var/lib/iiim/le/atokx3/users/probe/atokx3.aen`; it does not record contents,
+copy semantics, or dictionary-profile lookup results and predates this exact
+worker/Get run. Earlier fresh-Get metadata records no user `.aen` before the
+first Get and one after, but did not retain/parse its metadata. No FOP denial is
+established for the dictionary-set Gets; the existing read-only guard is only
+activated for its documented style-query shape. Therefore default-file seeding,
+current fresh-profile contents, and the reason the ten LE return values are empty
+remain unresolved. Do not copy the product default into a store or change FOP,
+schema, or save policy on this evidence alone.
+
+#### Fresh-store exact dicset Get with local-open trace (2026-10-14)
+
+Built an investigation-only worker from a private copy of the connector source in
+Debian Bookworm, using the external IIIMF source tree read-only. The only source
+instrumentation logs `local_open` path, flags, returned fd, and error; it leaves
+the original `open` call arguments and return behavior unchanged. The controller
+ran in a network-disabled Bookworm container (Docker socket available only to
+that controller); its worker used UID 1000, the existing read-only product,
+configuration, runtime, and source mounts, a fresh persistent store, and the
+existing private socket/peer-UID checks. No SAVE/Finish/STOP request was sent.
+
+After CREATE, the controller sent only the ten exact `0x04200003` requests from
+the fixture (categories 5–14, 23 keys each); all ten received AUX replies and
+successful completion. On the newly generated user profile, the ten exact
+sections contained 20/100 requested system-dictionary keys and 15/100
+nonempty values. The actual Get returned 0/100 nonempty system-dictionary
+values. This run opened the product-default `.aen` successfully once and the
+generated user `.aen` successfully 124 times; the trace records paths and open
+metadata only, not file contents. The product-default source profile's
+independent metadata count is 15/100 nonempty values (above). These counts do
+not establish why the Get result differs or prove the source of profile seeding.
+
+Fresh store: external
+`investigation/connector-stores/dicset-get-iss2rcjr/`. Private metadata
+summary and open trace: `/tmp/opencode/dicset-investigation-20261014/`.
+The exact fixture and product assets remain outside Git; no dictionary values
+were copied or reported. Investigation worker SHA256:
+`628a6003cbd325f3bcefa808d0103b154dad096ed28b99138eb5eeabdba6d363`.
+
+## 2026-10-14 config Get dynamic observer (counts only)
+
+Isolated fresh-store LE run, read-only observer overlay on the config provider
+(original bytes unchanged; observer + private traces live only under
+`/tmp/opencode/newpriv-dicsetget-20261014T2115`). Worker wire replies for the
+10 dicset Gets were byte-identical to the existing saved fixture.
+
+- provider registered: yes (observer load ok, both original symbols resolved)
+- context callback calls: 230 (10 Gets x 23 keys); hits (ret!=0): 120
+  - hit with empty out: 100; hit with nonempty out: 20 (quote-placeholder 10, value 10)
+- profile callback (GetProfiles2) calls: 122; returns success: 122; empty out: 0
+- profile path null count: 0; path matches fresh user store bool: true (122/122)
+
+Conclusion: sys100-empty is caused by context hit with empty out (fallback
+skipped at LE 0x4ce86 test eax/jne). Fallback itself never failed in this run;
+providers were registered and reached. Full evidence note:
+`investigation/evidence/append-20261014-config-get-probe.md` (outside repo).
+
+## 2026-10-14 public FOCUS lifecycle dicset Get check
+
+Ran a separate fresh-store experiment with the uninstrumented external baseline
+runtime (no config observer overlay), the exact saved 23-key / ten-category
+`0x04200003` Get fixture, and only ordinary IPC CREATE, FOCUS, AUX_GET, and
+STOP operations. The worker ran network-disabled, UID 1000, product/config and
+runtime mounts read-only, fresh user-store tmpfs, private socket, and normal
+peer-UID validation. Worker: `build/kana-screen-ready-20261014-01/worker/atok-worker`
+(SHA256 `6e5103c628154a3298e4f9b9a7ccddb8848e5c46a65fb14c18ebbc6229713b9e`);
+runtime core SHA256 `b4f1f555844f60a4439b925622f41e9e8084c5add44fc3c785e23b9674c9d448`.
+
+Sequence was CREATE(1) → ten Gets before focus → FOCUS(1,1) → ten Gets →
+FOCUS(1,0) → ten Gets → CREATE(2), left unfocused → ten Gets. All 40/40
+replies passed exact shape, command/category, section, key-echo, and reply-echo
+validation. For every phase all ten sets had a nonempty/valid set-name value;
+each had 1/11 returned system-dictionary values nonempty and 10/11 empty.
+Thus the exact system-key results did not change across focus-in/out and were
+also the same on a newly created unfocused context. Focus and unfocus emitted
+no COMMIT or FORWARD. No KEY, LOOKUP, SAVE, or Finish operation was issued;
+there was no learning input or requested profile save. This distinguishes the
+public focus lifecycle from the previously observed unfocused-context result:
+FOCUS alone does not make the system-dictionary values appear. This does not
+test GUI host behavior or profile persistence beyond the fresh-store run.
+
+Private controller, logs, and runtime copy: `/tmp/opencode/dicset-focus-lifecycle-20261014-01/`.
+
+### Correction (2026-10-14): focus lifecycle sys-dictionary counts withdrawn
+
+The preceding `1/11 nonempty, 10/11 empty` interpretation is invalid. The fixture
+has 23 keys, but only `keys[2:12]` are the ten system-dictionary keys
+(`システム辞書１`…`システム辞書０`). The old helper counted `v[2:13]` (11 entries),
+thereby including a non-system setting, and used denominator 11. Its 23-key echo
+validation remains distinct from this faulty count. The helper now extracts reply
+values by exact key mapping (`dict(zip(replytexts[1::2], replytexts[2::2]))`)
+and requires exactly ten system keys for each category.
+
+No raw reply payloads or saved stdout metadata were present in the private run
+directory, so before-focus, after-focus, after-unfocus, and context-2 system
+nonempty counts cannot be recomputed read-only. All four earlier system counts
+are withdrawn; no replacement count is claimed. Inspection also confirms the
+helper never compared phase values against one another, so the previous statement
+that phase values were identical is withdrawn. The helper did validate/echo all
+23 fixture keys, but this does not validate the former system counts.
+
+This correction does not affect the independent dynamic observation of 100
+context hits with empty output and the associated skipped fallback; it remains
+the observed decoding/root-cause issue. However, the lifecycle data do not
+establish whether Focus improved system dictionary values. Corrected helper and
+audit metadata: `/tmp/opencode/dicset-focus-lifecycle-20261014-01/run.py` and
+`/tmp/opencode/dicset-focus-lifecycle-20261014-01/metadata-correction-20261014-01.json`.
+
+### Fresh rerun with corrected counts and saved raw replies (2026-10-14)
+
+Re-ran the lifecycle check in a new private directory
+`/tmp/opencode/dicset-focus-lifecycle-20261014-02/` and unique Docker container
+`dicset-focus-lifecycle-20261014-02`. This was a fresh worker/store; the prior
+directory and its artifacts were not changed. The controller used the exact
+fixture `/tmp/opencode/paux-dicset-fixture-20261014a/dicset-get-request-fixture.json`:
+23 keys, with exactly `keys[2:12]` as the ten system keys. It decoded the 47
+reply strings as `dict(zip(strings[1::2], strings[2::2]))`, verified all 23 key
+echoes and reply/category/section shape for every reply, and asserted exactly
+10 system values per set. The section-name echo and the value for `keys[0]`
+were not counted as system dictionary values.
+
+The sequence was CREATE(1), 10 Gets before focus, FOCUS(1), 10 Gets, FOCUS(0),
+10 Gets, CREATE(2) left unfocused, then 10 Gets. All 40/40 replies passed
+validation; each phase had 10/10 nonempty valid set-name values. Corrected
+system-key counts (nonempty/empty across ten sets) were: before focus **0/100
+and 100/100**; after FOCUS(1) **0/100 and 100/100**; after FOCUS(0) **0/100
+and 100/100**; context 2 unfocused **0/100 and 100/100**. Thus the prior 1/11
+interpretation remains withdrawn; with the correct ten-key denominator the
+actual result is no nonempty system dictionary values in any phase.
+
+The harness explicitly compared the ordered raw UTF-16 key/value pair contents
+for each set, excluding reply token/context metadata, section echo, and other
+header metadata. Against before-focus, exact pair values matched in 10/10 sets
+after FOCUS(1), 10/10 after FOCUS(0), and 10/10 in the new unfocused context.
+FOCUS(1) and FOCUS(0) emitted no COMMIT or FORWARD. No KEY, LOOKUP, SAVE, or
+Finish request was issued; only public FOCUS/AUX_GET lifecycle operations (plus
+CREATE/STATE/STOP) were used.
+
+Worker was the unmodified `build/kana-screen-ready-20261014-01/worker/atok-worker`
+(SHA256 `6e5103c628154a3298e4f9b9a7ccddb8848e5c46a65fb14c18ebbc6229713b9e`).
+The unmodified external runtime used baseline `atokx3core.so` SHA256
+`b4f1f555844f60a4439b925622f41e9e8084c5add44fc3c785e23b9674c9d448` and
+`atokx3config.so` SHA256
+`9d61cacf13a9fc1edd9826087d5c66a08d4d75d1b19fae1c34a14784cd014023`. The
+worker ran as UID 1000 with network disabled, product/config/runtime mounts
+read-only, fresh store tmpfs, private mode-0700 socket directory and normal
+peer-UID checks; Docker root socket access was limited to the host controller.
+Worker exited 0. No host config, GUI, user home, packages, or source/tests/guard
+files were changed.
+
+All 40 raw AUX_REPLY payloads are retained privately (mode 0600) under
+`/tmp/opencode/dicset-focus-lifecycle-20261014-02/raw/`; metadata-only summary
+and external harness are `metadata-result.json` and `run.py` in the same
+directory. Raw payloads contain dictionary-setting values and remain outside
+the repository. The aggregate raw-file checksum-list checksum is
+`85426875d446415504d289a9f9c60dbf8bcb8649e72ee240bcfad9cac0c2af44`.
+
+Conclusion: in this fresh-store test, Focus did **not** make system dictionary
+values appear; corrected results also show exact pair-value equality across all
+tested phases. This does not establish behavior in a GUI or a persisted profile.
+
+## 2026-10-14 fresh-store GUI辞書Get互換
+
+辞書セット画面のGet要求について、GUI roleかつopt-in済みで起動時fresh tmpfs attestationを通過したworkerだけを対象に、実LEの応答中の空システム辞書値をprivate profileから補完する処理を追加した。未知カテゴリGetは通常どおり転送し、対象カテゴリのGet shape・category/section一致・一意なキーechoを検査する。未知profile値の内容は保持し、値や辞書名の記録は行わない。profile parserの試験データは合成fixtureのみ。
+
+Docker `atok-x3-test:bookworm` で32bit workerをbuildし、`build/dicset-compat-ready-20261014-02/worker/atok-worker` を使用した隔離fresh-store実LE試験はPASS: opt-out CREATE_GUI拒否、通常roleの入力方式GetとGUI roleの同Get一致、辞書カタログとの選択名照合、通常roleのGet前後不変、attestation不成立時のCREATE_GUI拒否。profile parser ASan/UBSan単体、Makefile `make test`（LeakSanitizer不安定のため `ASAN_OPTIONS=detect_leaks=0`）、Fcitx5 addon CTest 7/7、kana Save/Finish/readback/別context commit回帰もPASS。GTK2 real-shim Save/Finish試験もPASSし、workerは通常EOF終了した。
+
+`tests/unit/test_readonly_fop.sh` は今回workerのprofile parser統合後、fixture worker sourceに `src/ipc/dicset_profile.c` のlinkがなくリンク失敗した。テスト変更は行っていない。実GUI・実ホーム・native Waylandでの確認は行っていない。製品設定／辞書・ユーザーデータはリポジトリへコピーしていない。
+
+## 2026-10-15 profile境界修正・検証結果
+
+`tests/unit/test_dicset_profile.c` のRED期待値に合わせ、lookup可能なsection/key suffixを全角数字１文字（０〜９）に限定した。未知section/keyはopaqueとして保持しつつ、parserの二次探索を有限にするため4096 entry・128 sectionでfail-closedする。単体試験はDocker ASan/UBSanでPASS。`tests/unit/test_readonly_fop.sh` のfixture worker compileへ `src/ipc/dicset_profile.c` を追加し、readonly FOP suiteはDockerでPASSした（assertion変更なし）。
+
+fresh-store profile読取ではtmpfs root ownerを従来どおり実効UIDに限定した上でgroup/other write bits (`0022`) を拒否し、profile fdのfstat前後およびpath上のinode・size・mtime・ctime一致を必須化した。これは読取中の同一inode変更やpath差替えを検出してfail-closedにする補強であり、既存UID/socket/peer検査は緩めていない。
+
+Docker `atok-x3-test:bookworm` で `make test` はPASS。`make check-propertyaux` はbuild、plan/menu、style/shim contractまではPASSしたが、既存 `test_shim_kana` 実行がstatus 2となり完走しなかった。個別の失敗位置をここでは特定しておらず、kana shim統合全体をPASSとはしない。`test_readonly_fop.sh` 単独は再実行してPASS。
+
+新stage `build/dicset-compat-ready-20261015-01/` のworkerとPropertyAux artifactはDockerで生成した。`atok-x3-test:bookworm` imageにcmakeおよびFcitx開発依存がなく、addon再buildとCTest 7/7、実LE `check_dicset_compat.py` の新worker実行を完了できなかった。従ってstageは未完成でGUI起動に使用しない。旧stage `build/dicset-compat-ready-20261014-02/` は変更していない。生成物hash: worker `c3d0846a2c2af4f2858218fb90a890776a5cbd260cc0789a8713911fb77027ae`; `propertyaux/libiiimcf.so.3` `c84fe642a240415e458c97e29555c7ebfb1f2c4c5e470715c83ca3f34520c662`; `libiiimp.so.1` `dbb9fb1f221e10bbecbd4eec6e628382e711aee7ce67ceaea018cdc1fdb7eac6`; launcher `5330b0ccfaac6d7688ed1a21e559a283450c3b8bd4d53ceaaefd64b689623ba5`.
+
+製品catalogとの辞書名matchは当時旧stage試験の事前証拠のみで、新stageの再確認ではなかった。GUI未確認。互換範囲はknown-shape GUI Getに限り、未知要求・保存・他設定の許可拡大は行わない。辞書画面validation解消を成功扱いしない。全検証はnetwork無効Docker内で行い、製品treeはread-only、storeはfresh tmpfs、ホスト設定や製品資産は変更・repo取込していない。
+
+## 2026-10-15 GUI Get辞書セット名称の限定補完
+
+利用者の明示承認を受け、既存のsource-compatibility Getに追加の限定項目として`辞書セット名称`だけを対象にした。承認の範囲は設定の保存・更新ではなく、既知Get replyの表示値補完のみ。profile parserはcanonical section `辞書セット`＋全角数字１文字と、exact key `辞書セット名称`の組だけをlookup可能にした。user dictionaryなど他keyのlookup拒否は維持。
+
+GUI roleのknown Getについて、実LEの名称値がゼロ長、またはUTF-16で厳密に二重引用符2文字(`""`)の場合に限り、安全に読んだ同じcanonical sectionのprofile名称が存在し非空なら、その値をquote stripping済みUTF-8からUTF-16へ変換して補う。profile名が欠落／空／変換不能ならsynthetic nameを作らず元replyを維持（変換不能は全reply fail-closed）。実LEがその他の非空名称を返した場合は一切上書きしない。システム辞書10件の件数検査は名称とは独立に保持し、既存のsection/category一致も先に厳密検証する。user dictionary、学習値、他のprofile value、Save/Finish許可には拡張なし。
+
+保存replyを正しく再parseした親セッションの照合では、40/40セット名がempty stringではなく、引用符のみの2文字`""`だった。従来「10/10のnonempty名称、各2 code unitあり」と解釈した記録は誤りであり撤回する。この誤判定は今回のGet補完範囲追加の根拠となった。証跡本文・このREPORTへ辞書名や生の名称値は転載していない。
+
+親追加RED（`test_dicset_profile.c`の合成fixture keyと`check_dicset_compat.py`の厳密な空値条件）を変更せず、Docker `make test`を`ASAN_OPTIONS=detect_leaks=0`でPASS、`test_readonly_fop.sh` PASS、worker/PropertyAux shimを再build。実LE fresh-store `check_dicset_compat.py` はPASSし、通常role Get不変、各GUI replyで空／`""`名称の実profile補完、10 system-keyの別カウント、catalogに含まれる選択辞書の照合、unattested storeでのGUI role拒否を検証した。通常roleに対する補完なしも同runで検証。Dockerのfresh tmpfsは既定world-write modeでprofile root guardに拒否されたため、テストrunnerとGUI worker/propertyaux runnerのfresh store mountに`mode=0700`を指定し、guardを弱めずattestation条件へ合わせた。
+
+最新worker SHA256 `5de78887d19f6151588c4fef9b6e074b56f498a1540b6173cc2a2c42baaddf65`。既存PropertyAux shim SHA256 `c84fe642a240415e458c97e29555c7ebfb1f2c4c5e470715c83ca3f34520c662`。Docker imageにcmake/Fcitx開発依存がないため最新sourceのaddon再buildとCTest 7/7は未実施。従って`build/dicset-compat-ready-20261015-01/`はworker/shimを含むがaddon未生成の未完成stageであり、GUI起動に使わない。native GUI未確認。validationが解消するとは主張しない。
+
+### 2026-10-15追記: 新stage整備・先行記録の訂正
+
+上記2039行の「addon未生成／未完成stage」は追記時点では正しかったが、その後の親セッション作業でstageが完成しており、現状説明としては撤回する。`build/dicset-compat-ready-20261015-01/`には最新source由来addon、worker、PropertyAux runtimeが存在する。親報告のDocker通常CTest 7/7、`ATOK_SANITIZE=ON`の`fcitx5-san` CTest 7/7（`ASAN_OPTIONS=detect_leaks=0`）、実LE `AuxService --inactive`／kana-save readback headless回帰PASSを受領した。保存後の`あ→ち`証跡は`build/kana-save-e2e-a47f83e7074e`。LSanは無効化されているのでリーク検証成功とは主張しない。native GUI保存成功とFcitx実LE readbackによるmode同期は未確認である。
+
+起動script `tools/gui/start-kana-screen-trial.sh` のdefaultをこのstageに更新し、`ATOK_KANA_SCREEN_STAGE` overrideを維持した。必須addon/worker/PropertyAux runtime存在確認後、stage相対pathの`SHA256SUMS`を検証する。manifestは実行artifact5件を対象とし、別cwdでもscriptがrepo rootを基点にstageを解決してからstage内でhash照合する。新stageのmanifest（別途保存、旧stage／既存log不変更）:
+
+```text
+fa727b888c7408edd18f58c7773226f40bbcacfde58510ea2d17c053b0203f24  fcitx5/atokx3.so
+5de78887d19f6151588c4fef9b6e074b56f498a1540b6173cc2a2c42baaddf65  worker/atok-worker
+5330b0ccfaac6d7688ed1a21e559a283450c3b8bd4d53ceaaefd64b689623ba5  propertyaux/propertyaux-launcher
+c84fe642a240415e458c97e29555c7ebfb1f2c4c5e470715c83ca3f34520c662  propertyaux/libiiimcf.so.3
+dbb9fb1f221e10bbecbd4eec6e628382e711aee7ce67ceaea018cdc1fdb7eac6  propertyaux/libiiimp.so.1
+```
+
+profile `root mode 0700` attestationに合わせ、既存GUI/実LE runnerのfresh tmpfs指定もmode=0700となっている。安全検査は緩和していない。GUI role補完はsource-compatibilityであり、従来のopaque LE replyをそのまま扱う場合と区別する。利用者承認範囲はGUI roleのknown-shape Getにおける実LE空値／厳密な`""`への、許可済みsystem dictionary keyおよびcanonical `辞書セット名称`のprofile補完だけ。設定の保存範囲、通常role、非空実値、user dictionary、学習値、他keyは拡張しない。製品binaryは無変更。
+
+このstageはcompiled＋headless passをもって画面試験準備済みとするだけで、GUI成功を意味しない。辞書画面の基本dictset error解消、native GUIでの保存、保存後Fcitx実LE readbackによるmode同期はいずれも未確認。表示停止時に無言の再試行をせず停止・log pathを共有する利用者手順を`docs/propertyaux-runtime.md`に記載した。実画面の起動は行っていない。
+
+### 2026-10-15追記: launcher/controller stage伝搬のRED修正
+
+親追加RED `test_worker_controller_forwards_selected_stage` が、`tools/gui/worker.sh` のDocker controller argvに`ATOK_WORKER_BUILD_DIR=<selected stage>`がなく、controller内`worker.py`が旧`build/worker`へfallbackする不具合を検出した。shellは選択stage（未指定時は従来どおり`$root/build/worker`）をcontrollerへ明示転送する。`ATOK_IPC_DIAG`は値が厳密に`1`の場合だけcontrollerへ渡し、通常未指定時は伝搬しない。controller内`worker.py`もこの明示opt-inだけを実worker containerへ転送する。既存worker.pyのselected build symlink/directory検査、UID/socket/peer checks、network無効、readonly product/runtime mounts、fresh store `mode=0700`を保持し、guardを緩めていない。
+
+親REDを含むDocker plan suite 9/9、PropertyAux menu suite 7/7 PASS。`tests/fcitx5/check_gui_trial.py`は指定外部資産、`ATOK_TEST_IMAGE=atok-x3-test:bookworm`、container libraries、selected stage workerを明示して実行し、Fcitx addon isolated profile、fresh-store real-LE headless input/lifecycle、signal/duration stopまでPASS。ユーザーGUIは起動していない。`ATOK_IPC_DIAG=1`を用いた再実行もPASSし、flagはcontroller→workerに限定して伝わる。trace payloadは取得・記録していない。新stage `SHA256SUMS --check --strict`、shell構文と`git diff --check`もPASS。
+
+利用者提供情報として、辞書セットは10件であり、表示順は標準辞書セット／人名変換辞書セット／郵便番号辞書セット／アクセサリ辞書セット／オプション辞書セット／一文字入力辞書セット／辞書セット7／8／9／0、正規Linuxインストールでは通常表示されるとの報告を記録する。connector隔離環境は純正binaryを動かしても正規インストールのIIIMF環境そのものではない。ゆえに正規環境でも非表示・製品不具合と断定せず、connector側の初期化／接続差をまず疑う。source profileの空値補完はこの経路を再現するものではなく、承認済みknown-shape Getだけの限定互換である。表示名のhardcode、fake Get値、互換scope拡大はしていない。
+
+## 2026-10-15: native GET型 kana Save/Finishの限定転送
+
+利用者がfresh trial `csC0yKYA`でPropertyAuxを表示し、dictcheckを通過した一方、kana保存時のnative `create_aux_getvalues_event`（event type `0x80005`、class 4、command `0x04200004`、`ni=5, ns=213`）が拒否され、worker Saveは0件だったと報告した。これは、shimの既存保存処理がSET型`0x80003`だけを対象にし、GET型`0x80005`側の`allowed_command()`にもSave/Finishがなかったためと確認した。旧mainのhost_property経路でもnative GET型Saveの使用を確認している。以前の診断では拒否branchに到達せず、baseline差異理由を観測できていなかった。
+
+`src/propertyaux/shim.c`を最小変更し、GET型のcommand `0x04200004`（Save）と`0x0420000a`（Finish）だけを既存のopt-in、baseline、kana-only validation、pending/owner guardに合流させた。worker operationは引き続き`W_AUX_SAVE=9`であり、`W_AUX_GET=8`へSaveを混ぜない。baseline取得、通常のGET、SET metadata登録、style/query allowlist、unknown Save command、opt-out拒否は維持。metadata-only診断はGET型Saveでもvalidator拒否理由・pair counts・key fingerprintを記録する。未確認のGUI保存を成功扱いせず、worker DONE／実LE ACK／readback依存も変えていない。
+
+Docker検証では合成shim fixtureのGET型Save/Finishをdirect worker roleおよびrouted AuxService roleで実行し、baseline GET→他key変更拒否→妥当なbulk Save ACK→unchanged/no-op Save ACK→native GET型Finish ACKまで確認した。`ATOK_IPC_DIAG=1`のGET Save fixtureでは拒否reason=`other_changed`、`changed_mode=1`、`changed_other=1`、expected/actual pairs=`2/2`と、妥当な変更の`accepted`およびworker request/reply/DONE=0を実際に観測した（synthetic fixtureのkey fingerprintのみで製品値ではない）。従来pipe Save/Finish direct/routed回帰、opt-out/read-only contract、bad worker ID、style queryもPASS。Docker `atok-x3-test:bookworm`で新stageのPropertyAux buildと`test_readonly_fop.sh`、plan 9/9、menu 7/7を確認。`atok-x3-fcitx5:resolute`の通常CTests 7/7およびASan/UBSan CTests 7/7もPASS（`ASAN_OPTIONS=detect_leaks=0`、LSan成功とは扱わない）。新stage `build/save-diagnostic-ready-20261015-01/`には最新sourceのaddon、worker、PropertyAux artifactsとessential artifact 5件だけを対象にした`SHA256SUMS`があり、manifest照合PASS。mutable build cache/logはmanifest対象外。fresh-store実LE GTK2 shim kanaの既存pipe Save/Finish/readback回帰もPASSし、worker normal EOF exit 0。
+
+実LE harness `tests/propertyaux/test_shim_real_kana.c`はpipe Save/Finishを試験し、今回のnative GET型Saveを送るfixtureは持たない。実LEにnative GET型Save→Finish→readback/restoreを通す試験は未実施であり、必要な場合は親セッションへharness変更の可否を確認する。利用者による実GUI保存、保存後の実LE readback/mode同期は未確認。製品GUIを起動せず、製品treeはread-only、storeはfresh、ホスト設定・製品binary・製品資産を変更／repo取込していない。
+
+## 2026-10-15: AuxService socketでのshim CREATE role誤送信
+
+利用者報告のtrial `XucjHen2`でPropertyAux画面が起動せず、既存ログ
+`/tmp/opencode/atok-gui-XucjHen2/propertyaux-menu/launch-70efa2bb48384d7bb8b7ad8ec21d267a/propertyaux.log`
+に `shimworker_control id=1 type=10`、続いてFcitx AuxService `error=1`、shim `create_context=1001`
+を確認した。shimは `ATOK_AUX_SOCKET`（Fcitx GUI-local AuxService）と
+`PAUX_WORKER_SOCKET`（worker直結）を同一endpointとして扱い、kana opt-in時に常に
+`CREATE_GUI(10)`を送っていた。AuxServiceのGUI-local protocolは`CREATE(1)`を受けてworker roleを
+割り当てるため、最初のcontext生成時点で拒否されていた。これは辞書画面処理より前のpacket role不一致。
+
+`src/propertyaux/shim.c`では接続時に選択したendpoint roleを保持し、AuxService経由はopt-inの有無に
+かかわらず`CREATE(1)`、worker直結は従来どおりopt-in時だけ`CREATE_GUI(10)`とした。roleは
+handle破棄時にクリアし、環境変数の後変更で接続roleが入れ替わらない。GUI-localのsession 1/2と
+worker context割当ては変更していない。AuxService側でGUI roleを拡大許可する変更やguard緩和はしていない。
+
+既存未コミットRED test `tests/propertyaux/test_shim_kana.c`のendpoint分岐を維持して実行し、direct
+worker opt-inとrouted AuxService mockの双方でPASS。PropertyAux plan/menu・style query・readonly
+contract/bad worker ID・shim kana contractもPASS。Docker `atok-x3-test:bookworm`（network none、UID
+1000、外部tree read-only）で実施。既存Docker image `atok-x3-fcitx5:resolute`
+（sha256:4631edda45313f22410900f6d6d0a0f6b214bb037d06bd6f10943c58b3bbe466）でCTest 7/7 PASS。
+AuxService unit suiteも含むが、shim→実AuxService→workerのcombined CREATE往復を一つのassertで
+検証するheadless試験は今回構成できず未実施。GUI/live controller試験は行わず、既存終了記録exit 0のまま。
+
+新しい`build/dicset-compat-ready-20261015-02/`を作成し、旧stage
+`dicset-compat-ready-20261015-01`は変更せず、旧stageのfcitx5 addon/workerを引継ぎ、新PropertyAux
+shim一式で差し替えた。新stageの`SHA256SUMS`を再生成し全記載artifactを検証した。screen-trial
+launcherのdefaultを新stageへ更新（`ATOK_KANA_SCREEN_STAGE` overrideは維持）。実GUIでの表示確認は
+未実施であり、このstage作成をGUI成功とは扱わない。
+
+## 2026-10-15: native GET型Save/Finishの実LE読み戻し
+
+親セッションが`tests/propertyaux/test_shim_real_kana.c`を、純正と同じ
+`iiimcf_create_aux_getvalues_event`によるSave/Finishに変更してDocker内で実行した。
+実LEのGetでローマ字を確認後、GET型Save→pipe型の変更なしSave→GET型Finish→
+実Getでかなを確認し、GET型Save/Finishでローマ字へ復元、実Getで復元確認までPASS。
+各Save/Finishの実返信とDONE=0を確認し、workerは通常EOFでexit 0。
+この試験は単項目の実LE経路であり、純正GUIの106項目一括保存成功を示すものではない。
+
+使用worker/bridgeは`build/save-diagnostic-ready-20261015-01/`。
+最新test binaryだけを別出力`build/get-save-real-20261015-01/propertyaux/`へ作成し、
+旧stageを上書きしていない。ログは`build/get-save-real-20261015-01/logs/`。
+初回runner呼出しは`ATOK_RUNTIME_DIR`未指定で起動前に失敗し、同変数を設定して再実行した。
+製品・runtimeは読取専用、network無効、UID 1000、private socket、fresh tmpfsの条件を維持。
+製品GUI・実ホームは未使用。GUIの保存許可範囲は入力方法一項目のまま。
+
+## 2026-10-15: 入力方式だけ保存policy
+
+利用者が明示承認した保存範囲を「入力方法だけ保存」に限定した。native bulk Saveに他の差分が
+含まれてもそれらをworkerへ渡さず、入力・変換sectionのnamed `漢字入力モード`（Ｒ漢／カナ漢）のみを
+実LEへ書く。対象mode不変時・非対象sectionでは、実workerのzero-pair no-op Saveを使い、opt-in policyの
+pending ownerを保持して実Finishまで要求する。missing/unknown/duplicate target、unknown mode、invalid
+shape/valueはfail-closed。従来strict APIとflag未設定時のother-change拒否は維持した。
+
+追加pure API `kana_baseline_prepare_mode_only` と `tests/unit/test_kana_mode_only.c` は、既知baselineに対する
+target mode変更＋other差分がmode pair一件だけを選ぶこと、mode不変時はzero pair、厳密APIがother差分を
+拒否すること、未知mode/重複key/誤command・sectionが拒否され非対象sectionはno-opになることを確認。
+native Save payload内の有効な未知非target keyも値として転送しない。
+
+既存の未コミット `tests/propertyaux/test_shim_kana.c` を変更せず使い、PropertyAux fixtureへstrict default、
+new mode-only env、native GET型Save/Finish、direct worker／routed AuxService roleを追加実行した。
+mode-only fixtureはother keyを意図的に変更したdraftでもmock workerがmode pairだけを受信することをassertし、
+legacy strict fixtureは同じ差分を拒否した。Docker `atok-x3-test:bookworm`（network none、UID 1000）で
+`make check-propertyaux`全件PASS。Docker `atok-x3-fcitx5:resolute`でpure helper＋addon build、通常CTest 8/8と
+ASan/UBSan CTest 8/8 PASS（`ASAN_OPTIONS=detect_leaks=0`でLSanは無効）。
+
+新immutable `build/input-method-only-ready-20261015-01/` を旧stageから別directoryに作り、addon・worker・
+PropertyAux bridgeを今回sourceでbuildし、`SHA256SUMS`生成後に全5 artifactを検証した。既存stageと製品資産は
+変更していない。既存`tools/propertyaux_real_kana_runner.py`は明示時のみnew policy envをclient containerへ
+転送する（worker containerへは転送しない）ようにした。同runnerでfresh tmpfs store上の実LE native
+GET/Save/Finish、kana mode readback、roman restore/readbackまでPASSし、workerは正常EOF exit 0。今回のログは
+`/tmp/opencode/input-method-only-real-20261015-02/`に保存し、既存証跡は上書きしていない。stage manifest
+SHA256は`c7b31db3883e1bec9ed770599ae74b98557419836c8c1398c8aca31dab38bb3f`。
+実LE helperはother-key差分を含まないため、その分離根拠はpure/mock testsであり、他設定値の実LE不変性を
+実証したとは扱わない。native GUI、GUI後のFcitx readback同期、入力contextでの「あ/ち」確認は未実施。
+
+GUI menu labelはnew env時に「ATOKプロパティ（入力方法だけ保存・他は破棄）」を表示し、起動scriptと
+terminalにも制限を明記した。metadata-only diagnosticsにはpolicy、changed counts、expected/actual/retained/
+discarded pair countsを出し、値や辞書名は出さない。説明を`README.md`、`docs/ipc-v1.md`、
+`docs/propertyaux-runtime.md`へ追記。
+変更はsource-only。network disabled、外部製品mount read-only、UID 1000/private socket、fresh storeを維持し、
+製品binaryや実ホームを変更・接続していない。保存済みログは上書きしていない。
+
+## 2026-10-15: mode-only backendの非target保存値と入力切替の追加確認
+
+専用の新規fresh workerを使い、入力方法のscalar Save/Finish前後に同じworker内の生成profileを
+メモリ上で比較した。全304項目のうち非target 303項目について、かな保存後・ローマ字復元後とも
+変更・追加・削除は0。各保存後の実Getも期待modeに一致し、workerはexit 0。
+helperはrepo外`/tmp/opencode/newuniqueprivate/mode_only_profile_audit.py`。
+profile本文・保存値は出力やrepoへの取込みを行わず、比較はメモリ内のみ。
+この確認は通常CREATEでのscalar backend保存であり、GUIの一括payloadを使った試験ではない。
+一括payloadから他値を転送しない根拠は前節のshim mock/pure試験と区別する。
+
+親セッションは最新stage `build/input-method-only-ready-20261015-01/` のworkerとFcitx test clientで、
+headless実LE Engine/AuxServiceのinactive caseをDocker内実行した。保存・Finish・別GUI contextでの
+読み戻し後、同じ入力contextが物理Aキーの「あ」から「ち」へ切り替わり、実commitも一致した。
+証跡は`build/kana-save-e2e-a93f813d30b0/`。これらを実GUIでの一括保存成功とは扱わない。
+
+## 2026-10-15: no-op native SaveのAuxService転送とFinish
+
+利用者のfresh trial `kP3UN8F6`で、最初のmode Saveはworkerへ転送され、実LEから
+`AUX_REPLY`（6整数、`0x04300004`）とDONE=0を受けた。一方、次のnative zero-pair
+no-op Save（command `0x04200004`, `ni=5/ns=1`, token 31, pair count 0）は、
+Fcitx `AuxService::validAuxPayload`のshape検査が`ns=3`のみ許可していたためworker到達前に
+local ERROR=1となった。shim error=1001→GUI peer close→save callback false→input client中断、
+worker EOF exit=0、controller cleanup SIGTERM=15の順を確認した。最初の実LE mode writeは
+既に行われていたが、Finish未完了なので保存transactionの成功とは扱わない。fresh storeは破棄済み。
+この試験で製品asset／実ユーザーデータは使っていない。
+
+`src/fcitx5/aux_service.cpp`を限定修正し、Save commandの既存bulk shapeは維持したまま、
+`ni=5/ns=1` shapeだけを追加した。構造・UTF-16検査後、値は既存の
+`kana_noop_save_allowed`を必ず通し、その他の書込commandやbulk shapeは緩和していない。
+dispatch済みのno-opもpending transactionとして記録し、実worker replyと成功DONEなしには
+Finish成功にしない。owner/session/replay、Finish実ACK/readback要件は変更していない。
+
+親セッションが用意したAuxService RED cases（missing Finish ACK拒否、mode Save→no-op→Finish、
+no-op-only→Finish）を変更せず実行し、Docker normal CTest 8/8、ASan/UBSan CTest 8/8 PASS。
+ASan時は`ASAN_OPTIONS=detect_leaks=0`であり、LSan検証とは扱わない。さらに新stageのworkerと
+test clientを使ったfresh tmpfs実LE Engine/AuxService inactive試験で、mode Save後にnative no-op
+Saveをworkerへ転送し、Finish実ACK、別GUI contextでのreadback、入力contextで「あ」→「ち」の
+実commitまでPASS。workerは正常EOF exit=0。初回試験はresolute imageに32bit loaderがなく起動せず、
+続いて`atok-x3-test:bookworm`を指定し、外部library mountなしで実行成功した。記録は
+`build/kana-save-e2e-6a7af8dbff16/`。ホストGUI・設定・常駐daemonは操作していない。
+
+旧immutable stageを変更せず`build/input-method-only-ready-20261015-02/`を作成し、addon、worker、
+PropertyAux一式を備えた。essential 5 artifact manifestを生成して照合PASS。二つのscreen-trial
+launcherの既定を新stageへ更新し、`ATOK_KANA_SCREEN_STAGE` overrideは維持した。headless成功は
+native GUI保存やGUI後のFcitx readback同期を証明しない。

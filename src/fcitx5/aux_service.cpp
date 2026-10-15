@@ -1,5 +1,6 @@
 #define _GNU_SOURCE 1
 #include "aux_service.h"
+#include "kana_save_policy.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -41,7 +42,11 @@ bool validAuxPayload(const Bytes &p, uint32_t &command) {
     const uint32_t first=u32(p.data()+12), second=u32(p.data()+16);
     if (command==0x04200005 || command==0x04200006)
         return ni==4 && ns==1 && first==4 && second==1;
+    if (command==0x04200004)
+        return (ni==5 && ns==3 && first==5 && second==3) ||
+               (ni==5 && ns==1 && first==5 && second==1);
     if (command==0x04200003) return ni==5 && ns>=2;
+    if (command==0x0420000a) return ni==4 && ns==0 && first==4 && second==0;
     if (command==0xff200000) return ni==7 && ns==0 && first==ni && second==ns;
     if (command==0xff200001) return ni==5 && ns==3;
     if (command==0xff200004 || command==0xff200006 || command==0xff200007 ||
@@ -49,9 +54,13 @@ bool validAuxPayload(const Bytes &p, uint32_t &command) {
         return ni>=2 && first==ni && second==ns;
     return false;
 }
+bool validSaveReply(const Bytes &p,uint32_t command,uint32_t token) {
+    if(p.size()<36||u32(p.data())!=4||u32(p.data()+4)!=6||u32(p.data()+8)!=0||p.size()!=36)return false;
+    return u32(p.data()+12)==6&&u32(p.data()+16)==0&&u32(p.data()+20)==command+0x00100000u&&u32(p.data()+24)==token&&u32(p.data()+28)==1&&u32(p.data()+32)==0;
 }
-AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel)
-    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)) {}
+}
+AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback)
+    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), saveCallback_(std::move(saveCallback)) {}
 AuxService::~AuxService() { close(); }
 bool AuxService::start(const std::string &path) {
     if (listener_>=0 || path.empty() || path[0]!='/' || path.size()>=sizeof(sockaddr_un::sun_path)) return false;
@@ -155,7 +164,7 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         uint64_t tag=0; if (!allocateTag(tag)) return false;
         routes_[tag]={generation_,id,sid,worker,type,0};
         log("lifecycle_create",id,sid,type,tag,generation_);
-        Request q{Create,worker,{}}; q.auxTag=tag;
+        Request q{allowKanaSave_ ? CreateGui : Create,worker,{}}; q.auxTag=tag;
         if (!enqueue_(std::move(q))) { routes_.erase(tag); guiWorkerSession_=0; guiCreatePending_=false; return false; }
         return true;
     }
@@ -171,6 +180,34 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         log("request_enqueued",id,sid,type,tag,generation_);
         Request q{AuxGet,target.session,payload,target.epoch}; q.auxTag=tag;
         if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
+        return true;
+    }
+    if (type==AuxSave && allowKanaSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
+        uint32_t command=0;
+        if (!validAuxPayload(payload,command) || (command!=0x04200004 && command!=0x0420000a)) return false;
+        const auto ni=u32(payload.data()+4), ns=u32(payload.data()+8);
+        if (payload.size()<12+size_t(ni)*4) return false;
+        std::vector<uint32_t> ints; ints.reserve(ni);
+        for (uint32_t i=0;i<ni;++i) ints.push_back(u32(payload.data()+12+4*i));
+        std::vector<aux_value> strings(ns); size_t off=12+size_t(ni)*4;
+        for (uint32_t i=0;i<ns;++i) {
+            auto n=u32(payload.data()+off); off+=4; strings[i].length=n;
+            auto *units=static_cast<uint16_t *>(std::malloc(size_t(n)*sizeof(uint16_t)));
+            if (n && !units) { for (uint32_t j=0;j<i;++j) std::free(strings[j].units); return false; }
+            strings[i].units=units;
+            for (uint32_t j=0;j<n;++j) { units[j]=uint16_t(payload[off])<<8|payload[off+1]; off+=2; }
+        }
+        bool finish=command==0x0420000a;
+        bool noop=!finish && ns==1;
+        bool valid=finish ? kana_finish_allowed(ints.data(),ni,ns,1,savePending_) :
+            (noop ? kana_noop_save_allowed(ints.data(),ni,strings.data(),ns,1) : (!savePending_ && kana_save_allowed(ints.data(),ni,strings.data(),ns,1)));
+        for (auto &v:strings) std::free(v.units);
+        if (!valid) return false;
+        uint64_t tag=0; if (!allocateTag(tag)) return false;
+        routes_[tag]={generation_,id,sid,guiWorkerSession_,type,0,true,finish,false,noop,u32(payload.data()+24)};
+        Request q{AuxSave,guiWorkerSession_,payload,0}; q.auxTag=tag;
+        if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
+        if (!finish) savePending_=true;
         return true;
     }
     if (type==Destroy && (sid==1 || sid==2) && payload.empty()) {
@@ -193,7 +230,11 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
     if (r.session!=route.workerSession) return false;
     if (r.type==Snapshot || r.type==Commit || r.type==Forward) return false;
     if (r.type==Error) { route.error=r.code; return true; }
-    if (r.type==AuxReply && route.type==AuxGet) {
+    if (r.type==AuxReply && (route.type==AuxGet || route.save)) {
+        if (route.save) {
+            if(route.saveReply||route.type!=AuxSave||!validSaveReply(r.opaqueBytes,route.saveFinish?0x0420000a:0x04200004,route.saveToken))return false;
+            route.saveReply=true;
+        }
         if (route.generation==generation_ && peer_>=0)
             sendFrame(AuxReply,route.guiRequest,route.guiSession,r.opaqueBytes);
         return true;
@@ -201,16 +242,23 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
     if (r.type!=Done) return false;
     if (route.type==Create) guiCreatePending_=false;
     if (route.generation==generation_ && peer_>=0 && route.guiRequest) {
-        if (route.error || r.code) {
-            const auto code=route.error ? route.error : r.code;
+        if (route.error || r.code || (route.save && (!route.saveReply || (route.saveFinish && !savePending_)))) {
+            const auto code=route.error ? route.error : (r.code ? r.code : 1u);
             sendFrame(WireError,route.guiRequest,route.guiSession,word(code));
             sendFrame(WireDone,route.guiRequest,route.guiSession,word(code));
         } else sendFrame(WireDone,route.guiRequest,route.guiSession,word(0));
     }
     const auto completed=route;
+    const bool completionBad=completed.save && (!completed.saveReply || (completed.saveFinish && !savePending_));
+    const bool saveFailed=completed.save && !completed.saveFinish && (completed.error || r.code || completionBad);
+    const bool saveFinished=completed.save && completed.saveFinish;
     const bool createOk=completed.type==Create && !completed.error && !r.code;
     if (route.type==Destroy || (route.type==Create && !createOk)) guiWorkerSession_=0;
     routes_.erase(it);
+    if (saveFailed || saveFinished) {
+        savePending_=false;
+        if (saveCallback_) saveCallback_(saveFinished && completed.saveReply && !completed.error && !r.code && !completionBad);
+    }
     if (createOk && (completed.generation!=generation_ || peer_<0 || cleanupGuiContext_ || deferredDestroyRequest_)) {
         const auto destroyRequest=deferredDestroyRequest_; deferredDestroyRequest_=0;
         cleanupGuiContext_=false;
@@ -258,6 +306,8 @@ void AuxService::updateInterest() {
 }
 void AuxService::rejectPeer(uint32_t id,uint32_t sid,uint32_t code) {
     if (peer_<0) return;
+    const bool saveWasPending=savePending_;
+    savePending_=false;
     log(code ? "peer_reject" : "peer_disconnect",id,sid,0,0,generation_);
     const auto oldGeneration=generation_;
     for (auto it=routes_.begin();it!=routes_.end();) {
@@ -277,5 +327,6 @@ void AuxService::rejectPeer(uint32_t id,uint32_t sid,uint32_t code) {
         if (!destroying) queueDestroy(guiWorkerSession_,generation_);
         guiWorkerSession_=0;
     }
+    if (saveWasPending && saveCallback_) saveCallback_(false);
 }
 } // namespace atok

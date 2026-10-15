@@ -15,7 +15,7 @@ namespace {
 bool diag() { const char *v=std::getenv("ATOK_IPC_DIAG"); return v && std::strcmp(v,"1")==0; }
 const char *typeName(uint32_t type) {
     switch (type) {
-    case Create: return "CREATE"; case Focus: return "FOCUS"; case Key: return "KEY";
+    case Create: return "CREATE"; case CreateGui: return "CREATE_GUI"; case Focus: return "FOCUS"; case Key: return "KEY";
     case Lookup: return "LOOKUP"; case Destroy: return "DESTROY"; case State: return "STATE";
     case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case Snapshot: return "SNAPSHOT";
     case Commit: return "COMMIT"; case Forward: return "FORWARD"; case Error: return "ERROR";

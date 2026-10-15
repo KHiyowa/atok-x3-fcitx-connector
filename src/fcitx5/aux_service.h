@@ -15,7 +15,8 @@ public:
     using BindingGetter=std::function<std::optional<Binding>()>;
     using Allocate=std::function<uint32_t()>;
     using CancelQueued=std::function<bool(uint64_t)>;
-    AuxService(fcitx::EventLoop &, Enqueue, BindingGetter, Allocate, CancelQueued={});
+    using SaveCallback=std::function<void(bool)>;
+    AuxService(fcitx::EventLoop &, Enqueue, BindingGetter, Allocate, CancelQueued={}, bool allowKanaSave=false, SaveCallback={});
     ~AuxService();
     bool start(const std::string &path);
     void close();
@@ -23,8 +24,9 @@ public:
     void invalidateBinding();
     // Returns true only when the worker completion belongs to an AUX service request.
     bool onReply(const Request &, const Reply &);
+    bool savePending() const { return savePending_; }
 private:
-    struct Route { uint64_t generation; uint32_t guiRequest, guiSession; uint32_t workerSession; uint32_t type; uint32_t error=0; };
+    struct Route { uint64_t generation; uint32_t guiRequest, guiSession; uint32_t workerSession; uint32_t type; uint32_t error=0; bool save=false, saveFinish=false, saveReply=false, saveNoop=false; uint32_t saveToken=0; };
     void io(fcitx::IOEventFlags);
     void acceptPeer();
     void receive();
@@ -41,6 +43,9 @@ private:
     BindingGetter bindingGetter_;
     Allocate allocate_;
     CancelQueued cancelQueued_;
+    bool allowKanaSave_=false;
+    SaveCallback saveCallback_;
+    bool savePending_=false;
     int listener_=-1, peer_=-1;
     std::string path_;
     dev_t socketDev_=0;

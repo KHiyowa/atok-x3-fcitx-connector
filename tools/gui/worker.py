@@ -17,9 +17,12 @@ from external_paths import assets, runtime, test_image, test_library_mounts
 def command(session, name):
     external = assets()
     overlay = runtime()
+    worker_build = pathlib.Path(os.environ.get('ATOK_WORKER_BUILD_DIR', ROOT / 'build/worker')).expanduser().absolute()
+    if worker_build.is_symlink() or not worker_build.is_dir():
+        raise RuntimeError('Unsafe or missing selected worker build directory')
     if overlay == external / 'root' or external / 'root' in overlay.parents or overlay == external / 'update' or external / 'update' in overlay.parents:
         raise RuntimeError('Runtime overlaps original product tree')
-    mounts = [(ROOT / 'build/worker', '/worker'),
+    mounts = [(worker_build, '/worker'),
               (external / 'root', '/product'),
               (external / 'root/opt/atokx3', '/opt/atokx3'),
               (overlay, '/opt/atokx3/lib/server'),
@@ -34,12 +37,16 @@ def command(session, name):
               '--security-opt=no-new-privileges', '--pids-limit=32', '--memory=256m',
               '--user=1000:1000', '--ulimit=core=0', '--env=HOME=/tmp',
               '--tmpfs=/tmp:rw,nosuid,nodev,size=16m',
-              '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000']
+              '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700']
     for source, target in mounts:
         result += ['--mount', f'type=bind,source={source},target={target},readonly']
     result += test_library_mounts() if not runtime_image else []
     result += ['--mount', f'type=bind,source={session / "ipc"},target=/ipc',
                '--env=LANG=C.UTF-8']
+    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
+        result += ['--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
+    if os.environ.get('ATOK_IPC_DIAG') == '1':
+        result += ['--env=ATOK_IPC_DIAG=1']
     if runtime_image:
         result += ['--entrypoint=/lib/ld-linux.so.2', runtime_image,
                    '--library-path', '/opt/atokx3/lib/server', '/worker/atok-worker',

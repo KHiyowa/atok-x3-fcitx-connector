@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 import os
+import json
+import subprocess
 from unittest.mock import patch
 
 
@@ -10,6 +12,84 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 class RuntimePlan(unittest.TestCase):
+    def test_worker_controller_forwards_selected_stage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base=Path(temporary)
+            external=base/'external'
+            external.mkdir()
+            (external/'connector-runtime').mkdir()
+            selected=base/'selected-worker'
+            selected.mkdir()
+            commands=base/'bin'
+            commands.mkdir()
+            docker=commands/'docker'
+            docker.write_text('#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
+            docker.chmod(0o700)
+            stat=commands/'stat'
+            stat.write_text('#!/bin/sh\nprintf "1000\\n"\n')
+            stat.chmod(0o700)
+            env=dict(os.environ,PATH=str(commands)+os.pathsep+os.environ['PATH'],
+                     ATOK_EXTERNAL_DIR=str(external),ATOK_WORKER_BUILD_DIR=str(selected))
+            result=subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(base/'trial')],
+                                  env=env,text=True,capture_output=True,check=True)
+            argv=json.loads(result.stdout)
+            self.assertIn('ATOK_WORKER_BUILD_DIR='+str(selected),argv)
+
+    def test_explicit_bridge_diagnostics_do_not_require_strace(self):
+        spec=importlib.util.spec_from_file_location('diag_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            with patch.dict(os.environ,{'ATOK_IPC_DIAG':'1'}):
+                argv=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+            with patch.dict(os.environ,{'ATOK_IPC_DIAG':'0'}):
+                normal=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+        self.assertIn('ATOK_IPC_DIAG=1',argv)
+        self.assertNotIn('/usr/bin/strace',argv)
+        self.assertNotIn('ATOK_IPC_DIAG=1',normal)
+
+    def test_gui_uses_selected_staged_bridge_without_overwriting_default(self):
+        spec=importlib.util.spec_from_file_location('staged_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        selected=ROOT/'build/kana-screen-test/propertyaux'
+        with patch.object(module,'assets',return_value=Path('/external')):
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_BUILD_DIR':str(selected)}):
+                argv=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+        self.assertTrue(any(f'source={selected},' in arg and 'readonly' in arg for arg in argv))
+        self.assertFalse(any(f'source={ROOT / "build/propertyaux"},' in arg for arg in argv))
+
+    def test_gui_kana_save_requires_explicit_container_opt_in(self):
+        spec=importlib.util.spec_from_file_location('kana_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_ALLOW_KANA_SAVE':'0'}):
+                normal=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_ALLOW_KANA_SAVE':'1'}):
+                enabled=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+        self.assertNotIn('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1',normal)
+        self.assertIn('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1',enabled)
+        self.assertIn('--read-only',enabled)
+        self.assertIn('--network=none',enabled)
+        self.assertIn('--cap-drop=ALL',enabled)
+        self.assertNotIn('--privileged',enabled)
+
+    def test_input_method_only_policy_is_forwarded_only_when_explicit(self):
+        spec=importlib.util.spec_from_file_location('input_mode_only_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY':'0'}):
+                normal=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY':'1'}):
+                enabled=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+        self.assertNotIn('ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1',normal)
+        self.assertIn('ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1',enabled)
+        self.assertIn('--read-only',enabled)
+        self.assertIn('--network=none',enabled)
+        self.assertIn('--cap-drop=ALL',enabled)
+
     def test_startup_trace_is_opt_in_and_never_decodes_io_payloads(self):
         spec=importlib.util.spec_from_file_location('trace_gui_plan',ROOT/'tools/gui/propertyaux.py')
         module=importlib.util.module_from_spec(spec)

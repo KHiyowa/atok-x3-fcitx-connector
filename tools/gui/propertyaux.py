@@ -93,7 +93,9 @@ def command(session, name, display, xauthority, trace_startup=False):
         raise ValueError('DISPLAY must be a local X display such as :0 or :1.0')
     number = display[1:].split('.', 1)[0]
     x_socket = pathlib.Path('/tmp/.X11-unix') / ('X' + number)
-    bridge = ROOT / 'build/propertyaux'
+    bridge = pathlib.Path(os.environ.get('ATOK_PROPERTYAUX_BUILD_DIR', ROOT / 'build/propertyaux')).expanduser().absolute()
+    if bridge.is_symlink() or ROOT in bridge.parents and bridge == ROOT / 'build':
+        raise ValueError('Unsafe PropertyAux build directory')
     product_executable = '/opt/atokx3/lib/client/xaux/PropertyAux'
     default_image = ('atok-propertyaux-runtime:trixie-diagnostic' if trace_startup
                      else 'atok-propertyaux-runtime:trixie')
@@ -118,17 +120,21 @@ def command(session, name, display, xauthority, trace_startup=False):
             '--env', 'LD_LIBRARY_PATH=/bridge:/opt/atokx3/lib/client:/legacy/usr/lib/i386-linux-gnu:/legacy/usr/lib:/product/usr/lib',
             '--tmpfs=/tmp:rw,nosuid,nodev,size=32m,uid=1000,gid=1000',
             '--tmpfs=/tmp/home:rw,nosuid,nodev,size=8m,uid=1000,gid=1000',
-            '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000']
+            '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700']
     for source, target in ((external / 'root/opt/atokx3', '/opt/atokx3'),
                            (external / 'root/etc/opt/atokx3', '/etc/opt/atokx3'),
                            (external / 'root', '/product'),
-                           (bridge, '/bridge'),
+              (bridge, '/bridge'),
                            (session / 'ipc', '/ipc'),
                            (authority, '/run/propertyaux/Xauthority'),
                            (x_socket, str(x_socket))):
         argv += ['--mount', f'type=bind,source={source},target={target},readonly']
-    if trace_startup:
+    if trace_startup or os.environ.get('ATOK_IPC_DIAG') == '1':
         argv += ['--env', 'ATOK_IPC_DIAG=1']
+    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
+        argv += ['--env', 'ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
+    if os.environ.get('ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY') == '1':
+        argv += ['--env', 'ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1']
     bootstrap = ('set -eu; umask 077; '
              'mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"; '
              'chmod 700 "$XDG_RUNTIME_DIR"; '
@@ -162,9 +168,12 @@ def main():
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--trace-startup', action='store_true',
                    help='opt in to metadata-only syscall tracing; requires diagnostic image')
+    p.add_argument('--allow-kana-save', action='store_true', help='enable experimental single kana-mode save policy')
     p.add_argument('--from-menu', action='store_true')
     p.add_argument('--owner-pid', type=int)
     a = p.parse_args()
+    if a.allow_kana_save:
+        os.environ['ATOK_PROPERTYAUX_ALLOW_KANA_SAVE'] = '1'
     if os.getuid() != 1000:
         raise RuntimeError('PropertyAux trial requires host UID 1000; do not remap the worker UID')
     session = a.session.resolve(strict=True)
@@ -203,11 +212,11 @@ def main():
     if not xsock.is_socket():
         raise RuntimeError(f'Local X socket is unavailable: {xsock}')
     product = assets()
+    bridge = pathlib.Path(os.environ.get('ATOK_PROPERTYAUX_BUILD_DIR', ROOT / 'build/propertyaux')).expanduser().absolute()
     paths = [product / 'root/opt/atokx3', product / 'root/etc/opt/atokx3',
              product / 'root/usr/lib/iiim/le/atokx3',
              product / 'root/opt/atokx3/lib/client/xaux/PropertyAux',
-             ROOT / 'build/propertyaux/propertyaux-launcher',
-             ROOT / 'build/propertyaux/libiiimcf.so.3', ROOT / 'build/propertyaux/libiiimp.so.1']
+             bridge / 'propertyaux-launcher', bridge / 'libiiimcf.so.3', bridge / 'libiiimp.so.1']
     missing = [str(path) for path in paths if not path.exists()]
     if missing:
         raise RuntimeError('Missing product/runtime prerequisites; prepare the isolated trial first: ' + ', '.join(missing))
@@ -237,7 +246,7 @@ def main():
                 raise KeyboardInterrupt
             signal.signal(signal.SIGTERM, stop_gui)
             proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-            print('PropertyAux GUI only. Do not Save. Ctrl+C closes only this GUI container.', flush=True)
+            print('PropertyAux: only input method changes can be saved; all other changes are discarded. Ctrl+C closes only this GUI container.', flush=True)
             with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
                 wait_gui(proc, name)
 

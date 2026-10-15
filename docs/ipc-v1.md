@@ -36,6 +36,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 5 | DESTROY | 空 |
 | 6 | STATE | 空。状態snapshotを要求 |
 | 7 | STOP | 空、session=0。reply後に明示的lifecycleを終了 |
+| 10 | CREATE_GUI | 空。明示的GUI roleを作成。opt-inとworker起動時のfresh tmpfs attestationが必要 |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -134,4 +135,19 @@ worker contextを作成し、GUI session 2は同じcontextへの別名として�
 GUI要求は既知のclass/shapeとoperation allowlistで検査し、未知shape・保存や変更要求は
 拒否する。GUI表示用ローカルprotocolのoperation 5/6はni=4, ns=1を要求する。
 このguardは対象FOPの読み取り専用制御であり、filesystem sandboxではない。
+通常CREATEとCREATE_GUIのroleは独立しており、session IDからroleを推定しない。
+CREATE_GUIは`ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1` opt-inとworker起動時のtmpfs fresh-store
+attestationを両方満たす場合のみ受理する。GUI dicset Get補完は厳密なknown shapeだけを対象とし、
+LEの実応答とprofileの安全な読み取りが成立しない場合は全応答を失敗させる。
+profile補完は空の既知システム辞書値に限り、非空値・他のkey・通常roleは保持する。
 PropertyAux bridgeの概要・隔離ビルド手順は [runtime guide](propertyaux-runtime.md)。
+
+`ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1` はGTK2 shimの明示opt-inです（従来の
+`ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1` も必要）。このpolicyはnative bulk Save payloadから
+known enumの入力・変換「漢字入力モード」だけをworkerへ渡します。baselineで既知の値と
+異なるnamed modeのみを保存し、同値または他sectionは実LEへのzero-pair no-op Saveとして
+処理します。入力section内の他の変更・未知keyはbounded UTF-16/shape検証後に破棄し、workerへ
+転送しません。target section/baseline/enumが不明なら拒否します。opt-inなしの既存strict policyは
+変更せず、他項目の変更や省略を引き続き拒否します。成功扱いには実worker Save replyが必要で、
+mode-only pathではno-op Saveにもowner-bound Finishを要求します。Fcitx同期はFinish成功後の実LE
+readbackに基づきます。これは完全なnative GUI保存互換ではありません。

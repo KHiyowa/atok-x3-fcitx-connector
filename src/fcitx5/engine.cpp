@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "keymap.h"
+#include "kana_save_policy.h"
 #include <fcitx/inputpanel.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx-utils/log.h>
@@ -13,6 +14,28 @@
 
 namespace atok {
 namespace {
+bool decodeInputMode(const Bytes &b, int &mode) {
+    if (b.size()<12) return false;
+    const auto ni=u32(b.data()+4), ns=u32(b.data()+8);
+    if (ni!=7 || ns!=3 || b.size()<12+size_t(ni)*4) return false;
+    uint32_t ints[7]; for (uint32_t i=0;i<7;++i) ints[i]=u32(b.data()+12+4*i);
+    std::vector<std::vector<uint16_t>> storage; std::vector<aux_value> values; size_t off=12+size_t(ni)*4;
+    for (uint32_t i=0;i<ns;++i) {
+        if (off+4>b.size()) return false;
+        auto n=u32(b.data()+off); off+=4;
+        if (n>32768 || uint64_t(n)*2>b.size()-off) return false;
+        storage.emplace_back(); storage.back().reserve(n);
+        for (uint32_t j=0;j<n;++j) { storage.back().push_back(uint16_t(b[off])<<8|b[off+1]); off+=2; }
+        values.push_back({n,storage.back().data()});
+    }
+    return off==b.size() && kana_mode_from_reply(ints,ni,values.data(),ns,1,&mode)==0;
+}
+Bytes modeQueryPayload() {
+    Bytes b=integers({4,5,2,5,2,0x04200003,1,1});
+    auto append=[&b](std::initializer_list<uint16_t> s) { put(b,s.size()); for (auto c:s) { b.push_back(c>>8); b.push_back(c); } };
+    append({0x5165,0x529b,0x30fb,0x5909,0x63db}); append({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9});
+    return b;
+}
 using LookupCallback = std::function<void(uint32_t, uint32_t)>;
 class LookupWord : public fcitx::CandidateWord {
 public:
@@ -67,6 +90,9 @@ Engine::Engine(fcitx::Instance *instance)
         [this](const std::string &reason) { failure(reason); }) {
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
+        const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+        const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
+    propertyModeOptIn_=modeSave && std::string_view(modeSave)=="1";
     if (const char *path=std::getenv("ATOK_AUX_SOCKET"); path && *path) {
         auxService_=std::make_unique<AuxService>(instance_->eventLoop(),
             [this](Request q) { return client_.enqueue(std::move(q)); },
@@ -78,7 +104,15 @@ Engine::Engine(fcitx::Instance *instance)
                 if (!nextSession_) return 0;
                 return nextSession_++;
             },
-            [this](uint64_t tag) { return client_.cancelQueuedAux(tag); });
+            [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, propertyModeOptIn_,
+            [this](bool ok) {
+                if (!ok) { client_.abort("kana mode save/finish failed; input mode is unknown"); return; }
+                modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
+                if (!active_ || resetChecking_) return;
+                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+                modeQueryPending_=client_.enqueue(std::move(q));
+                if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
+            });
         if (!auxService_->start(path)) {
             FCITX_WARN() << "ATOK AUX endpoint unavailable; input service remains active";
             auxService_.reset();
@@ -99,7 +133,9 @@ Engine::Engine(fcitx::Instance *instance)
         propertyAuxLauncher_=launcher; propertyAuxSession_=session; propertyAuxPython_=python;
         propertyAuxDisplay_=display; propertyAuxXauthority_=xauthority;
         propertyAuxAction_=std::make_unique<fcitx::SimpleAction>();
-        propertyAuxAction_->setShortText("ATOKプロパティ（閲覧）");
+        const char *kanaSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+        propertyAuxAction_->setShortText(kanaSave && std::string_view(kanaSave)=="1" ?
+            (modeOnly && std::string_view(modeOnly)=="1") ? "ATOKプロパティ（入力方法だけ保存・他は破棄）" : "ATOKプロパティ（入力方法の保存）" : "ATOKプロパティ（閲覧）");
         propertyAuxAction_->setIcon("preferences-system");
         propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
         if (!propertyAuxAction_->registerAction("atokx3-propertyaux",&instance_->userInterfaceManager())) propertyAuxAction_.reset();
@@ -225,13 +261,20 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (!client_.enqueue({Create, session_, {}})) return;
     }
     active_=true;
-    if (!resetChecking_) client_.enqueue({Focus, session_, integers({1}), epoch_});
+    if (!resetChecking_) {
+        client_.enqueue({Focus, session_, integers({1}), epoch_});
+        if (propertyModeOptIn_ && !modeKnown_ && !modeQueryPending_) {
+            Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+            modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
+        }
+    }
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
     active_=false; ++epoch_; deferredKeys_.clear(); clearPanel();
+    if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
     if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0}), epoch_});
@@ -240,6 +283,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
     ++epoch_; deferredKeys_.clear(); clearPanel();
+    if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
@@ -263,6 +307,11 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
     if (resetChecking_) {
         if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
+        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        event.filterAndAccept(); return;
+    }
+    if (modeQueryPending_ || (propertyModeOptIn_ && !modeKnown_) || (auxService_ && auxService_->savePending())) {
+        if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
@@ -309,6 +358,11 @@ bool Engine::submitKey(const DeferredKey &event) {
 }
 void Engine::reply(const Request &q, const Reply &r) {
     if (auxService_ && auxService_->onReply(q,r)) return;
+    if (q.inputModeQuery && r.type==AuxReply) {
+        if (q.epoch!=epoch_ || resetChecking_ || !active_ || q.session!=session_) return;
+        if (modeReplySeen_) { client_.abort("duplicate input mode AUX reply"); return; }
+        modeReplyBytes_=r.opaqueBytes; modeReplySeen_=true; return;
+    }
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
@@ -341,8 +395,15 @@ void Engine::reply(const Request &q, const Reply &r) {
             resetChecking_=false;
             clearPanel();
             client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
+            if (propertyModeOptIn_ && active_ && !modeKnown_ && !modeQueryPending_ &&
+                !(auxService_ && auxService_->savePending())) {
+                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+                modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
+                if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
+            }
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
+            if (modeQueryPending_ || (auxService_ && auxService_->savePending())) return;
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
             for (const auto &key:deferred) {
                 if (!client_.alive()) break;
@@ -356,6 +417,16 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (r.type==Done) {
         if (q.type==Create) created_=true;
         if (q.type==Key && !keys_.empty()) keys_.pop_front();
+        if (q.inputModeQuery) {
+            if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
+                modeQueryPending_=false; modeKnown_=false; return;
+            }
+            if (!modeReplySeen_ || !decodeInputMode(modeReplyBytes_,queriedMode_)) { client_.abort("input mode query missing valid LE AUX reply"); return; }
+            modeReplyBytes_.clear();
+            kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false;
+            auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
+            for (const auto &key:deferred) if (client_.alive() && key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+        }
         return;
     }
     if (r.type==Forward) {

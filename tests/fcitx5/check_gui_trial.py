@@ -56,7 +56,7 @@ def main():
             args = command(session, 'trial-command-check')
             for flag in ('--network=none', '--read-only', '--cap-drop=ALL', '--user=1000:1000'):
                 assert flag in args
-            assert '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000' in args
+            assert '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700' in args
             assert not any('docker.sock' in arg for arg in args)
             assert not any('connector-stores' in arg for arg in args)
             print('PASS worker command: fresh tmpfs, same UID, no network/Docker socket', flush=True)

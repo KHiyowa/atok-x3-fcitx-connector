@@ -61,6 +61,9 @@ done
 fcitx5-remote -s atokx3
 fcitx5-remote -o
 printf '\nATOK addon loaded, selected, and activated.\n'
+if [ "${ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY:-}" = 1 ]; then
+    printf 'PropertyAux Save policy: ONLY the input method is saved; all other changed properties are discarded.\n'
+fi
 printf 'Now launch one NEW Qt 6 app from another terminal, for example:\n'
 printf '  env QT_QPA_PLATFORM=wayland QT_IM_MODULE=fcitx kate --new\n'
 printf 'Do not move focus to another window during composition; frontend reset currently disables this prototype.\n'
