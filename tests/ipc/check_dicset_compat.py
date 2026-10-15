@@ -80,6 +80,11 @@ def main():
             for key in keys:
                 if key==keys[0] and empty_name:
                     continue
+                if key=='ユーザー辞書' and raw[key]=='1,':
+                    kind,separator,name=patched[key].partition(',')
+                    assert kind=='1' and separator and name
+                    assert '/' not in name and '\\' not in name and ',' not in name
+                    continue
                 if key not in system or raw[key]:
                     assert patched[key]==raw[key], 'non-target or nonempty values must be preserved'
             for key in system:

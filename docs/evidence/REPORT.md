@@ -2328,3 +2328,186 @@ read-only、source read-only、UID 1000、fresh tmpfs store/socket、実home未�
 ### 2026-10-15 続報: Engine native 04→0b→0a active/inactive
 
 親が`tests/fcitx5/test_client.cpp`の`realKanaSaveTest()`へ追加したnative Style Finish 0b requestと実reply shape／echo／status／DONE検査を確認した。既存stage 03のessential artifactは変更せず、fresh `build/native-finish-engine-20261015/cmake`をconfigureし`test_fcitx_ipc` targetだけbuild。stage 03 `worker/atok-worker`とこの新test binaryで既存`check_kana_save.py --native`をactive/inactive双方実行し、どちらもSave 04→Style Finish 0b→Main Finish 0a、実mode readback、同一Engine contextの「あ」→「ち」実commitまでPASS。証跡`build/native-save-e2e-a61772fdc13b/`（active）、`build/native-save-e2e-f873248f09cc/`（inactive）。ソース修正不要。stage 03のessential 5 SHA256SUMSは再照合5/5 OK。GUI製品画面は未操作。08/09の実LE full sequence未確認、全保存値readback保証なし、commitなし。
+
+### 2026-10-15 利用者の学習先警告報告と同一session学習の切り分け（調査中）
+
+利用者は純正設定画面で入力方式を切り替えて保存できたと報告。一方、OKで閉じる際に
+「ユーザー辞書が設定されていません この辞書セットは学習しません よろしいですか?」
+という趣旨の確認が表示されるという（正確な文言・trial名は未採取）。依頼対象は
+明示的な単語登録ではなく学習先。利用者は変換後の学習らしい挙動も観察している。
+画面だけが学習先を認識していないという仮説と、メモリ内学習だけという仮説を区別する。
+
+coderCが既存probeを用い、製品mount read-only・network無効・fresh tmpfs・実homeおよび
+既存store不使用で実LEを検証。同一sessionで`kanji`の先頭は「感じ」、3番の「幹事」を
+実LEでcommitすると再変換の先頭が「幹事」になった。親もraw logの候補列とcommitを確認。
+ログは`build/userdict-learning-unique/same-session-learning-candidate-order.log`、
+SHA256 `8ee2eead176c99333292bf73f83c89c555f269b3f414b05ad684aaec8157e2a6`。
+同ログには`atok20u1.dic`のopen失敗（ENOENT）、`atokrh.bin`および`atokch.bin`のopen成功も
+あるが、それぞれの学習上の役割はこのログだけでは確定しない。
+
+これはユーザー辞書への保存や、純正画面の警告が誤判定であることの証明ではない。
+probeはCloseDesktop/CloseIF後に`_Exit`するため、通常のELF destructorを含む終了の証明でもない。
+親が`tests/probe/check_learning_reopen.py`に同一fresh tmpfs内の別プロセス再openによる
+保存学習の受入テストを追加し、coderCへrunner実装・実行を依頼。disassemblerには
+警告の判定条件・画面とworkerの学習先参照差・画面保存時の空値上書きリスクを調査依頼中。
+この時点で再open後保持および警告解消は未確認。実ユーザーデータには接続していない。
+
+### 2026-10-15 続報: fresh tmpfs内の別プロセス再open後も学習を保持
+
+親の受入テスト`tests/probe/check_learning_reopen.py`はmissing runnerでREDを確認した後、
+coderCが`tools/probe/run_learning_reopen.py`を実装。Docker開発コンテナ内で受入テストPASS。
+製品read-only・network無効・UID 1000の単一コンテナに新規tmpfsを割り当て、
+2つの診断probeプロセスを逐次実行した。既存store・実home・製品設定画面は不使用。
+
+- learn: `kanji`先頭「感じ」→3番「幹事」を実LE commit→同一session再変換先頭「幹事」。
+- DestroySC→CloseDesktop result=1→CloseIF result=1→quick `_Exit`、process status=0。
+- reopen: 同じtmpfsへ新しいprobeプロセスで接続し、先頭「幹事」を観測。
+  CloseDesktop/CloseIFとも1、process status=0。
+
+親もsummaryとraw logを確認。`atok20u1.dic`はlearn初回openこそENOENTだが、後続のopenは成功し、
+commit時のflags=2のopenも成功。reopenでも同fileのopenが成功した。初回ENOENTだけをもって
+ユーザー辞書未作成／接続不能とする解釈は撤回する。別プロセスでも学習効果が残ることは実証したが、
+どのfileにどの学習データが格納されるかの厳密な帰属、純正GUIの警告原因および画面経由保存後の
+学習先整合性は、この試験だけでは確定しない。quick-after-closeifはELF destructorを回避する
+既存診断経路であり、通常終了全体の保証ではない。実worker/Fcitx/GUI経路の試験とも区別する。
+
+証跡: `/tmp/opencode/learning-reopen-20261015-coderC-3/`。
+SHA256:
+
+```text
+ac1258937aaa0e1d3d6f981b9822cd944bbc37b9d62b5612a90f4bb3406cbc79  learn.log
+56011ca0565ce730712fecb4597ad7daa5eb05999b94f0150cacb3666498cc4c  reopen.log
+08cbb00326e3d2141bd9bace45485aa70cbea060529ec2add99b47e4faff8b11  summary.json
+```
+
+### 2026-10-15 続報: disassemblerによる純正画面の学習先警告条件
+
+disassemblerがPropertyAuxを解析し、成果をリポジトリ外
+`/tmp/opencode/paux-userdic-warn-20261015/FINDINGS.md`に保存した。
+逆アセンブル全文は同ディレクトリの`paux.dis.txt`に留め、製品資産とともにGitへ入れない。
+親は解析メモを読み、以下を実測と分けて記録する。
+
+- 静的解析: `CDicGakuDlg::chkDicset`→`chkMsgAtokUsrdic`→
+  `chkAtokUsrdic`（0x08093df4）に、選択辞書セットのユーザー辞書名がNULLまたは空なら
+  警告側へ進む分岐がある。非空名については辞書形式等の追加検査もある。
+  この空名判定は「学習=する/しない」値そのものを検査する経路ではない。
+- 既存のfresh-store辞書セットGet返信fixtureでは`ユーザー辞書`が`1,`（番号あり・名前空）、
+  `学習`は`する`。この返信は上記の空名警告条件に一致する。
+  ただし利用者の今回の画面操作におけるGet payloadを新規採取したものではない。
+- 実測: 同一fresh tmpfsで、診断probeの学習と別プロセス再open後の候補順保持がPASS。
+  `atok20u1.dic`へのopenも成功する。画面に渡る名前が空でも、LE側の学習が実際に
+  保存される経路は存在する。警告だけから学習不能と判断できない。
+  保存先の厳密なfile別帰属や、全辞書セットの番号解決規則まではこの試験では証明しない。
+- 静的解析: `SendAAPSaveDicRegProperty`のユーザー辞書分岐（0x080bf676）は
+  名前がNULL/空なら当該keyの追加をskipする。したがって、この空名分岐については
+  純正GUIが「空名のユーザー辞書key」をSaveへ追加する経路ではない。
+  これはnative Save全体の安全性や、他の値・全画面操作の保存結果を保証しない。
+
+結論: 利用者の「workerでは学習し、設定画面だけ認識できていない」という観察と整合する。
+最も有力なのは、GUI向けGetに辞書名が載らず、画面の検証が空名を未設定と扱う接続差。
+実LEの学習機能そのものの接続不能は隔離試験では再現しなかった。
+今回の変更は診断runner・受入テスト・記録のみ。名前の固定値注入、ユーザー辞書Getの
+補完拡大、警告抑止、製品binary変更、既存辞書接続は行っていない。
+純正GUIの警告解消、GUI保存前後の学習保持比較、実worker/Fcitx経路の再起動後保持は
+未確認であり、修正済みとは扱わない。
+
+### 2026-10-15 接続修正: fresh profile由来のユーザー辞書名をGUI Getへ限定補完
+
+利用者から警告解消の接続修正を依頼された。親の
+`tests/ipc/check_userdic_connection.py`をcoderCが実行し、同じworkerのFOCUS前・後・
+「幹事」実commit後でも、全10セットの通常role/GUI roleのユーザー辞書値が`1,`のまま
+であることを確認。RED観測はrepo外
+`/tmp/opencode/userdic-connection-red-20261015-attempt2.json`。
+
+次にcoderCが同一の安全条件でfresh profileの該当項目だけを観測。
+各辞書セットの`ユーザー辞書`には実際には`1,atok20uN.dic`（N=セットの1〜9,0）があり、
+FOCUS・学習で変わらなかった。証跡は
+`/tmp/opencode/userdic-profile-observation-20261015-rerun.json`。
+この事実から、先頭の`1`を辞書ファイル番号・セット番号と同一視して名前を生成する
+従来の説明は不適切。正規profileのbasename自体を使う必要がある。
+
+親はprofile helperのRED unitと実LE受入テストを追加。coderCが以下を実装した:
+
+- `dicset_profile_userdic_value()`は実LE値が厳密に`1,`のときのみ、正規sectionの
+  profile値を参照。候補値は`1,`＋NAME_MAX以下のASCII basename（英数字・`.`・`_`・`-`、
+  先頭`.`禁止、末尾`.dic`）に限定。型prefix不一致・空名・path・余分なcomma等は失敗。
+  key欠落時は不変、非空の実LE値・未知形式も不変。名前の固定値生成はしない。
+- 既存`dicset_profile_lookup()`のallowlistは拡大せず、専用helperでだけ値を取得。
+  parserはユーザー辞書項目にも既知keyとしてquote/backslashの厳密検証を適用。
+- workerの既知shape・GUI role・fresh tmpfs attestation済み経路だけで補完する。
+  通常role、Save処理、製品binaryは変更しない。
+
+検証: helperの未定義symbolによるRED後、通常unitおよびprofile ASan/UBSanがPASS。
+Docker実LEで`check_dicset_compat.py`、`check_native_save.py --two-stage-finish`、
+`check_userdic_connection.py --save-userdic`がPASS。全10セットの名前補完と対象外値の不変、
+標準セットのexact返却値を04 Save→0a Finishへ送って再Get一致、入力context再作成後の
+「幹事」先頭候補維持を確認した。全`make test`は初回PASS報告がある一方、後の採取付き再実行は
+`test_kana_baseline`でASan DEADLYSIGNALが発生。今回変更したprofile unitは独立再実行でPASSだが、
+全suiteの安定PASSとは扱わない。
+
+実行コマンド・log・JSON・SHA256はrepo外
+`/tmp/opencode/userdic-gui-prep-evidence-20261015/RUNS.md`および同directory。
+親は実装diffとRUNSを確認し`git diff --check`も成功。
+新規stage `build/userdic-gui-ready-20261015-01/`をcoderCが作成し5 artifact manifest照合PASS。
+workerは新規`build/userdic-ready-20261015-01/worker/atok-worker`、addon/launcher/shimは
+stage03の検証済みartifactを再利用。既存stage03は上書きせず、前後manifest検証・hash一致。
+新manifest SHA256は`7b325056c7295eda256c3fa271c38300e7d782f3931a0e4839c5ba46a51f5816`、
+worker SHA256は`993590263b31a923299f442d580ccd53ad42ccf7f63b081963a22629114c3da6`。
+
+この時点では純正GUIの辞書名解釈・CheckAtokDic・packed Saveとの整合をdisassemblerが解析中で、
+GUI利用開始は保留。純正GUIでの警告解消は未確認。ホストFcitx/GUIは起動せず、実home/既存storeは
+未接続。今回のnative限定key回帰を純正画面の保存成功と同一視しない。
+
+### 2026-10-15 最終照合: 純正形式の確認と10セットSave回帰
+
+disassemblerがrepo外`/tmp/opencode/paux-userdic-normal-20261015/FINDINGS.md`へ追加解析を保存。
+純正`atokx3config.so`のユーザー辞書Get getterはbasenameに固定format`1,%s`を適用する。
+先頭`1`は辞書番号ではなく固定リテラルであり、今回のprofile由来basename補完は純正形式と一致。
+GUIのdecode/Saveもbasenameを扱う。ユーザー辞書検査はmemory catalogで名前を照合し、
+catalog missでは当該警告を出さない経路があり、未作成default辞書名がただちにinvalidとはならない。
+ただしLE内部の名前bufferが空のままになる全原因・合法的初期化経路の網羅は未完了。
+製品不具合と断定したり、私有API呼出しや製品binary変更で解決したとは扱わない。
+
+親は受入テストの`--save-userdic`を全10セットへ拡張。coderCが同一fresh tmpfs workerで
+全セットの実測GUI返却値をそれぞれ04 Saveし、0a Main Finish後の全10再Get完全一致を確認。
+通常role値は不変、標準セットの通常input context再作成後も「幹事」が先頭でPASS。
+これは10セットの設定値往復であり、実変換による全セットの学習先確認ではない。
+
+証跡: `/tmp/opencode/userdic-gui-prep-evidence-20261015/userdic-save-all-10.json`、
+SHA256 `527965f3735861cd6eb0bc6d447a2f196ec4bdfe6e39c60632d3f6644aa2af34`。
+Docker dev内のrepository auditもPASS（596 files、binary/archive/asset tree混入なし）。
+新旧stageのmanifest再照合PASS、旧stage03 hash不変。
+
+以上を受け、親は`build/userdic-gui-ready-20261015-01/`をfresh-store限定の
+利用者手動GUI確認候補とする。解析待ちの使用保留は解除するが、GUI動作成功の宣言ではない。
+起動には既存launcherの`ATOK_NATIVE_SAVE_STAGE`指定を用い、default stageは変更しない。
+手順・期待結果・ログ・停止/戻し方は`docs/propertyaux-runtime.md`末尾に追記。
+利用者による警告解消・保存後再表示・入力/学習確認は引き続き未確認。
+試験storeは停止時に破棄され、実home・既存userdataへの永続接続は今回も未実装。
+
+### 2026-10-15 利用者確認: 純正設定画面のユーザー辞書警告が解消
+
+上記接続修正の手動確認を案内した後、利用者から「警告消えましたね。学習は元々されてそう
+でしたし、今回の変更でも特に問題なさそうです」と報告された。
+純正設定画面での警告解消は利用者確認済みとする。学習については利用者の観察として記録し、
+操作別の定量的な回帰確認や再起動後保持の実機証明とは扱わない。
+trial path、使用stageのhash、入力アプリ・経路、保存後再表示・再起動の個別結果、ログは未採取。
+Dockerでの全10セット設定値往復・標準セット学習保持と実機報告を区別し、全セットの実変換、
+通常終了全体、実home・既存辞書への永続接続まで確認範囲を広げない。追加の本体変更は行わない。
+
+### 2026-10-15 コミット前の別セッションレビュー・再検証
+
+利用者の依頼で変更をレビュー。GUI known-shape・fresh attestationの既存境界内でのみ
+厳密な`1,`を同sectionの安全なprofile値で補い、通常role・一般lookup・Save処理を
+変更しないことを確認した。Docker内でprofile unitの通常版とASan/UBSan版
+（`ASAN_OPTIONS=detect_leaks=0`）を再コンパイル・実行しPASS。LSanや全suiteの安定成功は
+主張しない。repository working-tree auditも596 filesでPASS。
+
+manifest検証済み`build/userdic-gui-ready-20261015-01/worker/atok-worker`に対して
+`check_dicset_compat.py`、`check_native_save.py --two-stage-finish`、
+`check_userdic_connection.py --save-userdic`を再実行し全件PASS。
+全10セットの辞書名Save/readback、通常role不変、標準セットのinput context再作成後の
+「幹事」先頭候補維持を確認した。`tests/probe/check_learning_reopen.py`も別のfresh tmpfsで
+再実行し、別probeプロセスで再open後の学習保持とCloseDesktop/CloseIF成功を確認。
+quick exitの制限は従来どおり。stageの必須5 artifactのSHA256も全件一致した。
+今回のレビューではホストGUI・通常ユーザーデータは操作していない。

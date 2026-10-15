@@ -1,4 +1,6 @@
 #include "dicset_profile.h"
+#include <linux/limits.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +40,7 @@ static int target_key(const char *section,size_t sn,const char *key,size_t kn)
 {
     char *s=copy(section,sn),*k=copy(key,kn);if(!s||!k){free(s);free(k);return 0;}
     int yes=canonical_suffix(s,"辞書セット")&&
-        (canonical_suffix(k,"システム辞書")||!strcmp(k,"辞書セット名称"));free(s);free(k);return yes;
+        (canonical_suffix(k,"システム辞書")||!strcmp(k,"辞書セット名称")||!strcmp(k,"ユーザー辞書"));free(s);free(k);return yes;
 }
 static void clear(dicset_profile *p)
 { entry *e=p->head;while(e){entry *n=e->next;free(e->section);free(e->key);free(e->value);free(e);e=n;}section_name *s=p->sections;while(s){section_name*n=s->next;free(s->name);free(s);s=n;}free(p); }
@@ -72,6 +74,7 @@ dicset_profile *dicset_profile_parse(const char *buf,size_t bytes)
         if(vn&&v[0]=='"'){
             if(vn<2||v[vn-1]!='"')goto bad;
             if(known&&memchr(v+1,'"',vn-2))goto bad;
+            if(known&&kn==strlen("ユーザー辞書")&&!memcmp(line,"ユーザー辞書",kn))goto bad;
             v++;vn-=2;
         } else if(known&&memchr(v,'"',vn))goto bad;
         if(add(p,section,sn,line,kn,v,vn)<0)goto bad;
@@ -87,4 +90,31 @@ int dicset_profile_lookup(const dicset_profile *p,const char *section,const char
        (!canonical_suffix(key,"システム辞書")&&strcmp(key,"辞書セット名称")))return -1;
     for(entry *e=p->head;e;e=e->next)if(!strcmp(e->section,section)&&!strcmp(e->key,key)){if(!*e->value)return 1;*out=e->value;return 0;}
     return 1;
+}
+static int safe_userdic_value(const char *value)
+{
+    if(!value||value[0]!='1'||value[1]!=',')return 0;
+    const unsigned char *name=(const unsigned char *)value+2;
+    size_t n=strlen((const char *)name);
+    if(!n||n>NAME_MAX||name[0]=='.'||n<5||memcmp(name+n-4,".dic",4))return 0;
+    for(size_t i=0;i<n;++i){unsigned char c=name[i];
+        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'))return 0;
+    }
+    return 1;
+}
+int dicset_profile_userdic_value(const dicset_profile *p,const char *section,
+                                 const char *actual,const char **out)
+{
+    if(!actual||strcmp(actual,"1,"))return 1;
+    if(!out)return -1;
+    if(!section||!canonical_suffix(section,"辞書セット"))return 1;
+    if(!p)return -1;
+    const char *value=NULL;
+    for(entry *e=p->head;e;e=e->next)if(!strcmp(e->section,section)&&!strcmp(e->key,"ユーザー辞書")){
+        value=e->value;break;
+    }
+    if(!value)return 1;
+    if(!safe_userdic_value(value)||value[0]!='1'||value[1]!=',')return -1;
+    *out=value;
+    return 0;
 }

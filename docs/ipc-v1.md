@@ -141,7 +141,11 @@ CREATE_GUIは`ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1`または別opt-inの
 `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`とworker起動時のtmpfs fresh-store attestationを
 両方満たす場合のみ受理する。GUI dicset Get補完は厳密なknown shapeだけを対象とし、
 LEの実応答とprofileの安全な読み取りが成立しない場合は全応答を失敗させる。
-profile補完は空の既知システム辞書値に限り、非空値・他のkey・通常roleは保持する。
+profile補完は空の既知システム辞書値、空／厳密な`""`の辞書セット名称、
+および厳密な`1,`のユーザー辞書値を対象とする。ユーザー辞書は同じsectionのprofile値が
+`1,`＋安全なASCII basename（NAME_MAX以下・先頭`.`禁止・末尾`.dic`）の場合のみ補い、
+不正profile値は失敗、key欠落は不変とする。先頭`1`は純正formatの固定値で辞書番号ではない。
+他の実値・他key・通常roleは保持し、一般profile lookupのallowlistも拡大しない。
 PropertyAux bridgeの概要・隔離ビルド手順は [runtime guide](propertyaux-runtime.md)。
 
 `ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1` はGTK2 shimの明示opt-inです（従来の

@@ -251,3 +251,53 @@ ATOK設定変更を試す場合でも、画面の表示だけから成功と判�
 再表示でRomanを確認してから `Aあ` を入力・確定します。未確定文字列には触れず、他の設定や
 Style Editorは変更しません。native Waylandアプリ入力とPropertyAuxのXWayland画面は別々の
 経路として報告してください。これは試験版の手順で、保存成功を保証しません。
+
+## ユーザー辞書名の接続修正・手動確認候補（2026-10-15）
+
+利用者続報: 接続修正後、純正設定画面の警告が消え、学習についても特に問題は見られない
+との報告を得ました。trial path・個別操作結果・ログは未採取です。以下の「GUI未確認」は
+この報告以前の試験範囲であり、全操作や実機再起動後保持を確認したという意味ではありません。
+
+`build/userdic-gui-ready-20261015-01/`は、実LEのGUI向けGetが厳密な`1,`を返す場合だけ、
+fresh profileの同じ辞書セットの正規値を補うworkerを含みます。先頭`1`は純正Getの固定値であり、
+辞書番号ではありません。ファイル名は生成せずprofileから取得します。安全なASCII basenameの
+`.dic`だけを許可し、通常role・非空の実LE値・Save処理は変更しません。
+
+disassemblerは純正Getが`1,<basename>`を生成し、GUIのdecode/Saveもbasenameを扱うことを確認。
+GUIの空名警告を避けるための形式は整合していますが、純正GUIでの警告解消は未確認です。
+実LEのGet/Save回帰と手動GUI確認を区別してください。全unit suiteの再実行ではkana baselineの
+ASan DEADLYSIGNALも観測しており、全試験の安定成功を意味しません。詳細はREPORT末尾。
+
+全10セットの実測GUI値をSave→Main Finish→再Getして一致し、標準セットのinput context
+再作成後の学習保持も確認しました。manifest検証済みの上記stageを手動確認候補とします。
+全セットで実変換した結果ではなく、純正GUIの動作もまだ確認していません。
+
+### 手動確認手順
+
+既存trialはその起動端末のCtrl+Cで終了します。通常Fcitxが動作している場合の一時停止は
+`docs/gui-trial.md`に従って利用者が行ってください。起動scriptは既存daemonを変更せず拒否します。
+リポジトリrootで、外部資産パスを自分の環境に合わせて実行:
+
+```sh
+ATOK_EXTERNAL_DIR='/home/khiyowa/ATOK for Linux X3/investigation' \
+ATOK_NATIVE_SAVE_STAGE="$PWD/build/userdic-gui-ready-20261015-01" \
+sh tools/gui/start-native-save-screen-trial.sh
+```
+
+1. 新しい入力アプリで通常入力し、`かんじ`の候補から「幹事」を選んで確定。
+   再変換して候補順を控え、未確定文字列を取消してから純正設定画面を開きます。
+2. 標準辞書セットのユーザー辞書欄に名前があることを確認します。
+   辞書の追加・削除・別辞書への変更は行わず、まず無変更でOKを押します。
+   期待結果は「ユーザー辞書未設定／この辞書セットは学習しません」の警告が出ないこと。
+3. 再表示で辞書欄が維持されることを確認し、閉じてから再度`かんじ`を変換します。
+   保存前の学習結果と通常入力が維持されるか確認してください。
+4. 必要なら従来と同じ入力方式の切替保存も試します。他の設定は変更しません。
+
+共有してほしい情報: `Fresh trial:`のpath、入力アプリとWayland/XWayland経路、
+辞書欄の表示、警告の有無と正確な文言、OK後の再表示・入力・候補順、
+trial内の`fcitx.log`・`worker.log`・`controller.log`（PropertyAuxログがあればそれも）。
+異常時は追加の保存をせず起動端末でCtrl+C。通常Fcitxへの復帰は`docs/gui-trial.md`に従います。
+
+これはfresh tmpfsの試験です。停止時に学習・設定は破棄され、実ホーム・既存辞書には接続しません。
+戻す場合も新stageを上書きせず、次回起動の`ATOK_NATIVE_SAVE_STAGE`を以前のstageへ戻し、
+新規trialを使ってください。通常設定へのbackup自動上書きは不要です。

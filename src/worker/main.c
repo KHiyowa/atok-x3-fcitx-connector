@@ -152,7 +152,7 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
     if (read_profile(&profile)<0) return -1;
     char *section=utf8_from_units(input[0].units,input[0].length);
     if (!section) { dicset_profile_free(profile); return -1; }
-    unsigned known_system_keys=0,known_name_keys=0;
+    unsigned known_system_keys=0,known_name_keys=0,known_userdic_keys=0;
     unsigned cat=request[3]-4;
     static const char *sections[]={"辞書セット１","辞書セット２","辞書セット３","辞書セット４","辞書セット５","辞書セット６","辞書セット７","辞書セット８","辞書セット９","辞書セット０"};
     if(cat<1||cat>10||strcmp(section,sections[cat-1])){free(section);dicset_profile_free(profile);return -1;}
@@ -169,6 +169,23 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                 uint32_t title_length=0;uint16_t *title=utf8_to_units(value,&title_length);
                 if(!title){free(key);free(section);dicset_profile_free(profile);return -1;}
                 values[2*i+2].units=title;values[2*i+2].length=title_length;allocated[i]=title;++*emitted;
+            }
+        } else if(!strcmp(key,"ユーザー辞書")) {
+            ++known_userdic_keys;
+            if(values[2*i+2].length==2 && values[2*i+2].units &&
+               values[2*i+2].units[0]=='1' && values[2*i+2].units[1]==',') {
+                const char *userdic_value=NULL;
+                int userdic_found=dicset_profile_userdic_value(profile,section,"1,",&userdic_value);
+                if(userdic_found<0) { free(key); free(section); dicset_profile_free(profile); return -1; }
+                if(userdic_found==0) {
+                    uint32_t userdic_length=0;
+                    uint16_t *userdic_units=utf8_to_units(userdic_value,&userdic_length);
+                    if(!userdic_units) { free(key); free(section); dicset_profile_free(profile); return -1; }
+                    values[2*i+2].units=userdic_units;
+                    values[2*i+2].length=userdic_length;
+                    allocated[i]=userdic_units;
+                    ++*emitted;
+                }
             }
         } else if(found>=0) {
             ++known_system_keys;
@@ -188,7 +205,7 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
         }
         free(key);
     }
-    if (known_system_keys!=10||known_name_keys!=1) { free(section); dicset_profile_free(profile); return -1; }
+    if (known_system_keys!=10||known_name_keys!=1||known_userdic_keys!=1) { free(section); dicset_profile_free(profile); return -1; }
     free(section); dicset_profile_free(profile); (void)sid; return 0;
 }
 static const char *type_name(uint32_t type)

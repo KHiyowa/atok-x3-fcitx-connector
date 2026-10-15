@@ -47,6 +47,54 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新の利用者確認（2026-10-15）: ユーザー辞書名の接続修正後、純正設定画面の警告が
+消えたとの報告。学習は以前から動作しているようで、今回の変更でも特に問題は見られない
+とのこと。trial path・入力アプリ・再表示や再起動の個別結果・ログは未採取。
+警告解消を利用者確認済みとし、厳密な学習保持の根拠は下記Docker試験と区別する。
+実home・既存辞書の永続接続や全GUI操作の保証には拡大しない。
+
+2026-10-15 利用者続報: 純正設定画面で入力方式を切り替えて保存できたとのこと。
+trial名・入力アプリ・保存後の再起動保持は未採取。同画面に
+OKで閉じる際「ユーザー辞書が設定されていません この辞書セットは学習しません
+よろしいですか?」という趣旨の警告が出るとのこと（文言は利用者の記憶に基づく）。
+対象は明示的な単語登録ではなく学習。利用者は変換後に学習しているようだと観察しており、
+設定画面だけがworkerの学習先を認識していない可能性を調査する。既存ユーザーデータには
+接続せず、fresh storeで同一セッション内の候補順変化とworker再open後の保存学習を分けて
+検証する。以下の「純正GUI保存未確認」は、この利用者報告以前の検証範囲を示す。
+
+学習調査続報: `tests/probe/check_learning_reopen.py`と
+`tools/probe/run_learning_reopen.py`で、単一fresh tmpfs内の別probeプロセスへの
+再open後も「幹事」の先頭候補化が保持されることをDockerで確認。CloseDesktop/CloseIF後の
+quick exitであり、ELF destructorを含む通常終了や実worker/GUI経路の保証ではない。
+初回ENOENTだった`atok20u1.dic`は後続および再openでopen成功。純正画面の警告原因・
+画面保存後の学習先整合性は引き続き解析中。証跡とhashは`docs/evidence/REPORT.md`末尾。
+
+disassembler解析続報: 純正画面にはユーザー辞書名NULL/空で警告する経路があり、既存fresh
+Get fixtureの`ユーザー辞書=1,`（番号あり・名前空）、`学習=する`と一致する。
+GUI向け辞書名不足とLE実学習の食い違いが有力。空名時の純正Saveは当該keyをskipする
+分岐を持つ。ただし利用者の今回のGet/Save payloadやGUI保存前後の学習保持は未採取。
+警告解消修正・辞書名補完拡大は未実施。解析メモはrepo外
+`/tmp/opencode/paux-userdic-warn-20261015/FINDINGS.md`、詳細はREPORT末尾。
+
+接続修正の続報: 同一workerでFOCUS・学習前後も全10セットのGetは`1,`のままだが、fresh
+profileにはセット別の正規basenameが存在。GUI known-shape/fresh attestation限定で、実値が
+厳密な`1,`の場合だけ安全なprofile値を補うhelperとworker処理を追加。一般lookup・通常role・
+Save処理は不変。unit通常/profile ASanと実LE dicset/native Save/userdic Save後学習回帰PASS。
+全make testは後の再実行でkana baseline ASan起動失敗があり安定PASSとはしていない。
+新stage `build/userdic-gui-ready-20261015-01/`は5 artifact manifest検証済みだが、現時点では
+disassemblerによるGUIの解釈・Save整合確認待ちで使用保留。純正GUI警告解消は未確認。
+実行証跡・制限・hashはREPORT末尾およびrepo外
+`/tmp/opencode/userdic-gui-prep-evidence-20261015/RUNS.md`。
+
+最終照合: disassemblerが純正Get固定format`1,%s`とGUIのbasename decode/Saveを確認し、
+profile補完の形式整合を裏付けた。全10セットのexact GUI値Save→Finish→再Get一致、通常role
+不変、標準セットinput context再作成後の学習保持がPASS。Docker repository auditもPASS。
+新旧stageのmanifest再照合済み。新stageの解析待ち保留を解除し、fresh-store限定の利用者
+手動GUI確認候補とした（実GUI警告解消は未確認）。起動は既存native-save launcherへ
+`ATOK_NATIVE_SAVE_STAGE="$PWD/build/userdic-gui-ready-20261015-01"`を指定。default stageは不変。
+具体手順・制限・停止/戻し方は`docs/propertyaux-runtime.md`末尾。全セットの実変換学習先を
+確認したわけではなく、通常終了全体・実ユーザーデータ永続接続も未保証。
+
 最新追記（2026-10-14）: PropertyAux用AuxService、GUIローカルsession 1/2の動的worker
 context割当て、GTK2 shim／launcherと読み取り専用guardを統合。コンテナbuild・guard検査、
 通常／ASan試験PASS。Xvfbでは製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認。
