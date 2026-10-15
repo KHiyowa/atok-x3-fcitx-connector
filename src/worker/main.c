@@ -5,6 +5,7 @@
 #include "../ipc/aux_wire.h"
 #include "../ipc/kana_save_policy.h"
 #include "../ipc/dicset_profile.h"
+#include "../ipc/native_save_policy.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,10 @@ static uint32_t save_owner;
 static int save_unknown;
 static int save_expected_mode=-1;
 static int allow_kana_save;
+static int allow_native_save;
+static uint32_t native_save_owner;
+static int native_save_pending;
+static int native_property_pending;
 static int fresh_store_attested;
 static unsigned char gui_role[HOST_SESSIONS];
 static int open_store_root(void)
@@ -192,7 +197,7 @@ static const char *type_name(uint32_t type)
     case W_CREATE: return "CREATE"; case W_CREATE_GUI: return "CREATE_GUI"; case W_FOCUS: return "FOCUS";
     case W_KEY: return "KEY"; case W_LOOKUP: return "LOOKUP";
     case W_DESTROY: return "DESTROY"; case W_STATE: return "STATE";
-    case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE";
+    case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE"; case W_NATIVE_SAVE: return "NATIVE_SAVE";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -294,7 +299,15 @@ static int aux_get(const wire_message *m, int saving)
     integers=calloc(ni,sizeof(*integers));
     if (!integers) { result=-2; goto done; }
     for (uint32_t i=0;i<ni;++i) integers[i]=wire_u32(m->data+12+4*i);
-    if (saving) {
+    if (saving==2) {
+        if (!allow_native_save || !fresh_store_attested || !gui_session(m->session)) { result=-3; goto done; }
+        if (native_save_pending && native_save_owner!=m->session) { result=-3; goto done; }
+        if (ni<3 || ((integers[2]==0x0420000a || integers[2]==0x0420000b) &&
+            (!native_save_pending || native_save_owner!=m->session)) ||
+            (integers[2]==0x0420000a && !native_property_pending) ||
+            (integers[2]!=0x04200004 && integers[2]!=0x04200008 && integers[2]!=0x04200009 &&
+             integers[2]!=0x0420000a && integers[2]!=0x0420000b)) goto done;
+    } else if (saving) {
         const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
         if (ni<3) goto done;
@@ -316,7 +329,9 @@ static int aux_get(const wire_message *m, int saving)
     if (aux_wire_decode(m->data,m->length,&index,&ni,&input,&ns)<0) goto done;
     if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14 &&
         (ni!=5 || ns!=24 || integers[0]!=5 || integers[1]!=24 || integers[4]!=23)) { result=-3; goto done; }
-    if (saving && integers[2]==0x04200004) {
+    if (saving==2) {
+        if (!native_save_payload_allowed(index,integers,ni,input,ns)) goto done;
+    } else if (saving && integers[2]==0x04200004) {
         const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
         if (ns==1 ? !kana_noop_save_allowed(integers,ni,input,ns,enabled) : !kana_save_allowed(integers,ni,input,ns,enabled)) goto done;
@@ -351,7 +366,7 @@ static int aux_get(const wire_message *m, int saving)
         if (!out_integers) { result=-2; goto done; }
         for (uint32_t i=0;i<out_ni;++i) out_integers[i]=(uint32_t)reply->integer_values[i];
     }
-    if (saving) {
+    if (saving==1) {
         uint32_t command=integers[2];
         int noop=command==0x04200004 && ns==1;
         if ((command==0x04200004 && (out_ni!=6 || out_ns!=0)) ||
@@ -363,6 +378,11 @@ static int aux_get(const wire_message *m, int saving)
             save_owner=m->session;
             save_expected_mode=(input[2].length==3 && input[2].units[0]==0x30ab) ? 1 : 0;
         }
+    } else if (saving==2) {
+        uint32_t command=integers[2];
+        if (out_ni!=6 || out_ns!=0 || out_integers[0]!=6 || out_integers[1]!=0 ||
+            out_integers[2]!=command+0x00100000u || out_integers[3]!=integers[3] ||
+            out_integers[4]!=1 || out_integers[5]!=0) { result=-2; goto done; }
     }
     output_values=calloc(out_ns ? out_ns : 1,sizeof(*output_values));
     if (!output_values) { result=-2; goto done; }
@@ -378,7 +398,7 @@ static int aux_get(const wire_message *m, int saving)
     }
     if (aux_wire_encode(4,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
-    if (saving && integers[2]==0x0420000a) {
+    if (saving==1 && integers[2]==0x0420000a) {
         static uint16_t section_units[]={0x5165,0x529b,0x30fb,0x5909,0x63db};
         static uint16_t key_units[]={0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9};
         uint32_t get[]={5,2,0x04200003,19,1};
@@ -407,6 +427,16 @@ static int aux_get(const wire_message *m, int saving)
         if (!valid) { save_unknown=1; result=-2; goto done; }
         save_owner=0; save_expected_mode=-1;
     }
+    if (saving==2) {
+        if (integers[2]==0x04200004 || integers[2]==0x04200008 || integers[2]==0x04200009) {
+            native_save_pending=1; native_save_owner=m->session;
+            if(integers[2]==0x04200004) native_property_pending=1;
+        } else if(integers[2]==0x0420000a) {
+            native_save_pending=0; native_property_pending=0; native_save_owner=0;
+        } else if(integers[2]==0x0420000b && !native_property_pending) {
+            native_save_pending=0; native_save_owner=0;
+        }
+    }
     if (ipc_diag) {
         fprintf(stderr,"IPC_DIAG stage=aux_reply_ints request=%u session=%u cmd=0x%08x ni=%u ns=%u ints=",
                 m->request,m->session,integers[2],out_ni,out_ns);
@@ -417,7 +447,7 @@ static int aux_get(const wire_message *m, int saving)
     }
     result=0;
 done:
-    if (saving && attempted && result<0) save_unknown=1;
+    if (saving==1 && attempted && result<0) save_unknown=1;
     if (called) host_aux_get_done(m->session);
     for (size_t i=0;i<23;++i) free(profile_allocations[i]);
     if (guard && host_readonly_end()<0) result=-2;
@@ -442,7 +472,7 @@ static int dispatch(const wire_message *m)
     } else if (m->type==W_CREATE || m->type==W_CREATE_GUI) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
-        else if (m->type==W_CREATE_GUI && (!allow_kana_save || !fresh_store_attested)) err=E_STATE;
+        else if (m->type==W_CREATE_GUI && ((!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
@@ -471,8 +501,8 @@ static int dispatch(const wire_message *m)
         else if (host_destroy(m->session)<0) err=E_ENGINE;
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
-    case W_AUX_GET: case W_AUX_SAVE: {
-        int saving=m->type==W_AUX_SAVE;
+    case W_AUX_GET: case W_AUX_SAVE: case W_NATIVE_SAVE: {
+        int saving=m->type==W_AUX_SAVE ? 1 : m->type==W_NATIVE_SAVE ? 2 : 0;
         if (saving) {
             int busy=0;
             for (int i=0;i<HOST_SESSIONS;++i) {
@@ -507,7 +537,9 @@ int main(int argc,char **argv)
     ipc_diag=diag_env && strcmp(diag_env,"1")==0;
     const char *save_env=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
     allow_kana_save=save_env && strcmp(save_env,"1")==0;
-    fresh_store_attested=allow_kana_save && attest_fresh_store();
+    const char *native_env=getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
+    allow_native_save=native_env && strcmp(native_env,"1")==0;
+    fresh_store_attested=(allow_kana_save || allow_native_save) && attest_fresh_store();
     if (argc!=3) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock\n",argv[0]); return 2; }
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;

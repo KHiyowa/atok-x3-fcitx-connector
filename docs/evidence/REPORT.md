@@ -2201,3 +2201,130 @@ Saveをworkerへ転送し、Finish実ACK、別GUI contextでのreadback、入力
 PropertyAux一式を備えた。essential 5 artifact manifestを生成して照合PASS。二つのscreen-trial
 launcherの既定を新stageへ更新し、`ATOK_KANA_SCREEN_STAGE` overrideは維持した。headless成功は
 native GUI保存やGUI後のFcitx readback同期を証明しない。
+
+## 2026-10-15: Native Save raw-payload transfer opt-in
+
+利用者承認方針に基づき、既存のmode-only Save policy／AuxSave=9は維持し、別の
+`ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`とworker wire operation `NATIVE_SAVE=11`を追加した。
+worker GUI role作成は旧opt-inまたはnative opt-inのいずれかと起動時fresh tmpfs attestationを
+要求し、operation 11はGUI role、attestation、空preedit、同じ所有者のSave/Finishを要求する。
+既存UID/socket/framing/直列queue/実LE ACK・DONE境界とauto-replayなしを維持した。
+
+`src/ipc/native_save_policy.c`はindex=4、count/frame安全性、prefix長、UTF-16のみを検査する。
+04はsection＋pair数（`ns=1+2N`）を検査し、08/09はni=4/ns=2、Finish 0aはni=4/ns=0、
+FinishStyle 0bはni=4/ns=1を検査する。style値はopaqueな文字列としてそのまま転送し、enum、
+baseline、section/key/value比較、重複判定、delta縮約を行わない。未知command/03/07と不正構造は
+拒否する。3つのstyle commandは専門確認済みのnative wire shapeのみを反映し、値の意味は調査していない。
+共通reply shapeは実LEから受けた`ni=6/ns=0,[6,0,command+0x00100000,requestEcho,1,0]`を検査し、
+改変せずGUIへ返す。worker/Addonは実DONEも確認する。LE status 1/0は全値保存の保証とは解釈しない。
+
+Docker `tools/docker/check-fcitx5.sh`: normal CTest 9/9、ASan/UBSan CTest 9/9 PASS。
+`make check-propertyaux`のplan/menu/shim direct+routed/readonly FOP試験はPASS。workerはbookworm
+test image内で最新sourceからbuildした。fresh tmpfs real-LE IPC fixtureでnative bulk 04 Save→Finish、
+未知fixture keyのreadback、native opt-in不足・通常role・未attested storeの拒否を確認した。
+この実LE headless試験は製品のnative GUI画面や設定save成功を証明しない。08/09/0bの実LE operation、
+純正GUI操作後のFcitx mode readback、native Wayland/XWayland GUIは未実施。加えてnew stageのFcitx test clientを
+使ったheadless real Engine/AuxService→fresh tmpfs worker→実LE試験で、Native op11によるmode Saveと
+zero-pair Save、Finish 0aの実ACK/DONE、reopen readback、Finish後mode Get同期、同じinput contextで
+roman「あ」→kana「ち」の実commitまでPASS。GUI peerはmock protocol clientであり純正製品画面ではない。
+このe2eでは08/09/0bを実LEへ発行していない。新stage
+`build/native-save-ready-20261015-01/`を旧stageと分離して作成した。addonはfresh CMake build directory
+でconfigure/build/CTest、workerとPropertyAuxは同stage配下へDocker buildし、5 artifactの
+`SHA256SUMS`生成・照合がPASSした。旧stageのCMakeCache/製品設定をコピーしていない。
+原製品assetはread-only、実home/user dataなし。storeはfresh tmpfs（未attested negative fixtureは
+外部store path）に限定し、製品binaryは変更していない。
+
+### 2026-10-15: native Save framing / enqueue-to-input barrier follow-up
+
+単体validatorはbulk Save `0x04200004` の整数prefixを正確に5個とし、6個以上を拒否する。
+UTF-16文字列中の埋込NULも拒否する。GTK/worker間の文字列はNUL終端表現なのでwireの残りを
+切り捨てて別内容として処理する不整合を防ぐためのtext framing検査であり、設定値の意味・内容
+filterではない。UTF-16 surrogate検査、未知key・重複key・任意値の受理、v3 echo=0は維持した。
+native Saveの合法なenqueueが成功した直後にGUI owner-bound pendingを立て、実reply/Finish処理が
+終わるまで同じinput contextからのraw keyをworkerへ送らない。異owner制限、複数Write中の同owner
+Write、Finish owner check、unknown/missing ACK・DONE error・disconnect時のfail-closed/no replayは維持。
+
+新規CMake directoryで構築したimmutable stage `build/native-save-ready-20261015-02/` の normal
+CTest 9/9は9.13秒、ASan/UBSan CTest 9/9は8.94秒でPASS（ASanは明示的に
+`ASAN_OPTIONS=detect_leaks=0`、LSan試験ではない）。開発イメージにCMakeがなかったためCMake/addon
+試験は既存resolute image、32-bit worker/PropertyAux buildと隔離試験は既存bookworm imageを使用。
+追加の従来`make test`は初回のASan実行で複数`AddressSanitizer:DEADLYSIGNAL`となり失敗したが、
+同じDocker bookworm imageで`ASAN_OPTIONS=detect_leaks=0 make test`を再実行し全項目PASSした。
+初回失敗の原因は特定していないため、LSanを含む既定実行の成功とは扱わない。
+PropertyAux shimのdirect/routed native・legacy cases、strict read-only guard、IPC worker回帰はPASS。
+fresh tmpfs実LE試験はnative bulk Save/Finish、opaque non-mode valueのpaired Get readback、未知
+command/shape・non-GUI/default role・未attested store拒否をPASS。さらにheadless実Engine/AuxService
+ではnative Save複数回→Finish実ACK/DONE→reopen mode readback→同一input contextの「あ」→「ち」実commit
+をactive/inactive双方でPASS。これはmode同期と試したopaque fieldのreadbackであり、全設定保存の保証ではない。
+
+stageは新規configure/buildからworker/addon/PropertyAuxを揃え、manifestはlauncherが使うessential
+5 artifactだけを列挙してSHA256照合PASS。launcherの既定stageをこの新stageへ更新し、明示overrideを
+維持した。native opt-inだけを有効化し、legacy Save flagとmode-only flagはunset。旧stageやそのcacheは
+変更・コピーしていない。Dockerはnetwork無効、製品/source read-only、fresh tmpfs storeで実行。
+GUI peerは模擬protocol clientであり、純正GUI/native Wayland/XWaylandでの実保存は依然未確認。
+
+親セッションも最新stageの`check_native_save.py`をDocker内で再実行し、任意の非mode値を含むbulk
+Save/Finish/readbackと、opt-in／GUI role／fresh store境界をPASS確認した。さらに同stageの
+`test_fcitx_ipc`でnative inactive caseを実行し、複数Save・Finish・reopen後の「あ」→「ち」実commitを
+確認した。証跡は`build/native-save-e2e-f656918929d1/`。初回はtest binaryを誤ってstageの`fcitx5/`配下に
+指定し起動前にexit 127となった（`build/native-save-e2e-552d38358c59/`）。stage直下の正しいtest binaryで
+再実行した結果であり、失敗記録は上書きしていない。全項目の保存結果検証や実GUI試験は行っていない。
+
+### 2026-10-15: 純正 PropertyAux native Finish 0b / 0a の分離
+
+利用者のfresh trial `DwVUVW7q` の報告では、辞書未設定警告を了承し、設定窓を閉じずにCancel後、かな入力へ
+戻り文字が反映された。窓がFinish操作だけで閉じたことは確認されていない。保存画面ログ
+`/tmp/opencode/atok-gui-DwVUVW7q/propertyaux-menu/launch-9f89199888ae4e199a54313821d68e42/propertyaux.log`
+の474–489行では、native Save 04後にFinishStyle 0bの実reply/DONE=0があり、続くMain Finish 0aは
+owner無しで拒否された。実GUIでの08/09/0b reply DONE=0は今回初観測だが、全設定値の保存readback保証ではない。
+native 04 pendingと08/09 style pendingを別管理し、同じGUI ownerの0bはstyle完了だけとし、04 property pendingを
+保持する。後続0aの実ACK/DONEでのみproperty transactionを完了する。08/09のみのstyle-only→0bは従来どおり完了。
+shim・worker・AuxServiceで保存payloadの意味解釈や縮約を追加せず、直列dispatch、実reply/echo/DONE、owner境界、
+no fake ACK/auto replayを維持した。
+
+親セッションが追加したAuxService RED case（04→0b actual reply/DONE後もcallback無し・pending保持）は
+Docker normal CTest 9/9およびASan/UBSan 9/9（`ASAN_OPTIONS=detect_leaks=0`）でPASS。
+stage `build/native-save-ready-20261015-03/` は新規CMake configureからaddonをbuildし、workerとPropertyAux
+artifactもDockerで再build、essential 5 artifact manifestを照合した。以前のstage artifact/cacheはコピー・変更
+せず、opt-in native Save画面launcherの既定stageを03へ更新した。実LEの04→08→09→0b→0a連続シーケンス、
+native headless active/inactive input readback、およびshimの両経路を含む回帰はこの実行では未確認。
+したがって今回の修正はAuxService REDを満たしたが、純正画面ログ由来のworker/shim end-to-end原因・修正確認は
+未完了である。LE status/ACKは個々または全設定の永続化を保証しない。ネットワーク無効・UID 1000・fresh store・
+製品mount read-only・実ホーム未接続の方針を維持し、commitしていない。
+
+### 2026-10-15 続報: two-stage Finish worker / shim / Engine 統合
+
+親セッションが追加した未コミットの`tests/ipc/check_native_save.py --two-stage-finish`を変更せず使用。
+stage 02 workerではSave 04→fixture string `connector-native-fixture`付きStyle Finish 0bが実ACK/DONE=0の後、
+Main Finish 0aがworker error 1で拒否されるREDをfresh-store Dockerで再現した。stage 03では同じ隔離条件で
+04→0b→0aを通し、Getによる全fixture値
+`[入力・変換, 漢字入力モード, カナ漢, connector-native-fixture, arbitrary-value]`の期待値一致までGREEN。
+実LE style packed valueの解釈・合成はしていない。このworker確認は04のbulk Saveに0b/0aを組み合わせたtwo-stage
+Finishで、08/09 Saveの実送信は含まない。
+
+既存`test_shim_kana.c`と`test_shim_contract.c`を`/tmp/opencode/aux-native-finish-harness/`へ複製し、そこでだけ
+mock worker sequenceを拡張した（repository内testsは変更していない）。actual protocol frame shapeのAUX_REPLY
+106＋DONE 105、request ID/session、token echo、statusをfixtureで検査し、0b payloadは既知の
+`connector-native-fixture`。shimのnative Save pipe routeの後、0bを直接GET worker pathへ、Main 0aをpipe pathへ
+流した。direct endpoint (CREATE 10) とGUI-routed endpoint (CREATE 1) の双方でPASS。これはshim/transport mock試験で
+あって製品GUIやLE試験ではない。
+
+stage 03 `test_fcitx_ipc`＋`worker/atok-worker`で既存`tests/fcitx5/check_kana_save.py --native`をactive/inactive双方
+実行し、各々Save→Main Finish 0a→実mode readback→同じEngine contextの「あ」→「ち」commitがPASSした。
+証跡ディレクトリは`build/native-save-e2e-98fab6f71da0/`と`build/native-save-e2e-f77353738a44/`。
+ただし既存Engine test sequenceは04→0aのみで、0bを含むactive/inactive同期は未試験。`tests/fcitx5/test_client.cpp`
+の`realKanaSaveTest()`、GUI child lambda内、既存bulk Save/no-opの後・Main Finish 0aの前に、以下を追加して親レビューを
+依頼する: `integers({4,4,1,4,1,0x0420000b,0})`へ既知fixture文字列`connector-native-fixture`をappendして
+`NativeAuxSave` requestし、replyの`0x0430000b`・echo 0・status 1・tail 0とDONE=0を既存`request()` helperで検証する。
+その直後に既存Main Finish 0aを続け、mode Get readback・かな入力確認を現行通り行う。実Engine active/inactive二試行を
+この2段Finish sequenceで再実行するまで、Engine二段Finish同期はGREENとしない。
+
+利用者の`DwVUVW7q`ログには08/09のni/ns shapeと実reply/DONEは記録されているがpacked string payload/valueは記録されて
+おらず、再利用可能なprivate payload captureは見つからなかった。したがって実LEの08/09 full sequenceは未確認のまま。
+未知packed値は生成せず、製品binary解析も行っていない。stage 03のessential SHA256SUMSは再照合して5/5 OK。
+stage 02・以前のstage・stage 03のCMake cacheは変更していない。全実LE試験はnetwork無効、製品/runtime assets
+read-only、source read-only、UID 1000、fresh tmpfs store/socket、実home未接続で行った。製品GUI操作は未実施、commitなし。
+
+### 2026-10-15 続報: Engine native 04→0b→0a active/inactive
+
+親が`tests/fcitx5/test_client.cpp`の`realKanaSaveTest()`へ追加したnative Style Finish 0b requestと実reply shape／echo／status／DONE検査を確認した。既存stage 03のessential artifactは変更せず、fresh `build/native-finish-engine-20261015/cmake`をconfigureし`test_fcitx_ipc` targetだけbuild。stage 03 `worker/atok-worker`とこの新test binaryで既存`check_kana_save.py --native`をactive/inactive双方実行し、どちらもSave 04→Style Finish 0b→Main Finish 0a、実mode readback、同一Engine contextの「あ」→「ち」実commitまでPASS。証跡`build/native-save-e2e-a61772fdc13b/`（active）、`build/native-save-e2e-f873248f09cc/`（inactive）。ソース修正不要。stage 03のessential 5 SHA256SUMSは再照合5/5 OK。GUI製品画面は未操作。08/09の実LE full sequence未確認、全保存値readback保証なし、commitなし。

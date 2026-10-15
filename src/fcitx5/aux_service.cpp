@@ -1,6 +1,7 @@
 #define _GNU_SOURCE 1
 #include "aux_service.h"
 #include "kana_save_policy.h"
+#include "native_save_policy.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -58,9 +59,36 @@ bool validSaveReply(const Bytes &p,uint32_t command,uint32_t token) {
     if(p.size()<36||u32(p.data())!=4||u32(p.data()+4)!=6||u32(p.data()+8)!=0||p.size()!=36)return false;
     return u32(p.data()+12)==6&&u32(p.data()+16)==0&&u32(p.data()+20)==command+0x00100000u&&u32(p.data()+24)==token&&u32(p.data()+28)==1&&u32(p.data()+32)==0;
 }
+bool validNativeReply(const Bytes &p,uint32_t command,uint32_t echo) {
+    return p.size()==36 && u32(p.data())==4 && u32(p.data()+4)==6 && u32(p.data()+8)==0 &&
+        u32(p.data()+12)==6 && u32(p.data()+16)==0 && u32(p.data()+20)==command+0x00100000u &&
+        u32(p.data()+24)==echo && u32(p.data()+28)==1 && u32(p.data()+32)==0;
 }
-AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback)
-    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), saveCallback_(std::move(saveCallback)) {}
+bool validNativeSavePayload(const Bytes &p, uint32_t &command) {
+    if (p.size()<12 || u32(p.data())!=4) return false;
+    const uint32_t ni=u32(p.data()+4), ns=u32(p.data()+8);
+    if (!ni || ni>4096 || ns>4096 || uint64_t(12)+uint64_t(ni)*4>p.size()) return false;
+    std::vector<uint32_t> ints(ni);
+    for (uint32_t i=0;i<ni;++i) ints[i]=u32(p.data()+12+4*i);
+    command=ni>=3?ints[2]:0;
+    size_t off=12+size_t(ni)*4;
+    std::vector<aux_value> values(ns);
+    for (uint32_t i=0;i<ns;++i) {
+        if (off+4>p.size()) return false;
+        uint32_t n=u32(p.data()+off); off+=4;
+        if (n>32768 || uint64_t(n)*2>p.size()-off) return false;
+        values[i].length=n;
+        values[i].units=static_cast<uint16_t *>(std::malloc(size_t(n)*sizeof(uint16_t)));
+        if (n && !values[i].units) { for (uint32_t j=0;j<i;++j) std::free(values[j].units); return false; }
+        for (uint32_t j=0;j<n;++j) { values[i].units[j]=uint16_t(p[off])<<8|p[off+1]; off+=2; }
+    }
+    bool valid=off==p.size() && native_save_payload_allowed(4,ints.data(),ni,values.data(),ns);
+    for (auto &v:values) std::free(v.units);
+    return valid;
+}
+}
+AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave)
+    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), allowNativeSave_(allowNativeSave), saveCallback_(std::move(saveCallback)) {}
 AuxService::~AuxService() { close(); }
 bool AuxService::start(const std::string &path) {
     if (listener_>=0 || path.empty() || path[0]!='/' || path.size()>=sizeof(sockaddr_un::sun_path)) return false;
@@ -164,7 +192,7 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         uint64_t tag=0; if (!allocateTag(tag)) return false;
         routes_[tag]={generation_,id,sid,worker,type,0};
         log("lifecycle_create",id,sid,type,tag,generation_);
-        Request q{allowKanaSave_ ? CreateGui : Create,worker,{}}; q.auxTag=tag;
+        Request q{(allowKanaSave_ || allowNativeSave_) ? CreateGui : Create,worker,{}}; q.auxTag=tag;
         if (!enqueue_(std::move(q))) { routes_.erase(tag); guiWorkerSession_=0; guiCreatePending_=false; return false; }
         return true;
     }
@@ -210,6 +238,20 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         if (!finish) savePending_=true;
         return true;
     }
+    if (type==NativeAuxSave && allowNativeSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
+        uint32_t command=0;
+        if (!validNativeSavePayload(payload,command) || (command!=0x04200004 && command!=0x04200008 &&
+            command!=0x04200009 && command!=0x0420000a && command!=0x0420000b)) return false;
+        bool finish=command==0x0420000a || command==0x0420000b;
+        if (finish ? (!nativeSavePending_ || nativeSaveOwner_!=sid) :
+                     (nativeSavePending_ && nativeSaveOwner_!=sid)) return false;
+        uint64_t tag=0; if (!allocateTag(tag)) return false;
+        routes_[tag]={generation_,id,sid,guiWorkerSession_,type,0,true,finish,false,false,0,true,command,u32(payload.data()+24)};
+        Request q{NativeAuxSave,guiWorkerSession_,payload,0}; q.auxTag=tag;
+        if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
+        if (!finish) { nativeSavePending_=true; nativeSaveOwner_=sid; if(command==0x04200004) nativePropertyPending_=true; }
+        return true;
+    }
     if (type==Destroy && (sid==1 || sid==2) && payload.empty()) {
         if (sid==2) { binding_.reset(); return sendFrame(WireDone,id,sid,word(0)); }
         if (!guiWorkerSession_) return sendFrame(WireDone,id,sid,word(0));
@@ -232,7 +274,9 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
     if (r.type==Error) { route.error=r.code; return true; }
     if (r.type==AuxReply && (route.type==AuxGet || route.save)) {
         if (route.save) {
-            if(route.saveReply||route.type!=AuxSave||!validSaveReply(r.opaqueBytes,route.saveFinish?0x0420000a:0x04200004,route.saveToken))return false;
+            if(route.saveReply || (route.nativeSave ? (route.type!=NativeAuxSave ||
+                !validNativeReply(r.opaqueBytes,route.nativeCommand,route.nativeEcho)) :
+                (route.type!=AuxSave || !validSaveReply(r.opaqueBytes,route.saveFinish?0x0420000a:0x04200004,route.saveToken))))return false;
             route.saveReply=true;
         }
         if (route.generation==generation_ && peer_>=0)
@@ -242,22 +286,32 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
     if (r.type!=Done) return false;
     if (route.type==Create) guiCreatePending_=false;
     if (route.generation==generation_ && peer_>=0 && route.guiRequest) {
-        if (route.error || r.code || (route.save && (!route.saveReply || (route.saveFinish && !savePending_)))) {
+        if (route.error || r.code || (route.save && (!route.saveReply ||
+            (route.saveFinish && (route.nativeSave ? (nativeSaveOwner_!=route.guiSession || (route.nativeCommand==0x0420000a && !nativePropertyPending_)) : !savePending_))))) {
             const auto code=route.error ? route.error : (r.code ? r.code : 1u);
             sendFrame(WireError,route.guiRequest,route.guiSession,word(code));
             sendFrame(WireDone,route.guiRequest,route.guiSession,word(code));
         } else sendFrame(WireDone,route.guiRequest,route.guiSession,word(0));
     }
     const auto completed=route;
-    const bool completionBad=completed.save && (!completed.saveReply || (completed.saveFinish && !savePending_));
+    const bool completionBad=completed.save && (!completed.saveReply || (completed.saveFinish &&
+        (completed.nativeSave ? (nativeSaveOwner_!=completed.guiSession || (completed.nativeCommand==0x0420000a && !nativePropertyPending_)) : !savePending_)));
     const bool saveFailed=completed.save && !completed.saveFinish && (completed.error || r.code || completionBad);
-    const bool saveFinished=completed.save && completed.saveFinish;
+    const bool saveFinished=completed.save && !completed.nativeSave && completed.saveFinish;
+    const bool nativeSaveFinished=completed.nativeSave && completed.saveFinish &&
+        (completed.nativeCommand==0x0420000a || !nativePropertyPending_);
+    if (completed.nativeSave && !completed.error && !r.code && !completionBad) {
+        if (completed.saveFinish && completed.nativeCommand==0x0420000a) { nativeSavePending_=false; nativePropertyPending_=false; nativeSaveOwner_=0; }
+        else if (completed.saveFinish && completed.nativeCommand==0x0420000b && !nativePropertyPending_) { nativeSavePending_=false; nativeSaveOwner_=0; }
+        else { nativeSavePending_=true; nativeSaveOwner_=completed.guiSession; }
+    }
+    if (completed.nativeSave && (completed.error || r.code)) { nativeSavePending_=false; nativePropertyPending_=false; nativeSaveOwner_=0; }
     const bool createOk=completed.type==Create && !completed.error && !r.code;
     if (route.type==Destroy || (route.type==Create && !createOk)) guiWorkerSession_=0;
     routes_.erase(it);
-    if (saveFailed || saveFinished) {
+    if (saveFailed || saveFinished || nativeSaveFinished || (completed.nativeSave && (completed.error || r.code))) {
         savePending_=false;
-        if (saveCallback_) saveCallback_(saveFinished && completed.saveReply && !completed.error && !r.code && !completionBad);
+        if (saveCallback_) saveCallback_((saveFinished || nativeSaveFinished) && completed.saveReply && !completed.error && !r.code && !completionBad);
     }
     if (createOk && (completed.generation!=generation_ || peer_<0 || cleanupGuiContext_ || deferredDestroyRequest_)) {
         const auto destroyRequest=deferredDestroyRequest_; deferredDestroyRequest_=0;
@@ -306,8 +360,8 @@ void AuxService::updateInterest() {
 }
 void AuxService::rejectPeer(uint32_t id,uint32_t sid,uint32_t code) {
     if (peer_<0) return;
-    const bool saveWasPending=savePending_;
-    savePending_=false;
+    const bool saveWasPending=savePending_ || nativeSavePending_;
+    savePending_=false; nativeSavePending_=false; nativePropertyPending_=false; nativeSaveOwner_=0;
     log(code ? "peer_reject" : "peer_disconnect",id,sid,0,0,generation_);
     const auto oldGeneration=generation_;
     for (auto it=routes_.begin();it!=routes_.end();) {

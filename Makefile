@@ -30,8 +30,9 @@ audit:
 	python3 tools/audit_repository.py
 worker:
 	sh tools/build_worker.sh
-check-ipc:
+check-ipc: worker
 	python3 tests/ipc/check_worker.py
+	python3 tests/ipc/check_native_save.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_selection.py
 	python3 tests/ipc/check_internal_escape.py
 fcitx5:

@@ -52,14 +52,14 @@ struct TempDir {
     ~TempDir() { rmdir(path.c_str()); }
 };
 }
-void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
+void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false,bool nativeMode=false,bool styleFinish=false) {
     TempDir dir;
     fcitx::EventLoop loop;
     std::vector<Request> worker;
     std::vector<bool> outcomes;
     AuxService service(loop,[&](Request q) { worker.push_back(std::move(q)); return true; },
-        [] { return std::optional<AuxService::Binding>{{11,1}}; },[] { return 42u; },{},true,
-        [&](bool ok) { outcomes.push_back(ok); });
+        [] { return std::optional<AuxService::Binding>{{11,1}}; },[] { return 42u; },{},!nativeMode,
+        [&](bool ok) { outcomes.push_back(ok); },nativeMode);
     const auto path=dir.path+"/aux.sock";
     check(service.start(path),"save reply fixture endpoint");
     int gui=connectGui(path);
@@ -74,9 +74,14 @@ void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
     Bytes noop=integers({4,5,1,5,1,0x04200004,31,0});
     put(noop,3);for (uint16_t c : {uint16_t('F'),uint16_t('I'),uint16_t('X')}) { noop.push_back(c>>8);noop.push_back(c); }
     if(noopOnly)saved=noop;
+    if(styleFinish) {
+        noop=integers({4,4,1,4,1,0x0420000b,0});
+        put(noop,3);for(uint16_t c:{uint16_t('F'),uint16_t('I'),uint16_t('X')}){noop.push_back(c>>8);noop.push_back(c);}
+    }
     Bytes received; std::vector<Reply> replies;
     size_t handled=0; unsigned phase=0,ticks=0,noopRequests=0;
     const uint32_t finishId=includeNoop?4u:3u;
+    const uint32_t saveType=nativeMode?NativeAuxSave:AuxSave;
     auto timer=loop.addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000,1000,
         [&](fcitx::EventSourceTime *source,uint64_t) {
             check(++ticks<1000,"save reply fixture timeout");
@@ -84,7 +89,8 @@ void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
                 auto q=worker[handled++];
                 Reply done{}; done.type=Done; done.session=q.session;
                 if (q.type==CreateGui) service.onReply(q,done);
-                else if (q.type==AuxSave) {
+                else if (q.type==saveType) {
+                    check(service.savePending(),"input must be gated from Save enqueue, before worker acknowledgement");
                     if (u32(q.payload.data()+20)==0x04200004) {
                         if(u32(q.payload.data()+8)==1){
                             check(u32(q.payload.data()+28)==0,"no-op must remain a zero-pair worker request");++noopRequests;
@@ -92,6 +98,12 @@ void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
                         Reply actual{}; actual.type=AuxReply; actual.session=q.session;
                         actual.opaqueBytes=integers({4,6,0,6,0,0x04300004,u32(q.payload.data()+24),1,0});
                         service.onReply(q,actual); service.onReply(q,done);
+                    } else if(styleFinish && u32(q.payload.data()+20)==0x0420000b) {
+                        ++noopRequests;
+                        Reply actual{};actual.type=AuxReply;actual.session=q.session;
+                        actual.opaqueBytes=integers({4,6,0,6,0,0x0430000b,0,1,0});
+                        service.onReply(q,actual);service.onReply(q,done);
+                        check(outcomes.empty()&&service.savePending(),"style Finish must not complete an outstanding property Save transaction");
                     } else {
                         // No real LE Finish reply: DONE=0 is not a valid save acknowledgement.
                         if(includeNoop){
@@ -118,11 +130,11 @@ void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
                 replies.push_back(decode(Bytes(received.begin(),received.begin()+n+4)));
                 received.erase(received.begin(),received.begin()+n+4);
             }
-            if (phase==0 && !replies.empty()) { writeAll(gui,frame(AuxSave,2,1,saved)); phase=1; }
+            if (phase==0 && !replies.empty()) { writeAll(gui,frame(saveType,2,1,saved)); phase=1; }
             if (phase==1 && replies.size()>=3) {
                 check(outcomes.empty(),"Save alone must not confirm final input mode");
-                if(includeNoop){writeAll(gui,frame(AuxSave,3,1,noop));phase=4;}
-                else {writeAll(gui,frame(AuxSave,3,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;}
+                if(includeNoop){writeAll(gui,frame(saveType,3,1,noop));phase=4;}
+                else {writeAll(gui,frame(saveType,3,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;}
             }
             if(phase==4 && replies.size()>=5){
                 check(noopRequests==(noopOnly?2u:1u),"no-op must be forwarded to the worker, not rejected or synthesized");
@@ -130,7 +142,7 @@ void missingSaveReplyTest(bool includeNoop=false,bool noopOnly=false) {
                 for(const auto &r:replies)if(r.request==3){check(r.type!=Error,"valid no-op Save must not be rejected");reply|=r.type==AuxReply;done|=r.type==Done&&r.code==0;}
                 check(reply&&done,"no-op needs actual worker reply and successful DONE");
                 check(outcomes.empty()&&service.savePending(),"no-op must preserve the pending transaction until Finish");
-                writeAll(gui,frame(AuxSave,finishId,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;
+                writeAll(gui,frame(saveType,finishId,1,integers({4,4,0,4,0,0x0420000a,0})));phase=2;
             }
             if (phase==3 && std::any_of(replies.begin(),replies.end(),[&](const Reply &r) { return r.request==finishId && r.type==Done; })) {
                 for (const auto &r:replies)
@@ -147,6 +159,8 @@ int main() {
     try {
         missingSaveReplyTest();
         missingSaveReplyTest(true);missingSaveReplyTest(true,true);
+        missingSaveReplyTest(true,false,true);
+        missingSaveReplyTest(true,false,true,true);
         TempDir dir; const auto sock=dir.path+"/aux.sock";
         std::vector<Request> worker; std::optional<Request> heldAux; bool holdNextAux=false;
         fcitx::EventLoop loop;

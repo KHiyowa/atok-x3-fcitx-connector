@@ -93,6 +93,8 @@ Engine::Engine(fcitx::Instance *instance)
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
     propertyModeOptIn_=modeSave && std::string_view(modeSave)=="1";
+    const char *nativeSaveEnv=std::getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
+    propertyNativeSaveOptIn_=nativeSaveEnv && std::string_view(nativeSaveEnv)=="1";
     if (const char *path=std::getenv("ATOK_AUX_SOCKET"); path && *path) {
         auxService_=std::make_unique<AuxService>(instance_->eventLoop(),
             [this](Request q) { return client_.enqueue(std::move(q)); },
@@ -106,13 +108,13 @@ Engine::Engine(fcitx::Instance *instance)
             },
             [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, propertyModeOptIn_,
             [this](bool ok) {
-                if (!ok) { client_.abort("kana mode save/finish failed; input mode is unknown"); return; }
+                if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
                 modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
                 if (!active_ || resetChecking_) return;
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q));
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
-            });
+            }, propertyNativeSaveOptIn_);
         if (!auxService_->start(path)) {
             FCITX_WARN() << "ATOK AUX endpoint unavailable; input service remains active";
             auxService_.reset();
@@ -134,7 +136,7 @@ Engine::Engine(fcitx::Instance *instance)
         propertyAuxDisplay_=display; propertyAuxXauthority_=xauthority;
         propertyAuxAction_=std::make_unique<fcitx::SimpleAction>();
         const char *kanaSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
-        propertyAuxAction_->setShortText(kanaSave && std::string_view(kanaSave)=="1" ?
+        propertyAuxAction_->setShortText(propertyNativeSaveOptIn_ ? "ATOKプロパティ（純正保存・隔離試験）" : kanaSave && std::string_view(kanaSave)=="1" ?
             (modeOnly && std::string_view(modeOnly)=="1") ? "ATOKプロパティ（入力方法だけ保存・他は破棄）" : "ATOKプロパティ（入力方法の保存）" : "ATOKプロパティ（閲覧）");
         propertyAuxAction_->setIcon("preferences-system");
         propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
@@ -263,7 +265,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     active_=true;
     if (!resetChecking_) {
         client_.enqueue({Focus, session_, integers({1}), epoch_});
-        if (propertyModeOptIn_ && !modeKnown_ && !modeQueryPending_) {
+        if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
         }
@@ -310,7 +312,8 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || (propertyModeOptIn_ && !modeKnown_) || (auxService_ && auxService_->savePending())) {
+    if (modeQueryPending_ || ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_) ||
+        (auxService_ && auxService_->savePending())) {
         if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
@@ -395,7 +398,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             resetChecking_=false;
             clearPanel();
             client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
-            if (propertyModeOptIn_ && active_ && !modeKnown_ && !modeQueryPending_ &&
+            if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;

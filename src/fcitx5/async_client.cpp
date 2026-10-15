@@ -17,7 +17,7 @@ const char *typeName(uint32_t type) {
     switch (type) {
     case Create: return "CREATE"; case CreateGui: return "CREATE_GUI"; case Focus: return "FOCUS"; case Key: return "KEY";
     case Lookup: return "LOOKUP"; case Destroy: return "DESTROY"; case State: return "STATE";
-    case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case Snapshot: return "SNAPSHOT";
+    case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case NativeAuxSave: return "NATIVE_SAVE"; case Snapshot: return "SNAPSHOT";
     case Commit: return "COMMIT"; case Forward: return "FORWARD"; case Error: return "ERROR";
     case Done: return "DONE"; case AuxReply: return "AUX_REPLY"; default: return "UNKNOWN";
     }

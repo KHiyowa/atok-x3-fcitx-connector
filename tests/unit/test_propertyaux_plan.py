@@ -12,6 +12,21 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 class RuntimePlan(unittest.TestCase):
+    def test_native_save_is_explicit_and_reaches_gui_container(self):
+        spec=importlib.util.spec_from_file_location('native_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE':'1'}):
+                enabled=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+            with patch.dict(os.environ,{'ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE':'0'}):
+                disabled=module.command('/tmp/opencode/atok-gui-test','test',':0','/authority')
+        self.assertIn('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1',enabled)
+        self.assertNotIn('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1',disabled)
+        self.assertIn('--network=none',enabled)
+        self.assertIn('--read-only',enabled)
+        self.assertIn('--cap-drop=ALL',enabled)
+
     def test_worker_controller_forwards_selected_stage(self):
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary)

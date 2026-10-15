@@ -19,13 +19,14 @@ def main():
     parser.add_argument('--worker-binary',type=pathlib.Path,required=True)
     parser.add_argument('--client-binary',type=pathlib.Path,required=True)
     parser.add_argument('--inactive',action='store_true')
+    parser.add_argument('--native',action='store_true',help='exercise the separate native Save operation/policy')
     args=parser.parse_args()
     if os.getuid()!=1000:
         raise RuntimeError('Isolated fixtures require UID 1000')
     worker_binary='/work/'+str(args.worker_binary.resolve().relative_to(ROOT))
     client_binary='/work/'+str(args.client_binary.resolve().relative_to(ROOT))
     external=assets()
-    output=ROOT/'build'/('kana-save-e2e-'+uuid.uuid4().hex[:12])
+    output=ROOT/'build'/(('native-save-e2e-' if args.native else 'kana-save-e2e-')+uuid.uuid4().hex[:12])
     output.mkdir(mode=0o700)
     pathlib.Path('/tmp/opencode').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='atok-kana-e2e-',dir='/tmp/opencode') as directory:
@@ -33,10 +34,12 @@ def main():
         socket=directory/'worker.sock'
         command=['docker','run','--rm','--init','--pull=never','--network=none','--read-only',
                  '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=32','--memory=256m',
-                 '--user=1000:1000','--ulimit=core=0','--ulimit=cpu=30','--env=HOME=/tmp',
-                 '--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1','--env=ATOK_IPC_DIAG=1',
-                 '--tmpfs=/tmp:rw,nosuid,nodev,size=16m',
-                 '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700']
+                  '--user=1000:1000','--ulimit=core=0','--ulimit=cpu=30','--env=HOME=/tmp',
+                  '--env=ATOK_IPC_DIAG=1',
+                  '--tmpfs=/tmp:rw,nosuid,nodev,size=16m',
+                  '--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700']
+        command+=['--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1' if args.native else
+                  '--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
         for source,target in ((ROOT,'/work'),(external/'root','/product'),
                               (external/'root/opt/atokx3','/opt/atokx3'),
                               (runtime(),'/opt/atokx3/lib/server'),
@@ -64,7 +67,10 @@ def main():
                         '--mount',f'type=bind,source={ROOT},target=/work,readonly',
                         '--mount',f'type=bind,source={directory},target=/ipc,readonly',
                         os.environ.get('ATOK_FCITX_TEST_IMAGE','atok-x3-fcitx5:resolute'),
-                        client_binary,'--real-kana-save-inactive' if args.inactive else '--real-kana-save','/ipc/worker.sock']
+                         client_binary,
+                         ('--real-native-save-inactive' if args.inactive else '--real-native-save') if args.native else
+                         ('--real-kana-save-inactive' if args.inactive else '--real-kana-save'),
+                         '/ipc/worker.sock']
                 with (output/'client.log').open('x') as client_log:
                     result=subprocess.run(client,stdout=client_log,stderr=subprocess.STDOUT,timeout=30)
                 print((output/'client.log').read_text(),end='')
@@ -72,7 +78,7 @@ def main():
                     raise RuntimeError(f'Engine/AuxService test exit={result.returncode}; logs: {output}')
                 if process.wait(timeout=20)!=0:
                     raise RuntimeError(f'Worker exit failure; logs: {output}')
-                print(f'PASS fresh store Engine/AuxService kana save; evidence: {output}')
+                print(f'PASS fresh store Engine/AuxService {"native " if args.native else "kana "}save; evidence: {output}')
             finally:
                 if process.poll() is None:
                     process.terminate()

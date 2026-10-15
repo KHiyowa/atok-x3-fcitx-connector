@@ -1308,14 +1308,17 @@ void realAuxCoexistenceTest(const char *workerSocket,const char *auxSocket,const
     unsetenv("ATOK_AUX_SOCKET");
     std::cout<<"PASS real worker + Engine + AUX endpoint: input focus/preedit/candidates, Escape, close, resumed LE commit\n";
 }
-void realKanaSaveTest(const char *workerSocket, bool inactive=false) {
+void realKanaSaveTest(const char *workerSocket, bool inactive=false, bool native=false) {
     char directory[]="/tmp/opencode/atok-kana-e2e-XXXXXX";
     check(mkdtemp(directory),"kana test private GUI endpoint");
     const std::string auxSocket=std::string(directory)+"/aux.sock";
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
     setenv("ATOK_FCITX_SOCKET",workerSocket,1);
     setenv("ATOK_AUX_SOCKET",auxSocket.c_str(),1);
-    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    if (native) {
+        setenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE","1",1);
+        unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    } else setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
     auto payload=[](bool save,bool kana) {
         Bytes result=integers({4,5,save ? 3u : 2u,5,save ? 3u : 2u,
                               save ? 0x04200004u : 0x04200003u,17,1});
@@ -1368,17 +1371,27 @@ void realKanaSaveTest(const char *workerSocket, bool inactive=false) {
             request(Create);
             check(request(AuxGet,payload(false,false))==modeReply(expectedBefore),"reopened GUI reads actual saved input method");
             if (save) {
-                auto saved=request(9,payload(true,true));
+                auto saved=request(native ? uint32_t(NativeAuxSave) : 9u,payload(true,true));
                 check(saved.size()==36 && u32(saved.data()+20)==0x04300004 && u32(saved.data()+28)==1 && u32(saved.data()+32)==0,
                       "real Save reply success, not a synthesized acknowledgement");
                 Bytes ignored=integers({4,5,1,5,1,0x04200004,31,0});
                 auto ignoredSection=text({0x7701,0x5165,0x529b,0x30c7,0x30fc,0x30bf});
                 ignored.insert(ignored.end(),ignoredSection.begin(),ignoredSection.end());
-                auto noop=request(9,ignored);
+                auto noop=request(native ? uint32_t(NativeAuxSave) : 9u,ignored);
                 check(noop.size()==36 && u32(noop.data()+20)==0x04300004 && u32(noop.data()+24)==31 &&
                       u32(noop.data()+28)==1 && u32(noop.data()+32)==0,
                       "real AuxService must route ignored-property no-op before Finish");
-                auto finished=request(9,integers({4,4,0,4,0,0x0420000a,0}));
+                if (native) {
+                    Bytes styleFinish=integers({4,4,1,4,1,0x0420000b,0});
+                    const std::string fixture="connector-native-fixture";
+                    put(styleFinish,uint32_t(fixture.size()));
+                    for (unsigned char c:fixture) { styleFinish.push_back(0); styleFinish.push_back(c); }
+                    auto styleDone=request(NativeAuxSave,styleFinish);
+                    check(styleDone.size()==36 && u32(styleDone.data()+20)==0x0430000b &&
+                          u32(styleDone.data()+24)==0 && u32(styleDone.data()+28)==1 && u32(styleDone.data()+32)==0,
+                          "real Style Finish acknowledgement before Main Finish");
+                }
+                auto finished=request(native ? uint32_t(NativeAuxSave) : 9u,integers({4,4,0,4,0,0x0420000a,0}));
                 check(finished.size()>=36 && u32(finished.data()+20)==0x0430000a && u32(finished.data()+28)==1 && u32(finished.data()+32)==0,
                       "real Finish reply after verified readback");
                 check(request(AuxGet,payload(false,false))==modeReply(true),"save readback is kana");
@@ -1426,7 +1439,8 @@ void realKanaSaveTest(const char *workerSocket, bool inactive=false) {
         });
     run(instance.eventLoop(),15000000);
     if (child>0) { kill(child,SIGTERM); waitpid(child,nullptr,0); }
-    std::cout<<"PASS real Engine/AuxService Save/Finish/reopen readback: roman あ -> kana ち inactive="<<inactive<<"\n";
+    if (native) unsetenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
+    std::cout<<"PASS real Engine/AuxService "<<(native?"native ":"")<<"Save/Finish/reopen readback: roman あ -> kana ち inactive="<<inactive<<"\n";
 }
 
 void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
@@ -1584,6 +1598,8 @@ int main(int argc, char **argv) {
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-kana-save") { realKanaSaveTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-kana-save-inactive") { realKanaSaveTest(argv[2],true); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-native-save") { realKanaSaveTest(argv[2],false,true); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-native-save-inactive") { realKanaSaveTest(argv[2],true,true); return 0; }
         if (argc==2 && std::string(argv[1])=="--aux-coexist") { auxEngineCoexistenceTest(); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux") { realAuxCoexistenceTest(argv[2],argv[3],argv[4]); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }

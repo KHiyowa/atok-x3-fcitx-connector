@@ -9,6 +9,8 @@ runtime=$(CDPATH= cd -- "${ATOK_RUNTIME_DIR:-$external/connector-runtime}" && pw
 worker_build=${ATOK_WORKER_BUILD_DIR:-$root/build/worker}
 save_optin=
 [ "${ATOK_PROPERTYAUX_ALLOW_KANA_SAVE:-}" = 1 ] && save_optin=--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1
+native_optin=
+[ "${ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE:-}" = 1 ] && native_optin=--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1
 diag_optin=
 [ "${ATOK_IPC_DIAG:-}" = 1 ] && diag_optin=--env=ATOK_IPC_DIAG=1
 exec docker run --rm --init --pull=never --network=none --cap-drop=ALL \
@@ -23,7 +25,7 @@ exec docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --env "ATOK_WORKER_BUILD_DIR=$worker_build" \
     --env "ATOK_TEST_IMAGE=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     --env "ATOK_PROPERTYAUX_RUNTIME_IMAGE=${ATOK_PROPERTYAUX_RUNTIME_IMAGE:-}" \
-    $save_optin $diag_optin \
+    $save_optin $native_optin $diag_optin \
     --env ATOK_TEST_CONTAINER_LIBS=1 --env PYTHONDONTWRITEBYTECODE=1 \
     --workdir "$root" "${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
     python3 tools/gui/worker.py "$1"

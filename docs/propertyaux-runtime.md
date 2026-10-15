@@ -175,6 +175,31 @@ fixtureです。これはheadless検証でありnative GUIのSave操作や実ア
 GUI試験は利用者のみが新しいfresh trialで実施してください。native GUI Save後のFcitx実LE readback
 同期・「あ/ち」入力・無関係profile値不変の確認は未実施です。
 
+## Native Save隔離trial（2026-10-15）
+
+新stage `build/native-save-ready-20261015-01/` は旧stageを上書きせず、addon・worker・PropertyAux
+artifactを新規buildしてmanifestで検証します。CMakeは新しいbuild directoryからconfigureし、旧stageの
+CMakeCacheやproduct設定・profile・辞書をコピーしません。起動は
+`tools/gui/start-native-save-screen-trial.sh` の明示opt-inのみで、既存host Fcitx5が動作中なら拒否し、
+`ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`を設定して旧mode-only flagをunsetします。既定のlauncherは
+このNative policyへ切り替えません。
+
+Native pathはknown structural shapeだけを検査し、Save 04の複数pair、SaveKey 08、SaveRoma 09、
+Finish 0a/0bのraw payloadを実LEへ転送します。style packed valueをtable decodeせず、section/key/valueの
+enum・baseline・差分一致や全項目readbackを要求しません。未知command、malformed count、invalid UTF-16は
+拒否します。GUI labelは「ATOKプロパティ（純正保存・隔離試験）」、起動terminalはfresh user store専用・
+動作未保証・実ユーザーデータ未接続と表示します。
+
+workerは実LEのACK reply shapeとDONEを確認しますが、LE handler status 1/0だけでは各値や全項目が保存された
+ことを保証しません。Finish成功後、かな入力同期のための実LE mode Getは行いますが、他設定のreadbackは
+行いません。Docker normal/ASan CTest 9/9、PropertyAux shim test、worker build、fresh tmpfs実LEのnative
+bulk Save/Finish/opaque fixture key readbackとopt-in/GUI-role/fresh-store拒否を確認しています。
+さらにheadless実Fcitx Engine/AuxService＋実LEのNative operation 11 Save/no-op/Finish、Finish後の
+mode Get同期、同じinput contextで「あ」→「ち」の実commitまで確認しました。GUI peerはmock
+PropertyAux protocol clientであり、製品画面操作ではありません。
+native Wayland/XWaylandを含む純正GUI操作・保存後の実入力は未確認です。実home、既存store、product mount
+へのwriteはありません。従来のmode-only screen trialとdefault read-only起動は独立して維持します。
+
 実LE確認時もnetwork無効、製品mount read-only、UID 1000、private socket/storeを維持します。
 製品binaryを変更せず、実ホームや既存ユーザーデータを使いません。保存したログを上書きせず、
 今回の調査記録は `docs/evidence/REPORT.md` に追記します。

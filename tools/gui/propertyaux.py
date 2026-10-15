@@ -133,6 +133,8 @@ def command(session, name, display, xauthority, trace_startup=False):
         argv += ['--env', 'ATOK_IPC_DIAG=1']
     if os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
         argv += ['--env', 'ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
+    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE') == '1':
+        argv += ['--env', 'ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1']
     if os.environ.get('ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY') == '1':
         argv += ['--env', 'ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY=1']
     bootstrap = ('set -eu; umask 077; '

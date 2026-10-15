@@ -1,16 +1,20 @@
 #!/bin/sh
 set -eu
 : "${IIIMF_SOURCE_DIR:?Set IIIMF_SOURCE_DIR to an external IIIMF source tree}"
-BUILD_ROOT=${ATOK_BUILD_DIR:-build}
-mkdir -p "$BUILD_ROOT/worker"
+if [ -n "${ATOK_WORKER_BUILD_DIR:-}" ]; then
+    WORKER_BUILD=$ATOK_WORKER_BUILD_DIR
+else
+    WORKER_BUILD=${ATOK_BUILD_DIR:-build}/worker
+fi
+mkdir -p "$WORKER_BUILD"
 for name in SunIMSubr SunIMSubr2 IMUtil; do
     gcc -m32 -std=gnu11 -g -ffunction-sections -fdata-sections \
         -DCARD32BIT=uint32_t -include stdint.h \
         -I "$IIIMF_SOURCE_DIR/include" -I "$IIIMF_SOURCE_DIR/include/iml" \
-        -c "$IIIMF_SOURCE_DIR/iiimsf/lib/iml/$name.c" -o "$BUILD_ROOT/worker/$name.o"
+        -c "$IIIMF_SOURCE_DIR/iiimsf/lib/iml/$name.c" -o "$WORKER_BUILD/$name.o"
 done
 gcc -m32 -std=c11 -Wall -Wextra -Werror -g -rdynamic -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" src/host/atok_adapter.c src/host/le_host.c \
-    src/host/local_fop.c src/ipc/wire.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/dicset_profile.c src/worker/main.c \
-    "$BUILD_ROOT/worker/SunIMSubr.o" "$BUILD_ROOT/worker/SunIMSubr2.o" "$BUILD_ROOT/worker/IMUtil.o" \
-    -ldl -pthread -o "$BUILD_ROOT/worker/atok-worker"
+    src/host/local_fop.c src/ipc/wire.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/worker/main.c \
+    "$WORKER_BUILD/SunIMSubr.o" "$WORKER_BUILD/SunIMSubr2.o" "$WORKER_BUILD/IMUtil.o" \
+    -ldl -pthread -o "$WORKER_BUILD/atok-worker"

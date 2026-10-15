@@ -45,6 +45,8 @@ def command(session, name):
                '--env=LANG=C.UTF-8']
     if os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
         result += ['--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
+    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE') == '1':
+        result += ['--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1']
     if os.environ.get('ATOK_IPC_DIAG') == '1':
         result += ['--env=ATOK_IPC_DIAG=1']
     if runtime_image:

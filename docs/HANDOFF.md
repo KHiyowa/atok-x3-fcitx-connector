@@ -59,6 +59,8 @@ PropertyAux表示を手動確認（ログ：`ff200000/config03/style05/06/wininf
 
 2026-10-15: 利用者承認済みのsource-compatibilityとして、GUI roleのknown-shape辞書セットGetに限り、実LEの空値または厳密な`""`に対し安全に読んだfresh profile値を補完する。通常role・他key・保存許可は変更しない。`build/dicset-compat-ready-20261015-01/` は最新sourceのaddon/worker/PropertyAux一式、SHA256 manifestを備え、normalおよびASan CTest 7/7と実LE headless回帰がPASS。source-only GUI role profile compatibilityであり、native GUIでの設定保存や、ATOK保存後のFcitx実LE readbackによるmode同期は未確認。製品binaryは変更していない。詳細・手動手順は[`docs/propertyaux-runtime.md`](propertyaux-runtime.md)。
 
+2026-10-15 native PropertyAux save opt-in: 別wire operation 11を追加し、fresh tmpfs GUI role・空preedit・worker直列dispatchを維持したまま04/08/09/0a/0bの構造検証済みraw payloadをLEへ転送する。value semantics、baseline/enum/filter/縮約、mode以外のreadbackは要求しない。実LE ACK/DONEは観測するが全保存内容を保証しない。Docker normal/ASan CTest 9/9、PropertyAux shim tests、native worker build、fresh tmpfs実LEの04 bulk Save/Finish・opaque key readbackと権限gate、headless real Engine/AuxService operation 11 Save/no-op/Finish→mode同期→同じinput contextの「あ」→「ち」実commitはPASS。stage `build/native-save-ready-20261015-01/` は新規CMake configureとworker/PropertyAux buildから作成し、5 artifact `SHA256SUMS` を照合済み。GUI peerはmock protocol clientで、純正GUIの操作・保存結果・GUI後入力は未確認。`tools/gui/start-native-save-screen-trial.sh`のみ明示opt-inで、旧mode-only/default read-only起動は維持。実home・既存userdata・原製品mountへ書き込まない。詳細は`docs/ipc-v1.md`, `docs/propertyaux-runtime.md`, `docs/evidence/REPORT.md`。
+
 利用者報告: 辞書セットは10個で、表示順は標準辞書セット／人名変換辞書セット／郵便番号辞書セット／アクセサリ辞書セット／オプション辞書セット／一文字入力辞書セット／辞書セット7／8／9／0。正規Linuxインストールでは通常表示されるとのこと。connector隔離環境は純正バイナリを用いても正規インストールのIIIMF環境そのものではないため、正規環境でも表示されない・製品不具合と結論せずconnectorの初期化／接続差をまず疑う。今回の補完は既存profileから値を読む限定互換で、純正経路の再現ではない。固定表示名やsynthetic Get値を追加しない。
 
 続報: 利用者がXWayland上で入力後にPropertyAuxを表示し、キャンセルボタンで閉じて再表示する

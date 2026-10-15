@@ -64,6 +64,9 @@ printf '\nATOK addon loaded, selected, and activated.\n'
 if [ "${ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY:-}" = 1 ]; then
     printf 'PropertyAux Save policy: ONLY the input method is saved; all other changed properties are discarded.\n'
 fi
+if [ "${ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE:-}" = 1 ]; then
+    printf 'PropertyAux saves are forwarded in native payload form; fresh isolated store only. Behavior is not fully verified; no real user data is connected.\n'
+fi
 printf 'Now launch one NEW Qt 6 app from another terminal, for example:\n'
 printf '  env QT_QPA_PLATFORM=wayland QT_IM_MODULE=fcitx kate --new\n'
 printf 'Do not move focus to another window during composition; frontend reset currently disables this prototype.\n'
