@@ -80,7 +80,8 @@ typedef aux_value TextValue;
 #define iiimcf_peek_next_event shim_impl_peek_next_event
 #define iiimcf_ignore_event shim_impl_ignore_event
 
-enum { W_CREATE=1, W_DESTROY=5, W_AUX_GET=8, W_AUX_SAVE=9, W_CREATE_GUI=10, W_NATIVE_SAVE=11, W_ERROR=104, W_DONE=105,
+enum { W_CREATE=1, W_DESTROY=5, W_AUX_GET=8, W_AUX_SAVE=9, W_CREATE_GUI=10, W_NATIVE_SAVE=11,
+       W_CREATE_DICUT=12, W_DICUT_INITIAL=13, W_DICUT_SET=14, W_ERROR=104, W_DONE=105,
        W_AUX_REPLY=106, W_SNAPSHOT=101, W_COMMIT=102, W_FORWARD=103 };
 static ShimHandle *g_handle;
 static ShimContext *g_context;
@@ -100,6 +101,13 @@ static uint32_t g_kana_save_owner;
 static int g_native_save_pending;
 static int g_native_property_pending;
 static uint32_t g_native_save_owner;
+static int dicut_tool_mode(void);
+static int dicut_initial_enabled(void);
+static uint32_t gui_aux_index(void){int mode=dicut_tool_mode();return mode==1&&dicut_initial_enabled()?5u:mode==0?4u:0u;}
+static int generic_registration(uint32_t cls,const uint32_t *iv,uint32_t ni,uint32_t ns){
+    uint32_t expected=gui_aux_index();
+    return expected&&cls==0&&iv&&ni==5&&ns==0&&iv[0]==5&&iv[1]==0&&iv[2]==1&&iv[3]==1&&iv[4]==expected;
+}
 static unsigned char *g_pipe_buffer;
 static size_t g_pipe_buffer_len;
 static uint32_t g_snapshot_1_count, g_snapshot_2_count, g_commit_count, g_forward_count;
@@ -109,6 +117,11 @@ static size_t queued_events(void){size_t n=0;for(IIIMCF_event e=g_head;e;e=e->ne
 static int context_number(IIIMCF_context c){return c?((ShimContext*)c)->ic_id:0;}
 static void api_trace(const char *api,int status,int context,IIIMCF_event e,int property){
     if(!diagnostics_enabled())return;
+    if(!strcmp(api,"iiimcf_forward_event")&&e&&e->class_idx==0&&e->ints&&e->ni>0){
+        fprintf(stderr,"PAUX_GENERIC_EVENT type=0x%08x ni=%d ns=%d ints=",(uint32_t)e->type,e->ni,e->ns);
+        for(int i=0;i<e->ni;i++)fprintf(stderr,"%s%u",i?",":"",e->ints[i]);
+        fputc('\n',stderr);
+    }
     if(!strcmp(api,"iiimcf_forward_event")&&e&&e->type==0x80003&&e->class_idx==0&&e->ni==5&&e->ns==0&&e->ints&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1&&((e->ints[3]==1&&e->ints[4]==4)||(e->ints[3]==0&&e->ints[4]==1)))
         fprintf(stderr,"PAUX_CONTROL_REG event_type=0x%08x class=%u ni=%d ns=%d i0=%u i1=%u i2=%u i3=%u i4=%u\n",
             (uint32_t)e->type,e->class_idx,e->ni,e->ns,e->ints[0],e->ints[1],e->ints[2],e->ints[3],e->ints[4]);
@@ -153,9 +166,10 @@ static void queue_event(IIIMCF_event e) {
     if(g_notify[0]>=0){unsigned char b=1;(void)write(g_notify[0],&b,1);}
 }
 static void enqueue_starts(void) {
+    uint32_t index=gui_aux_index();
     queue_event(make_event(0x80001,0,NULL,0,NULL,0));
-    queue_event(make_event(0x80001,4,NULL,0,NULL,0));
-    fprintf(stderr,"PAUX_BRIDGE event=start_queued generic_class=0 property_class=4 type=0x80001\n");
+    queue_event(make_event(0x80001,index,NULL,0,NULL,0));
+    fprintf(stderr,"PAUX_BRIDGE event=start_queued generic_class=0 property_class=%u type=0x80001\n",index);
 }
 
 /* Worker v3 framing uses the GUI-facing local session IDs 1 and 2 only. */
@@ -182,8 +196,12 @@ static int worker_request(uint32_t type,uint32_t sid,const unsigned char *p,uint
     if(g_worker<0||!g_request)return -1;uint32_t id=g_request++;if(send_frame(type,id,sid,p,n)<0)return -1;
     if(type!=W_AUX_GET)fprintf(stderr,"PAUX_BRIDGE event=worker_control id=%u type=%u session=%u\n",id,type,sid);
       uint32_t command=0,request_ni=0,request_ns=0,request_token=0;
-       if((type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE)&&p&&n>=12&&be32(p)==4){request_ni=be32(p+4);request_ns=be32(p+8);if(request_ni>=3&&request_ni<=(n-12)/4){command=be32(p+20);if(request_ni>3)request_token=be32(p+24);}}
-      if(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE)fprintf(stderr,"PAUX_BRIDGE event=request id=%u session=%u command=0x%08x ni=%u ns=%u\n",id,sid,command,request_ni,request_ns);
+       if((type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE||type==W_DICUT_INITIAL||type==W_DICUT_SET)&&p&&n>=12&&(be32(p)==4||be32(p)==5)){request_ni=be32(p+4);request_ns=be32(p+8);if(request_ni>=3&&request_ni<=(n-12)/4){command=be32(p+20);if(request_ni>3)request_token=be32(p+24);}}
+      if(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE||type==W_DICUT_INITIAL||type==W_DICUT_SET){
+          fprintf(stderr,"PAUX_BRIDGE event=request id=%u session=%u type=%u index=%u command=0x%08x ni=%u ns=%u ints=",id,sid,type,p&&n>=4?be32(p):0,command,request_ni,request_ns);
+          for(uint32_t i=0;i<request_ni;i++)fprintf(stderr,"%s%u",i?",":"",be32(p+12+4*i));
+          fputc('\n',stderr);
+      }
     int reply_count=0,got_error=0,invalid_reply=0;if(reply)*reply=NULL;if(rn)*rn=0;
     for(;;){uint32_t t,ri,rs,sz;unsigned char *body=NULL;if(read_frame(&t,&ri,&rs,&body,&sz)<0)return -1;
         if(ri!=id){free(body);return -1;}
@@ -191,14 +209,14 @@ static int worker_request(uint32_t type,uint32_t sid,const unsigned char *p,uint
         if(t==W_SNAPSHOT){if(rs==1)g_snapshot_1_count++;else if(rs==2)g_snapshot_2_count++;else{free(body);return -1;}free(body);continue;}
         if(t==W_COMMIT||t==W_FORWARD){if(t==W_COMMIT)g_commit_count++;else g_forward_count++;free(body);continue;}
         if(t==W_ERROR){if(sz!=4||got_error){free(body);return -1;}got_error=1;fprintf(stderr,"PAUX_BRIDGE event=error id=%u session=%u code=%u\n",id,rs,be32(body));free(body);continue;}
-           if(t==W_AUX_REPLY&&(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE)){reply_count++;if(reply_count>1){invalid_reply=1;free(body);continue;}uint32_t rni=sz>=12?be32(body+4):0,rns=sz>=12?be32(body+8):0;fprintf(stderr,"PAUX_BRIDGE event=reply id=%u session=%u command=0x%08x ni=%u ns=%u\n",id,rs,command,rni,rns);if(sz<12||be32(body)!=4||rni>(sz-12)/4||rni<1||(type==W_NATIVE_SAVE&&(rni!=6||rns!=0||sz!=36||be32(body+12)!=6||be32(body+16)!=0||be32(body+20)!=command+0x00100000u||be32(body+24)!=request_token||be32(body+28)!=1||be32(body+32)!=0))||(type==W_AUX_SAVE&&request_token&&(rni<4||be32(body+24)!=request_token))||(type==W_AUX_GET&&command==0x04300003&&(rni!=7||rns>2048||be32(body+20)!=command)))invalid_reply=1;if(reply&&rn){*reply=body;*rn=sz;}else free(body);continue;}
-          if(t==W_DONE&&rs==sid&&sz==4){uint32_t error=be32(body);if(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE)fprintf(stderr,"PAUX_BRIDGE event=done id=%u session=%u command=0x%08x code=%u\n",id,rs,command,error);free(body);if(error||got_error||invalid_reply||((type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE)&&reply_count!=1)){if(reply&&*reply){free(*reply);*reply=NULL;}if(rn)*rn=0;return -1;}return 0;}
+            if(t==W_AUX_REPLY&&(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE||type==W_DICUT_INITIAL)){reply_count++;if(reply_count>1){invalid_reply=1;free(body);continue;}uint32_t rni=sz>=12?be32(body+4):0,rns=sz>=12?be32(body+8):0;fprintf(stderr,"PAUX_BRIDGE event=reply id=%u session=%u command=0x%08x ni=%u ns=%u\n",id,rs,command,rni,rns);if(sz<12||(be32(body)!=4&&be32(body)!=5)||rni>(sz-12)/4||rni<1||((type==W_DICUT_INITIAL)&&(be32(body)!=5))||(type==W_NATIVE_SAVE&&(rni!=6||rns!=0||sz!=36||be32(body+12)!=6||be32(body+16)!=0||be32(body+20)!=command+0x00100000u||be32(body+24)!=request_token||be32(body+28)!=1||be32(body+32)!=0))||(type==W_AUX_SAVE&&request_token&&(rni<4||be32(body+24)!=request_token))||(type==W_AUX_GET&&command==0x04300003&&(rni!=7||rns>2048||be32(body+20)!=command)))invalid_reply=1;if(reply&&rn){*reply=body;*rn=sz;}else free(body);continue;}
+           if(t==W_DONE&&rs==sid&&sz==4){uint32_t error=be32(body);if(type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE||type==W_DICUT_INITIAL||type==W_DICUT_SET)fprintf(stderr,"PAUX_BRIDGE event=done id=%u session=%u command=0x%08x code=%u\n",id,rs,command,error);free(body);if(error||got_error||invalid_reply||((type==W_AUX_GET||type==W_AUX_SAVE||type==W_NATIVE_SAVE||type==W_DICUT_INITIAL)&&reply_count!=1)){if(reply&&*reply){free(*reply);*reply=NULL;}if(rn)*rn=0;return -1;}return 0;}
         free(body);return -1;
     }
 }
 static int kana_save_enabled(void);
 static int native_save_enabled(void);
-static int worker_create(uint32_t sid) { return worker_request(!g_worker_is_aux_service&&(kana_save_enabled()||native_save_enabled())?W_CREATE_GUI:W_CREATE,sid,NULL,0,NULL,NULL); }
+static int worker_create(uint32_t sid) { return worker_request(dicut_tool_mode()==1&&dicut_initial_enabled()?W_CREATE_DICUT:!g_worker_is_aux_service&&(kana_save_enabled()||native_save_enabled())?W_CREATE_GUI:W_CREATE,sid,NULL,0,NULL,NULL); }
 static int key_query_shape(const uint32_t *v, int ni, int ns, IIIMCF_event e) {
     if (!v || ni != 4 || ns != 1 || v[0] != 4 || v[1] != 1 ||
         (v[2] != 0x04200005u && v[2] != 0x04200006u) || !e || !e->strings || !e->strings[0]) return 0;
@@ -212,25 +230,81 @@ static int allowed_command(uint32_t c) {
 }
 static int kana_save_enabled(void){const char *v=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");return v&&!strcmp(v,"1");}
 static int native_save_enabled(void){const char *v=getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");return v&&!strcmp(v,"1");}
+static int dicut_initial_enabled(void){const char *v=getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");return v&&!strcmp(v,"1");}
+/* The dedicated DicUT launch opts into one fixed AUX identity. Until the
+ * protocol shapes are established, even the correctly named event fails
+ * closed here rather than falling through to PropertyAux index 4. */
+static int dicut_tool_mode(void){const char *v=getenv("ATOK_AUX_TOOL");if(!v)return 0;return !strcmp(v,"DicUTAux")?1:-1;}
+static int dicut_aux_name(const IIIMCF_event e){static const uint16_t short_name[]={'D','i','c','U','T','A','u','x'};static const uint16_t long_name[]={'j','p','.','c','o','.','j','u','s','t','s','y','s','t','e','m','.','a','t','o','k','x','3','.','D','i','c','U','T','A','u','x'};if(!e||!e->name)return 0;for(size_t k=0;k<2;k++){const uint16_t *want=k?long_name:short_name;size_t n=k?sizeof(long_name)/sizeof(long_name[0]):sizeof(short_name)/sizeof(short_name[0]),i=0;for(;i<n&&e->name[i]==want[i];i++){}if(i==n&&e->name[n]==0)return 1;}return 0;}
+static int dicut_family(uint32_t command){return (command&0xff000000u)==0xff000000u||(command&0xffff0000u)==0x05200000u;}
 static int kana_mode_only(void){const char *v=getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");return v&&!strcmp(v,"1");}
 static aux_value *aux_values(const IIIMCF_event e){if(!e||e->ns<0||(e->ns&&!e->strings))return NULL;aux_value *v=calloc(e->ns?(size_t)e->ns:1,sizeof(*v));if(!v)return NULL;for(int i=0;i<e->ns;i++){if(!e->strings[i]){free(v);return NULL;}size_t n=0;while(n<=32768&&e->strings[i][n])n++;if(n>32768){free(v);return NULL;}v[i].length=(uint32_t)n;v[i].units=(uint16_t*)e->strings[i];}return v;}
 static int remember_kana_baseline(IIIMCF_event e){if(!kana_save_enabled())return 0;if(!e||e->ni!=7||!e->ints||e->ints[2]!=0x04300003)goto fail;aux_value *v=aux_values(e);if(!v)goto fail;int fresh=!g_kana_baseline;if(fresh)g_kana_baseline=kana_baseline_new();int r=g_kana_baseline?kana_baseline_record(g_kana_baseline,e->ints,(uint32_t)e->ni,v,(uint32_t)e->ns,e->ints[3]):-1;free(v);if(r<0)goto fail;return 0;
 fail:kana_baseline_free(g_kana_baseline);g_kana_baseline=NULL;return -1;}
 
 static int encode_aux(uint32_t cls,const uint32_t *ints,uint32_t ni,const TextValue *ss,uint32_t ns,unsigned char **out,uint32_t *olen) {
-    (void)cls;if(ni>4096||ns>4096||(ni&&!ints)||(ns&&!ss))return -1;size_t n=12+(size_t)ni*4;
+    if((cls!=4&&cls!=5)||ni>4096||ns>4096||(ni&&!ints)||(ns&&!ss))return -1;size_t n=12+(size_t)ni*4;
     for(uint32_t i=0;i<ns;i++){if(ss[i].length>32768||(ss[i].length&&!ss[i].units)||n>1048576-20-4-2*(size_t)ss[i].length)return -1;n+=4+2*(size_t)ss[i].length;}
-    unsigned char *p=malloc(n);if(!p)return -1;putbe32(p,4);putbe32(p+4,ni);putbe32(p+8,ns);size_t off=12;
+    unsigned char *p=malloc(n);if(!p)return -1;putbe32(p,cls);putbe32(p+4,ni);putbe32(p+8,ns);size_t off=12;
     for(uint32_t i=0;i<ni;i++,off+=4)putbe32(p+off,ints[i]);for(uint32_t i=0;i<ns;i++){putbe32(p+off,ss[i].length);off+=4;for(uint32_t j=0;j<ss[i].length;j++,off+=2){p[off]=ss[i].units[j]>>8;p[off+1]=ss[i].units[j];}}
     *out=p;*olen=(uint32_t)n;return 0;
 }
 static int decode_reply(const unsigned char *p,uint32_t n,IIIMCF_event *e) {
-    if(n<12||be32(p)!=4)return -1;uint32_t ni=be32(p+4),ns=be32(p+8);if(ni>4096||ns>4096||ni>(n-12)/4)return -1;
+    if(n<12||(be32(p)!=4&&be32(p)!=5))return -1;uint32_t cls=be32(p),ni=be32(p+4),ns=be32(p+8);if(ni>4096||ns>4096||ni>(n-12)/4)return -1;
     size_t off=12+(size_t)ni*4;uint32_t *iv=ni?malloc((size_t)ni*4):NULL;const IIIMP_card16 **sv=ns?calloc(ns,sizeof(*sv)):NULL;IIIMP_card16 **owned=ns?calloc(ns,sizeof(*owned)):NULL;
     if((ni&&!iv)||(ns&&(!sv||!owned)))goto bad;for(uint32_t i=0;i<ni;i++)iv[i]=be32(p+12+4*i);
     for(uint32_t i=0;i<ns;i++){if(n-off<4)goto bad;uint32_t l=be32(p+off);off+=4;if(l>32768||l>(n-off)/2)goto bad;owned[i]=calloc((size_t)l+1,2);if(!owned[i])goto bad;for(uint32_t j=0;j<l;j++)owned[i][j]=(uint16_t)((p[off+2*j]<<8)|p[off+2*j+1]);if(!valid_worker_text((uint16_t*)owned[i],l))goto bad;sv[i]=owned[i];off+=2*(size_t)l;}
-    if(off!=n)goto bad;*e=make_event(0x80005,4,iv,(int)ni,sv,(int)ns);for(uint32_t i=0;i<ns;i++)free(owned[i]);free(owned);free(sv);free(iv);return *e?0:-1;
+    if(off!=n)goto bad;*e=make_event(0x80005,cls,iv,(int)ni,sv,(int)ns);for(uint32_t i=0;i<ns;i++)free(owned[i]);free(owned);free(sv);free(iv);return *e?0:-1;
 bad:if(owned){for(uint32_t i=0;i<ns;i++)free(owned[i]);}free(owned);free(sv);free(iv);return -1;
+}
+static int pipe_write_frame(uint32_t cls,uint32_t opcode,const uint32_t *iv,uint32_t ni,const TextValue *ss,uint32_t ns);
+static void dicut_capture_reply(uint32_t command,const unsigned char *p,uint32_t n) {
+    const char *capture=getenv("ATOK_DICUT_CAPTURE_PAYLOAD");
+    if(!capture||strcmp(capture,"1")||
+       (command!=0xff200010&&command!=0xff200001&&
+        (command&0xffff0000u)!=0x05200000u)||!p||n<12)return;
+    uint32_t ni=be32(p+4),ns=be32(p+8);if(ni>(n-12)/4)return;size_t off=12+(size_t)ni*4;
+    fprintf(stderr,"DICUT_CAPTURE event=aux_reply command=0x%08x ni=%u ns=%u ints=",command,ni,ns);
+    for(uint32_t i=0;i<ni;i++)fprintf(stderr,"%s%u",i?",":"",be32(p+12+4*i));
+    for(uint32_t i=0;i<ns;i++){
+        if(n-off<4)return;uint32_t len=be32(p+off);off+=4;if(len>32768||len>(n-off)/2)return;
+        fprintf(stderr," str%u_utf16be=",i);for(uint32_t j=0;j<len;j++)fprintf(stderr,"%02x%02x",p[off+2*j],p[off+2*j+1]);off+=2*(size_t)len;
+    }
+    if(off==n){fputc('\n',stderr);fflush(stderr);}
+}
+static int dicut_event(uint32_t op,uint32_t *iv,uint32_t ni,TextValue *ss,uint32_t ns,
+                       const IIIMP_card16 *name,uint32_t sid,int from_pipe) {
+    unsigned char *payload=NULL,*reply=NULL;uint32_t plen=0,rlen=0;
+    if(dicut_tool_mode()!=1||!dicut_initial_enabled()||ni<3||!iv||iv[0]!=ni||iv[1]!=ns||!dicut_family(iv[2]))return 12;
+    if(ns&&!ss)return 12;
+    const char *capture=getenv("ATOK_DICUT_CAPTURE_PAYLOAD");
+    if(capture&&!strcmp(capture,"1")&&op==0x62&&
+       (iv[2]==0x05200018u||iv[2]==0x0520002cu)){
+        fprintf(stderr,"DICUT_CAPTURE event=aux_request session=%u index=5 command=0x%08x ni=%u ns=%u ints=",sid,iv[2],ni,ns);
+        for(uint32_t i=0;i<ni;i++)fprintf(stderr,"%s%u",i?",":"",iv[i]);
+        for(uint32_t i=0;i<ns;i++){fprintf(stderr," str%u_utf16be=",i);for(uint32_t j=0;j<ss[i].length&&ss[i].units;j++)fprintf(stderr,"%02x%02x",ss[i].units[j]>>8,ss[i].units[j]&0xff);}
+        fputc('\n',stderr);fflush(stderr);
+    }
+    if(encode_aux(5,iv,ni,ss,ns,&payload,&plen)<0)return 12;
+    uint32_t type=op==0x62?W_DICUT_INITIAL:op==0x60?W_DICUT_SET:0;
+    if(!type){free(payload);return 12;}
+    int rc=worker_request(type,sid,payload,plen,type==W_DICUT_INITIAL?&reply:NULL,type==W_DICUT_INITIAL?&rlen:NULL);
+    free(payload);if(rc<0){free(reply);return 1001;}
+    if(type==W_DICUT_INITIAL){
+        dicut_capture_reply(iv[2],reply,rlen);
+        IIIMCF_event event=NULL;
+        if(decode_reply(reply,rlen,&event)<0||event->class_idx!=5){free(reply);free_event(event);return 1001;}
+        if(name)copy_name(event,name);
+        if(from_pipe){TextValue *values=event->ns?calloc((size_t)event->ns,sizeof(*values)):NULL;
+            if(event->ns&&!values){free_event(event);free(reply);return 11;}
+            for(int i=0;i<event->ns;i++){size_t n=0;while(event->strings[i][n])n++;values[i].length=(uint32_t)n;values[i].units=(uint16_t*)event->strings[i];}
+            rc=pipe_write_frame(5,0x63,event->ints,(uint32_t)event->ni,values,(uint32_t)event->ns);
+            free(values);
+        }else queue_event(event);
+        if(from_pipe)free_event(event);
+        free(reply);return rc<0?1001:0;
+    }
+    return 0;
 }
 
 /* 128-byte little-endian PropertyAux pipe header and bounded UTF-16 body. */
@@ -252,10 +326,11 @@ fail:free(*iv);*iv=NULL;if(*ss){for(uint32_t i=0;i<*ns;i++)free((*ss)[i].units);
 static void free_texts(TextValue *s,uint32_t n){if(s){for(uint32_t i=0;i<n;i++)free(s[i].units);free(s);}}
 
 static void send_launch(void) {
-    if(g_launch_sent||!g_launch_queued||!g_generic_registered)return;uint32_t q[5]={5,0,0xff100003,0,0};if(pipe_write_frame(4,0x5c,q,5,NULL,0)==0)g_launch_sent=1;
+    if(g_launch_sent||!g_launch_queued||!g_generic_registered)return;uint32_t q[5]={5,0,0xff100003,0,0};uint32_t index=gui_aux_index();int rc=index?pipe_write_frame(index,0x5c,q,5,NULL,0):-1;fprintf(stderr,"PAUX_BRIDGE event=launch class=%u command=0x%08x result=%d\n",index,q[2],rc);if(rc==0)g_launch_sent=1;
 }
 static void handle_pipe_request(uint32_t cls,uint32_t op,uint32_t *iv,uint32_t ni,TextValue *ss,uint32_t ns) {
-    if(cls==0&&ni==5&&iv[0]==5&&iv[1]==0&&iv[2]==1){g_generic_registered=1;return;}
+    if(generic_registration(cls,iv,ni,ns)){g_generic_registered=1;return;}
+    if(cls==5){(void)dicut_event(op,iv,ni,ss,ns,NULL,context_number((IIIMCF_context)g_context)==2?2u:1u,1);return;}
     if(cls!=4||ni<3)return;uint32_t cmd=iv[2];
     /* Registration is local metadata only. Never claim persistence succeeded. */
     if(op==0x5c&&ni==5&&iv[0]==5&&iv[1]==0&&cmd==1)return;
@@ -326,12 +401,29 @@ IIIMF_status iiimcf_ignore_event(IIIMCF_event e){if(!e)return 12;IIIMCF_event *p
 IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){
     if(!c||!e)return 12;
     if(e->type==0x3000)return 0;
+    /* DicUTAux emits the generic AUX registration before index-5 traffic.
+       Consume only the observed empty class-0 registration shape locally. */
+    if(dicut_tool_mode()==1&&dicut_initial_enabled()&&e->type==0x80003&&
+       generic_registration(e->class_idx,e->ints,(uint32_t)e->ni,(uint32_t)e->ns)){
+        g_generic_registered=1;g_launch_queued=1;send_launch();return 0;
+    }
+    if(dicut_tool_mode()!=0&&(e->class_idx==4||e->class_idx==5)){
+        if(dicut_tool_mode()!=1||!dicut_initial_enabled()||e->class_idx!=5||!dicut_aux_name(e)||
+           (e->type!=0x80005&&e->type!=0x80003)||e->ni<3||!e->ints||e->ns<0||e->ns>4096)return 12;
+        aux_value *values=aux_values(e);if(!values)return 12;
+        TextValue *texts=e->ns?calloc((size_t)e->ns,sizeof(*texts)):NULL;
+        if(e->ns&&!texts){free(values);return 11;}
+        for(int i=0;i<e->ns;i++){texts[i].length=values[i].length;texts[i].units=values[i].units;}
+        uint32_t sid=context_number(c);
+        int rc=dicut_event(e->type==0x80005?0x62:0x60,e->ints,(uint32_t)e->ni,texts,(uint32_t)e->ns,e->name,sid,0);
+        free(texts);free(values);return rc;
+    }
     uint32_t event_command=(e->ni>=3&&e->ints)?e->ints[2]:0;
     int get_save_finish=e->type==0x80005&&e->class_idx==4&&
         (event_command==0x04200004||event_command==0x0420000a||
          (native_save_enabled()&&(event_command==0x04200008||event_command==0x04200009||event_command==0x0420000b)));
     if(e->type==0x80003||get_save_finish){
-        if(e->class_idx==0&&e->ni==5&&e->ns==0&&e->ints&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1&&e->ints[3]==1&&e->ints[4]==4){g_generic_registered=1;send_launch();return 0;}
+        if(generic_registration(e->class_idx,e->ints,(uint32_t)e->ni,(uint32_t)e->ns)){g_generic_registered=1;send_launch();return 0;}
         if((!kana_save_enabled()&&!native_save_enabled())||e->class_idx!=4||e->ni<3||!e->ints)return 12;
         uint32_t cmd=e->ints[2],sid=(uint32_t)context_number(c);
         int native=native_save_enabled()&&(cmd==0x04200004||cmd==0x04200008||cmd==0x04200009||cmd==0x0420000a||cmd==0x0420000b);
@@ -353,7 +445,7 @@ IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){
         return 0;
     }
     if(e->type!=0x80005)return 12;
-    if(e->class_idx==0&&e->ni==5&&e->ints&&e->ints[0]==5&&e->ints[1]==0&&e->ints[2]==1){g_generic_registered=1;send_launch();return 0;}
+    if(generic_registration(e->class_idx,e->ints,(uint32_t)e->ni,(uint32_t)e->ns)){g_generic_registered=1;send_launch();return 0;}
     if(e->class_idx!=4||e->ni<3||!e->ints)return 12;
     uint32_t cmd=e->ints[2];if(cmd==1)return 0;
     if(cmd==0x04200005u||cmd==0x04200006u){if(!key_query_shape(e->ints,e->ni,e->ns,e))return 12;}

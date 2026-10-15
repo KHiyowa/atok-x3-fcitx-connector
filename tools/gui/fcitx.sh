@@ -28,5 +28,8 @@ export ATOK_AUX_SOCKET="$session/ipc/aux.sock"
 export ATOK_PROPERTYAUX_LAUNCHER="$root/tools/gui/propertyaux.py"
 export ATOK_PROPERTYAUX_SESSION="$session"
 export ATOK_PROPERTYAUX_PYTHON="${ATOK_PROPERTYAUX_PYTHON:-/usr/bin/python3}"
+export ATOK_DICUT_LAUNCHER="$root/tools/gui/dicut.py"
+export ATOK_DICUT_SESSION="$session"
+export ATOK_DICUT_PYTHON="${ATOK_DICUT_PYTHON:-/usr/bin/python3}"
 set -C
 exec fcitx5 > "$session/fcitx.log" 2>&1

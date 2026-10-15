@@ -43,9 +43,12 @@ def command(session, name):
     result += test_library_mounts() if not runtime_image else []
     result += ['--mount', f'type=bind,source={session / "ipc"},target=/ipc',
                '--env=LANG=C.UTF-8']
-    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
+    dicut_optin = os.environ.get('ATOK_DICUT_ALLOW_INITIAL_VIEW') == '1'
+    if dicut_optin:
+        result += ['--env=ATOK_DICUT_ALLOW_INITIAL_VIEW=1']
+    if not dicut_optin and os.environ.get('ATOK_PROPERTYAUX_ALLOW_KANA_SAVE') == '1':
         result += ['--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1']
-    if os.environ.get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE') == '1':
+    if not dicut_optin and os.environ.get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE') == '1':
         result += ['--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1']
     if os.environ.get('ATOK_IPC_DIAG') == '1':
         result += ['--env=ATOK_IPC_DIAG=1']

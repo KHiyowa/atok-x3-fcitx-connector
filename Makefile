@@ -33,6 +33,8 @@ worker:
 check-ipc: worker
 	python3 tests/ipc/check_worker.py
 	python3 tests/ipc/check_native_save.py --worker-binary build/worker/atok-worker
+	python3 tests/ipc/check_dicut_negotiate.py --worker-binary build/worker/atok-worker
+	python3 tests/ipc/check_dicut_permissions.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_selection.py
 	python3 tests/ipc/check_internal_escape.py
 fcitx5:
@@ -43,11 +45,14 @@ check-fcitx5: fcitx5
 propertyaux:
 	sh tools/build_propertyaux.sh
 check-propertyaux: propertyaux
+	python3 tests/unit/test_dicut_plan.py
+	python3 tests/unit/test_dicut_evidence.py
 	python3 tests/unit/test_propertyaux_plan.py
 	python3 tests/unit/test_propertyaux_menu.py
 	cd build/propertyaux && ./propertyaux-launcher ./test_style_queries
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract badid
+	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract dicut-start
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_kana
 	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ./propertyaux-launcher ./test_shim_kana
 	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ATOK_TEST_GET_SAVE=1 ./propertyaux-launcher ./test_shim_kana

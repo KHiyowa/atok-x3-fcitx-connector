@@ -183,15 +183,30 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
 {
     host_session *s=host_find(id);
-    if (!s || index!=4 || integer_count<1 || integer_count>4096 ||
+    if (!s || (index!=4 && index!=5) || integer_count<1 || integer_count>4096 ||
         string_count<0 || string_count>4096 || !integers ||
         (string_count && !strings) || !reply) return -1;
-    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.PropertyAux",index,
+    IMAuxDrawCallbackStruct aux={index==5 ? "jp.co.justsystem.atokx3.DicUTAux" : "jp.co.justsystem.atokx3.PropertyAux",index,
         integer_count,(int *)integers,string_count,strings};
     IMInputEvent event={0};
     event.auxget.type=IM_EventAuxGet; event.auxget.fromaux=&aux; event.auxget.toaux=NULL;
     methods->if_SendEvent(&s->le,&event);
     *reply=event.auxget.toaux;
+    return 0;
+}
+int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings)
+{
+    host_session *s=host_find(id);
+    if (!s || index!=5 || integer_count<1 || integer_count>4096 ||
+        string_count<0 || string_count>4096 || !integers ||
+        (string_count && !strings)) return -1;
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.DicUTAux",index,
+        integer_count,(int *)integers,string_count,strings};
+    IMInputEvent event={0};
+    event.aux.type=IM_EventAuxSet; event.aux.aux=&aux;
+    methods->if_SendEvent(&s->le,&event);
+    callbacks.iml_delete(&s->le);
     return 0;
 }
 void host_aux_get_done(uint32_t id)

@@ -15,7 +15,8 @@ names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".cpp", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
 special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "tools/docker/Dockerfile",
            "tools/docker/fcitx5/Dockerfile", "tools/docker/propertyaux/Dockerfile",
-           "tools/docker/propertyaux/diagnostic.Dockerfile",
+            "tools/docker/propertyaux/diagnostic.Dockerfile", "tools/docker/dicut/Dockerfile",
+             "tools/docker/dicut-ui/Dockerfile", "tools/docker/dicut/diagnostic.Dockerfile",
             "data/atokx3-addon.conf", "data/atokx3-inputmethod.conf", "data/kana-custom.xkb",
             "data/kana-us-mac.xkb"}
 errors = []

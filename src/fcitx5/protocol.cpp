@@ -15,7 +15,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 }
 Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
-    if ((r.type==AuxGet || r.type==AuxSave) && !r.session) throw std::runtime_error("invalid AUX request");
+    if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
     Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
     return out;

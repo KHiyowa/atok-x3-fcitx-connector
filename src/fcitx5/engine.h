@@ -37,13 +37,16 @@ private:
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
+    void openDicUT();
     struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
     std::unique_ptr<AuxService> auxService_;
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
+    std::unique_ptr<fcitx::SimpleAction> dicutAction_;
     std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
+    std::string dicutLauncher_, dicutSession_, dicutPython_, dicutDisplay_, dicutXauthority_;
     bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();
@@ -56,6 +59,9 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;
+    bool handoffReady_=false;
+    fcitx::TrackableObjectReference<fcitx::InputContext> pendingHandoffTarget_;
+    bool handoffCancel_=false;
     bool traceLifecycle_=false;
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;

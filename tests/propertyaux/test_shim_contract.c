@@ -30,6 +30,7 @@ gboolean g_source_remove(unsigned int id){(void)id;return 1;}
 
 static int server_fd;
 static int bad_id_mode;
+static int dicut_start_mode;
 static void putbe(unsigned char *p,uint32_t n){p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
 static uint32_t getbe(const unsigned char *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static void putle(unsigned char *p,uint32_t n){p[0]=n;p[1]=n>>8;p[2]=n>>16;p[3]=n>>24;}
@@ -38,8 +39,18 @@ static int all(int fd,void *v,size_t n,int wr){unsigned char *p=v;while(n){ssize
 static int recv_req(uint32_t *type,uint32_t *id,uint32_t *sid,unsigned char **body,uint32_t *n){unsigned char h[20];if(all(server_fd,h,20,0)<0)return -1;uint32_t l=getbe(h);if(l<16||l>1048576)return -1;*type=getbe(h+8);*id=getbe(h+12);*sid=getbe(h+16);*n=l-16;*body=*n?malloc(*n):NULL;return *n&&(!*body||all(server_fd,*body,*n,0)<0)?-1:0;}
 static int send_msg(uint32_t type,uint32_t id,uint32_t sid,const unsigned char *p,uint32_t n){unsigned char h[20];putbe(h,n+16);putbe(h+4,3);putbe(h+8,type);putbe(h+12,id);putbe(h+16,sid);for(size_t i=0;i<sizeof(h);i++)if(all(server_fd,h+i,1,1)<0)return -1;for(uint32_t i=0;i<n;i++)if(all(server_fd,(void*)(p+i),1,1)<0)return -1;return 0;}
 static void *worker(void *unused){(void)unused;int l=socket(AF_UNIX,SOCK_STREAM,0);if(l<0)return (void*)1;struct sockaddr_un a={.sun_family=AF_UNIX};strncpy(a.sun_path,getenv("PAUX_WORKER_SOCKET"),sizeof(a.sun_path)-1);unlink(a.sun_path);if(bind(l,(struct sockaddr*)&a,sizeof(a))<0||chmod(a.sun_path,0600)<0||listen(l,1)<0)return (void*)1;server_fd=accept(l,NULL,NULL);if(server_fd<0)return (void*)1;
-    for(int round=0;round<(bad_id_mode?1:3);round++){uint32_t t,id,sid,n;unsigned char *p=NULL;if(recv_req(&t,&id,&sid,&p,&n)<0)return (void*)1;if(t!=(round?W_AUX_GET:W_CREATE)||sid!=1)return (void*)1;
+    for(int round=0;round<(bad_id_mode?1:dicut_start_mode?2:3);round++){uint32_t t,id,sid,n;unsigned char *p=NULL;if(recv_req(&t,&id,&sid,&p,&n)<0)return (void*)1;if(t!=(round?(dicut_start_mode?13:W_AUX_GET):dicut_start_mode?12:W_CREATE)||sid!=1)return (void*)1;
         if(!round){unsigned char z[4]={0};send_msg(105,id+(bad_id_mode?1:0),sid,z,4);if(bad_id_mode){free(p);return NULL;}}else{
+            if(dicut_start_mode){
+                if(n!=42||getbe(p)!=5||getbe(p+4)!=4||getbe(p+8)!=2||
+                   getbe(p+20)!=0x05200018||getbe(p+24)!=17)return (void*)1;
+                if(getbe(p+28)!=1||p[32]!=0x30||p[33]!=0x42||getbe(p+34)!=2||
+                   p[38]!=0xd8||p[39]!=0x3d||p[40]!=0xde||p[41]!=0x00)return (void*)1;
+                unsigned char response[36];uint32_t fields[]={5,6,0,6,0,0x05300018,17,1,0};
+                for(size_t i=0;i<9;i++)putbe(response+4*i,fields[i]);
+                send_msg(106,id,sid,response,sizeof(response));unsigned char z[4]={0};send_msg(105,id,sid,z,4);
+                free(p);continue;
+            }
             if(n<12||getbe(p)!=4)return (void*)1;uint32_t ni=getbe(p+4);if(ni<3||getbe(p+12+8)!=0xff200000)return (void*)1;
             unsigned char result[26];putbe(result,4);putbe(result+4,1);putbe(result+8,1);putbe(result+12,0x04300003);putbe(result+16,2);result[20]=0x5f;result[21]=0xdc;result[22]=0x7b;result[23]=0x54;
             /* payload is 24 bytes: 12-byte counts, one integer, one count, 2 UTF-16 units */
@@ -61,6 +72,8 @@ typedef IIIMF_status (*ignore_event_fn)(IIIMCF_event);
 #define LOAD(name,type) type name=(type)dlsym(lib,"iiimcf_" #name);if(!name){fprintf(stderr,"missing " #name "\n");return 1;}
 int main(int argc,char **argv){
     bad_id_mode=argc>1&&strcmp(argv[1],"badid")==0;
+    dicut_start_mode=argc>1&&strcmp(argv[1],"dicut-start")==0;
+    if(dicut_start_mode){setenv("ATOK_AUX_TOOL","DicUTAux",1);setenv("ATOK_DICUT_ALLOW_INITIAL_VIEW","1",1);}
     if(!getenv("PAUX_PIPE_READ_PEER")||!getenv("PAUX_PIPE_WRITE_PEER"))return 2;
     char path[]="/tmp/opaux-test-XXXXXX";if(!mkdtemp(path)||chmod(path,0700)<0)return 2;char sock[108];snprintf(sock,sizeof(sock),"%s/worker.sock",path);setenv("PAUX_WORKER_SOCKET",sock,1);
     pthread_t th;if(pthread_create(&th,NULL,worker,NULL))return 2;usleep(100000);
@@ -70,7 +83,58 @@ int main(int argc,char **argv){
     if(bad_id_mode){int rc=create_context(h,a,&c);void *ret=NULL;pthread_join(th,&ret);unlink(sock);rmdir(path);if(rc==0||ret)return 7;puts("mismatched worker ID rejected");return 0;}
     if(create_context(h,a,&c))return 3;if(!watched)return 3;
     void *stream=*(void**)h;void *sock_data=*(void**)((char*)stream+4);int nfd=*(int*)((char*)sock_data+4);unsigned char awake;if(nfd<5||nfd==3||nfd==4||recv(nfd,&awake,1,MSG_PEEK)!=1)return 3;
-    for(int i=0;i<2;i++){IIIMCF_event start=NULL;IIIMCF_event_type st;if(get_next_event(c,&start)||get_event_type(start,&st)||st!=0x80001)return 3;IIIMP_card32 cl;int ni,ns;const IIIMP_card32 *iv;const IIIMP_card16 **sv;if(get_aux_event_value(start,NULL,&cl,&ni,&iv,&ns,&sv)||ns||!sv)return 3;ignore_event(start);}
+    for(int i=0;i<2;i++){IIIMCF_event start=NULL;IIIMCF_event_type st;if(get_next_event(c,&start)||get_event_type(start,&st)||st!=0x80001)return 3;IIIMP_card32 cl;int ni,ns;const IIIMP_card32 *iv;const IIIMP_card16 **sv;if(get_aux_event_value(start,NULL,&cl,&ni,&iv,&ns,&sv)||ns||!sv)return 3;if(dicut_start_mode&&cl!=(i?5u:0u))return 31;ignore_event(start);}
+    if(dicut_start_mode){
+        create_aux_fn create_set=(create_aux_fn)dlsym(lib,"iiimcf_create_aux_setvalues_event");
+        if(!create_set)return 32;
+        IIIMCF_event reg=NULL;
+        IIIMP_card32 wrong[5]={5,0,1,1,4},correct[5]={5,0,1,1,5};
+        if(create_set(NULL,0,5,wrong,0,NULL,&reg)||forward_event(c,reg)==0)return 33;
+        ignore_event(reg);
+        struct pollfd ready={.fd=3,.events=POLLIN};
+        if(poll(&ready,1,50)!=0)return 34;
+        if(create_set(NULL,0,5,correct,0,NULL,&reg)||forward_event(c,reg))return 35;
+        ignore_event(reg);
+        if(poll(&ready,1,1000)!=1||!(ready.revents&POLLIN))return 36;
+        unsigned char launch[148];
+        if(all(3,launch,sizeof(launch),0)<0||getle(launch+28)!=5||
+           getle(launch+40)!=0x5c||getle(launch+48)!=5||getle(launch+52)!=0||
+           getle(launch+128)!=5||getle(launch+136)!=0xff100003)return 37;
+        /* Synthetic payload, real DicUT namespace: 0x052..., not 0x52.... */
+        IIIMP_card16 name[]={'j','p','.','c','o','.','j','u','s','t','s','y','s','t','e','m','.',
+                            'a','t','o','k','x','3','.','D','i','c','U','T','A','u','x',0};
+        IIIMP_card32 query[]={4,2,0x05200018,17};IIIMCF_event request=NULL;
+        IIIMP_card16 hira[]={0x3042,0},emoji[]={0xd83d,0xde00,0};
+        const IIIMP_card16 *query_strings[]={hira,emoji};
+        char captured[160];snprintf(captured,sizeof(captured),"%s/capture.log",path);
+        int capture_fd=open(captured,O_CREAT|O_EXCL|O_WRONLY,0600),saved_stderr=dup(2);
+        if(capture_fd<0||saved_stderr<0)return 41;
+        fflush(stderr);if(dup2(capture_fd,2)<0)return 41;close(capture_fd);
+        const char *diag_before=getenv("ATOK_IPC_DIAG");char *saved_diag=diag_before?strdup(diag_before):NULL;
+        setenv("ATOK_IPC_DIAG","1",1);
+        setenv("ATOK_DICUT_CAPTURE_PAYLOAD","1",1);
+        int capture_status=create_aux_getvalues_event(name,5,4,query,2,query_strings,&request);
+        if(!capture_status)capture_status=forward_event(c,request);
+        fflush(stderr);dup2(saved_stderr,2);close(saved_stderr);unsetenv("ATOK_DICUT_CAPTURE_PAYLOAD");
+        if(saved_diag){setenv("ATOK_IPC_DIAG",saved_diag,1);free(saved_diag);}else unsetenv("ATOK_IPC_DIAG");
+        if(capture_status)return 39;
+        ignore_event(request);
+        FILE *capture_file=fopen(captured,"r");char capture_text[8192]={0};
+        if(!capture_file)return 42;
+        size_t capture_length=fread(capture_text,1,sizeof(capture_text)-1,capture_file);fclose(capture_file);
+        if(!capture_length||!strstr(capture_text,"str0_utf16be=3042")||
+           !strstr(capture_text,"str1_utf16be=d83dde00")||
+           !strstr(capture_text,"DICUT_CAPTURE event=aux_reply command=0x05200018 ni=6 ns=0"))return 43;
+        unlink(captured);
+        IIIMCF_event reply=NULL;IIIMP_card32 cls;int ni,ns;const IIIMP_card32 *iv;const IIIMP_card16 **sv;
+        if(get_next_event(c,&reply)||get_aux_event_value(reply,NULL,&cls,&ni,&iv,&ns,&sv)||
+           cls!=5||ni!=6||ns!=0||iv[2]!=0x05300018||iv[3]!=17)return 40;
+        ignore_event(reply);
+        void *ret=NULL;pthread_join(th,&ret);if(ret)return 38;
+        close(server_fd);dlclose(lib);unlink(sock);rmdir(path);
+        puts("DicUT START/registration/Launch use index 5; PropertyAux registration rejected");
+        return 0;
+    }
     IIIMCF_event empty=(IIIMCF_event)(uintptr_t)1;if(peek_next_event(c,&empty)!=10003||empty!=(IIIMCF_event)(uintptr_t)1)return 3;
     /* Event values are copied before caller storage can disappear. */
     IIIMP_card32 generic[5]={5,0,1,0,0};IIIMP_card16 text[2]={'K',0};const IIIMP_card16 *texts[1]={text};IIIMCF_event ev=NULL;

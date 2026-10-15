@@ -23,6 +23,11 @@ int main(void)
     assert(aux_wire_encode(4, NULL, 0, NULL, 0, &wire, &length) == 0);
     assert(length == 12);
     free(wire);
+    wire = NULL;
+    assert(aux_wire_encode(5, ints, 2, in, 3, &wire, &length) == 0);
+    assert(aux_wire_decode(wire, length, &ix, &ni, &out, &ns) == 0);
+    assert(ix == 5 && ni == 2 && ns == 3);
+    aux_wire_values_free(out, ns); free(wire); wire = NULL;
     assert(aux_wire_encode(3, NULL, 0, NULL, 0, &wire, &length) < 0);
     {
         uint16_t lone_surrogate[] = {0xd800};

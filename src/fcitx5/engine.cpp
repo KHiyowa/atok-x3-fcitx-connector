@@ -95,6 +95,8 @@ Engine::Engine(fcitx::Instance *instance)
     propertyModeOptIn_=modeSave && std::string_view(modeSave)=="1";
     const char *nativeSaveEnv=std::getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
     propertyNativeSaveOptIn_=nativeSaveEnv && std::string_view(nativeSaveEnv)=="1";
+    const char *dicutInitialEnv=std::getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
+    const bool dicutInitialOptIn=dicutInitialEnv && std::string_view(dicutInitialEnv)=="1";
     if (const char *path=std::getenv("ATOK_AUX_SOCKET"); path && *path) {
         auxService_=std::make_unique<AuxService>(instance_->eventLoop(),
             [this](Request q) { return client_.enqueue(std::move(q)); },
@@ -114,21 +116,38 @@ Engine::Engine(fcitx::Instance *instance)
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q));
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
-            }, propertyNativeSaveOptIn_);
+            }, propertyNativeSaveOptIn_,dicutInitialOptIn);
         if (!auxService_->start(path)) {
             FCITX_WARN() << "ATOK AUX endpoint unavailable; input service remains active";
             auxService_.reset();
         }
     }
-    const char *launcher=std::getenv("ATOK_PROPERTYAUX_LAUNCHER");
-    const char *session=std::getenv("ATOK_PROPERTYAUX_SESSION");
-    const char *python=std::getenv("ATOK_PROPERTYAUX_PYTHON");
+    const char *dicutLauncher=std::getenv("ATOK_DICUT_LAUNCHER");
+    const char *dicutSession=std::getenv("ATOK_DICUT_SESSION");
+    const char *dicutPython=std::getenv("ATOK_DICUT_PYTHON");
     const char *display=std::getenv("DISPLAY");
     const char *xauthority=std::getenv("XAUTHORITY");
     const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
     struct stat sessionStat{};
-    const bool privateSession=session && session[0]=='/' && stat(session,&sessionStat)==0 &&
+    const bool privateDicutSession=dicutSession && dicutSession[0]=='/' && stat(dicutSession,&sessionStat)==0 &&
         S_ISDIR(sessionStat.st_mode) && sessionStat.st_uid==getuid() && !(sessionStat.st_mode & 0077);
+    if (allow && std::string_view(allow)=="1" && dicutInitialOptIn && auxService_ && dicutLauncher &&
+        dicutSession && dicutPython && display && xauthority && dicutLauncher[0]=='/' && privateDicutSession &&
+        dicutPython[0]=='/' && access(dicutLauncher,R_OK)==0 && access(dicutPython,X_OK)==0 && access(xauthority,R_OK)==0) {
+        dicutLauncher_=dicutLauncher; dicutSession_=dicutSession; dicutPython_=dicutPython;
+        dicutDisplay_=display; dicutXauthority_=xauthority;
+        dicutAction_=std::make_unique<fcitx::SimpleAction>();
+        dicutAction_->setShortText("ATOK辞書ユーティリティ");
+        dicutAction_->setIcon("accessories-dictionary");
+        dicutAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openDicUT(); });
+        if (!dicutAction_->registerAction("atokx3-dicut",&instance_->userInterfaceManager())) dicutAction_.reset();
+    }
+    const char *launcher=std::getenv("ATOK_PROPERTYAUX_LAUNCHER");
+    const char *session=std::getenv("ATOK_PROPERTYAUX_SESSION");
+    const char *python=std::getenv("ATOK_PROPERTYAUX_PYTHON");
+    struct stat propertySessionStat{};
+    const bool privateSession=session && session[0]=='/' && stat(session,&propertySessionStat)==0 &&
+        S_ISDIR(propertySessionStat.st_mode) && propertySessionStat.st_uid==getuid() && !(propertySessionStat.st_mode & 0077);
     if (allow && std::string_view(allow)=="1" && auxService_ && launcher && session &&
         python && display && xauthority && launcher[0]=='/' && privateSession && python[0]=='/' &&
         access(launcher,R_OK)==0 && access(python,X_OK)==0 && access(xauthority,R_OK)==0) {
@@ -162,6 +181,15 @@ void Engine::openPropertyAux() {
         return;
     }
     fcitx::startProcess({propertyAuxPython_,propertyAuxLauncher_,propertyAuxSession_,propertyAuxDisplay_,propertyAuxXauthority_,
+                         "--from-menu","--owner-pid",std::to_string(getpid())});
+}
+void Engine::openDicUT() {
+    if (!dicutAction_ || failed_ || !created_ || !session_ || !client_.alive() ||
+        client_.busy() || resetChecking_ || compositionActive_) {
+        FCITX_WARN() << "ATOK DicUT requires initialized idle input session";
+        return;
+    }
+    fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
 Engine::~Engine() { if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); }
@@ -237,7 +265,8 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
 }
 void Engine::failure(const std::string &reason) {
     if (auxService_) auxService_->close();
-    resetChecking_=false; resetEmpty_=false;
+    resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
+    pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
@@ -247,9 +276,42 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     traceLifecycle("activate",event.inputContext(),event.type());
     if (failed_) return;
     auto *ic=event.inputContext();
+    if (pendingHandoffTarget_.get() && pendingHandoffTarget_.get()!=ic)
+        pendingHandoffTarget_.unwatch();
+    if (context_.get()==ic && handoffCancel_) handoffCancel_=false;
     if (session_ && context_.get()!=ic) {
-        FCITX_WARN() << "ATOK prototype supports only one input context; second context passes through";
-        return;
+        if (active_) {
+            if (ic->hasFocus()) {
+                if (!pendingHandoffTarget_.get()) pendingHandoffTarget_=ic->watch();
+                else if (pendingHandoffTarget_.get()!=ic) pendingHandoffTarget_.unwatch();
+            }
+            return;
+        }
+        // A focus-in may follow the old context's focus-out while its
+        // cancellation/FOCUS=0 barrier is still queued. Retain only the
+        // currently-focused candidate; the barrier still owns the handoff.
+        if (resetChecking_ || handoffCancel_) {
+            if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
+            return;
+        }
+        // Rebind the single LE context only after the old frontend has gone
+        // idle and its FOCUS=0 barrier has completed. Never multiplex sessions.
+        if (active_ || !handoffReady_ || !created_ || client_.busy() || resetChecking_ ||
+            compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ ||
+            (auxService_ && auxService_->savePending())) {
+            if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
+            if (compositionActive_ && !resetChecking_ && client_.alive()) {
+                handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
+                resetCancel_=false; resetSawState_=false;
+                client_.enqueue({Focus,session_,integers({1}),0,true});
+                client_.enqueue({State,session_,{},0,true});
+            }
+            FCITX_INFO() << "ATOK context handoff deferred until previous frontend is safely idle";
+            return;
+        }
+        ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
+        context_.unwatch(); context_=ic->watch(); handoffReady_=false;
+        keys_.clear();
     }
     if (!session_) {
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
@@ -263,6 +325,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (!client_.enqueue({Create, session_, {}})) return;
     }
     active_=true;
+    handoffReady_=false;
     if (!resetChecking_) {
         client_.enqueue({Focus, session_, integers({1}), epoch_});
         if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_ && !modeQueryPending_) {
@@ -271,15 +334,26 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         }
     }
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+    if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
+    const bool needsCancel=compositionActive_ &&
+        !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     active_=false; ++epoch_; deferredKeys_.clear(); clearPanel();
+    handoffReady_=false;
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
-    if (client_.alive() && !resetChecking_) client_.enqueue({Focus, session_, integers({0}), epoch_});
+    if (client_.alive() && !resetChecking_) {
+        if (needsCancel) {
+            handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
+            resetCancel_=false; resetSawState_=false;
+            client_.enqueue({Focus,session_,integers({1}),0,true});
+            client_.enqueue({State,session_,{},0,true});
+        } else client_.enqueue({Focus, session_, integers({0}), epoch_});
+    }
 }
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
@@ -297,8 +371,13 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
 }
 void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
+    if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    active_=false; created_=false; clearPanel();
+    pendingHandoffTarget_.unwatch(); handoffCancel_=false;
+    active_=false; created_=false;
+    // The pre-input-method destroy watcher runs while the frontend is tearing
+    // down its UI. Invalidate callbacks/state, but never schedule UI work on it.
+    ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
     kanaMode_=config_.kanaMode.value();
     resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
@@ -397,6 +476,13 @@ void Engine::reply(const Request &q, const Reply &r) {
             }
             resetChecking_=false;
             clearPanel();
+            if (handoffCancel_) {
+                if (active_) {
+                    handoffCancel_=false;
+                    client_.enqueue({Focus,session_,integers({1}),epoch_});
+                } else client_.enqueue({Focus,session_,integers({0}),epoch_});
+                return;
+            }
             client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
             if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
@@ -418,6 +504,34 @@ void Engine::reply(const Request &q, const Reply &r) {
         return;
     }
     if (r.type==Done) {
+        // A key accepted just before focus-out can produce a composition only
+        // when its serialized reply reaches the client. If focus-out's
+        // FOCUS=0 was already queued, re-enter the verified cancellation path
+        // here rather than mistaking that barrier for an empty handoff.
+        if (q.type==Focus && !active_ && q.payload.size()==4 &&
+            u32(q.payload.data())==0 && compositionActive_ && ic &&
+            !ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit) && created_ &&
+            !resetChecking_ && client_.alive() && !modeQueryPending_ &&
+            !(auxService_ && auxService_->savePending())) {
+            handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
+            resetCancel_=false; resetSawState_=false;
+            client_.enqueue({Focus,session_,integers({1}),0,true});
+            client_.enqueue({State,session_,{},0,true});
+            return;
+        }
+        if (q.type==Focus && !active_ && !compositionActive_ && q.payload.size()==4 &&
+            u32(q.payload.data())==0 && created_ && client_.alive() &&
+            !resetChecking_ && !modeQueryPending_ && !(auxService_ && auxService_->savePending())) {
+            handoffReady_=true;
+            handoffCancel_=false;
+            if (auto *target=pendingHandoffTarget_.get(); target && target->hasFocus()) {
+                ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
+                context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
+                handoffReady_=false; keys_.clear(); compositionActive_=false;
+                active_=true;
+                client_.enqueue({Focus,session_,integers({1}),epoch_});
+            } else pendingHandoffTarget_.unwatch();
+        }
         if (q.type==Create) created_=true;
         if (q.type==Key && !keys_.empty()) keys_.pop_front();
         if (q.inputModeQuery) {
@@ -459,8 +573,13 @@ void Engine::reply(const Request &q, const Reply &r) {
             }
             text.setCursor(r.state.cursor);
         }
-        ic->inputPanel().setPreedit(fcitx::Text());
-        ic->inputPanel().setClientPreedit(text);
+        if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+            ic->inputPanel().setPreedit(fcitx::Text());
+            ic->inputPanel().setClientPreedit(text);
+        } else {
+            ic->inputPanel().setClientPreedit(fcitx::Text());
+            ic->inputPanel().setPreedit(text);
+        }
         showCandidates(r.state);
         ic->updatePreedit(); ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }

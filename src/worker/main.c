@@ -28,10 +28,12 @@ static int save_unknown;
 static int save_expected_mode=-1;
 static int allow_kana_save;
 static int allow_native_save;
+static int allow_dicut_initial_view;
 static uint32_t native_save_owner;
 static int native_save_pending;
 static int native_property_pending;
 static int fresh_store_attested;
+enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2 };
 static unsigned char gui_role[HOST_SESSIONS];
 static int open_store_root(void)
 {
@@ -65,7 +67,12 @@ static int attest_fresh_store(void)
 }
 static int gui_session(uint32_t id)
 {
-    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]!=0; }
+    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_PROPERTYAUX; }
+    return 0;
+}
+static int dicut_session(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_DICUT; }
     return 0;
 }
 static int read_profile(dicset_profile **out)
@@ -215,6 +222,7 @@ static const char *type_name(uint32_t type)
     case W_KEY: return "KEY"; case W_LOOKUP: return "LOOKUP";
     case W_DESTROY: return "DESTROY"; case W_STATE: return "STATE";
     case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE"; case W_NATIVE_SAVE: return "NATIVE_SAVE";
+    case W_CREATE_DICUT: return "CREATE_DICUT"; case W_DICUT_INITIAL: return "DICUT_INITIAL"; case W_DICUT_SET: return "DICUT_SET";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -245,6 +253,7 @@ static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
     host_session *s=user;
+    if (dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
     if (kind==ATOK_COMMIT) {
         const IMText *t=data;
         unsigned char buffer[4+2*32768];
@@ -301,6 +310,11 @@ static int aux_command_allowed(const uint32_t *v,uint32_t ni,uint32_t ns)
         return ni>=2 && v[0]==ni && v[1]==ns;
     return 0;
 }
+static int dicut_family(uint32_t command)
+{
+    return (command&0xff000000u)==0xff000000u ||
+           (command&0xffff0000u)==0x05200000u;
+}
 static int aux_get(const wire_message *m, int saving)
 {
     uint32_t index=0,ni=0,ns=0; aux_value *input=NULL,*output_values=NULL;
@@ -309,8 +323,9 @@ static int aux_get(const wire_message *m, int saving)
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
     uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
     /* Decode strings separately from the integer prefix; all offsets are bounded by codec. */
-    if (m->length<12 || wire_u32(m->data)!=4) goto done;
-    ni=wire_u32(m->data+4); ns=wire_u32(m->data+8); index=4;
+    if (m->length<12) goto done;
+    index=wire_u32(m->data); ni=wire_u32(m->data+4); ns=wire_u32(m->data+8);
+    if (saving==3 ? index!=5 : index!=4) goto done;
     if (!ni || ni>AUX_WIRE_MAX_VALUES || ns>AUX_WIRE_MAX_VALUES ||
         ni>(m->length-12)/4) goto done;
     integers=calloc(ni,sizeof(*integers));
@@ -324,6 +339,9 @@ static int aux_get(const wire_message *m, int saving)
             (integers[2]==0x0420000a && !native_property_pending) ||
             (integers[2]!=0x04200004 && integers[2]!=0x04200008 && integers[2]!=0x04200009 &&
              integers[2]!=0x0420000a && integers[2]!=0x0420000b)) goto done;
+    } else if (saving==3) {
+        if (!allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session) ||
+            ni<4 || integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) { result=-3; goto done; }
     } else if (saving) {
         const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
@@ -371,7 +389,7 @@ static int aux_get(const wire_message *m, int saving)
         guard=1;
     }
     attempted=1;
-    if (host_aux_get(m->session,4,(int)ni,(const int *)integers,(int)ns,texts,&reply)<0) { result=-2; goto done; }
+    if (host_aux_get(m->session,(int)index,(int)ni,(const int *)integers,(int)ns,texts,&reply)<0) { result=-2; goto done; }
     called=1;
     if (!reply || reply->count_integer_values<0 || reply->count_integer_values>4096 ||
         reply->count_string_values<0 || reply->count_string_values>4096 ||
@@ -413,7 +431,7 @@ static int aux_get(const wire_message *m, int saving)
     if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
         if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
     }
-    if (aux_wire_encode(4,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
+    if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
     if (saving==1 && integers[2]==0x0420000a) {
         static uint16_t section_units[]={0x5165,0x529b,0x30fb,0x5909,0x63db};
@@ -474,6 +492,36 @@ done:
     free(storage); free(texts); free(integers);
     return result;
 }
+static int aux_set_dicut(const wire_message *m)
+{
+    uint32_t index=0,ni=0,ns=0; aux_value *values=NULL;
+    uint32_t *integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
+    int result=-1;
+    if (!allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session)) return -3;
+    if (aux_wire_decode(m->data,m->length,&index,&ni,&values,&ns)<0) return -1;
+    if (index!=5 || ni<4) goto done;
+    integers=calloc(ni,sizeof(*integers));
+    if (!integers) { result=-2; goto done; }
+    if (m->length<12+4u*ni) goto done;
+    for (uint32_t i=0;i<ni;i++) integers[i]=wire_u32(m->data+12+4*i);
+    if (integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) goto done;
+    texts=calloc(ns?ns:1,sizeof(*texts)); storage=calloc(ns?ns:1,sizeof(*storage));
+    if (!texts || !storage) { result=-2; goto done; }
+    for (uint32_t i=0;i<ns;i++) {
+        texts[i].encoding=UTF16_CODESET; texts[i].char_length=values[i].length;
+        if (values[i].length) {
+            storage[i]=malloc((size_t)values[i].length*sizeof(UTFCHAR));
+            if (!storage[i]) { result=-2; goto done; }
+            memcpy(storage[i],values[i].units,(size_t)values[i].length*sizeof(UTFCHAR));
+            texts[i].text.utf_chars=storage[i];
+        }
+    }
+    result=host_aux_set(m->session,5,(int)ni,(const int *)integers,(int)ns,texts)<0 ? -2 : 0;
+done:
+    if (storage) for (uint32_t i=0;i<ns;i++) free(storage[i]);
+    free(storage); free(texts); free(integers); aux_wire_values_free(values,ns);
+    return result;
+}
 static int dispatch(const wire_message *m)
 {
     uint32_t err=0; int stop=0;
@@ -486,18 +534,20 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_STOP) {
         if (m->session || n) err=E_REQUEST;
         else stop=1;
-    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI) {
+    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
         else if (m->type==W_CREATE_GUI && ((!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
+        else if (m->type==W_CREATE_DICUT && (!allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
-            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI); } }
+            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : ROLE_NORMAL); } }
         }
     } else if (!s) err=E_SESSION;
+    else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
     case W_FOCUS:
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
@@ -518,7 +568,19 @@ static int dispatch(const wire_message *m)
         else if (host_destroy(m->session)<0) err=E_ENGINE;
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
+    case W_DICUT_INITIAL:
+        { int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
+          if (busy) err=E_STATE;
+          else { int rc=aux_get(m,3); if (rc<0) err=rc==-2 ? E_ENGINE : rc==-3 ? E_STATE : E_REQUEST; } }
+        break;
+    case W_DICUT_SET:
+        { int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
+          if (!dicut_session(m->session) || !allow_dicut_initial_view || !fresh_store_attested) err=E_STATE;
+          else if (busy) err=E_STATE;
+          else { int rc=aux_set_dicut(m); if(rc<0) err=rc==-2 ? E_ENGINE : rc==-3 ? E_STATE : E_REQUEST; } }
+        break;
     case W_AUX_GET: case W_AUX_SAVE: case W_NATIVE_SAVE: {
+        if (dicut_session(m->session)) { err=E_STATE; break; }
         int saving=m->type==W_AUX_SAVE ? 1 : m->type==W_NATIVE_SAVE ? 2 : 0;
         if (saving) {
             int busy=0;
@@ -556,7 +618,9 @@ int main(int argc,char **argv)
     allow_kana_save=save_env && strcmp(save_env,"1")==0;
     const char *native_env=getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
     allow_native_save=native_env && strcmp(native_env,"1")==0;
-    fresh_store_attested=(allow_kana_save || allow_native_save) && attest_fresh_store();
+    const char *dicut_env=getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
+    allow_dicut_initial_view=dicut_env && strcmp(dicut_env,"1")==0;
+    fresh_store_attested=(allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
     if (argc!=3) { fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock\n",argv[0]); return 2; }
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;

@@ -35,7 +35,8 @@ def passed(message):
 
 
 @contextlib.contextmanager
-def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_binary=None, allow_native_save=False):
+def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_binary=None, allow_native_save=False,
+           allow_dicut_initial_view=False):
     if os.getuid() != 1000:
         raise RuntimeError("Current isolated test setup requires host UID 1000")
     external = assets()
@@ -58,6 +59,8 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
             command += ["--env=ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1"]
         if allow_native_save:
             command += ["--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1"]
+        if allow_dicut_initial_view:
+            command += ["--env=ATOK_DICUT_ALLOW_INITIAL_VIEW=1"]
         if store is None:
             command += ["--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700"]
         else:

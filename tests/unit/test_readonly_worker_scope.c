@@ -32,6 +32,9 @@ void host_aux_get_done(uint32_t id)
     (void)id;
     assert(fops->fop_write(NULL,-1,"x",1)<0 && errno==EROFS);
 }
+int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings)
+{ (void)id; (void)index; (void)integer_count; (void)integers; (void)string_count; (void)strings; return -1; }
 void host_close(void) {}
 uint32_t wire_u32(const unsigned char *p)
 { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }

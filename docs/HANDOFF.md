@@ -47,6 +47,136 @@ docs/HANDOFF.md
 
 ## 2. 現在地
 
+最新の利用者確認`E3ZxMwMb`: Kateで通常変換・確定→DicUT起動→単語欄で
+フロートpreedit表示・変換・確定→Kateへ戻って再入力が成功。指定語の登録と変換も成功との報告。
+親が保存logでdbus↔xim切替、IsViewable632x592、登録0x0520002c成功ACKも確認。
+実機での1文節・一覧行の詳細・辞書窓close後のtrial継続はこの報告に含まれず、別途未確認。
+logのFcitx終了はSIGINT/SIGTERM、従来SIGSEGVは今回範囲で見当たらないが、全close保証にはしない。
+フロートはclient-preedit非対応XIM向けpanel fallback。trial終了でfresh辞書は破棄される。
+hostの通常起動環境/KWin設定は未変更、commit/pushなし。最新REPORT末尾に記録済み。
+
+最新結果: 真正GTK2 DicUT→XIM→本物Fcitx Engine→実LEの入力受入PASS。
+`/tmp/opencode/dicut-xim-engine-input-20261015-17/`でXTest a→snapshot「あ」、Space/Return→
+実LE COMMIT「亜」とGTK2 entry readback一致、WM_DELETE_WINDOW後のproduct終了とFcitx生存を確認。
+product exit1は明示し、exit0の製品正常終了／全close経路保証とは称さない。workerはproxy EOF0。
+検証済み`build/dicut-xim-check-ready-20261015-01/`を通常/診断scriptとCLIの既定へ反映済み。
+native/ASan CTest各9/9、公開時のDocker unit22件とmanifest/syntax/diff check PASS。
+auditは保持中の利用者editor swapを拒否して失敗、削除/監査緩化なし。
+ホストでの入力・Kate復帰・close成功は未確認。新診断trialで手動確認を依頼する。
+以下の未実装／検証中記述は前段の経緯で、最新実XIM結果はREPORT末尾を参照。
+
+最新`l3MOfTxo`: handoffでDicUTへのKEY配送は通ったが画面に出ず内部preedit増加。
+XIMfocusoutにResetがなく未確定残留、新Kateactivateが先着する順序もありKate復帰拒否。
+DicUTを閉じた後FcitxSIGSEGV、未解決。親REDをpanel fallback/DontCommit、XIM取消しと
+両activation順序、破棄中UI更新禁止へ拡張しcoderC修正中。
+mock native/ASanPASSだけで再度ユーザーへ実機試験をお願いせず、真正XIM統合足場を構築する。
+proxy単体はGREEN、GTK2readback observer準備済、Fcitx/Xvfb起動bootstrapは別coder担当。
+
+直列handoff実装済み: 非活性・空入力・FOCUS=0完了・処理/Save/reset等pendingなしの場合だけ、
+単一normal LE sessionのまま別frontendへwatcherを引継ぐ。親A→B→A REDはGREEN、
+Docker native/ASan Fcitx CTest各9/9PASS、active中の別context拒否は維持。
+新stage`build/dicut-handoff-ready-20261015-01/`を通常/診断起動の既定へ更新、旧stage不変。
+実worker/純正GUIでのhandoffは未確認。check_dicut_xim_input.pyの統合試験runnerは未実装。
+最終auditは利用者の未追跡editor swapを拒否し失敗、削除や監査緩和はしていない。
+ホストKWin/環境/自動起動の常用統合と、既知のcontext破棄crashは未解決。
+
+最新`y1wr5MyG`: DicUTのxim activateがEngineへ届いた直後、single-context制限で拒否された
+ことをlifecycleログで確認（tracked0/active0/busy0/resetPending0→second context警告）。
+原因が絞れたため、親serialContextHandoffTest REDを追加しcoderCに安全なA→B→A切替を委譲中。
+単一normal session維持、非活性・空・処理完了時だけ引継ぎ、同時入力の拒否は維持。
+Kate明示envは経路限定の暫定試験で、host全体をATOK無効化する安全スイッチではない。
+通常デスクトップ統合は別課題、host環境/KWin/自動起動の恒久変更は行わない。
+
+最新続報`1r8Dsu6Z`: XIMenv変更後もDicUT入力不可。KateはQT_QPA_PLATFORM=wayland／
+QT_IM_MODULE=fcitx指定時だけ動く。Qt/WaylandとGTK2/X11は別経路。
+保存logではFcitx xim addonとGUI im-xim.so読込は確認したが、接続／配送成功は未証明。
+Engineのsingle-context制限によるKate→DicUT拒否の可能性をsource調査中（警告はlogに無い）。
+末尾normal DESTROY付近にSignal11／libxim UIflush stackもあり未修正。環境変数だけで解決とは扱わない。
+
+最新実機結果: 診断trial `DrDEZakk`は利用者が窓と辞書ファイル名表示を確認。
+診断logでもIsViewable632x592を確認したが、旧未表示原因の特定とは別。
+新問題はGUI内でATOK有効化できず日本語入力不可。DicUTのsimple/none環境がIMを
+無効にしていた。GTK2 XIM→試験FcitxへつなぐDicUT containerlocalenv変更は完了、module/cache確認、
+plan/menu/diagnostics16tests PASS。ただし実XIM入力統合runnerは未実装で、入力成功は未確認。
+親REDはtest_dicut_planのXIM契約と未達のcheck_dicut_xim_input.py。PropertyAux／host設定は変更しない。
+
+最新依頼: 利用者がPropertyAux時と同様の実機診断採取を逆解析と並行するよう要求。
+DicUT専用診断script／metadata-only strace／自窓map・geometry・exit観測を実装中。
+従来dicut.pyはGUIcontainerへATOK_IPC_DIAGを渡しておらず、実機ログ不足の一因。
+親reviewでbash-c引数転送漏れと終了時だけのtrace保存を追加REDにし、生成command経路と
+逐次保存を最終確認中。通常trace無効・payload/画面採取なし・既存stageと隔離を維持。
+最終確認済み: `start-dicut-diagnostic-trial.sh`から実機診断可能。
+生成commandの引数転送と逐次保存を修正し、Docker26tests PASS、実生成dispatch経由の
+Xvfb/default stage確認もPASS（証跡`/tmp/opencode/dicut-startup-diagnostic-20261015-17/`）。
+利用者は既存trial終了後に診断trial起動→不具合再現→15秒待機→trial通常終了しtrial名を共有。
+窓を閉じられなくてもログは逐次保存される。実機の採取結果はまだ未確認。
+
+最新続報: trial `utOzXy9r`で利用者が確定後に開こうとするとDicUT自体が出ない。
+ログ上はGUI起動・初期Get完了、FileListは12件、worker crashや拒否の証拠なし。
+可視性は未観測で、通信成功を表示成功とは扱わない。利用者のdisassembler再起動通知を受け、
+表示前条件の逆解析を再開し、source側focus／起動差の調査も別に依頼中。
+確定とSpace変換・取消しの差は未確定。実機GUI／稼働storeは操作せず、ログだけ参照。
+
+最新の実機問題（trial `gTaPyOwT`）: DicUTのATOK辞書comboと参照が空との報告。
+初期Getは完了するがFileListは12件で、登録成功試験の13件と異なる。
+成功試験は先に通常文字入力／変換／取消しを行い、今回trialはGUI起動前にKEYなし。
+fresh3条件比較ではFOCUSのみ／入力取消しのみは12件、Space変換後のみ13件となり
+`atok20u1.dic`が現れた。同trialで変換・取消し後にGUIを開き直す手動確認を案内済み。
+証跡は`/tmp/opencode/dicut-trigger-compare-20261015-01/results-04/`。
+ホストcomboでの解消は未確認。以下の登録受入PASSはheadless条件であり、
+実機の空combo解消を保証しない。稼働trialstoreやホストGUIはエージェントが触らない。
+
+単語登録目標の最終結果（2026-10-15）: 利用者指定の1語について、真正DicUTAux登録・
+実LE一覧行・同じworker/通常session100での1文節変換／実commitまでfresh受入PASS。
+Space→ShiftRight→ShiftLeftで指定表記全文がreverse-activeのまま、Enterで1件だけ実commit。
+文節数は内部fieldではなく公開表示／操作による行動証拠。ホストGUIの登録・入力は未確認。
+新stage `build/dicut-registration-ready-20261015-01/`を5artifact照合済み、既存DicUT起動script/
+CLIの既定を更新。latest verifierでのfresh証跡はrepo外
+`/tmp/opencode/dicut-registration-acceptance-ready-20261015-02/`。
+PropertyAux/IPC/native+ASan Fcitx CTestはPASS、全make testはASan DEADLYSIGNAL再発で未完走。
+working-tree auditは615files PASS。手動登録手順は`docs/dicut-runtime.md`末尾、hash等はREPORT。
+指定語句・raw証跡・辞書はrepo外、実home・既存辞書には未接続。以下は前段の経緯。
+
+DicUT単語登録の検証中（2026-10-15）: 利用者指定の1語を標準辞書セット・固有人他で登録し、
+一覧と1文節変換を確認する依頼。指定値はrepo外fixture
+`/tmp/opencode/dicut-registration-target-20261015-01.json`に保持し、repoへ転記しない。
+真正GUIの登録要求・成功返信と一覧画像は得られたが、同じworkerの登録後変換／commitと
+1文節の最終受入はまだ未達。採取loggerのUTF16下位byte整形ミスは修正、通信bytesは不変。
+現在は試験用relayのpost timer寿命／時間単位／heartbeatをREDで修正中。プロダクトworkerの
+timeoutは緩めない。詳細はREPORT末尾、登録acceptanceは`tests/probe/check_dicut_registration.py`。
+
+最新の利用者確認（2026-10-15）: メニュー起動を案内した後、trial識別子`e3nrMCBK`で
+DicUTAuxを表示できたとの報告。実機の初期表示は利用者確認済み。
+閉じる・再表示・GUI後入力・辞書編集はこの報告には含まれず、未確認のまま区別する。
+使用stage hash・入力アプリ／経路・実ログは未採取。
+
+DicUTメニュー追加（2026-10-15）: 利用者依頼によりFcitx右クリックに
+「ATOK辞書ユーティリティ」（action id `atokx3-dicut`）を追加、PropertyAux項目も維持。
+専用opt-in/private trial等の起動条件は維持し、実home接続・PropertyAux保存許可は拡大しない。
+同時GUIは一つ、閉じてからtoolを切り替える。再表示のログ分離・二重起動拒否・owner終了追従を実装。
+新stage `build/dicut-menu-ready-20261015-01/`を5artifact照合済み、DicUT起動scriptの既定を更新。
+native/ASan CTest各9/9、menu/plan/evidence unitと直接／AuxService実LE表示回帰PASS。
+手動起動は従来どおり`tools/gui/start-dicut-screen-trial.sh`、以後は右クリックから起動できる。
+ホストGUIの実操作は未確認、手順は`docs/dicut-runtime.md`、証跡はREPORT末尾。
+
+DicUT初期表示の最新（2026-10-15）: 真正DicUTAux＋実LE＋Xvfbで、worker直接接続と
+実AuxService/AsyncClientを使うheadless relay経由の両方がPASS（668×602・IsViewable、
+Negotiate＋16初期Get、pending/rejection0）。relayは動的worker session100への対応を照合。
+Engine全体をロードした試験ではなく、ホストGUIは未確認。専用stage
+`build/dicut-initial-ready-20261015-01/`の5必須artifactを照合済み。
+`tools/gui/start-dicut-screen-trial.sh`→別端末の`tools/gui/dicut.py`で利用者手動確認へ進む。
+手順は`docs/dicut-runtime.md`。通信はFF/DicUT family単位で広めに許可するため、
+書込みを一律拒否する試験ではない。実home・既存辞書非接続、製品ro/fresh/network無効を維持。
+編集・削除・取込み・合併は未試験。全make/IPC/PropertyAux・CTest9/9・auditが最終実行PASS、
+先行ASan一時失敗の記録も維持。証跡はrepo外`/tmp/opencode/dicut-final-20261015-01/`とREPORT末尾。
+
+辞書ツール入口調査（2026-10-15）: `BasicAux`パレットから辞書ユーティリティ
+`DicUTAux`（AUX index 5）、辞書・学習設定は既存`PropertyAux`（index 4）への入口を確認。
+取込み・合併はDicUT内、旧辞書変換は別CLI。文書学習の入口は未確認・保留。
+DicUT起動後はNegotiateから辞書セット／ユーティリティ状態／学習／辞書一覧等を取得する。
+既存PropertyAux bridgeはそのままでは対応しない。実装・GUI起動・辞書編集は未実施。
+詳細・未確定点・次の順序案は`docs/dictionary-tools-investigation.md`とREPORT末尾。
+
 最新の利用者確認（2026-10-15）: ユーザー辞書名の接続修正後、純正設定画面の警告が
 消えたとの報告。学習は以前から動作しているようで、今回の変更でも特に問題は見られない
 とのこと。trial path・入力アプリ・再表示や再起動の個別結果・ログは未採取。

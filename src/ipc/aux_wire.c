@@ -25,7 +25,7 @@ int aux_wire_encode(uint32_t index, const uint32_t *ints, uint32_t ni, const aux
 {
     if (!data || !length || ni > AUX_WIRE_MAX_VALUES || ns > AUX_WIRE_MAX_VALUES ||
         (ni && !ints) || (ns && !strings)) return -1;
-    if (index != 4) return -1;
+    if (index != 4 && index != 5) return -1;
     size_t total = 12;
     for (uint32_t i = 0; i < ns; ++i) {
         if (strings[i].length > AUX_WIRE_MAX_UNITS ||
@@ -55,7 +55,7 @@ int aux_wire_decode(const unsigned char *p, size_t length, uint32_t *index_out, 
 {
     if (!p || !index_out || !ni_out || !strings_out || !ns_out || length < 12 || length > WIRE_MAX - 16) return -1;
     uint32_t index = wire_u32(p), ni = wire_u32(p + 4), ns = wire_u32(p + 8);
-    if (index != 4 || ni > AUX_WIRE_MAX_VALUES || ns > AUX_WIRE_MAX_VALUES || ni > (length - 12) / 4) return -1;
+    if ((index != 4 && index != 5) || ni > AUX_WIRE_MAX_VALUES || ns > AUX_WIRE_MAX_VALUES || ni > (length - 12) / 4) return -1;
     size_t off = 12 + (size_t)ni * 4;
     aux_value *values = ns ? calloc(ns, sizeof(*values)) : NULL;
     if (ns && !values) return -1;

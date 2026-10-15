@@ -302,15 +302,20 @@ public:
     std::vector<std::string> commits;
     std::vector<fcitx::Key> forwards;
     std::vector<bool> releases;
-    explicit TestContext(fcitx::InputContextManager &manager) : InputContext(manager,"atok-headless-test") { created(); }
-    ~TestContext() override { destroy(); }
+    bool destroying=false;
+    unsigned *destroyUpdates=nullptr;
+    explicit TestContext(fcitx::InputContextManager &manager, bool clientPreedit=true) : InputContext(manager,"atok-headless-test") {
+        if (clientPreedit) setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+        created();
+    }
+    ~TestContext() override { destroying=true; destroy(); }
     const char *frontend() const override { return "atok-test"; }
     void commitStringImpl(const std::string &value) override { commits.push_back(value); }
     void deleteSurroundingTextImpl(int,unsigned) override {}
     void forwardKeyImpl(const fcitx::ForwardKeyEvent &event) override {
         forwards.push_back(event.rawKey()); releases.push_back(event.isRelease());
     }
-    void updatePreeditImpl() override {}
+    void updatePreeditImpl() override { if (destroying && destroyUpdates) ++*destroyUpdates; }
 };
 void coreLifecycleTest() {
     char arg0[]="atok-lifecycle-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
@@ -529,6 +534,177 @@ void resetQueueLimitTest() {
         check(!engine.busy() && ic.commits.empty() && ic.forwards.empty(),"overflow must discard deferred work without output");
     }
     mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
+}
+void destroyingContextMustNotUpdateUITest() {
+    Mock mock([](int fd) {
+        while (true) {
+            uint8_t probe; auto n=recv(fd,&probe,1,MSG_PEEK); if (!n) break;
+            check(n>0,"destroy UI mock read"); auto q=readFrame(fd); auto type=u32(q.data()+8);
+            if (type!=Destroy) writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-destroy-ui",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+        unsigned updates=0;
+        auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->destroyUpdates=&updates;
+        ic->focusIn(); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent first(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,first);
+        bool destroyed=false;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (!destroyed) {
+                        ic.reset(); destroyed=true;
+                        check(!updates,"Engine must not update preedit on a context being destroyed");
+                    } else instance.eventLoop().exit();
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    mock.wait(); std::cout << "PASS context destruction never requests a frontend preedit update\n";
+}
+void ximPresentationAndFocusReturnTest(bool newActivationFirst) {
+    Mock mock([](int fd) {
+        bool composing=false, focused=false;
+        while (true) {
+            uint8_t probe; auto n=recv(fd,&probe,1,MSG_PEEK);
+            if (!n) break;
+            check(n>0,"XIM mock read"); auto q=readFrame(fd); auto type=u32(q.data()+8);
+            if (type==Focus) focused=u32(q.data()+20)!=0;
+            if (type==Key) {
+                auto code=u32(q.data()+20);
+                if (code=='B') composing=true;
+                else if (code==27) composing=false;
+                else if (code=='A') {
+                    check(!composing,"new context must not inherit the old composition");
+                    writeBytes(fd,response(q,Commit,text({'a'})));
+                } else check(false,"unexpected XIM regression key");
+            }
+            if (type!=Destroy) {
+                auto value=composing ? state() : integers({focused?1u:0u,0,0,0,0,0,0,0,0,0});
+                writeBytes(fd,response(q,Snapshot,value));
+            }
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-xim-focus",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext a(instance.inputContextManager()), b(instance.inputContextManager(),false);
+        Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        a.focusIn(); fcitx::InputContextEvent first(&a,fcitx::EventType::InputContextFocusIn); engine.activate(entry,first);
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0) {
+                        a.focusOut(); fcitx::InputContextEvent out(&a,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out); stage=1;
+                    } else if (stage==1) {
+                        b.focusIn(); fcitx::InputContextEvent in(&b,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in);
+                        fcitx::KeyEvent key(&b,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,key);
+                        check(key.accepted(),"XIM context must accept input after safe handoff"); stage=2;
+                    } else if (stage==2) {
+                        check(b.inputPanel().clientPreedit().empty(),"unsupported client preedit must not hide the composition");
+                        const auto &visible=b.inputPanel().preedit();
+                        check(visible.toString()=="あ😀","XIM without client-preedit support needs visible panel preedit");
+                        check(visible.toStringForCommit().empty(),"panel fallback must never auto-commit on focus loss");
+                        // Cover both frontend orderings; XIM does not promise a
+                        // core reset before its focus-out notification.
+                        if (newActivationFirst) {
+                            a.focusIn(); fcitx::InputContextEvent in(&a,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in);
+                        }
+                        b.focusOut(); fcitx::InputContextEvent out(&b,fcitx::EventType::InputContextFocusOut); engine.deactivate(entry,out);
+                        if (!newActivationFirst) {
+                            a.focusIn(); fcitx::InputContextEvent in(&a,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in);
+                        }
+                        stage=3;
+                    } else if (stage==3) {
+                        check(b.commits.empty()&&a.commits.empty(),"focus return must cancel, not synthesize a commit");
+                        check(b.inputPanel().preedit().empty(),"old panel preedit must be cleared");
+                        fcitx::KeyEvent key(&a,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
+                        check(key.accepted(),"new activation must resume after old composition cancellation without a second activate");
+                        stage=4;
+                    } else {
+                        check(a.commits==std::vector<std::string>({"a"})&&b.commits.empty(),"returned context owns the next actual commit");
+                        instance.eventLoop().exit();
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    mock.wait(); std::cout << "PASS XIM panel fallback / focus-out cancellation / reordered activation return\n";
+}
+void serialContextHandoffTest() {
+    Mock mock([](int fd) {
+        uint32_t normalSession=0;
+        while (true) {
+            uint8_t probe;
+            auto available=recv(fd,&probe,1,MSG_PEEK);
+            if (available==0) break;
+            check(available>0,"handoff mock read");
+            auto q=readFrame(fd); auto type=u32(q.data()+8), sid=u32(q.data()+16);
+            if (type==Create) {
+                check(!normalSession,"serial handoff reuses a single normal LE session");
+                normalSession=sid;
+            }
+            check(sid==normalSession,"serial handoff must not mix normal sessions");
+            if (type==Key) {
+                auto code=u32(q.data()+20);
+                check(code=='A'||code=='B',"unexpected handoff key");
+                writeBytes(fd,response(q,Commit,text({static_cast<uint16_t>(code-'A'+'a')})));
+            }
+            if (type!=Destroy) writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-serial-context", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext a(instance.inputContextManager()), b(instance.inputContextManager());
+        Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        a.focusIn(); fcitx::InputContextEvent first(&a,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,first);
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0) {
+                        a.focusOut(); fcitx::InputContextEvent out(&a,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out); stage=1;
+                    } else if (stage==1) {
+                        b.focusIn(); fcitx::InputContextEvent in(&b,fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,in);
+                        fcitx::KeyEvent key(&b,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,key);
+                        check(key.accepted(),"idle deactivated context must hand off to a new frontend"); stage=2;
+                    } else if (stage==2) {
+                        check(a.commits.empty()&&b.commits==std::vector<std::string>({"b"}),"B commit must not leak to A");
+                        b.focusOut(); fcitx::InputContextEvent out(&b,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out); stage=3;
+                    } else if (stage==3) {
+                        a.focusIn(); fcitx::InputContextEvent in(&a,fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,in);
+                        fcitx::KeyEvent stale(&b,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,stale);
+                        check(!stale.accepted(),"inactive old frontend must not submit keys");
+                        fcitx::KeyEvent key(&a,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
+                        check(key.accepted(),"context handoff must permit return to A"); stage=4;
+                    } else {
+                        check(a.commits==std::vector<std::string>({"a"})&&b.commits==std::vector<std::string>({"b"}),"return commit must go to A only");
+                        instance.eventLoop().exit();
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    mock.wait(); std::cout << "PASS idle serial frontend handoff A to B and back with isolated commits\n";
 }
 void engineTest() {
     Mock mock([](int fd) {
@@ -1503,7 +1679,8 @@ void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
     std::cout<<"PASS verified automatic input mode kana="<<kana<<" invalid="<<invalid<<"\n";
 }
 
-void propertyAuxMenuTest() {
+void propertyAuxMenuTest(bool dicut=false) {
+    unsetenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     Mock mock([](int fd) {
         for (auto type : {Create,Focus}) {
             auto q=readFrame(fd);
@@ -1525,6 +1702,12 @@ void propertyAuxMenuTest() {
     setenv("ATOK_PROPERTYAUX_SESSION",session.c_str(),1);
     setenv("ATOK_PROPERTYAUX_LAUNCHER",launcher.c_str(),1);
     setenv("ATOK_PROPERTYAUX_PYTHON","/bin/sh",1);
+    if(dicut) {
+        setenv("ATOK_DICUT_SESSION",session.c_str(),1);
+        setenv("ATOK_DICUT_LAUNCHER",launcher.c_str(),1);
+        setenv("ATOK_DICUT_PYTHON","/bin/sh",1);
+    }
+    if(dicut)setenv("ATOK_DICUT_ALLOW_INITIAL_VIEW","1",1);
     setenv("DISPLAY",":99",1);
     setenv("XAUTHORITY",authority.c_str(),1);
     {
@@ -1534,13 +1717,24 @@ void propertyAuxMenuTest() {
         {
             unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
             Engine disabled(&instance);
-            check(!instance.userInterfaceManager().lookupAction("atokx3-propertyaux"),"menu needs explicit isolated opt-in");
+            check(!instance.userInterfaceManager().lookupAction(dicut?"atokx3-dicut":"atokx3-propertyaux"),"menu needs explicit isolated opt-in");
         }
         setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+        if(dicut){
+            unsetenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
+            { Engine notEnabled(&instance);
+              check(!instance.userInterfaceManager().lookupAction("atokx3-dicut"),"DicUT menu needs its own opt-in"); }
+            setenv("ATOK_DICUT_ALLOW_INITIAL_VIEW","1",1);
+        }
         Engine engine(&instance);
-        auto *action=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+        auto *action=instance.userInterfaceManager().lookupAction(dicut?"atokx3-dicut":"atokx3-propertyaux");
         check(action,"PropertyAux action registered");
-        check(action->shortText(&ic)=="ATOKプロパティ（閲覧）","menu clearly identifies read-only GUI");
+        if(dicut) {
+            auto *propertyAction=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+            check(propertyAction && propertyAction->shortText(&ic)=="ATOKプロパティ（閲覧）",
+                  "DicUT trial also exposes the independent PropertyAux menu action");
+        }
+        check(action->shortText(&ic)==(dicut?"ATOK辞書ユーティリティ":"ATOKプロパティ（閲覧）"),"stable tool-specific menu label");
         action->activate(&ic); // No input session yet: must not launch.
         check(access(capture.c_str(),F_OK)!=0,"menu blocks uninitialized worker");
         fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
@@ -1548,6 +1742,11 @@ void propertyAuxMenuTest() {
         engine.activate(entry,activation);
         auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
         check(std::find(actions.begin(),actions.end(),action)!=actions.end(),"PropertyAux action attached to input status menu");
+        if(dicut) {
+            auto *propertyAction=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+            check(std::find(actions.begin(),actions.end(),propertyAction)!=actions.end(),
+                  "both tool actions share the Fcitx input status menu");
+        }
         int stage=0;
         auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
             [&](fcitx::EventSourceTime *timer,uint64_t) {
@@ -1563,7 +1762,7 @@ void propertyAuxMenuTest() {
         run(instance.eventLoop());
     }
     mock.wait();
-    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_PYTHON","DISPLAY","XAUTHORITY"}) unsetenv(key);
+    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_PYTHON","ATOK_DICUT_SESSION","ATOK_DICUT_LAUNCHER","ATOK_DICUT_PYTHON","ATOK_DICUT_ALLOW_INITIAL_VIEW","DISPLAY","XAUTHORITY"}) unsetenv(key);
     unlink(launcher.c_str()); unlink(authority.c_str()); unlink(capture.c_str()); rmdir(ipc.c_str()); rmdir(session.c_str());
     std::cout<<"PASS PropertyAux menu: isolated action, guarded launch, direct argv\n";
 }
@@ -1605,7 +1804,7 @@ int main(int argc, char **argv) {
         if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
-        propertyAuxMenuTest();
+        propertyAuxMenuTest(); propertyAuxMenuTest(true);
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
@@ -1614,7 +1813,7 @@ int main(int argc, char **argv) {
         for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
-        engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
+        destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

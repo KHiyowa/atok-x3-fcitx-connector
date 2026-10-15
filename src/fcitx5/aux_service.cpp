@@ -86,9 +86,31 @@ bool validNativeSavePayload(const Bytes &p, uint32_t &command) {
     for (auto &v:values) std::free(v.units);
     return valid;
 }
+bool validDicutPayload(const Bytes &p) {
+    if (p.size()<24 || u32(p.data())!=5) return false;
+    const uint32_t ni=u32(p.data()+4), ns=u32(p.data()+8);
+    if (ni<3 || ni>4096 || ns>4096 || uint64_t(12)+uint64_t(ni)*4>p.size()) return false;
+    if (u32(p.data()+12)!=ni || u32(p.data()+16)!=ns) return false;
+    const uint32_t command=u32(p.data()+20);
+    if ((command&0xff000000u)!=0xff000000u && (command&0xffff0000u)!=0x05200000u) return false;
+    size_t off=12+size_t(ni)*4;
+    for (uint32_t i=0;i<ns;++i) {
+        if (off+4>p.size()) return false;
+        const uint32_t n=u32(p.data()+off); off+=4;
+        if (n>32768 || uint64_t(n)*2>p.size()-off) return false;
+        bool high=false;
+        for (uint32_t j=0;j<n;++j) {
+            const uint32_t c=uint32_t(p[off])<<8|p[off+1]; off+=2;
+            if (!c || (high && (c<0xdc00 || c>0xdfff)) || (!high && c>=0xdc00 && c<=0xdfff)) return false;
+            high=c>=0xd800 && c<=0xdbff;
+        }
+        if (high) return false;
+    }
+    return off==p.size();
 }
-AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave)
-    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), allowNativeSave_(allowNativeSave), saveCallback_(std::move(saveCallback)) {}
+}
+AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave, bool allowDicutInitialView)
+    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), allowNativeSave_(allowNativeSave), allowDicutInitialView_(allowDicutInitialView), saveCallback_(std::move(saveCallback)) {}
 AuxService::~AuxService() { close(); }
 bool AuxService::start(const std::string &path) {
     if (listener_>=0 || path.empty() || path[0]!='/' || path.size()>=sizeof(sockaddr_un::sun_path)) return false;
@@ -121,7 +143,7 @@ void AuxService::close() {
     if (listener_>=0) ::close(listener_);
     peer_=-1; listener_=-1; listenerSource_.reset(); peerSource_.reset();
     if (!path_.empty()) { struct stat st{}; if (lstat(path_.c_str(),&st)==0 && S_ISSOCK(st.st_mode) && st.st_uid==geteuid() && st.st_dev==socketDev_ && st.st_ino==socketIno_) unlink(path_.c_str()); path_.clear(); }
-    incoming_.clear(); outgoing_.clear(); routes_.clear(); seenIds_.clear(); binding_.reset(); guiWorkerSession_=0;
+    incoming_.clear(); outgoing_.clear(); routes_.clear(); seenIds_.clear(); binding_.reset(); guiWorkerSession_=0; dicutRole_=false;
 }
 void AuxService::invalidateBinding() {
     // Input focus/binding lifetime is independent of the GUI AUX transport.
@@ -180,12 +202,29 @@ void AuxService::frames() {
 }
 bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &payload) {
     if (routes_.size()>=16) return false;
+    if (type==CreateDicut && sid==2 && payload.empty() && allowDicutInitialView_ && dicutRole_) {
+        if (bindingDeclared_) return false;
+        bindingDeclared_=true;
+        return sendFrame(WireDone,id,sid,word(0));
+    }
+    if (type==CreateDicut && sid==1 && payload.empty() && allowDicutInitialView_ && !guiWorkerSession_ && !guiCreatePending_) {
+        uint32_t worker=allocate_ ? allocate_() : 0;
+        if (!worker) return false;
+        guiWorkerSession_=worker; guiCreatePending_=true; dicutRole_=true;
+        uint64_t tag=0; if (!allocateTag(tag)) return false;
+        routes_[tag]={generation_,id,sid,worker,type,0};
+        Request q{CreateDicut,worker,{}}; q.auxTag=tag;
+        if (!enqueue_(std::move(q))) { routes_.erase(tag); guiWorkerSession_=0; guiCreatePending_=false; dicutRole_=false; return false; }
+        return true;
+    }
     if (type==Create && sid==2 && payload.empty()) {
         if (bindingDeclared_) return false;
         bindingDeclared_=true;
         return sendFrame(WireDone,id,sid,word(0));
     }
-        if (type==Create && sid==1 && payload.empty() && !guiWorkerSession_ && !guiCreatePending_) {
+    // A DicUT-enabled endpoint may also serve PropertyAux, but only after the
+    // previous GUI role has been destroyed; guiWorkerSession_ serializes roles.
+    if (type==Create && sid==1 && payload.empty() && !guiWorkerSession_ && !guiCreatePending_) {
         uint32_t worker=allocate_ ? allocate_() : 0;
         if (!worker) return false;
         guiWorkerSession_=worker; guiCreatePending_=true;
@@ -198,7 +237,7 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
     }
     if (type==Focus && (sid==1 || sid==2) && payload.size()==4 && u32(payload.data())<=1)
         return sendFrame(WireDone,id,sid,word(0)); // GUI focus metadata only; never FOCUS the LE.
-    if (type==AuxGet && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_ && payload.size()<=MaxFrame-16) {
+    if (type==AuxGet && !dicutRole_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_ && payload.size()<=MaxFrame-16) {
         uint32_t command=0;
         if (!validAuxPayload(payload,command)) return false;
         Binding target{guiWorkerSession_,0};
@@ -210,7 +249,23 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
         return true;
     }
-    if (type==AuxSave && allowKanaSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
+    if (type==DicutInitial && allowDicutInitialView_ && dicutRole_ && (sid==1 || sid==2) &&
+        guiWorkerSession_ && !guiCreatePending_ && validDicutPayload(payload)) {
+        uint64_t tag=0; if (!allocateTag(tag)) return false;
+        routes_[tag]={generation_,id,sid,guiWorkerSession_,type,0};
+        Request q{DicutInitial,guiWorkerSession_,payload,0}; q.auxTag=tag;
+        if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
+        return true;
+    }
+    if (type==DicutSet && allowDicutInitialView_ && dicutRole_ && (sid==1 || sid==2) &&
+        guiWorkerSession_ && !guiCreatePending_ && validDicutPayload(payload)) {
+        uint64_t tag=0; if (!allocateTag(tag)) return false;
+        routes_[tag]={generation_,id,sid,guiWorkerSession_,type,0};
+        Request q{DicutSet,guiWorkerSession_,payload,0}; q.auxTag=tag;
+        if (!enqueue_(std::move(q))) { routes_.erase(tag); return false; }
+        return true;
+    }
+    if (type==AuxSave && !dicutRole_ && allowKanaSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
         uint32_t command=0;
         if (!validAuxPayload(payload,command) || (command!=0x04200004 && command!=0x0420000a)) return false;
         const auto ni=u32(payload.data()+4), ns=u32(payload.data()+8);
@@ -238,7 +293,7 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         if (!finish) savePending_=true;
         return true;
     }
-    if (type==NativeAuxSave && allowNativeSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
+    if (type==NativeAuxSave && !dicutRole_ && allowNativeSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
         uint32_t command=0;
         if (!validNativeSavePayload(payload,command) || (command!=0x04200004 && command!=0x04200008 &&
             command!=0x04200009 && command!=0x0420000a && command!=0x0420000b)) return false;
@@ -270,9 +325,26 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
     auto it=routes_.find(q.auxTag); if (it==routes_.end()) return true;
     auto &route=it->second;
     if (r.session!=route.workerSession) return false;
+    if (route.type==DicutInitial && r.type==AuxReply) {
+        uint32_t command=0, sequence=0;
+        const auto &payload=r.opaqueBytes;
+        if (payload.size()>=28 && u32(payload.data())==5 && u32(payload.data()+4)>=4) {
+            const auto ni=u32(payload.data()+4);
+            if (payload.size()>=12+size_t(ni)*4) {
+                command=u32(payload.data()+20)-0x00100000u;
+                sequence=u32(payload.data()+24);
+            }
+        }
+        std::fprintf(stderr,
+            "AUX_SERVICE_RELAY event=map gui_request=%u gui_session=%u worker_request=%u worker_session=%u tag=%llu command=0x%08x reply_sequence=%u\n",
+            route.guiRequest,route.guiSession,r.request,r.session,
+            static_cast<unsigned long long>(q.auxTag),command,sequence);
+        std::fflush(stderr);
+    }
     if (r.type==Snapshot || r.type==Commit || r.type==Forward) return false;
     if (r.type==Error) { route.error=r.code; return true; }
-    if (r.type==AuxReply && (route.type==AuxGet || route.save)) {
+    if (r.type==AuxReply && (route.type==AuxGet || route.type==DicutInitial || route.save)) {
+        if (route.type==DicutInitial && (r.opaqueBytes.size()<4 || u32(r.opaqueBytes.data())!=5)) return false;
         if (route.save) {
             if(route.saveReply || (route.nativeSave ? (route.type!=NativeAuxSave ||
                 !validNativeReply(r.opaqueBytes,route.nativeCommand,route.nativeEcho)) :
@@ -284,7 +356,7 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
         return true;
     }
     if (r.type!=Done) return false;
-    if (route.type==Create) guiCreatePending_=false;
+    if (route.type==Create || route.type==CreateDicut) guiCreatePending_=false;
     if (route.generation==generation_ && peer_>=0 && route.guiRequest) {
         if (route.error || r.code || (route.save && (!route.saveReply ||
             (route.saveFinish && (route.nativeSave ? (nativeSaveOwner_!=route.guiSession || (route.nativeCommand==0x0420000a && !nativePropertyPending_)) : !savePending_))))) {
@@ -306,8 +378,8 @@ bool AuxService::onReply(const Request &q,const Reply &r) {
         else { nativeSavePending_=true; nativeSaveOwner_=completed.guiSession; }
     }
     if (completed.nativeSave && (completed.error || r.code)) { nativeSavePending_=false; nativePropertyPending_=false; nativeSaveOwner_=0; }
-    const bool createOk=completed.type==Create && !completed.error && !r.code;
-    if (route.type==Destroy || (route.type==Create && !createOk)) guiWorkerSession_=0;
+    const bool createOk=(completed.type==Create || completed.type==CreateDicut) && !completed.error && !r.code;
+    if (route.type==Destroy || ((route.type==Create || route.type==CreateDicut) && !createOk)) { guiWorkerSession_=0; dicutRole_=false; }
     routes_.erase(it);
     if (saveFailed || saveFinished || nativeSaveFinished || (completed.nativeSave && (completed.error || r.code))) {
         savePending_=false;

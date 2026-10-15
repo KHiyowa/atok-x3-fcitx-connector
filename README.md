@@ -40,6 +40,12 @@ USキーボードのMacかな配列互換サンプルは `data/kana-us-mac.xkb`�
 Windows版の互換配列は同梱しません。必要な場合は独自のXKB配列を用意してください。
 worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
+辞書ユーティリティはパレットを経由せず、Fcitx右クリックの「ATOK辞書ユーティリティ」から起動します。
+fresh storeでの純正GUI登録・一覧・1文節変換まで隔離検証済みです。
+利用者はtrial `E3ZxMwMb`で辞書画面内の日本語入力・確定、Kateへの復帰、指定語登録と変換を確認しました。
+辞書画面ではXIM向けフロートpreeditを使用し、試験辞書は終了時に破棄されます。
+起動・手動確認・制限は[DicUT runtime](docs/dicut-runtime.md)を参照してください。
+
 既存のLinux GCC multilib環境が必要です。依存物の自動取得はしません。
 IIIMF ABIヘッダは外部ソースtreeから参照します。
 

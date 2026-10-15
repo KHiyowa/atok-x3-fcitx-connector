@@ -38,6 +38,9 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 7 | STOP | 空、session=0。reply後に明示的lifecycleを終了 |
 | 10 | CREATE_GUI | 空。明示的GUI roleを作成。opt-inとworker起動時のfresh tmpfs attestationが必要 |
 | 11 | NATIVE_SAVE | GUI role専用のnative PropertyAux Save/Finish payload転送。別opt-in・fresh attestation・空preeditが必要 |
+| 12 | CREATE_DICUT | 空。専用opt-in・fresh tmpfs attestation付きDicUT roleを作成 |
+| 13 | DICUT_INITIAL | DicUT roleのindex 5 AUX GetValues中継。名称に反して読み取り専用の保証ではない |
+| 14 | DICUT_SET | DicUT roleのindex 5 AUX SetValues中継 |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -171,3 +174,25 @@ worker/AddServiceは受け取ったnative payloadをLEへ送り、実LE replyの
 するものではありません。Finish後のFcitx入力方式同期に必要なmode Get以外の保存内容readbackは
 行いません。純正PropertyAux GUIによる実保存・GUI後入力は未確認です。専用画面試験はfresh store
 のみで、実ホームや既存ユーザーデータには接続しません。
+
+## DicUT単体接続拡張（2026-10-15）
+
+`ATOK_DICUT_ALLOW_INITIAL_VIEW=1`とworker起動時のfresh tmpfs attestationにより、
+type 12で独立したDicUT roleを作成します。通常入力やPropertyAux Get/Saveのroleとは分離し、
+session IDだけから権限を推定しません。DicUT roleは通常の入力操作やtype 8/9/11を流用できません。
+
+type 13/14のpayloadは既存AUX codecと同じ構成で、先頭indexが5です:
+`index, integer_count, string_count, integers[], UTF16文字列列`。
+count・長さ・UTF-16・integer prefixの整合を検査し、共通FF帯とDicUT帯`0x0520xxxx`を
+family単位で中継します。PropertyAuxの`0x0420xxxx`をDicUTとして中継しません。
+shimは専用toolのAUX名／indexと起動時START/Launchをindex 5へ拘束します。
+両要求とも通常入力の空preedit／非表示barrierを要求し、既存worker queueで直列dispatchします。
+
+GetValuesというAPI名は副作用なしを意味しません。設定保存や辞書変更に到達し得るため、
+これは実home非接続・製品ro・network無効・fresh storeという試験条件下の許可です。
+全ファイルI/Oや依存SO内の間接呼出しの安全性を網羅したものではありません。
+
+type 13は実LEのGet返信をAUX_REPLY 106で返し、その後DONE。
+type 14のDONEは要求処理の完了であり、辞書編集の効果や後続非同期通知の処理を保証しません。
+現在確認できた範囲は真正DicUTAuxのNegotiateおよび初期取得と、隔離Xvfbでの初期表示です。
+辞書編集・登録・削除・取込み・合併・検索threadの完走は別途検証が必要です。

@@ -22,6 +22,8 @@ int host_lookup(uint32_t id, int action, int ordinal);
 int host_aux_get(uint32_t id, int index, int integer_count, const int *integers,
                  int string_count, IMText *strings, IMAuxDrawCallbackStruct **reply);
 void host_aux_get_done(uint32_t id);
+int host_aux_set(uint32_t id, int index, int integer_count, const int *integers,
+                 int string_count, IMText *strings);
 void host_close(void);
 void *host_file_function(const char *name);
 int host_readonly_begin(uint32_t command);
