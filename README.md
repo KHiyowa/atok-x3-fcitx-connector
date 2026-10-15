@@ -29,7 +29,7 @@ IPC追加分と引き継ぎ文書を含む最新コミットを移動してく�
 Docker中心の環境では [docs/docker-testing.md](docs/docker-testing.md) の手順で、
 ホストに開発パッケージを導入せずCLI回帰を実行できます。
 Fcitx5アドオンのDockerビルド・headless検証は [最小試作](docs/fcitx5-prototype.md) を参照。
-PropertyAux GTK2 bridgeの隔離ビルド・単体検証と手動GUI試験の制限は
+PropertyAux GTK2 bridgeの隔離ビルド・単体検証、Fcitx右クリックメニューによる閲覧専用起動と手動GUI試験の制限は
 [PropertyAux runtime](docs/propertyaux-runtime.md) を参照。
 実機でのfresh store起動・設定退避・復元手順は [GUI試験](docs/gui-trial.md) を参照。
 かな配列は製品設定窓とは別の[Fcitx標準connector設定](docs/fcitx-kana-config.md)で選択できます。
@@ -115,4 +115,4 @@ headlessはPASS。利用者はKateで今回の対応の成功を確認しまし�
 
 ### PropertyAux bridge（2026-10-14）
 
-PropertyAux用AuxService、workerの動的GUI context割当て、GTK2実行shim／launcherと読み取り専用guardを統合しました。隔離ビルド・guard検査、通常／ASan試験はPASS。Xvfbで製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認しましたが、GUI後の入力確定・正常停止は未確認です。試験は更新前workerのため、更新版バイナリでのGUI統合成功とは扱いません。native Wayland／XWayland・ホストFcitx5での手動確認も未実施です。詳細と制限は[PropertyAux runtime](docs/propertyaux-runtime.md)および[調査記録](docs/evidence/REPORT.md)を参照してください。
+PropertyAux用AuxService、workerの動的GUI context割当て、GTK2実行shim／launcherと読み取り専用guardを統合しました。隔離ビルド・guard検査、通常／ASan試験はPASS。Xvfbで製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認済みです。2026-10-14、利用者がfresh trial `MCxOrDYz`のtrixie-diagnostic runtimeでホストXWayland上のPropertyAux表示（ログ：`ff200000/config03/style05/06/wininfoDONE0`）も手動確認し、worker更新漏れを以前の表示失敗の主因と判断しました。この成功窓のgeometryは未観測です。さらに利用者はXWayland上でメニュー表示2回、キャンセル後の再表示、2度目のキャンセル後の入力再開を確認しました（trial名・入力アプリは未報告）。native Waylandでの製品GUI表示、設定保存／変更、GUI後の確定文字列一致・STOP/DONE正常停止は未確認で、実ユーザーデータにも接続していません。詳細と制限は[PropertyAux runtime](docs/propertyaux-runtime.md)および[調査記録](docs/evidence/REPORT.md)を参照してください。

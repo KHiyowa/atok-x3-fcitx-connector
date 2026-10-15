@@ -10,6 +10,60 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 class RuntimePlan(unittest.TestCase):
+    def test_startup_trace_is_opt_in_and_never_decodes_io_payloads(self):
+        spec=importlib.util.spec_from_file_location('trace_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            args=(Path('/tmp/opencode/atok-gui-test'),'test',':0',Path('/authority'))
+            normal=module.command(*args)
+            traced=module.command(*args,trace_startup=True)
+        self.assertNotIn('/usr/bin/strace',normal)
+        self.assertIn('/usr/bin/strace',traced)
+        self.assertIn('ATOK_IPC_DIAG=1',traced)
+        self.assertNotIn('ATOK_IPC_DIAG=1',normal)
+        self.assertIn('--cap-drop=ALL',traced)
+        self.assertIn('--security-opt=no-new-privileges',traced)
+        self.assertIn('--network=none',traced)
+        self.assertFalse(any('SYS_PTRACE' in x or 'unconfined' in x for x in traced))
+        syscall_filter=next(x for x in traced if x.startswith('trace='))
+        raw_filter=next(x for x in traced if x.startswith('raw='))
+        for operation in ('read','write','readv','writev','recvfrom','sendto','recvmsg','sendmsg'):
+            self.assertIn(operation,raw_filter.split('=',1)[1].split(','))
+        self.assertIn('poll',syscall_filter.split('=',1)[1].split(','))
+        self.assertIn('connect',syscall_filter.split('=',1)[1].split(','))
+        self.assertNotIn('-xx',traced)
+        self.assertNotIn('-y',traced)
+        self.assertNotIn('-yy',traced)
+
+    def test_host_gui_prepares_private_environment_before_product_exec(self):
+        spec=importlib.util.spec_from_file_location('host_gui_plan',ROOT/'tools/gui/propertyaux.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module,'assets',return_value=Path('/external')):
+            command=module.command(Path('/tmp/opencode/atok-gui-test'),'test',':0',Path('/authority'))
+        for setting in ('XDG_CONFIG_HOME=/tmp/home/.config',
+                        'XDG_CACHE_HOME=/tmp/home/.cache',
+                        'XDG_DATA_HOME=/tmp/home/.local/share',
+                        'XDG_RUNTIME_DIR=/tmp/runtime',
+                        'GTK_IM_MODULE=gtk-im-context-simple',
+                        'XMODIFIERS=@im=none'):
+            self.assertIn(setting,command)
+        script=command[-1]
+        self.assertIn('set -eu',script)
+        self.assertIn('umask 077',script)
+        self.assertIn('mkdir -p',script)
+        for variable in ('HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR'):
+            self.assertIn('"$'+variable+'"',script)
+        self.assertIn('chmod 700 "$XDG_RUNTIME_DIR"',script)
+        self.assertIn('PAUX_RUNTIME phase=prepared',script)
+        self.assertIn('PAUX_RUNTIME phase=exec',script)
+        exec_at=script.index('exec -a jp.co.justsystem.atokx3.PropertyAux')
+        self.assertLess(script.index('mkdir -p'),exec_at)
+        self.assertLess(script.index('PAUX_RUNTIME phase=exec'),exec_at)
+        # Only the product is preloaded, not Docker or the pipe launcher.
+        self.assertNotIn('LD_PRELOAD=/bridge/libiiimcf.so.3',command[:-1])
+
     def test_trusted_worker_wrapper_forwards_native_runtime_selection(self):
         wrapper=(ROOT/'tools/gui/worker.sh').read_text()
         self.assertIn('--env "ATOK_PROPERTYAUX_RUNTIME_IMAGE=',wrapper)

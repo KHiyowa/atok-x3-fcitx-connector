@@ -3,6 +3,7 @@
 set -eu
 [ "$#" = 1 ] || { echo 'Usage: sh tools/gui/fcitx.sh TRIAL_DIRECTORY' >&2; exit 1; }
 session=$(CDPATH= cd -- "$1" && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 case "$session" in /tmp/opencode/atok-gui-*) ;; *) echo 'Not a trial directory' >&2; exit 1 ;; esac
 [ -S "$session/ipc/worker.sock" ] || { echo 'Start worker and wait for READY first' >&2; exit 1; }
 [ -f "$session/config/profile" ] && [ -f "$session/addon/atokx3.so" ]
@@ -24,5 +25,8 @@ done
 export FCITX_ADDON_DIRS="$session/addon:$system_addons${FCITX_ADDON_DIRS:+:$FCITX_ADDON_DIRS}"
 export ATOK_FCITX_ALLOW_ISOLATED=1 ATOK_FCITX_SOCKET="$session/ipc/worker.sock"
 export ATOK_AUX_SOCKET="$session/ipc/aux.sock"
+export ATOK_PROPERTYAUX_LAUNCHER="$root/tools/gui/propertyaux.py"
+export ATOK_PROPERTYAUX_SESSION="$session"
+export ATOK_PROPERTYAUX_PYTHON="${ATOK_PROPERTYAUX_PYTHON:-/usr/bin/python3}"
 set -C
 exec fcitx5 > "$session/fcitx.log" 2>&1

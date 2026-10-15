@@ -36,11 +36,14 @@ private:
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
+    void openPropertyAux();
     struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
     std::unique_ptr<AuxService> auxService_;
+    std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
+    std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
     bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();

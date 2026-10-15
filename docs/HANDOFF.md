@@ -1,6 +1,6 @@
 # 新環境・新セッションへの引き継ぎ
 
-更新日: 2026-10-05。プロジェクト名: **ATOK X3 Fcitx Connector**。
+更新日: 2026-10-14。プロジェクト名: **ATOK X3 Fcitx Connector**。
 最終対象はKubuntu / Fcitx5。まずこの文書、`README.md`、`docs/ipc-v1.md` を読むこと。
 
 ## 1. 最重要：移動するものとGitの状態
@@ -50,9 +50,16 @@ docs/HANDOFF.md
 最新追記（2026-10-14）: PropertyAux用AuxService、GUIローカルsession 1/2の動的worker
 context割当て、GTK2 shim／launcherと読み取り専用guardを統合。コンテナbuild・guard検査、
 通常／ASan試験PASS。Xvfbでは製品GUIの表示（720×534、IsViewable）と実LE返信DONE=0を確認。
-ただし試験workerは読み取り方針拡張前の版で、後続入力確定・STOP/DONE正常停止も未確認。
-このため更新版のGUI統合成功とは扱わない。native Wayland／XWaylandおよびホストFcitx5の
-手動確認は未実施。手順・制限は [`docs/propertyaux-runtime.md`](propertyaux-runtime.md)。
+さらに利用者がfresh trial `MCxOrDYz`のtrixie-diagnostic runtimeでホストXWayland上の
+PropertyAux表示を手動確認（ログ：`ff200000/config03/style05/06/wininfoDONE0`）。更新workerで
+表示とDONE=0を確認できたことから、以前の表示失敗の主因はworker更新漏れと判断。今回の
+成功窓のgeometryは未観測。GUI後の入力確定・STOP/DONE正常停止、native Wayland製品GUI、
+設定保存／変更は未確認で、ユーザーデータにも未接続。手順・制限は
+[`docs/propertyaux-runtime.md`](propertyaux-runtime.md)。
+
+続報: 利用者がXWayland上で入力後にPropertyAuxを表示し、キャンセルボタンで閉じて再表示する
+操作を2回行い、2度目のキャンセル後に入力を再開できることを確認。trial名・入力アプリは未報告。
+GUI後の確定文字列一致、STOP/DONE正常停止、native Wayland製品GUI、設定保存／変更は引き続き未確認。
 
 最新（reset競合対応）: 下記idle限定の実装を拡張。処理待ちresetも先行要求をDONEまで読み切り、
 内部FOCUS=1→STATE→必要ならEscで取消し確認。旧世代COMMIT/FORWARD/SNAPSHOTとlocal keyを配信しない。

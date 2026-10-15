@@ -3,6 +3,7 @@
 #include "engine.h"
 #include <fcitx/inputpanel.h>
 #include <fcitx/userinterfacemanager.h>
+#include <fcitx/statusarea.h>
 #include <fcitx-utils/event.h>
 #include <cstdlib>
 #include <cstdio>
@@ -1307,6 +1308,71 @@ void realAuxCoexistenceTest(const char *workerSocket,const char *auxSocket,const
     unsetenv("ATOK_AUX_SOCKET");
     std::cout<<"PASS real worker + Engine + AUX endpoint: input focus/preedit/candidates, Escape, close, resumed LE commit\n";
 }
+void propertyAuxMenuTest() {
+    Mock mock([](int fd) {
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==type,"menu test initial worker requests");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"menu must not send extra worker operations");
+    });
+    char trial[]="/tmp/opencode/atok-gui-menu-XXXXXX";
+    check(mkdtemp(trial),"menu fixture trial");
+    std::string session=trial, ipc=session+"/ipc", launcher=session+"/launcher with spaces.sh";
+    std::string capture=session+"/argv.txt", authority=session+"/X authority";
+    check(mkdir(ipc.c_str(),0700)==0,"menu fixture ipc");
+    { std::ofstream out(launcher); out<<"#!/bin/sh\nprintf '%s\\n' \"$@\" > '"<<capture<<"'\n"; }
+    { std::ofstream out(authority); out<<"test fixture only"; }
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_AUX_SOCKET",(ipc+"/aux.sock").c_str(),1);
+    setenv("ATOK_PROPERTYAUX_SESSION",session.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_LAUNCHER",launcher.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_PYTHON","/bin/sh",1);
+    setenv("DISPLAY",":99",1);
+    setenv("XAUTHORITY",authority.c_str(),1);
+    {
+        char arg0[]="atok-menu-test", arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        {
+            unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
+            Engine disabled(&instance);
+            check(!instance.userInterfaceManager().lookupAction("atokx3-propertyaux"),"menu needs explicit isolated opt-in");
+        }
+        setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+        Engine engine(&instance);
+        auto *action=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+        check(action,"PropertyAux action registered");
+        check(action->shortText(&ic)=="ATOKプロパティ（閲覧）","menu clearly identifies read-only GUI");
+        action->activate(&ic); // No input session yet: must not launch.
+        check(access(capture.c_str(),F_OK)!=0,"menu blocks uninitialized worker");
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+        check(std::find(actions.begin(),actions.end(),action)!=actions.end(),"PropertyAux action attached to input status menu");
+        int stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!stage && !engine.busy()) { action->activate(&ic); stage=1; }
+                if (stage && access(capture.c_str(),F_OK)==0) {
+                    std::ifstream input(capture); std::vector<std::string> argv; std::string line;
+                    while (std::getline(input,line)) argv.push_back(line);
+                    check(argv==std::vector<std::string>({session,":99",authority,"--from-menu","--owner-pid",std::to_string(getpid())}),"direct argv with private session, spaced authority, menu mode and owner");
+                    instance.eventLoop().exit();
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    mock.wait();
+    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_PYTHON","DISPLAY","XAUTHORITY"}) unsetenv(key);
+    unlink(launcher.c_str()); unlink(authority.c_str()); unlink(capture.c_str()); rmdir(ipc.c_str()); rmdir(session.c_str());
+    std::cout<<"PASS PropertyAux menu: isolated action, guarded launch, direct argv\n";
+}
+
 int main(int argc, char **argv) {
     // Never read or write the caller's existing Fcitx configuration in tests.
     if (mkdir("/tmp/opencode",0700)<0 && errno!=EEXIST) {
@@ -1340,6 +1406,7 @@ int main(int argc, char **argv) {
         if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
+        propertyAuxMenuTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);

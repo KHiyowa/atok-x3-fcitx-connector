@@ -1,6 +1,7 @@
 # 実機での短時間試験と復元
 
-この手順のGUI操作は利用者が行う。**実GUI成功はまだ未確認**。
+この手順のGUI操作は利用者が行う。PropertyAuxメニュー起動の実GUI確認は別途手動で行い、
+コンテナbuild／CLI試験成功をホスト表示成功と扱わない。
 ホストに導入済みのFcitx5 5.1.19を使い、設定・アドオンは試験専用directoryへ配置する。
 通常の設定は変更しないが、同じsession busのFcitx5を一時停止するため、
 試験中は他のアプリのIMEにも影響する。保存中の文書・未確定入力を閉じてから実施する。
@@ -11,6 +12,15 @@
 これはホストGUI入力の検証ではない。
 
 ## 0. 前提と現状の記録
+
+PropertyAuxを確認する場合は、fresh trialでATOKを一度activateし、入力メソッドを右クリックして
+「ATOKプロパティ（閲覧）」を選択します。画面が表示されたら閲覧だけを行い、保存・変更せず
+windowを閉じてください。PropertyAuxはGTK2/X11アプリのため、ホストがWayland sessionの場合も
+XWayland経由で動作します（native Waylandアプリではありません）。利用者はXWayland上でメニュー表示を
+2回、キャンセル後の再表示、2度目のキャンセル後の入力再開を手動確認済みです。今回のtrial名・
+入力アプリは未報告で、GUI後の確定文字列一致とSTOP/DONE正常停止は未確認です。追加試験時はtrial名、
+表示成否、`propertyaux-menu/launch-*`内の機密値を含まない関連ログを共有してください。
+試験前にXauthority内容や既存Fcitx設定を変更しないでください。
 
 KDEのKonsoleで実施する。別TTY／SSHではGUI用の環境がない場合がある。
 リポジトリrootを作業directoryとする。Docker CLI回帰、Fcitx5ビルドが成功していること。

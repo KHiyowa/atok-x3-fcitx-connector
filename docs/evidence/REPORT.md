@@ -1646,3 +1646,81 @@ Qt設定APIによるATOK入力モードの自動取得・連動もなくなる�
 `main` の `0e049b0` を起点とする `feature/propertyaux-gtk2-runtime` で、既存の隔離Dockerイメージを用いて PropertyAux のローダー依存を調査した。既存イメージ内の libc `2.41-12+deb13u4`、GTK2 `2.24.33-7` と pangox 補助を用い、`/lib/ld-linux.so.2 --list` で依存解決を確認した。`jsgtkext.so` は間接ロードされるため、依存列挙に含める必要がある。
 
 これは予備調査であり、今回の GUI は起動していない。IIIMCF bridge と最小配布ランタイムは未完成。ホスト環境への変更、実ユーザーデータの利用、保存操作は行っていない。詳細と再現条件は [`../propertyaux-gtk2-runtime-investigation-2026-10-08.md`](../propertyaux-gtk2-runtime-investigation-2026-10-08.md) を参照。
+
+## worker起動失敗のログ確認（2026-10-14）
+
+最新の `/tmp/opencode/atok-gui-GjHSP7D5/worker.log` と直前の `atok-gui-Mjjcft1e/worker.log` は、ともに `No such image: atok-propertyaux-runtime:trixie` を記録。最新の `controller.log` の `Worker not ready` はその結果である。`docker image ls` でも指定タグは存在しない。worker本体が実行される前に、`--pull=never` のDocker起動が失敗している。必要なイメージのビルド手順は `docs/propertyaux-runtime.md` にある。今回はログとイメージ一覧のみ確認し、イメージ作成、worker再起動、ホスト設定変更は行っていない。再試験には新規trialが必要。
+
+## PropertyAux手動試験の起動前提と未表示の確認（2026-10-14）
+
+利用者のaux.sock欠落報告を確認。`atok-gui-VSgTrWl8`はFcitx停止・worker exit=0の終了済みtrialだった。続く`atok-gui-6HZx7FHs`では稼働中ログを確認したが、trial側と`build/fcitx5/atokx3.so`の双方に`ATOK_AUX_SOCKET`文字列がなく、旧版アドオンだった。Docker再ビルド後の`atok-gui-P8XmNTS9`ではPropertyAuxのsocket検査を通過し、次にbridge成果物3点の不足を確認。製品資産は存在しており、利用者へ`make propertyaux check-propertyaux`の隔離ビルドを案内した。
+
+その後、利用者から実行できるが画面が出ないと報告。同trialの`propertyaux.log`は空で、Dockerのプロセス一覧では製品PropertyAuxが生存しpoll待機。読み取り専用の`/proc`確認でGTK2とbridgeのlibiiimcf.so.3／libiiimp.so.1がロードされ、launcherのpipe fdも存在することを確認した。IIIMCF初期化・bridge通信ログはまだ観測できず、GUI表示成功とは扱わない。未表示の原因は未確定。ホストの設定変更、プロセス停止、製品保存操作、終了・クラッシュ調査は行っていない。
+
+利用者の`xwininfo`で、窓`0x120001e`（ATOK プロパティ）が200×200、`Map State: IsUnMapped`であると確認。背面の表示済み窓ではなく、生成された未表示窓である。bridge成果物にはAPI診断文字列も存在し、ログは引き続き空。既存の静的逆アセンブルでは通信初期化に`iiimcf_initialize`呼出しがあるが、実行位置は確認できていない。`/proc/11901/syscall`の読取りは権限で拒否されたため、それ以上の実行位置確認や権限の緩和は行わなかった。窓の強制mapは行っていない。
+
+### investigation同期後の既存証跡の再確認
+
+利用者から外部`investigation`の同期漏れと起動経路の解析済みとの訂正があり、新規逆アセンブルの委譲を中止。同期済み`production-propertyaux-20261014-3/README.md`、`result.json`、`gui-argv-env.json`を再確認した。この試験はrepo-built shim／workerとAuxServiceを用い、legacy image `atok-propertyaux-x11-investigation:20261005`内のXvfbで720×534・IsViewable、GUI local session 1→worker session 42への29要求、style 05/06の実LE返信と各DONE=0を確認済み。post-GUI入力とSTOP DONEは未確認で部分成功に留まる。
+
+今回の手動試験は別image `atok-propertyaux-runtime:trixie`とホストXWaylandを用いる。成功記録はXDGの各ディレクトリを明示し、外部GUI起動scriptを使っており、現行Python launcherと実行条件が同一ではない。成功記録の存在を踏まえ、起動経路そのものを未解析とするのではなく、既知の成功条件と現行runtime／launcherの差分を調査対象とする。image差やXDG差を未表示原因と断定はしない。今回の再確認は記録の読取りとcoderの読み取り専用レビューのみで、追加GUI試験・製品操作・実装変更は行っていない。
+
+### ホストXWayland向け起動準備の追加
+
+利用者のホスト実起動を目指す指示に基づき、親が起動計画のREDテストを追加しDocker内で失敗を確認、coderへ実装を委譲した。`tools/gui/propertyaux.py`でcontainerローカルのHOME/XDG各ディレクトリをumask077で作成し、runtime dirを0700に設定。設定GUI自身のIME接続待ちを切り分けるため、GUI containerだけに`GTK_IM_MODULE=gtk-im-context-simple`と`XMODIFIERS=@im=none`を指定。製品exec前に`PAUX_RUNTIME phase=prepared`／`phase=exec`をstderrへ記録する。Xauthority内容は記録せず、LD_PRELOADは従来どおり製品だけに設定し、argv0とpipe launcherを維持。欠落したsocket／成果物の起動前エラー説明も改善した。
+
+Docker内の起動計画4件PASS。親が実際の準備用shell部分を製品exec／preloadなしで実行し、HOME/XDG各ディレクトリの0700、両ログマーカー、Xauthorityデータを出さないことを確認した。ホスト設定・稼働trial・製品原本は変更せず、実GUIは起動していない。未表示原因の確定やGUI成功とは扱わず、新しいtrialでの利用者手動確認が必要。Python起動手順のみの変更で製品／bridge再ビルドは不要。
+
+### nC6K9koIの未表示と起動トレース準備
+
+利用者の再試行`atok-gui-nC6K9koI`でも未表示との報告。ログには`PAUX_RUNTIME phase=prepared`と`phase=exec`があり、XDG／GTKの新設定が適用されている。一方、IIIMCF初期化ログはない。環境準備のみでは表示に至らず、製品exec後の待機箇所は未特定。
+
+親がopt-in起動トレースのREDテストを書きDocker内で失敗確認、coderへ実装を委譲。`--trace-startup`と別診断image `atok-propertyaux-runtime:trixie-diagnostic`を追加した。起動する自分の子プロセスだけをstraceで追跡し、read/write/送受信系はraw形式でバッファ内容をdecodeしない。Xauthorityや通信payloadを記録せず、ホストpackage導入・SYS_PTRACE追加・seccomp解除などの権限緩和はしない。coderがDocker内のimage build、計画5件PASS、同じUID1000／network none／rootRO／cap-drop ALL／no-new-privileges条件で製品なし`/bin/true`のtrace成功を確認した。make test全体は外部IIIMFパス未指定で停止し、全suite成功とは扱わない。稼働中GUIやtrialの再実行はせず、診断付きの新規trial起動は利用者の手動確認待ち。
+
+### LYfafdRsの初回GUI接続の観測
+
+診断試行`atok-gui-LYfafdRs/propertyaux.log`では`/ipc/aux.sock`へのconnectが成功し、20byte送信、4＋16＋4byteの応答2組の受信後にsocketを閉じている。その後GTKのevent loopで待つ。payloadはdecodeしていない。初期化ログがないことから初期化自体が未実行とした先行推測は訂正する。socket接続と通信は観測できた。
+
+coderの読み取り専用レビューと親のソース確認で、通常worker clientはEngine::activate時に初めてconnectし、AsyncClient::enqueueは未接続時false、AuxServiceのGUI CREATEは同clientのenqueueを使用することを確認。CREATEをdispatchできない場合のGUI ERROR／DONEはそれぞれ4byte payloadであり、観測サイズと整合する。ただしサイズだけから応答codeを断定しない。Fcitxログに入力contextの操作記録はなく、worker.logは空。既知の成功proxyは先に入力sessionを作っていたため、次の手動確認はfresh trialで通常ATOK入力・確定を先に行い、その後GUIを起動する順序とする。現時点で未接続が実際の拒否原因だと確定はせず、設定保存・製品終了調査・稼働trial変更も行っていない。
+
+### vxi1wr1sの通信前進と診断フラグ漏れの訂正
+
+`atok-gui-vxi1wr1s/fcitx.log`でLE空状態のreset確認を観測。GUI traceはaux.sockへ接続し、最初の20byte要求に対し応答1組を受信してsocketを維持、その後20byteヘッダ＋40bytepayload要求を送信し、4bytepayloadの応答2組を受けてGUIが終了したことを示す。応答payloadは解読せず、具体的codeは未確認。先行試行と異なり、通常worker未接続だけで後続要求の拒否を説明することはできない。製品終了原因の解析には進まず、起動プロトコルの応答確認を次の対象とする。
+
+shim.c冒頭でfprintf全体が`ATOK_IPC_DIAG=1`にgateされていることを確認した。diagnostic起動のDocker argvにはその指定が漏れており、ログなしを初期化未実行と判断した説明を訂正。親がtrace時のみ同envを渡すREDテストを追加してFAIL確認し、coderが起動計画・文書を修正してDocker計画5件PASS。通常起動には診断フラグを追加せず、トレースもpayload非decodeの条件を維持。既存試行は変更・再利用せず、新規trialでのprotocol metadata採取を利用者へ案内する。
+
+### Yebca9UFのworker不正要求応答と古い成果物
+
+`atok-gui-Yebca9UF`では通常入力clientのCREATE／FOCUS／KEY／STATEが成功し、GUI local session 1に対応するworker session 2のCREATEも成功した。最初の`0xff200000`（ni7/ns0）のAUX_GETはFcitx側で検査を通過しworkerへ送信されたが、workerからerrorcode=1が返り、GUI側にもERROR／DONE code=1が届いた。したがって今回は通常worker未接続やGUI socket権限ではなく、workerの要求処理で拒否されている。
+
+`build/worker/atok-worker`はmtime 2026-10-06 15:37、SHA256 `cd2b2463b246b87974049a4df4d10abc0a29225e56f701f671a31715bd5af8aa`だった。coderがGit履歴を確認し、W_AUX_GETは10月14日のHEADで追加、旧来の未知requestはcode1を返すこと、runnerはこのbuild/workerをreadonly mountして実行することを確認した。アドオン／bridgeの再ビルド案内にworkerを含めなかった更新漏れが有力。バイナリ内容は解析せず断定は保留。稼働trialのworkerを上書きせず、利用者がGUI／trialを止めた後にDocker内でworkerとbridgeを同時再ビルドする手順を案内する。
+
+### worker／bridgeの差し替え前ビルド
+
+利用者からDockerビルド・検証はエージェントが実行し、実機コマンドは複数行ペーストを避けるとの指示。Yebca9UFのworker containerがなお稼働しているため、実行中build/worker／propertyauxを上書きせず、`build/host-ready-VvoZIUp0`へ生成した。既存bookworm image、network無効、UID1000、cap-drop ALL、no-new-privileges、repoと外部IIIMFソースreadonly mountで、container一時ディレクトリに開発ソースを複製し、出力のみstagingへ保存した。製品資産の複製・実行は行わない。
+
+`make worker propertyaux check-propertyaux`成功。計画5件、style05/06のUTF16往復とSAVE拒否、shim ABI／mock worker、誤request ID拒否、readonly FOP検査がPASS。稼働workerは旧版のまま保持し、利用者がtrialを手動停止してから通常buildパスへ差し替える。ホストGUI確認は未実施。
+
+利用者の停止報告後、docker psが空であることを確認し、stagingのworker／bridgeを通常`build/worker`／`build/propertyaux`へ差し替えた。旧成果物は同stagingの`previous-worker`／`previous-propertyaux`へ退避し、削除していない。新worker SHA256は`db73cb0a6e4697e97a7973b1af6e6eef4356c237c0a7eb3f852ac82a843f27be`。差し替え後の通常buildパスをreadonly Docker mountして計画5件、style query、shim ABI、誤ID拒否を再確認しPASS。製品実行・ホストGUI起動・入力設定変更は行わず、新規trialの利用者確認待ち。
+
+### ホストXWaylandのPropertyAux表示成功
+
+更新済みworker／bridgeを使用するfresh trial `atok-gui-MCxOrDYz`で、利用者が「画面出た」と報告。trixie診断runtimeからホストXWayland上での製品PropertyAux表示を利用者が確認した。ログも初回`0xff200000`、設定読取り`0x04200003`、style05/06、`0xff200006`に対する実LE返信とDONE=0を示している。旧workerでは初回AUX_GETがcode1、更新後は同要求がcode0となり、workerの更新漏れが今回の主因だったと判断する。
+
+今回の確認は製品設定画面の表示と読取りまで。設定保存・変更、native Waylandへの製品GUI対応、GUI終了後の入力確定と正常停止、通常ユーザーデータへの接続成功とは扱わない。利用者はこの時点の変更をコミットし、その後mainの旧設定導線を参考にFcitx右クリックメニューから起動できるよう依頼した。
+
+### チェックポイントとFcitxメニュー導線の追加
+
+表示成功までの起動・診断・文書変更を`2910e7c`にコミット。利用者変更の`AGENTS.md`削除はコミットに含めず維持した。以後はmainの旧SimpleAction／startProcess導線のみ参考に、feature branchのままPropertyAux起動を実装した。Qt設定画面・SettingsBroker・旧設定APIは復活させていない。
+
+親が先にPythonの起動排他・ログ分離・owner identity・GUI-only停止とC++のメニュー登録／引数渡しのREDテストを追加し、Dockerで失敗を確認してcoderへ実装を委譲した。新しいaction `atokx3-propertyaux`は「ATOKプロパティ（閲覧）」を表示し、隔離opt-in・AuxService・信頼した起動パス・Xauthorityなどの前提を満たす場合に登録。入力contextのstatus areaへ追加する。クリック時は初期化済みidle入力sessionのみ許可し、Python／launcher／trial／DISPLAY／Xauthority／owner PIDを引数配列で直接起動する。ホスト入力設定の書換え・shellへのユーザー値展開は行わない。
+
+メニュー起動は`propertyaux-menu/launch-*`のprivate出力先と0600の非symlink lockを使い、同時起動を拒否、GUIプロセス終了後は新しい出力先で再起動できる。FcitxのUID/starttime identityを監視し、owner終了・GUIhelper中断時に止めるのは当該GUIコンテナのみ。従来の手動single-use marker、製品readonly mount、fresh tmpfs、network none、UID／peer／socket検査、保存拒否を維持。実画面を閉じた後の再起動はまだ利用者未確認で、mock上のGUI終了後再起動との区別を文書に記載した。
+
+Docker内でPython計画5件・メニュー7件、通常／ASan/UBSanのCTest各4/4（新menu mock、既存入力・reset・AuxService・loaderを含む）PASS。廃止設定API検査もPASS。checkpointに追加した診断Dockerfileの監査例外漏れを発見し、親REDテスト3件を作成、coderがファイル名の個別許可だけを追加してPASS。他Dockerfile名の禁止とbinary拒否を維持し、working-tree資産監査もPASS。
+
+新しいアドオンとIPC libraryは`build/menu-ready-tZ4Ebajo`で隔離ビルドし、稼働worker containerがないことを確認後に通常build/fcitx5へ差し替えた。旧成果物は同staging内`previous-build-fcitx5`に保存した。システムへのinstall・製品GUI起動・稼働trial操作は行っていない。メニュー表示／クリック起動は新規trialで利用者によるホストXWayland確認が必要。メニュー追加分はこの追記時点で未コミット。
+
+### メニュー反復起動とキャンセル後の入力復帰の実機確認
+
+利用者が「入力→プロパティ表示→キャンセルボタン→プロパティ表示→キャンセルボタン→入力」を実機で試せたと報告。Fcitxメニュー経由の表示、キャンセル後の再表示、および2回目のキャンセル後の入力再開を利用者確認済みとする。今回のtrial ID・入力文字列・確定文字列・終了コードは追加採取していないため、GUI後の確定文字列一致、STOP/DONE正常停止、保存／設定変更、native Wayland製品GUI対応の証明には拡張しない。既知の実行経路はホストXWayland。利用者の依頼によりメニュー追加分もコミットする。

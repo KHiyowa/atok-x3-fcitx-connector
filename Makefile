@@ -6,6 +6,7 @@ test:
 	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g tests/unit/test_aux_wire.c src/ipc/aux_wire.c src/ipc/wire.c -o build/unit/test_aux_wire
 	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
+	python3 tests/unit/test_repository_audit.py
 probe:
 	sh tools/probe/build_probe.sh
 check-probe:
@@ -30,6 +31,7 @@ propertyaux:
 	sh tools/build_propertyaux.sh
 check-propertyaux: propertyaux
 	python3 tests/unit/test_propertyaux_plan.py
+	python3 tests/unit/test_propertyaux_menu.py
 	cd build/propertyaux && ./propertyaux-launcher ./test_style_queries
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract
 	cd build/propertyaux && ./propertyaux-launcher ./test_shim_contract badid

@@ -7,6 +7,8 @@
 #include <fcitx/statusarea.h>
 #include <fcitx-config/iniparser.h>
 #include <cstdlib>
+#include <unistd.h>
+#include <sys/stat.h>
 #include <string_view>
 
 namespace atok {
@@ -82,6 +84,26 @@ Engine::Engine(fcitx::Instance *instance)
             auxService_.reset();
         }
     }
+    const char *launcher=std::getenv("ATOK_PROPERTYAUX_LAUNCHER");
+    const char *session=std::getenv("ATOK_PROPERTYAUX_SESSION");
+    const char *python=std::getenv("ATOK_PROPERTYAUX_PYTHON");
+    const char *display=std::getenv("DISPLAY");
+    const char *xauthority=std::getenv("XAUTHORITY");
+    const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
+    struct stat sessionStat{};
+    const bool privateSession=session && session[0]=='/' && stat(session,&sessionStat)==0 &&
+        S_ISDIR(sessionStat.st_mode) && sessionStat.st_uid==getuid() && !(sessionStat.st_mode & 0077);
+    if (allow && std::string_view(allow)=="1" && auxService_ && launcher && session &&
+        python && display && xauthority && launcher[0]=='/' && privateSession && python[0]=='/' &&
+        access(launcher,R_OK)==0 && access(python,X_OK)==0 && access(xauthority,R_OK)==0) {
+        propertyAuxLauncher_=launcher; propertyAuxSession_=session; propertyAuxPython_=python;
+        propertyAuxDisplay_=display; propertyAuxXauthority_=xauthority;
+        propertyAuxAction_=std::make_unique<fcitx::SimpleAction>();
+        propertyAuxAction_->setShortText("ATOKプロパティ（閲覧）");
+        propertyAuxAction_->setIcon("preferences-system");
+        propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
+        if (!propertyAuxAction_->registerAction("atokx3-propertyaux",&instance_->userInterfaceManager())) propertyAuxAction_.reset();
+    }
     reloadConfig();
     FCITX_INFO() << "ATOK isolated prototype uses inline client preedit";
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
@@ -94,6 +116,15 @@ Engine::Engine(fcitx::Instance *instance)
                 client_.enqueue({State, session_, {}, epoch_});
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
+}
+void Engine::openPropertyAux() {
+    if (!propertyAuxAction_ || failed_ || !created_ || !session_ || !client_.alive() ||
+        client_.busy() || resetChecking_ || compositionActive_) {
+        FCITX_WARN() << "ATOK PropertyAux requires initialized idle input session";
+        return;
+    }
+    fcitx::startProcess({propertyAuxPython_,propertyAuxLauncher_,propertyAuxSession_,propertyAuxDisplay_,propertyAuxXauthority_,
+                         "--from-menu","--owner-pid",std::to_string(getpid())});
 }
 Engine::~Engine() { if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
@@ -195,6 +226,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     }
     active_=true;
     if (!resetChecking_) client_.enqueue({Focus, session_, integers({1}), epoch_});
+    if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
