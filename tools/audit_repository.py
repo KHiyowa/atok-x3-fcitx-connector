@@ -17,6 +17,7 @@ special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "to
            "tools/docker/fcitx5/Dockerfile", "tools/docker/propertyaux/Dockerfile",
             "tools/docker/propertyaux/diagnostic.Dockerfile", "tools/docker/dicut/Dockerfile",
              "tools/docker/dicut-ui/Dockerfile", "tools/docker/dicut/diagnostic.Dockerfile",
+             "tools/docker/installed-gtk2/Dockerfile",
             "data/atokx3-addon.conf", "data/atokx3-inputmethod.conf", "data/kana-custom.xkb",
             "data/kana-us-mac.xkb"}
 errors = []

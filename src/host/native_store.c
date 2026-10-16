@@ -46,6 +46,11 @@ int host_native_store(const char *path)
     store=fd; lock_fd=lock; (void)lock_fd; return 0;
 }
 int host_native_mode(void) { return store>=0; }
+int host_native_store_dup(void)
+{
+    if (store<0) { errno=ENOENT; return -1; }
+    return fcntl(store,F_DUPFD_CLOEXEC,3);
+}
 int host_resolve_path(struct host_path *result,const char *path,int writing)
 {
     result->parent=-1;

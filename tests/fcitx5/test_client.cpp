@@ -1768,6 +1768,28 @@ void propertyAuxMenuTest(bool dicut=false) {
     std::cout<<"PASS PropertyAux menu: isolated action, guarded launch, direct argv\n";
 }
 
+void installedPropertyMenuTest() {
+    char scratch[]="/tmp/opencode/atok-installed-menu-XXXXXX";
+    check(mkdtemp(scratch),"installed menu scratch");
+    std::string script=std::string(scratch)+"/atokx3-tool.py";
+    { std::ofstream file(script); file << "#!/usr/bin/python3\nraise SystemExit(0)\n"; }
+    check(chmod(script.c_str(),0700)==0,"installed launcher mode");
+    for (const char *key : {"ATOK_FCITX_ALLOW_ISOLATED","ATOK_FCITX_SOCKET","ATOK_AUX_SOCKET",
+                           "ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_PYTHON"}) unsetenv(key);
+    setenv("XDG_RUNTIME_DIR",scratch,1);
+    setenv("ATOKX3_GUI_LAUNCHER",script.c_str(),1);
+    setenv("ATOK_FCITX_ENABLE_NATIVE","1",1);
+    char arg0[]="atok-installed-menu",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    Engine engine(&instance);
+    auto *action=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+    check(action,"installed settings menu must not require an isolated trial session");
+    std::string endpoint=std::string(scratch)+"/atokx3/aux.sock";
+    struct stat st{};
+    check(lstat(endpoint.c_str(),&st)==0 && S_ISSOCK(st.st_mode) && st.st_uid==geteuid() && !(st.st_mode&0077),
+          "installed GUI endpoint must be a private same-UID socket");
+    std::cout << "PASS installed PropertyAux menu and private endpoint\n";
+}
 void nativeStartupTimeoutTest() {
     char scratch[]="/tmp/opencode/native-timeout-XXXXXX";
     check(mkdtemp(scratch),"native timeout scratch");
@@ -1838,6 +1860,7 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==2 && std::string(argv[1])=="--installed-menu") { installedPropertyMenuTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--native-startup-timeout") { nativeStartupTimeoutTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--check-kana-file") {
             KanaLayout layout; std::string error;

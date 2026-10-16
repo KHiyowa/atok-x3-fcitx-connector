@@ -34,7 +34,11 @@ static uint32_t native_save_owner;
 static int native_save_pending;
 static int native_property_pending;
 static int fresh_store_attested;
-enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2 };
+/* Installed private native store settings capability. Only the explicit argv6
+ * `--native-store ... --native-gui` launcher form sets this; no environment
+ * variable can grant it. */
+static int native_gui_enabled;
+enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2, ROLE_NATIVE_PROPERTYAUX=3 };
 static unsigned char gui_role[HOST_SESSIONS];
 static int open_store_root(void)
 {
@@ -71,20 +75,23 @@ static int gui_session(uint32_t id)
     for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_PROPERTYAUX; }
     return 0;
 }
+static int native_gui_session(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_NATIVE_PROPERTYAUX; }
+    return 0;
+}
 static int dicut_session(uint32_t id)
 {
     for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_DICUT; }
     return 0;
 }
-static int read_profile(dicset_profile **out)
+static int read_profile_file(int root,dicset_profile **out)
 {
-    *out=NULL;
-    int root=open_store_root();
-    if (root<0) return -1;
-    struct stat st; struct statfs fs;
-    if (fstat(root,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0022) || fstatfs(root,&fs)<0 ||
-        (unsigned long)fs.f_type!=(unsigned long)TMPFS_MAGIC) { close(root); return -1; }
-    int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(root);
+    /* root is an already validated private directory fd. Re-check owner/mode for
+     * the whole users/probe/atokx3.aen chain, then race-check the read. */
+    struct stat st;
+    if (fstat(root,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0022)) return -1;
+    int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
     if (users<0) return -1;
     if (fstat(users,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(users); return -1; }
     int probe=openat(users,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(users);
@@ -103,6 +110,24 @@ static int read_profile(dicset_profile **out)
         pathst.st_size!=st.st_size || pathst.st_mtim.tv_sec!=st.st_mtim.tv_sec || pathst.st_mtim.tv_nsec!=st.st_mtim.tv_nsec ||
         pathst.st_ctim.tv_sec!=st.st_ctim.tv_sec || pathst.st_ctim.tv_nsec!=st.st_ctim.tv_nsec) { free(buf); close(fd); close(probe); return -1; }
     close(fd); close(probe); *out=dicset_profile_parse(buf,size); free(buf); return *out ? 0 : -1;
+}
+static int read_profile(dicset_profile **out,int native)
+{
+    *out=NULL;
+    if (native) {
+        /* Read the private store the real LE writes, not the legacy path. */
+        int root=host_native_store_dup();
+        if (root<0) return -1;
+        int rc=read_profile_file(root,out);
+        close(root); return rc;
+    }
+    int root=open_store_root();
+    if (root<0) return -1;
+    struct stat st; struct statfs fs;
+    if (fstat(root,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0022) || fstatfs(root,&fs)<0 ||
+        (unsigned long)fs.f_type!=(unsigned long)TMPFS_MAGIC) { close(root); return -1; }
+    int rc=read_profile_file(root,out);
+    close(root); return rc;
 }
 static char *utf8_from_units(const uint16_t *s,size_t n)
 {
@@ -157,7 +182,7 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
             (!input[i+1].length || !memcmp(input[i+1].units,input[j+1].units,input[i+1].length*sizeof(uint16_t)))) return -1;
     }
     dicset_profile *profile=NULL;
-    if (read_profile(&profile)<0) return -1;
+    if (read_profile(&profile,native_gui_session(sid))<0) return -1;
     char *section=utf8_from_units(input[0].units,input[0].length);
     if (!section) { dicset_profile_free(profile); return -1; }
     unsigned known_system_keys=0,known_name_keys=0,known_userdic_keys=0;
@@ -224,6 +249,7 @@ static const char *type_name(uint32_t type)
     case W_DESTROY: return "DESTROY"; case W_STATE: return "STATE";
     case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE"; case W_NATIVE_SAVE: return "NATIVE_SAVE";
     case W_CREATE_DICUT: return "CREATE_DICUT"; case W_DICUT_INITIAL: return "DICUT_INITIAL"; case W_DICUT_SET: return "DICUT_SET";
+    case W_CREATE_NATIVE_GUI: return "CREATE_NATIVE_GUI";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -333,7 +359,12 @@ static int aux_get(const wire_message *m, int saving)
     if (!integers) { result=-2; goto done; }
     for (uint32_t i=0;i<ni;++i) integers[i]=wire_u32(m->data+12+4*i);
     if (saving==2) {
-        if (host_native_mode() || !allow_native_save || !fresh_store_attested || !gui_session(m->session)) { result=-3; goto done; }
+        if (native_gui_session(m->session)) {
+            /* Installed native store settings: creation already required an
+             * explicit opt-in launcher, so only the store lock and the
+             * separate Save opt-in remain. */
+            if (!native_gui_enabled || !host_native_mode() || !allow_native_save) { result=-3; goto done; }
+        } else if (host_native_mode() || !allow_native_save || !fresh_store_attested || !gui_session(m->session)) { result=-3; goto done; }
         if (native_save_pending && native_save_owner!=m->session) { result=-3; goto done; }
         if (ni<3 || ((integers[2]==0x0420000a || integers[2]==0x0420000b) &&
             (!native_save_pending || native_save_owner!=m->session)) ||
@@ -364,7 +395,7 @@ static int aux_get(const wire_message *m, int saving)
         } else goto done;
     } else if (!aux_command_allowed(integers,ni,ns)) goto done;
     if (aux_wire_decode(m->data,m->length,&index,&ni,&input,&ns)<0) goto done;
-    if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14 &&
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14 &&
         (ni!=5 || ns!=24 || integers[0]!=5 || integers[1]!=24 || integers[4]!=23)) { result=-3; goto done; }
     if (saving==2) {
         if (!native_save_payload_allowed(index,integers,ni,input,ns)) goto done;
@@ -430,7 +461,7 @@ static int aux_get(const wire_message *m, int saving)
         output_values[i].length=(uint32_t)t->char_length;
         output_values[i].units=(uint16_t *)t->text.utf_chars;
     }
-    if (!saving && gui_session(m->session) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
         if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
     }
     if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
@@ -536,19 +567,21 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_STOP) {
         if (m->session || n) err=E_REQUEST;
         else stop=1;
-    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT) {
+    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT || m->type==W_CREATE_NATIVE_GUI) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
         else if (m->type==W_CREATE_GUI && (host_native_mode() || (!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
         else if (m->type==W_CREATE_DICUT && (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
+        else if (m->type==W_CREATE_NATIVE_GUI && !(native_gui_enabled && host_native_mode())) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
-            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : ROLE_NORMAL); } }
+            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : ROLE_NORMAL); } }
         }
     } else if (!s) err=E_SESSION;
+    else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
     case W_FOCUS:
@@ -623,10 +656,15 @@ int main(int argc,char **argv)
     const char *dicut_env=getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     allow_dicut_initial_view=dicut_env && strcmp(dicut_env,"1")==0;
     fresh_store_attested=0;
-    if (argc!=3 && !(argc==5 && !strcmp(argv[3],"--native-store"))) {
-        fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store]\n",argv[0]); return 2;
+    int native_gui_arg=0;
+    if (argc==3) { /* normal fresh-store worker */ }
+    else if (argc==5 && !strcmp(argv[3],"--native-store")) { /* native store; GUI roles/Save stay denied */ }
+    else if (argc==6 && !strcmp(argv[3],"--native-store") && !strcmp(argv[5],"--native-gui")) native_gui_arg=1;
+    else {
+        fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store [--native-gui]]\n",argv[0]); return 2;
     }
-    if (argc==5 && host_native_store(argv[4])<0) { perror("private native store"); return 2; }
+    if (argc>=5 && host_native_store(argv[4])<0) { perror("private native store"); return 2; }
+    native_gui_enabled=native_gui_arg;
     fresh_store_attested=!host_native_mode() && (allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;

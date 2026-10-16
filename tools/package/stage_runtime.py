@@ -7,6 +7,7 @@ existing destination.
 """
 import argparse
 import hashlib
+import json
 import pathlib
 import shutil
 import sys
@@ -50,6 +51,10 @@ def main():
                         help="absolute architecture-specific system library directory")
     parser.add_argument("--data-dir", default="/usr/share",
                         help="absolute system data directory")
+    parser.add_argument("--with-gtk2", action="store_true",
+                        help="include the GTK2 PropertyAux GUI and standalone launcher")
+    parser.add_argument("--propertyaux-bridge", type=pathlib.Path,
+                        help="external directory containing the three built PropertyAux bridge files")
     parser.add_argument("--dry-run", action="store_true", help="validate sources and print planned stage paths only")
     args = parser.parse_args()
     external = args.external.expanduser().resolve(strict=True)
@@ -95,6 +100,27 @@ def main():
             raise ValueError(f"required extracted asset is missing: {required}")
     for relative in RUNTIME_DIRS:
         no_symlinks(base_opt / relative)
+    client_tree = base_opt / "lib/client"
+    if args.with_gtk2:
+        if args.propertyaux_bridge is None:
+            raise ValueError("--with-gtk2 requires --propertyaux-bridge DIR")
+        if not client_tree.is_dir() or not (client_tree / "xaux/PropertyAux").is_file():
+            raise ValueError(f"GTK2 product GUI is missing: {client_tree / 'xaux/PropertyAux'}")
+        no_symlinks(client_tree)
+        bridge_arg = args.propertyaux_bridge.expanduser()
+        for component in (bridge_arg.absolute(), *bridge_arg.absolute().parents):
+            if component.is_symlink():
+                raise ValueError(f"PropertyAux bridge path contains a symlink: {component}")
+        bridge = bridge_arg.resolve(strict=True)
+        if not bridge.is_dir():
+            raise ValueError(f"PropertyAux bridge is not a directory: {bridge}")
+        bridge_names = ("propertyaux-launcher", "libiiimcf.so.3", "libiiimp.so.1")
+        for name in bridge_names:
+            item = bridge / name
+            if item.is_symlink() or not item.is_file():
+                raise ValueError(f"required regular PropertyAux bridge artifact missing or unsafe: {item}")
+    elif args.propertyaux_bridge is not None:
+        raise ValueError("--propertyaux-bridge requires --with-gtk2")
     no_symlinks(base_etc)
     no_symlinks(le)
     no_symlinks(update_server)
@@ -116,6 +142,9 @@ def main():
         print(f"DRY-RUN: install {addon} -> {destination / args.fcitx_addon_dir.lstrip('/') / 'atokx3.so'}")
         print(f"DRY-RUN: install Fcitx metadata under {destination / args.fcitx_data_dir.lstrip('/')}/ and kana XKB under {destination / args.data_dir.lstrip('/')}/atokx3/")
         print(f"DRY-RUN: install {worker} -> {destination / args.lib_dir.lstrip('/') / 'atokx3/atok-worker'}")
+        if args.with_gtk2:
+            print(f"DRY-RUN: copy {client_tree} -> {destination / 'opt/atokx3/lib/client'}")
+            print(f"DRY-RUN: install GTK2 PropertyAux bridge and standalone launcher under {destination / args.lib_dir.lstrip('/') / 'atokx3'}")
         print("DRY-RUN: Qt settings broker/client assets are not part of this package")
         print("DRY-RUN: no files written; no host path, package database, or Fcitx configuration accessed")
         return
@@ -158,6 +187,21 @@ def main():
         worker_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(worker, worker_target, follow_symlinks=False)
 
+        if args.with_gtk2:
+            shutil.copytree(client_tree, staged_opt / "lib/client", symlinks=False)
+            installed_lib = destination / args.lib_dir.lstrip("/") / "atokx3"
+            gtk2_target = installed_lib / "gtk2"
+            gtk2_target.mkdir(parents=True)
+            for name in bridge_names:
+                shutil.copy2(bridge / name, gtk2_target / name, follow_symlinks=False)
+            launcher_source = ROOT / "tools/package/installed_gui.py"
+            if launcher_source.is_symlink() or not launcher_source.is_file():
+                raise ValueError(f"standalone installed GUI launcher is missing or unsafe: {launcher_source}")
+            shutil.copy2(launcher_source, installed_lib / "atokx3-tool.py", follow_symlinks=False)
+            installed_bridge = "/" + str(pathlib.PurePosixPath(args.lib_dir) / "atokx3/gtk2").lstrip("/")
+            layout = {"version": 1, "bridge_dir": installed_bridge, "product_root": "/opt/atokx3"}
+            (installed_lib / "installed-gui.json").write_text(json.dumps(layout, sort_keys=True) + "\n", encoding="utf-8")
+
         manifest = []
         for path in sorted(p for p in destination.rglob("*") if p.is_file()):
             relative = path.relative_to(destination)
@@ -170,7 +214,7 @@ def main():
         raise
     print(f"PASS staged isolated runtime: {destination}")
     print("Included: ATOK runtime, Fcitx addon and metadata, worker artifact, kana XKB sample")
-    print("Not included: Qt settings broker/client or GTK2 PropertyAux client; native worker integration is not declared ready")
+    print("Qt settings broker/client are not part of this package")
     print("Excluded: IIIMF packages, host package database, /opt/run, system daemon/config registration, PyQt6 dependency installation")
 
 

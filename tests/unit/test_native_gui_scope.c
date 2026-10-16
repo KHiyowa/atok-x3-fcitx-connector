@@ -1,0 +1,172 @@
+/* Boundary checks for the installed native-store PropertyAux settings role
+ * (wire type 15 / ROLE_NATIVE_PROPERTYAUX). The role may only read/write the
+ * PropertyAux index 4 over the pinned native store; it must never gain normal
+ * key input, kana/native Save aliases, or the DicUT role, and the legacy
+ * CREATE_GUI/CREATE_DICUT roles stay refused while a native store is pinned. */
+#define _GNU_SOURCE
+#define main native_gui_scope_entry
+#include "../../src/worker/main.c"
+#undef main
+#include <assert.h>
+#include "iml/iml_fop.h"
+
+static host_session native_session;
+static IMAuxDrawCallbackStruct reply;
+static uint32_t reply_ints[8];
+static uint32_t sent_types[8];
+static uint32_t sent_codes[8];
+static unsigned sent_count;
+static int aux_int_reply_count;
+
+host_session *host_find(uint32_t id) { return id==1 ? &native_session : NULL; }
+host_session *host_slot(int index) { return index==0 ? &native_session : NULL; }
+int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
+int host_create(uint32_t id) { (void)id; return -1; }
+int host_destroy(uint32_t id) { (void)id; return -1; }
+int host_focus(uint32_t id,int focused) { (void)id; (void)focused; return -1; }
+int host_key(uint32_t id,int code,int character,int modifiers)
+{ (void)id; (void)code; (void)character; (void)modifiers; return -1; }
+int host_lookup(uint32_t id,int action,int ordinal)
+{ (void)id; (void)action; (void)ordinal; return -1; }
+int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings,IMAuxDrawCallbackStruct **out)
+{
+    (void)id; (void)index; (void)integer_count; (void)string_count; (void)strings;
+    reply.count_string_values=0; reply.string_values=NULL;
+    if (aux_int_reply_count) {
+        uint32_t command=(uint32_t)integers[2];
+        reply_ints[0]=(uint32_t)aux_int_reply_count; reply_ints[1]=0;
+        reply_ints[2]=command+0x00100000u; reply_ints[3]=(uint32_t)integers[3];
+        reply_ints[4]=1; reply_ints[5]=0;
+        reply.count_integer_values=aux_int_reply_count; reply.integer_values=(int *)reply_ints;
+    } else {
+        reply.count_integer_values=0; reply.integer_values=NULL;
+    }
+    *out=&reply; return 0;
+}
+void host_aux_get_done(uint32_t id) { (void)id; }
+int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
+                 int string_count,IMText *strings)
+{ (void)id; (void)index; (void)integer_count; (void)integers; (void)string_count; (void)strings; return -1; }
+void host_close(void) {}
+uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
+void wire_put(unsigned char *p,uint32_t n) { p[0]=n>>24; p[1]=n>>16; p[2]=n>>8; p[3]=n; }
+int wire_send(int fd,uint32_t type,uint32_t request,uint32_t sid,const void *data,uint32_t n)
+{
+    (void)fd; (void)request; (void)sid;
+    assert(sent_count<sizeof(sent_types)/sizeof(sent_types[0]));
+    sent_types[sent_count]=type;
+    sent_codes[sent_count]=data && n==4 ? wire_u32(data) : 0;
+    ++sent_count; return 0;
+}
+
+static size_t aux_payload(unsigned char *out,uint32_t index,const uint32_t *ints,uint32_t ni,
+                          const uint16_t *text,uint32_t units)
+{
+    wire_put(out,index); wire_put(out+4,ni); wire_put(out+8,text ? 1u : 0u);
+    size_t n=12;
+    for (uint32_t i=0;i<ni;++i,n+=4) wire_put(out+n,ints[i]);
+    if (text) { wire_put(out+n,units); n+=4; for (uint32_t i=0;i<units;++i,n+=2){ out[n]=text[i]>>8; out[n+1]=text[i]; } }
+    return n;
+}
+
+static void expect_refused(wire_message *m)
+{
+    sent_count=0;
+    assert(dispatch(m)==0);
+    assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
+    assert(sent_codes[0]==E_STATE && sent_codes[1]==E_STATE);
+}
+
+int main(void)
+{
+    native_session.id=1;
+    gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
+    char native[]="/tmp/atok-native-gui-XXXXXX";
+    assert(mkdtemp(native));
+    assert(host_native_store(native)==0);
+    native_gui_enabled=1;
+    allow_native_save=0; allow_dicut_initial_view=1; fresh_store_attested=1;
+    host_file_function("_fop_basicfopset");
+    peer=1; request_id=1; ipc_diag=0;
+
+    /* Normal input, kana Save, and DicUT operations are refused for this role. */
+    unsigned char key[12]={0,0,0,65,0,0,0,97,0,0,0,0};
+    wire_message k={W_KEY,1,1,12,key};
+    expect_refused(&k);
+    unsigned char slop[12]={0,0,0,4,0,0,0,0,0,0,0,0};
+    wire_message f={W_FOCUS,1,1,4,slop};
+    expect_refused(&f);
+    wire_message ka={W_AUX_SAVE,1,1,12,slop};
+    expect_refused(&ka);
+    wire_message dl={W_DICUT_INITIAL,1,1,12,slop};
+    expect_refused(&dl);
+    wire_message ds={W_DICUT_SET,1,1,12,slop};
+    expect_refused(&ds);
+
+    /* Legacy GUI roles stay refused while a native store is pinned. */
+    wire_message cg={W_CREATE_GUI,1,2,0,NULL};
+    expect_refused(&cg);
+    wire_message cd={W_CREATE_DICUT,1,2,0,NULL};
+    expect_refused(&cd);
+
+    /* The native role needs the explicit launcher capability. */
+    sent_count=0; native_gui_enabled=0;
+    wire_message cn={W_CREATE_NATIVE_GUI,1,2,0,NULL};
+    expect_refused(&cn);
+    native_gui_enabled=1;
+
+    /* Native Save stays behind the separate Save opt-in. */
+    unsigned char save[28]; uint32_t save_ints[]={4,0,0x0420000au,0};
+    size_t save_len=aux_payload(save,4,save_ints,4,NULL,0);
+    wire_message ns={W_NATIVE_SAVE,1,1,(uint32_t)save_len,save};
+    expect_refused(&ns);
+
+    /* With the Save opt-in, a property Save then Style/Main Finish reaches the
+     * real LE reply shape and completes. */
+    allow_native_save=1; aux_int_reply_count=6;
+    uint32_t prop_ints[]={5,1,0x04200004u,30,0}; uint16_t pval[]={'v'};
+    unsigned char prop[64]; size_t prop_len=aux_payload(prop,4,prop_ints,5,pval,1);
+    wire_message np={W_NATIVE_SAVE,1,1,(uint32_t)prop_len,prop};
+    sent_count=0; assert(dispatch(&np)==0);
+    assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
+           sent_types[2]==W_DONE && sent_codes[2]==0);
+    sent_count=0; assert(dispatch(&ns)==0); /* Main Finish 0x0420000a */
+    assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
+           sent_types[2]==W_DONE && sent_codes[2]==0);
+    allow_native_save=0; aux_int_reply_count=0;
+
+    /* A read-only PropertyAux Get on index 4 is forwarded and completes. */
+    unsigned char get[34]; uint32_t get_ints[]={4,1,0x04200006u,0}; uint16_t style[]={'x'};
+    size_t get_len=aux_payload(get,4,get_ints,4,style,1);
+    wire_message ag={W_AUX_GET,1,1,(uint32_t)get_len,get};
+    sent_count=0; assert(dispatch(&ag)==0);
+    assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
+           sent_types[2]==W_DONE && sent_codes[2]==0);
+
+    /* A normal role session cannot inherit the native grant. */
+    gui_role[0]=ROLE_NORMAL; aux_int_reply_count=0;
+    sent_count=0; allow_native_save=1;
+    assert(dispatch(&ns)==0);
+    assert(sent_count==2 && sent_types[0]==W_ERROR && sent_codes[0]==E_STATE);
+    gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
+
+    /* GUI dictionary-set completion reads the pinned native store, not the
+     * legacy tmpfs path. */
+    const char profile[]="[辞書セット１]\n辞書セット名称=\"fixture-set\"\n";
+    int sfd=host_native_store_dup(); assert(sfd>=0);
+    assert(mkdirat(sfd,"users",0700)==0);
+    int ufd=openat(sfd,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(ufd>=0);
+    assert(mkdirat(ufd,"probe",0700)==0);
+    int pfd2=openat(ufd,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(pfd2>=0);
+    int wfd=openat(pfd2,"atokx3.aen",O_WRONLY|O_CREAT|O_EXCL,0600); assert(wfd>=0);
+    assert(write(wfd,profile,sizeof(profile)-1)==(ssize_t)(sizeof(profile)-1));
+    close(wfd); close(pfd2); close(ufd); close(sfd);
+    dicset_profile *native_profile=NULL;
+    assert(read_profile(&native_profile,1)==0 && native_profile);
+    const char *value=NULL;
+    assert(dicset_profile_lookup(native_profile,"辞書セット１","辞書セット名称",&value)==0 &&
+           value && !strcmp(value,"fixture-set"));
+    dicset_profile_free(native_profile);
+    return 0;
+}

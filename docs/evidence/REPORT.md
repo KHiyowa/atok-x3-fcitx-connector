@@ -3188,3 +3188,199 @@ installer隔離CLI・親unit3件とnative unit2件も親が再実行PASS、DicUT
 readonly FOP／worker-scope試験は担当のDocker再実行でPASS。
 GTK2 PropertyAux/DicUTはpackageに含めず、引き続きfresh-trial限定。
 実デスクトップ導入・VM操作・実home／既存辞書接続は行っていない。
+
+### 2026-10-16 インストール済みnative store設定roleとGTK2設定GUI staging（worker報告と検証中範囲）
+
+インストール済みGTK2設定GUIまでの新実装をworking treeへ反映中。IPCは新type 15
+`CREATE_NATIVE_GUI`（worker内 `ROLE_NATIVE_PROPERTYAUX`）を追加し、worker起動引数が
+`LE.so sock --native-store /private/store --native-gui` の6引数形式のときだけこのroleを
+許可する。環境変数では付与できない。type 11 `NATIVE_SAVE`はこのroleで別opt-in
+`ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`とpinned native storeを要求し、fresh tmpfs
+attestationは要求も再利用もしない。Profile Getの辞書セット補完はnative store rootの
+dup fd（`host_native_store_dup()`）で実LE書込み先の`users/probe/atokx3.aen`を読む。
+従来5引数native worker・通常3引数fresh role・従来CREATE_GUI roleのgateは変更していない。
+native store上のDicUTは未対応、fresh DicUT経路は不変。詳細は `docs/ipc-v1.md`、
+`docs/HANDOFF.md`。
+
+担当workerのDocker bookworm報告（実LEを使用）: `tests/unit/test_readonly_fop.sh`、
+`tests/unit/test_native_store.sh`、`make worker check-ipc`、
+`python3 tests/ipc/check_native_gui.py --worker-binary build/worker/atok-worker` がPASS。
+check_native_gui.pyは、fresh tmpfs workerでSave opt-inだけあってもtype 15がE_STATEで
+拒否されること、`--native-gui`なしのpinned store workerでCREATE_NATIVE_GUI／CREATE_GUI／
+CREATE_DICUTが拒否されること、`--native-gui`ありでSave opt-inなしならCREATE_NATIVE_GUIは
+通るがNATIVE_SAVEが拒否されること、full capabilityで実LEのnative Save／Finishと
+変更後のGet readbackが成立することを確認した。
+
+ただし `tests/ipc/check_dicset_compat.py` は今回のbookworm実行でexternal caseが
+`assets()/connector-stores` を使うため、製品treeが読取専用（ro）の条件でEROFSとなり
+**コマンド自体が失敗**した。これは「失敗ではなく条件の限界」ではなく、製品ro条件と
+書込み用store生成を要求するcaseの不整合による未完了である。したがってfresh部分
+（上記`--worker-binary`実行でPASSしたrole／gate範囲）とexternal部分（未完）を区別し、
+`make worker check-ipc`を含むsuite全体が成功したとは扱わない。同じexternal storeを使う
+`check_native_save.py`はabsent／ro時にSKIPして完走するのに対し、`check_dicset_compat.py`に
+その逃げ道がなくコマンドごと落ちた、という差も残る。
+
+インストーラ側は `stage_runtime.py --with-gtk2 --propertyaux-bridge DIR` がbridge 3成果物
+（`propertyaux-launcher`, `libiiimcf.so.3`, `libiiimp.so.1`）と純正`lib/client`（`PropertyAux`）を
+stageし、`installed-gui.json`、standalone launcher `atokx3-tool.py`、multiarch lib配下の
+`atokx3/gtk2/`を配置する。`install_system.py`はsystem assemblyで`--with-gtk2
+--propertyaux-bridge`と`installed-gui.json`検証を必須にし、`/`対象時は
+`dependency_preflight.py`で32bit loader／GTK2・X11・Pango・PangoX sonameを検査し、
+欠落時は何も書かずに拒否する。legacy `libpangox-1.0.so.0`はUbuntu 26.04の通常packageには
+なく、承認済み別ライセンスruntimeをprivate pathで解決する必要があり再配布しない。
+launcherはアドオンが起動したAuxService endpoint（private runtime配下`aux.sock`）へ接続し、
+private homeとno-session-busで純正GTK2ツールを起動する。これらのsynthetic unit testは
+`tools/docker/check-installer-tests.sh`へ組み込み中。
+
+親による追加実測（bookworm、repo ro／network無効／UID1000／tmpfs `/tmp`と`/tmp/opencode`）:
+`python3 -m unittest discover -s tests/unit -p 'test_installed_gtk2*.py'` は3/3 PASS。
+`python3 tests/package/check_install.py` はPASS（rollback、mode／inode、symlink拒否、
+unrelated store保持を含む）。ただしこれらはsynthetic install CLIとunitの合格であり、
+実GUI・実機を通した結果ではない。
+
+親のfresh normal CMakeビルド
+`/tmp/opencode/installed-gtk2-parent-review-20261016/normal` ではCTest 13件中3件FAIL:
+`fcitx_ipc`（`FAIL: initial key must be buffered during native worker startup`、logは
+`ATOK native worker: installed worker or ATOK LE is unavailable`）、
+`fcitx_installed_menu`（`FAIL: installed settings menu must not require an isolated trial session`）、
+`fcitx_installed_gui`（role mappingのPASS出力後に`FAIL *`）。これは並行編集途中の
+snapshotをビルドしたことによるもので、担当が現在修正中。証跡は同ディレクトリ
+`normal/Testing/Temporary/LastTest.log`（他10件はPASS）。したがって現時点のnormal CTestは
+未完了であり、最終結果は修正後の別追記で訂正する。
+
+container内の使い捨てDocker imageへ`/`を対象にした実インストール検証は許可済みだが、host/VM
+installとは区別する（host package・Fcitx profile・Wayland/X11 session・user dataへ触れない）。
+real GUI installed統合試験（installed launcher、native設定role、純正GUI Save、uninstall）は
+まだ成功を確認しておらず「検証中・未完」。host install・VM操作・実home接続・Wayland/KWin動作・
+永続化保証・GUI Save完走はいずれも主張しない。製品配布資産はrepo非収録、commit/pushなし。
+
+### 2026-10-16 親初回FAILの原因訂正とinstalled設定role自動検出のGREEN（normal/ASan 14/14）
+
+前節の「親のfresh normal CMakeビルド…13件中3件FAIL…これは並行編集途中のsnapshotをビルドしたことに
+よるもの」という原因の断定は誤りだったため、ここで訂正する（前節の本文と証跡はそのまま保持する）。
+`/tmp/opencode/installed-gtk2-parent-review-20261016/first-normal-last-test.log`の実測による内訳は
+次のとおり。`fcitx_ipc`（`FAIL: initial key must be buffered during native worker startup`、logは
+`ATOK native worker: installed worker or ATOK LE is unavailable`）と`fcitx_installed_gui`
+（role mappingのPASS出力後の`FAIL *`）は、親scratchの`/tmp`がnoexecでmock workerを`access(X_OK)`
+できず起動できなかった環境要因である。`fcitx_installed_menu`（`FAIL: installed settings menu must
+not require an isolated trial session`）は、`/usr/bin/python3`が`python3.14`へのsymlinkであるため
+interpreter安全検査が誤って拒否していた実bugで、symlink解決後の実体をstatで検査するよう修正済みで
+ある（launcher本体の最終symlink拒否は維持）。いずれも「並行編集途中のsource」が原因ではない。
+
+新`tests/fcitx5/test_installed_scope.cpp`の最終blockは、親要件『安全なlauncher＋実行可能なmock
+worker＋読取可能なLEがそろい`ATOK_FCITX_ENABLE_NATIVE`未設定ならinstalled設定roleを登録する』を
+要求するREDで、`/tmp/opencode/installed-gtk2-parent-review-20261016/scope-red/Testing/Temporary/
+LastTest.log`に`FAIL complete installed payload must register settings without environment opt-in`
+として実測済みである。このREDを弱化せず、`src/fcitx5/engine.cpp`の`nativeRequested_`を「環境変数が
+存在すれば`==1`、未設定なら`NativeWorker::installedAvailable()`」へ戻し、`src/fcitx5/
+native_worker.{h,cpp}`に`installedAvailable()`を追加した。これはconfigured overrideまたはcompile
+既定pathのworkerが絶対path・最終symlinkなし・rootまたは本人所有・group/other書込みなし・実行可で、
+LEが同条件で読取可のときtrueを返し、shell spawnもLE実行もしないlstat/accessのみで判定する。
+installed設定roleの登録はこれに加えて安全なlauncherとinterpreterがそろう場合のみで、launcher単独・
+明示`=0`・隔離socket優先は従来どおり拒否する。`--native-gui`付与、従来5引数native起動契約、
+worker argc flag、native保存gate、fresh roleは変更していない。
+
+再実測は新artifact dir `/tmp/opencode/installed-gtk2-auto-20261016/{normal,asan}`で、Docker
+`atok-x3-fcitx5:resolute`（repo ro・network無効・UID1000・`/tmp`と`/tmp/opencode`は`exec`付きtmpfs・
+host homeなし）にfresh out-of-treeビルドした。normal・ASan（`-DATOK_SANITIZE=ON`、cacheで確認）とも
+14CTest各14/14PASS（`normal.log`／`asan.log`）。`fcitx_installed_scope`は全case PASSで、endpointを
+登録したのはexplicit enable時とcomplete payload時のみ、isolated socket・native`=0`・launcher単独では
+登録しない。`test_no_settings_prototype.py`／`test_settings_schema.py`／`test_kana_template.py`／
+`test_native_gui_test_wiring.py`と`tests/unit/test_installed_gtk2_{package,launcher,home,audit}.py`
+もPASS。製品資産のrepoコピーはなく、host install・GUI実行・commit/pushは行っていない。
+`tools/audit_repository.py --working-tree`は既存の未追跡swap file`docs/.gui-trial.md.swp`
+（本作業の生成物ではない）により失敗する点は未解消である。
+
+### 2026-10-16 installed GTK2 設定GUIの純正メニュー起動と通常入力セッションの保存モード再同期GREEN
+
+親の新REDは`tests/probe/check_installed_gtk2.py`の`engine_input_mode_readback ==
+input_mode_after`と`json.loads(entry_text_after_gui)['text'] == first_commit_text`。旧`-10`
+証跡（`/tmp/opencode/installed-gtk2-real-20261016-10`、保持）は`input_mode_before='Ｒ漢'`、
+`input_mode_after='カナ漢'`、`input_mode_readback=None`、`engine_input_mode_readback=None`、
+`menu_action_triggered=False`でFAILしていた。原因は二つ。製品側は`src/fcitx5/engine.cpp`の
+保存後モード再取得gateが`(propertyModeOptIn_ || propertyNativeSaveOptIn_)`のみで、installed設定
+role（`installedGui_`）だけのときfalseとなり、通常入力セッションの再フォーカス時に`MODE_GET`を
+発行しないこと。試験側は`menu_action_triggered`を真とする起動経路が無く、runnerが
+`atokx3-tool.py`をargv一致で直接起動していた。
+
+製品修正は`src/fcitx5/engine.h`へ公開述語`modeReadbackEnabled()`＝
+`propertyModeOptIn_ || propertyNativeSaveOptIn_ || installedGui_`を追加し、`engine.cpp`の4条件を
+置換した。隔離socket・native`=0`・launcher単独の拒否、worker起動契約、native保存gateは変更して
+いない。`tests/fcitx5/test_installed_scope.cpp`に各caseの`modeReadbackEnabled()`値を追加検証した。
+
+試験修正はrunnerのstage/install/uninstall CLIをホストPythonから`atok-x3-test:bookworm`の
+controllerコンテナへ移した（repo ro・外部資産ro・`--network=none`・`--read-only`・
+`--cap-drop=ALL`・UID1000・workrootのみrw・絶対パス同一で`--root /tmp/opencode/...`を維持、
+host rootへは未接触）。純正メニュー起動は`tests/probe/fcitx_menu_probe.cpp`（試験専用Fcitx
+addon、製品header/binaryのコピーなし）をruntime image内でC++20ビルドし、`.so`と生成したaddon
+confを標準path（`/usr/lib/x86_64-linux-gnu/fcitx5/atokx3menupprobe.so`、`/usr/share/fcitx5/
+addon/atokx3menupprobe.conf`）へ読取専用mount、`Category=Module`で常駐させ、公開API
+`userInterfaceManager().lookupAction("atokx3-propertyaux")->activate(ic)`を通常入力セッション
+idle後に外部triggerで1世代1回だけ実行する。`FCITX_ADDON_DIRS`上書きは撤去し、製品addon・helper
+ともdistro標準探索でロードした。
+
+結果は`/tmp/opencode/installed-gtk2-real-20261016-11/summary.json`で`phase='installed_gtk2_pass'`。
+`input_mode_before='Ｒ漢'`、`input_mode_after='カナ漢'`、`input_mode_readback='カナ漢'`、
+`engine_input_mode_readback='カナ漢'`、`menu_action_triggered=True`（evidence
+`['action_exists=true','activate_complete=true']`、`gui_launch_method=
+'installed_fcitx_action_activate_openPropertyAux'`）、`first_commit_text='地'`＝
+`entry_text_after_gui={"text":"地"}`、`gui_exit_status=1`、`worker_exit_status=0`、
+`runtime_source_repo_visible=False`、`host_home_used=False`、`network_none=True`、
+`product_readonly=True`。
+
+`worker-frames.json`の実測。通常入力セッションはsession1（初回CREATE）、保存前`idx=7 session=1
+Ｒ漢`。編集中GUIはsession2（`idx=10` CREATE、保存前）。保存後`idx=289 session=1 カナ漢`が通常
+入力セッション自身の`MODE_GET`応答で、これが`engine_input_mode_readback`の唯一の根拠である。
+再オープンGUIはsession3（`idx=295` CREATE、保存後）の`idx=345 カナ漢`で、これが
+`input_mode_readback`である。両者は独立に取得し、GUI値を通常セッションへ複写していない。
+
+回帰は`sh tools/docker/check-fcitx5.sh`でnormal・ASanとも14/14PASS（`fcitx_installed_scope`を
+含む）。`python3 -m unittest discover -s tests/unit -p 'test_installed_gtk2_*.py'`は19件PASS
+（frame解析6件、controller isolation 5件を含む）。bundleは
+`sh tools/package/build-installer-bundle.sh`で再ビルドした。`-10`証跡は保持。commit/pushなし、
+host install・host設定変更・host GUI session接続なし。UIクリック座標は`-10`の`gui-window.png`
+実測（client原点`+385+365`）から`--ui-clicks 427,142 --ui-ok 472,507`。
+
+残: `tools/audit_repository.py --working-tree`は既存の未追跡`docs/.gui-trial.md.swp`（本作業の
+生成物ではない）で失敗する。本作業の追加ファイルは`tests/probe/fcitx_menu_probe.cpp`、
+`tests/unit/test_installed_gtk2_controller.py`のみで監査上は許可種別である。
+
+### 2026-10-16 最終文書整合と重複assert整理、親独立full acceptance確定
+
+本節は追記のみ（既存の証跡・本文は変更しない）。上記までの「検証中・未完」「pending」記述のうち、
+親の独立full acceptanceが確定した範囲をここで確定へ更新する。
+
+親の独立再実行 `/tmp/opencode/installed-gtk2-real-20261016-12`（正式bundle bridge
+`build/installer-propertyaux`、`ATOK_EXTERNAL_DIR='/home/khiyowa/ATOK for Linux X3/investigation'`）は
+EXIT0「PASS installed GTK2 settings: genuine GUI Save/readback, input, close, uninstall」。
+`-11`（担当）の保存証跡は不変。両者で設定GUIの保存・readback・通常入力・GUI終了後もFcitx生存・
+uninstall後のprivate store保持を確認した。純正メニュー起動は利用者環境の実tray右クリックではなく、
+試験専用Fcitx addonが登録済みの実action（`atokx3-propertyaux`）を公開API `activate` で呼んだもので、
+menu probe addonは製品header/binaryをコピーしない。host側Pythonはorchestrationとevidence検査のみを
+担い、stage/install/uninstallの実CLIは隔離controllerコンテナ内で host rootへ触れずに実行する。
+
+最新source同一の確定結果。親の `sh tools/docker/check-installer-tests.sh` は3＋19＋2と
+`tests/package/check_install.py` が全PASS。最新frame/controller unitを含む全Python unitは87/87PASS
+（runtime image＋ro headers＋tmpfs exec bridge）。最新engine mode-sync fix後の親独立fresh normal/ASanは
+`/tmp/opencode/installed-gtk2-parent-review-20261016/final-sync-{normal,asan}/`
+（core build ro repo・no host home・network none・user1000・tmpfs rw/exec、log
+`final-sync-{normal,asan}-ctest.log`）で各14/14EXIT0。
+
+時系列の区別（流用禁止）。先の`final-{normal,asan}`14/14はmode-sync fix前の結果であり、最新buildの
+結果として流用しない。担当の`sh tools/docker/check-fcitx5.sh`はnormal/ASanともtest 14/14PASSだが、
+末尾の`tools/audit_repository.py`ステップは既存の未追跡`docs/.gui-trial.md.swp`（本作業の生成物では
+ない）によりFAILするため、testPASSとauditFAILを区別しフルscript EXIT0とは断定しない。親の
+all-76-Python PASSは今回のframe/controller unit追加前の結果であり、現行は87である。
+
+重複assert整理。`tests/probe/check_installed_gtk2.py` に二重化していた`engine_input_mode_readback`
+比較（message付き）と`entry_text_after_gui`比較（`isinstance`/`dict` guard付き）をfirstの強いassertとして
+保持し、後続の完全重複2行のみを削除した。要件は弱化していない。test sourceの変更はこの2行削除のみ。
+
+未検証点（変更なしの保持）。native store上のDicUTは未対応、fresh DicUT経路は不変。host install・
+VM操作・実home接続は未承認。native Wayland/KWin・実デスクトップ・既存の実home・永続辞書／LE再起動後の
+保持・全設定項目は未確認。GTK2 runtime（legacy `libpangox-1.0.so.0`等）は別途承認済みruntimeの
+private path解決が必要で、preflightは欠落時に何も書かずに拒否する（fail-closed）。製品配布資産は
+repo非収録、host package/system変更なし、commit/pushなし。`docs/.gui-trial.md.swp`によるfull監査FAILは
+未解消として保持する。再現commandは `docs/vm-install-test.md` に記載した
+（`check_installed_gtk2.py --bridge build/installer-propertyaux --ui-clicks 427,142 --ui-ok 472,507`、
+座標はfixtureとGTK font依存で一般環境固定を保証しない）。

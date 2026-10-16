@@ -119,6 +119,11 @@ def main():
         again = run("--root", root, "--stage", stage, "--apply")
         assert again.returncode == 0, again.stderr
 
+        # Full asset assembly is deliberately fail-closed when the required
+        # GTK2 bridge was not explicitly supplied.
+        missing_bridge = run("--root", root, "--with-gtk2")
+        assert missing_bridge.returncode != 0 and "--propertyaux-bridge" in missing_bridge.stderr
+
         symlink_root = parent / "symlink-root"
         symlink_root.mkdir(mode=0o700)
         target = parent / "target-dir"

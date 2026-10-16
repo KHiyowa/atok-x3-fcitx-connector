@@ -12,8 +12,39 @@
 #include <sys/stat.h>
 #include <string_view>
 
+#ifndef ATOK_DEFAULT_GUI_LAUNCHER
+#define ATOK_DEFAULT_GUI_LAUNCHER "/usr/lib/atokx3/atokx3-tool.py"
+#endif
+#ifndef ATOK_DEFAULT_GUI_PYTHON
+#define ATOK_DEFAULT_GUI_PYTHON "/usr/bin/python3"
+#endif
+
 namespace atok {
 namespace {
+// Installed settings GUI: an absolute, real (lstat, so a final symlink is
+// rejected) file owned by root or this user, never group/other writable.
+// lstat still resolves symlinked directories such as the merged-/usr lib path,
+// which is what lets a root-installed launcher live under /usr/lib.
+// The loader interpreter must also be executable; the launcher script is read.
+bool safeInstalledFile(const std::string &path, bool requireExecutable) {
+    struct stat st{};
+    if (path.empty() || path[0]!='/' || lstat(path.c_str(),&st)<0 || !S_ISREG(st.st_mode)) return false;
+    if (st.st_uid!=0 && st.st_uid!=geteuid()) return false;
+    if (st.st_mode & 0022) return false;
+    if (requireExecutable) return (st.st_mode & 0111) && access(path.c_str(),X_OK)==0;
+    return access(path.c_str(),R_OK)==0;
+}
+// Distro interpreters are commonly symlinks into merged /usr (for example
+// /usr/bin/python3 -> python3.14), so the resolved target is validated here.
+// The launcher script itself still refuses a final symlink via
+// safeInstalledFile, keeping the engine and the standalone CLI consistent.
+bool safeInstalledInterpreter(const std::string &path) {
+    struct stat st{};
+    if (path.empty() || path[0]!='/' || stat(path.c_str(),&st)<0 || !S_ISREG(st.st_mode)) return false;
+    if (st.st_uid!=0 && st.st_uid!=geteuid()) return false;
+    if (st.st_mode & 0022) return false;
+    return (st.st_mode & 0111) && access(path.c_str(),X_OK)==0;
+}
 bool decodeInputMode(const Bytes &b, int &mode) {
     if (b.size()<12) return false;
     const auto ni=u32(b.data()+4), ns=u32(b.data()+8);
@@ -97,30 +128,10 @@ Engine::Engine(fcitx::Instance *instance)
     propertyNativeSaveOptIn_=nativeSaveEnv && std::string_view(nativeSaveEnv)=="1";
     const char *dicutInitialEnv=std::getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     const bool dicutInitialOptIn=dicutInitialEnv && std::string_view(dicutInitialEnv)=="1";
-    if (const char *path=std::getenv("ATOK_AUX_SOCKET"); path && *path) {
-        auxService_=std::make_unique<AuxService>(instance_->eventLoop(),
-            [this](Request q) { return client_.enqueue(std::move(q)); },
-            [this]() -> std::optional<AuxService::Binding> {
-                if (failed_ || !active_ || !created_ || !session_ || !context_.get()) return std::nullopt;
-                return AuxService::Binding{session_,epoch_};
-            },
-            [this]() -> uint32_t {
-                if (!nextSession_) return 0;
-                return nextSession_++;
-            },
-            [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, propertyModeOptIn_,
-            [this](bool ok) {
-                if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
-                modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
-                if (!active_ || resetChecking_) return;
-                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-                modeQueryPending_=client_.enqueue(std::move(q));
-                if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
-            }, propertyNativeSaveOptIn_,dicutInitialOptIn);
-        if (!auxService_->start(path)) {
+    const char *isolatedPath=std::getenv("ATOK_AUX_SOCKET");
+    if (isolatedPath && *isolatedPath) {
+        if (!startAuxService(isolatedPath, propertyModeOptIn_, propertyNativeSaveOptIn_, dicutInitialOptIn, false))
             FCITX_WARN() << "ATOK AUX endpoint unavailable; input service remains active";
-            auxService_.reset();
-        }
     }
     const char *dicutLauncher=std::getenv("ATOK_DICUT_LAUNCHER");
     const char *dicutSession=std::getenv("ATOK_DICUT_SESSION");
@@ -161,6 +172,46 @@ Engine::Engine(fcitx::Instance *instance)
         propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
         if (!propertyAuxAction_->registerAction("atokx3-propertyaux",&instance_->userInterfaceManager())) propertyAuxAction_.reset();
     }
+    // Installed settings mode: no fresh trial session required. It is granted
+    // when native mode is requested (explicitly via ATOK_FCITX_ENABLE_NATIVE=1,
+    // or automatically once a complete installed worker plus LE payload is
+    // safely detected), no explicit isolated worker socket is in use, and the
+    // installed launcher plus its interpreter are safely present. A launcher
+    // alone, or an explicit native disable, must never grant the installed
+    // endpoint or the GUI-local save role.
+    const char *nativeEnv=std::getenv("ATOK_FCITX_ENABLE_NATIVE");
+    // An explicit ATOK_FCITX_ENABLE_NATIVE always wins: "1" opts in and any other
+    // value, including "0", opts out. When it is unset, a safely detected
+    // installed payload enables installed mode so a normal installation needs no
+    // desktop environment edit.
+    nativeRequested_ = nativeEnv ? std::string_view(nativeEnv)=="1"
+                                 : NativeWorker::installedAvailable();
+    // An explicit isolated worker socket (ATOK_FCITX_SOCKET) takes priority over
+    // installed mode even when ATOK_AUX_SOCKET is absent, so the existing
+    // isolated input trial can never leak into the installed settings role.
+    const char *workerSocket=std::getenv("ATOK_FCITX_SOCKET");
+    const bool isolatedRequested = allow && std::string_view(allow)=="1" && workerSocket && *workerSocket;
+    const char *guiEnv=std::getenv("ATOKX3_GUI_LAUNCHER");
+    std::string guiLauncher=(guiEnv && *guiEnv) ? guiEnv : ATOK_DEFAULT_GUI_LAUNCHER;
+    if (!isolatedRequested && !propertyAuxAction_ && nativeRequested_ &&
+        safeInstalledFile(guiLauncher,false) && safeInstalledInterpreter(ATOK_DEFAULT_GUI_PYTHON)) {
+        std::string socketPath, error;
+        if (NativeWorker::installedGuiSocketPath(socketPath,error) &&
+            startAuxService(socketPath,false,true,false,true)) {
+            installedGui_=true;
+            guiLauncher_=guiLauncher;
+            guiPython_=ATOK_DEFAULT_GUI_PYTHON;
+            installedSocketPath_=socketPath;
+            propertyAuxAction_=std::make_unique<fcitx::SimpleAction>();
+            propertyAuxAction_->setShortText("ATOKプロパティ（設定）");
+            propertyAuxAction_->setIcon("preferences-system");
+            propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
+            if (!propertyAuxAction_->registerAction("atokx3-propertyaux",&instance_->userInterfaceManager())) propertyAuxAction_.reset();
+            else FCITX_INFO() << "ATOK installed settings GUI endpoint ready: " << socketPath;
+        } else if (!error.empty()) {
+            FCITX_WARN() << "ATOK installed settings GUI unavailable: " << error;
+        }
+    }
     reloadConfig();
     FCITX_INFO() << "ATOK isolated prototype uses inline client preedit";
     destroyWatcher_=instance_->watchEvent(fcitx::EventType::InputContextDestroyed,
@@ -174,10 +225,42 @@ Engine::Engine(fcitx::Instance *instance)
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
 }
+bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
+                             bool allowDicut, bool installed) {
+    auto service=std::make_unique<AuxService>(instance_->eventLoop(),
+        [this](Request q) { return client_.enqueue(std::move(q)); },
+        [this]() -> std::optional<AuxService::Binding> {
+            if (failed_ || !active_ || !created_ || !session_ || !context_.get()) return std::nullopt;
+            return AuxService::Binding{session_,epoch_};
+        },
+        [this]() -> uint32_t {
+            if (!nextSession_) return 0;
+            return nextSession_++;
+        },
+        [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, allowKanaSave,
+        [this](bool ok) {
+            if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
+            modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
+            if (!active_ || resetChecking_) return;
+            Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+            modeQueryPending_=client_.enqueue(std::move(q));
+            if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
+        }, allowNativeSave, allowDicut, installed);
+    if (!service->start(path)) return false;
+    auxService_=std::move(service);
+    return true;
+}
 void Engine::openPropertyAux() {
     if (!propertyAuxAction_ || failed_ || !created_ || !session_ || !client_.alive() ||
         client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK PropertyAux requires initialized idle input session";
+        return;
+    }
+    if (installedGui_) {
+        // The installed launcher owns its own private runtime, home and
+        // endpoint validation; no fresh trial session argument is passed.
+        fcitx::startProcess({guiPython_,guiLauncher_,"--socket",installedSocketPath_,
+                             "--owner-pid",std::to_string(getpid())});
         return;
     }
     fcitx::startProcess({propertyAuxPython_,propertyAuxLauncher_,propertyAuxSession_,propertyAuxDisplay_,propertyAuxXauthority_,
@@ -316,8 +399,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     if (!session_) {
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
         const char *path=std::getenv("ATOK_FCITX_SOCKET");
-        const char *native=std::getenv("ATOK_FCITX_ENABLE_NATIVE");
-        const bool useNative=(!allow || std::string_view(allow)!="1" || !path) && native && std::string_view(native)=="1";
+        const bool useNative=(!allow || std::string_view(allow)!="1" || !path) && nativeRequested_;
         if ((!allow || std::string_view(allow)!="1" || !path) && !useNative) {
             FCITX_WARN() << "ATOK requires an explicit isolated socket or native-worker opt-in"; return;
         }
@@ -326,6 +408,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (!client_.alive()) {
             if (useNative) {
                 if (!nativeWorker_) nativeWorker_=std::make_unique<NativeWorker>();
+                nativeWorker_->setInstalledGui(installedGui_);
                 std::string error;
                 if (!nativeWorker_->start(error)) { FCITX_ERROR() << "ATOK native worker: " << error; session_=0; return; }
                 workerStarting_=true; active_=true;
@@ -342,7 +425,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                             else {
                                 const bool focused=active_;
                                 client_.enqueue({Focus,session_,integers({focused ? 1u : 0u}),epoch_});
-                                if (focused && (propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_) {
+                                if (focused && modeReadbackEnabled() && !modeKnown_) {
                                     Request query{AuxGet,session_,modeQueryPayload(),epoch_}; query.inputModeQuery=true;
                                     modeQueryPending_=client_.enqueue(std::move(query)); modeReplySeen_=false; queriedMode_=-1;
                                     if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
@@ -378,7 +461,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     handoffReady_=false;
     if (!resetChecking_) {
         client_.enqueue({Focus, session_, integers({1}), epoch_});
-        if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_ && !modeQueryPending_) {
+        if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
         }
@@ -455,7 +538,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && !modeKnown_) ||
+    if (modeQueryPending_ || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
         if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -548,7 +631,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 return;
             }
             client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
-            if ((propertyModeOptIn_ || propertyNativeSaveOptIn_) && active_ && !modeKnown_ && !modeQueryPending_ &&
+            if (modeReadbackEnabled() && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;

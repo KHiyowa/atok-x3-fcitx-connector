@@ -21,8 +21,12 @@ def main():
     external = assets()
     addon = ROOT / "build/fcitx5/atokx3.so"
     worker = ROOT / "build/worker/atok-worker"
+    bridge = ROOT / "build/installer-propertyaux"
     assert addon.is_file(), "build the current Fcitx addon before checking the stage bundle"
     assert worker.is_file(), "build the native worker before checking the stage bundle"
+    required_bridge = ("propertyaux-launcher", "libiiimcf.so.3", "libiiimp.so.1")
+    assert all((bridge / name).is_file() and not (bridge / name).is_symlink() for name in required_bridge), \
+        "build the GTK2 PropertyAux bridge with tools/package/build-installer-bundle.sh"
     base = external / "root/opt/atokx3/lib/server"
     update = external / "update/opt/atokx3/lib/server"
     with tempfile.TemporaryDirectory(prefix="atok-stage-check-", dir="/tmp/opencode") as temporary:
@@ -66,7 +70,8 @@ def main():
 
         dry = subprocess.run([sys.executable, str(ROOT / "tools/package/stage_runtime.py"),
                               str(external), str(target), "--addon", str(addon),
-                              "--worker", str(worker), "--dry-run"], text=True, capture_output=True)
+                              "--worker", str(worker), "--with-gtk2", "--propertyaux-bridge", str(bridge),
+                              "--dry-run"], text=True, capture_output=True)
         assert dry.returncode == 0, dry.stdout + dry.stderr
         assert "atokx3core.so" in dry.stdout and "atokx3de.so" in dry.stdout
         assert not target.exists()
@@ -76,7 +81,8 @@ def main():
 
         result = subprocess.run([sys.executable, str(ROOT / "tools/package/stage_runtime.py"),
                                  str(external), str(target), "--addon", str(addon),
-                                 "--worker", str(worker)], text=True, capture_output=True)
+                                 "--worker", str(worker), "--with-gtk2", "--propertyaux-bridge", str(bridge)],
+                                text=True, capture_output=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert (simulated / "var/run").is_symlink()
         assert (simulated / "var/run/sentinel").read_text(encoding="utf-8") == "keep runtime tree\n"
@@ -93,6 +99,10 @@ def main():
         assert (target / "usr/share/fcitx5/addon/atokx3.conf").is_file()
         assert (target / "usr/share/fcitx5/inputmethod/atokx3.conf").is_file()
         assert (target / "usr/share/atokx3/kana-us-mac.xkb").is_file()
+        assert sha(target / "usr/lib/atokx3/gtk2/propertyaux-launcher") == sha(bridge / "propertyaux-launcher")
+        assert (target / "usr/lib/atokx3/atokx3-tool.py").is_file()
+        assert (target / "opt/atokx3/lib/client/xaux/PropertyAux").is_file()
+        assert (target / "usr/lib/atokx3/installed-gui.json").is_file()
         for forbidden in ("qt_settings.py", "schema.json", "policy.bin", "launch_fcitx.py"):
             assert not any(path.name == forbidden for path in target.rglob("*")), forbidden
         for name in ("atokx3core.so", "atokx3de.so"):
@@ -105,7 +115,8 @@ def main():
 
         refused = subprocess.run([sys.executable, str(ROOT / "tools/package/stage_runtime.py"),
                                   str(external), str(target), "--addon", str(addon),
-                                  "--worker", str(worker)], text=True, capture_output=True)
+                                  "--worker", str(worker), "--with-gtk2", "--propertyaux-bridge", str(bridge)],
+                                 text=True, capture_output=True)
         assert refused.returncode == 2
         assert sentinel.read_text(encoding="utf-8") == "must remain unchanged\n"
         print("PASS isolated stage layout / core+de allowlist / existing /var/run -> /run symlink sentinel")

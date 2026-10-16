@@ -100,7 +100,11 @@ def cmake_paths():
     return result
 
 
-def assemble(assets_root, destination):
+def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False):
+    if not with_gtk2:
+        raise ValueError("system assembly requires --with-gtk2")
+    if propertyaux_bridge is None:
+        raise ValueError("system assembly requires --propertyaux-bridge DIR")
     atok = assets_root / "ATOKX3"
     up2 = assets_root / "atokx3up2"
     for item in (atok, up2):
@@ -126,11 +130,13 @@ def assemble(assets_root, destination):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"required built executable/module missing: {path}")
     stage = destination / "stage"
-    run([sys.executable, str(ROOT / "tools/package/stage_runtime.py"), str(product), str(stage),
+    command = [sys.executable, str(ROOT / "tools/package/stage_runtime.py"), str(product), str(stage),
          "--addon", str(addon), "--worker", str(worker),
          "--fcitx-addon-dir", paths["FCITX_ADDON_DIR"],
          "--fcitx-data-dir", paths["FCITX_DATA_DIR"],
-         "--lib-dir", paths["LIBDIR"], "--data-dir", paths["DATADIR"]])
+         "--lib-dir", paths["LIBDIR"], "--data-dir", paths["DATADIR"], "--with-gtk2"]
+    command += ["--propertyaux-bridge", str(propertyaux_bridge)]
+    run(command)
     return stage, paths
 
 
@@ -139,6 +145,29 @@ def safe_relative(path):
     if relative.is_absolute() or not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
         raise ValueError(f"unsafe install-relative path: {path}")
     return pathlib.Path(*relative.parts)
+
+
+def validate_gtk2_stage(stage):
+    """Require a complete GTK2 payload before any system-root write."""
+    metadata_files = list(stage.glob("usr/lib/**/atokx3/installed-gui.json"))
+    if len(metadata_files) != 1:
+        raise ValueError("system install stage must contain exactly one installed-gui.json under usr/lib")
+    if not stat.S_ISREG(metadata_files[0].lstat().st_mode):
+        raise ValueError("installed-gui.json must be a regular non-symlink file")
+    installed_lib = metadata_files[0].parent
+    required = [stage / "opt/atokx3/lib/client/xaux/PropertyAux"] + [
+        installed_lib / relative for relative in (
+            "atokx3-tool.py", "gtk2/propertyaux-launcher",
+            "gtk2/libiiimcf.so.3", "gtk2/libiiimp.so.1")]
+    missing = [str(path.relative_to(stage)) for path in required
+               if not path.exists() or not stat.S_ISREG(path.lstat().st_mode)]
+    if missing:
+        raise ValueError("system install stage lacks required GTK2 PropertyAux files: " + ", ".join(missing))
+    layout = json.loads(metadata_files[0].read_text(encoding="utf-8"))
+    bridge_dir = layout.get("bridge_dir")
+    expected_bridge = "/" + str(installed_lib.relative_to(stage) / "gtk2")
+    if layout.get("version") != 1 or layout.get("product_root") != "/opt/atokx3" or bridge_dir != expected_bridge:
+        raise ValueError("system install stage has invalid installed-gui.json metadata")
 
 
 def preflight(root, files):
@@ -334,6 +363,9 @@ def main():
                         help="system root; non-/ roots are restricted to /tmp/opencode for tests")
     parser.add_argument("--stage", type=pathlib.Path,
                         help="use an existing staged tree (for isolated install/uninstall tests)")
+    parser.add_argument("--with-gtk2", action="store_true", help="required GTK2 PropertyAux integration (mandatory for assembly)")
+    parser.add_argument("--propertyaux-bridge", type=pathlib.Path,
+                        help="external prepared PropertyAux bridge directory (three runtime artifacts)")
     args = parser.parse_args()
     root_arg = args.root.expanduser()
     if root_arg.is_symlink():
@@ -361,6 +393,10 @@ def main():
             raise ValueError("stage must be a separate external tree and must not overlap install root")
         if not stage.is_dir():
             raise ValueError("stage must be a real directory")
+        if install_root == pathlib.Path("/"):
+            from dependency_preflight import require_runtime
+            require_runtime(install_root)
+            validate_gtk2_stage(stage)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not files:
@@ -373,6 +409,13 @@ def main():
         install(install_root, stage)
         return
     assets_root = args.assets_root.expanduser().resolve(strict=True)
+    if not args.with_gtk2:
+        raise ValueError("system bundle installation requires --with-gtk2")
+    if args.propertyaux_bridge is None:
+        raise ValueError("system bundle installation requires --propertyaux-bridge DIR")
+    if install_root == pathlib.Path("/"):
+        from dependency_preflight import require_runtime
+        require_runtime(install_root)
     if assets_root == ROOT or ROOT in assets_root.parents:
         raise ValueError("product directories must remain outside the repository")
     if install_root != pathlib.Path("/") and (assets_root == install_root or assets_root in install_root.parents or install_root in assets_root.parents):
@@ -384,7 +427,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="atokx3-fcitx-install-", dir="/tmp") as temporary:
         workspace = pathlib.Path(temporary)
-        stage, paths = assemble(assets_root, workspace)
+        stage, paths = assemble(assets_root, workspace, args.propertyaux_bridge, args.with_gtk2)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not args.apply:

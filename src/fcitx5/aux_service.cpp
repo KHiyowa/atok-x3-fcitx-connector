@@ -16,6 +16,9 @@
 namespace atok {
 namespace {
 constexpr uint32_t WireError=104, WireDone=105;
+// Installed settings role: the wire type that creates a native-store GUI
+// context. Kept local so the shared client protocol header stays untouched.
+constexpr uint32_t wireCreateNativeGui=15;
 bool diag() { const char *v=std::getenv("ATOK_IPC_DIAG"); return v && std::strcmp(v,"1")==0; }
 void log(const char *event,uint32_t id=0,uint32_t sid=0,uint32_t type=0,uint64_t tag=0,uint64_t generation=0) {
     if (diag()) std::fprintf(stderr,"ATOK_IPC_DIAG component=gui event=%s id=%u session=%u type=%u auxTag=%llu generation=%llu\n",event,id,sid,type,(unsigned long long)tag,(unsigned long long)generation);
@@ -109,8 +112,8 @@ bool validDicutPayload(const Bytes &p) {
     return off==p.size();
 }
 }
-AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave, bool allowDicutInitialView)
-    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), allowNativeSave_(allowNativeSave), allowDicutInitialView_(allowDicutInitialView), saveCallback_(std::move(saveCallback)) {}
+AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave, bool allowDicutInitialView, bool installed)
+    : loop_(loop), enqueue_(std::move(enqueue)), bindingGetter_(std::move(binding)), allocate_(std::move(allocate)), cancelQueued_(std::move(cancel)), allowKanaSave_(allowKanaSave), allowNativeSave_(allowNativeSave), allowDicutInitialView_(allowDicutInitialView), installed_(installed), saveCallback_(std::move(saveCallback)) {}
 AuxService::~AuxService() { close(); }
 bool AuxService::start(const std::string &path) {
     if (listener_>=0 || path.empty() || path[0]!='/' || path.size()>=sizeof(sockaddr_un::sun_path)) return false;
@@ -231,7 +234,11 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         uint64_t tag=0; if (!allocateTag(tag)) return false;
         routes_[tag]={generation_,id,sid,worker,type,0};
         log("lifecycle_create",id,sid,type,tag,generation_);
-        Request q{(allowKanaSave_ || allowNativeSave_) ? CreateGui : Create,worker,{}}; q.auxTag=tag;
+        // Installed settings must request the explicit native-store GUI role;
+        // fresh trial kana/native opt-ins never imply that capability.
+        const uint32_t create=installed_ ? wireCreateNativeGui :
+            ((allowKanaSave_ || allowNativeSave_) ? CreateGui : Create);
+        Request q{create,worker,{}}; q.auxTag=tag;
         if (!enqueue_(std::move(q))) { routes_.erase(tag); guiWorkerSession_=0; guiCreatePending_=false; return false; }
         return true;
     }

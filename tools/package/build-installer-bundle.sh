@@ -22,7 +22,7 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
     --mount "type=bind,source=$root,target=/work" \
     --mount "type=bind,source=$atok,target=/assets/ATOKX3,readonly" \
     --workdir /work --env PYTHONDONTWRITEBYTECODE=1 "$test_image" \
-      sh -c 'python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh'
+      sh -c 'python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_PROPERTYAUX_BUILD_DIR=/work/build/installer-propertyaux sh tools/build_propertyaux.sh'
 docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
     --security-opt=no-new-privileges --user=1000:1000 \
     --tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m,uid=1000,gid=1000 \

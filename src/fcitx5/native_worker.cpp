@@ -67,6 +67,21 @@ std::string configuredPath(const char *variable, const char *fallback) {
     return value && value[0] == '/' ? value : fallback;
 }
 
+// A safe installed asset is an absolute, real (lstat, so a final symlink is
+// rejected while merged-/usr intermediate symlinks still resolve), regular file
+// owned by root or this user and never group/other writable. The worker must be
+// executable, the LE module only readable. This never spawns, executes or loads
+// the asset; it only inspects it.
+bool safeInstalledAsset(const std::string &path, bool executable) {
+    struct stat st{};
+    if (path.empty() || path[0] != '/' || lstat(path.c_str(), &st) < 0 || !S_ISREG(st.st_mode))
+        return false;
+    if (st.st_uid != 0 && st.st_uid != geteuid()) return false;
+    if (st.st_mode & 0022) return false;
+    if (executable) return (st.st_mode & 0111) && access(path.c_str(), X_OK) == 0;
+    return access(path.c_str(), R_OK) == 0;
+}
+
 bool privateRuntime(std::string &directory, std::string &error) {
     const char *runtime = std::getenv("XDG_RUNTIME_DIR");
     if (!runtime || runtime[0] != '/') {
@@ -119,10 +134,26 @@ NativeWorker::NativeWorker()
       lePath_(configuredPath("ATOKX3_LE_MODULE", ATOK_DEFAULT_LE_PATH)) {}
 NativeWorker::~NativeWorker() { stop(); }
 
+bool NativeWorker::installedAvailable() {
+    // Detect a complete installed payload from the configured overrides or the
+    // compiled-in default paths only. The installer drops the worker and LE into
+    // the system library directory, so their presence is what lets installed
+    // settings mode turn on without the user editing the desktop environment.
+    return safeInstalledAsset(configuredPath("ATOKX3_NATIVE_WORKER", ATOK_DEFAULT_WORKER_PATH), true) &&
+           safeInstalledAsset(configuredPath("ATOKX3_LE_MODULE", ATOK_DEFAULT_LE_PATH), false);
+}
+
 std::string NativeWorker::settingsSocketPath() {
     std::string directory, error;
     if (!privateRuntime(directory, error)) return {};
     return directory + "/settings.sock";
+}
+
+bool NativeWorker::installedGuiSocketPath(std::string &path, std::string &error) {
+    std::string directory;
+    if (!privateRuntime(directory, error)) return false;
+    path = directory + "/aux.sock";
+    return true;
 }
 
 bool NativeWorker::start(std::string &error) {
@@ -146,14 +177,28 @@ bool NativeWorker::start(std::string &error) {
     if (!privateStore(storePath_,error)) return false;
 
     std::vector<std::string> environment = childEnvironment();
+    if (installedGui_) {
+        // The installed settings GUI may save through this worker only.
+        bool replaced = false;
+        constexpr std::string_view save = "ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=";
+        for (auto &entry : environment) {
+            if (entry.starts_with(save)) { entry = "ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1"; replaced = true; }
+        }
+        if (!replaced) environment.emplace_back("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1");
+    }
     std::vector<char *> envp;
     envp.reserve(environment.size() + 1);
     for (auto &entry : environment) envp.push_back(entry.data());
     envp.push_back(nullptr);
     char nativeStore[]="--native-store";
-    char *argv[] = {executable_.data(), lePath_.data(), socketPath_.data(), nativeStore,storePath_.data(),nullptr};
+    char nativeGui[]="--native-gui";
+    std::vector<char *> argv{executable_.data(), lePath_.data(), socketPath_.data(), nativeStore, storePath_.data()};
+    // Only the installed settings role adds the sixth argument; the plain
+    // native startup contract (LE socket --native-store store) is unchanged.
+    if (installedGui_) argv.push_back(nativeGui);
+    argv.push_back(nullptr);
     pid_t child = -1;
-    int rc = posix_spawn(&child, executable_.c_str(), nullptr, nullptr, argv, envp.data());
+    int rc = posix_spawn(&child, executable_.c_str(), nullptr, nullptr, argv.data(), envp.data());
     if (rc != 0) {
         error = std::string("cannot start native ATOK worker: ") + std::strerror(rc);
         return false;

@@ -1,5 +1,81 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-16 インストーラGTK2設定GUI統合（隔離コンテナ検証まで完了）
+
+インストール済みGTK2設定GUIまでの新実装をworking treeへ反映済み。使い捨てDockerコンテナ内の
+隔離された実インストールで設定GUIの一巡（設定変更・保存・通常入力・GUI終了後もFcitx生存・
+uninstall後のstore保持）まで確認した。ただしnative Wayland/KWin・実デスクトップ・既存の実home・
+永続辞書／LE再起動後の保持・全設定項目は未確認で、host/VM installは未承認のまま。
+
+IPC: 新type 15 `CREATE_NATIVE_GUI`（worker内 `ROLE_NATIVE_PROPERTYAUX`）。worker起動引数が
+`LE.so sock --native-store /private/store --native-gui` の6引数形式のときだけ有効で、環境変数では
+有効化できない。type 11 `NATIVE_SAVE`はこのroleで別opt-in `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`
+とpinned native storeを要求する。従来5引数`--native-store`／通常3引数のfresh role／従来
+CREATE_GUI roleのgateは変更していない。Profile Getの辞書セット補完はnative store rootの
+dup fd（`host_native_store_dup()`）で読み、fresh tmpfs attestationは一切再利用しない。
+native store上のDicUTは未対応、fresh DicUT経路は不変。詳細は `docs/ipc-v1.md`。
+
+担当worker報告: Docker bookwormで `tests/unit/test_readonly_fop.sh`、`test_native_store.sh`、
+`make worker check-ipc`、`tests/ipc/check_native_gui.py --worker-binary build/worker/atok-worker`
+がPASS（実LEでnative Save／Finish／Get readback、legacy/normal role拒否を確認）。
+
+ただし`check_dicset_compat.py`はexternal caseが`assets()/connector-stores`へ書き込むため、
+製品treeが読取専用の条件でEROFSとなり**コマンド自体が失敗**した。これは条件の限界ではなく
+製品ro条件とcase要求の不整合による未完了で、fresh部分PASS（`--worker-binary`実行）と
+external部分未完を区別し、`make worker check-ipc`を含むsuite全体が成功したとは扱わない。
+
+親の追加実測: bookworm（repo ro／network無効／UID1000／tmpfs `/tmp`・`/tmp/opencode`）で
+`python3 -m unittest discover -s tests/unit -p 'test_installed_gtk2*.py'` 3/3PASS、
+`python3 tests/package/check_install.py` PASS。親の初回fresh normal CMakeビルド
+`/tmp/opencode/installed-gtk2-parent-review-20261016/normal`は13CTest中3FAILでしたが、原因は
+「並行編集途中のsource」ではありません。`fcitx_ipc`と`fcitx_installed_gui`は親scratchの`/tmp`が
+noexecでmock workerを起動できなかった環境要因、`fcitx_installed_menu`は`/usr/bin/python3`
+（`python3.14`へのsymlink）をinterpreter安全検査が誤って拒否していた実bugで、interpreter検査は
+statベースに修正済みです。`exec`付きtmpfsで再実測したfresh normal/ASanの14CTest
+（`/tmp/opencode/installed-gtk2-auto-20261016/{normal,asan}`、新`fcitx_installed_scope`を含む）は
+各14/14PASSです。
+
+installer staging: `stage_runtime.py --with-gtk2 --propertyaux-bridge DIR` が3成果物
+（`propertyaux-launcher`, `libiiimcf.so.3`, `libiiimp.so.1`）と純正 `lib/client`（`PropertyAux`）を
+stageし、`installed-gui.json`、standalone launcher `atokx3-tool.py`、multiarch lib配下の
+`atokx3/gtk2/` を配置する。既定stageはbridgeなしでは拒否、`--propertyaux-bridge`単独も拒否。
+launcherはアドオンが起動したAuxServiceのendpoint（private runtime配下`aux.sock`）へ接続し、
+private homeとno-session-busで純正GTK2ツールを起動、通常設定は変更しない。
+インストール済みアドオンは`ATOK_FCITX_ENABLE_NATIVE`未設定時に既定pathの現行workerとLEを安全検査
+（絶対path・最終symlinkなし・rootまたは本人所有・group/other書込みなし・workerは実行可、LEは読取可）
+のうえで検出すればnative起動を自動選択（明示`=1`は要求、明示`=0`は無効化、隔離socketがあれば優先）。
+設定GUIの登録はこれに加えて安全なlauncherとinterpreterがそろう場合のみ自動で、launcher単独では
+登録しません。
+GTK2依存preflight（`dependency_preflight.py`）は`ldconfig -p`を調べるだけでパッケージ導入も
+`ldd`実行もしない。legacy PangoX sono名`libpangox-1.0.so.0`はUbuntu 26.04の通常packageでは
+供給されず、承認済みの別ライセンスruntimeをprivate pathで解決させる必要がある。欠落時は
+未インストールとしてpreflightが拒否する。完全に簡単なinstallが成立したとは称さない。
+
+container内の使い捨てDocker imageへ`/`を対象に実インストールする検証は許可済みで、host/VM
+installとは混同しない（host package・Fcitx profile・Wayland/X11 session・user dataへ触れない）。
+手順・依存・rollbackは `docs/vm-install-test.md` を参照。host/VM操作と実home接続は明示承認まで
+行わない。製品配布資産はrepo非収録、commit/pushは行わない。
+
+隔離コンテナ実装試験（2026-10-16最終）: `/tmp/opencode/installed-gtk2-real-20261016-11`（担当）と
+同`-12`（親の独立再実行、正式bundle bridge `build/installer-propertyaux`）がEXIT0
+「PASS installed GTK2 settings: genuine GUI Save/readback, input, close, uninstall」。
+純正設定GUIの起動は利用者環境での実tray右クリックではなく、試験専用Fcitx addonが登録済みの実
+action（`atokx3-propertyaux`）を公開API `activate` で呼ぶ。通常入力セッションが保存後のカナ漢
+モードを自身のMODE_GETで観測（`engine_input_mode_readback`）し、再表示GUIのreadbackは別sessionから
+独立取得してGUI値を通常セッションへ複写しない。設定保持の再表示とuninstall後のprivate store保持は
+確認済み。再現command・bridge/座標依存（`fixture`とGTK font依存で一般環境固定を保証しない、
+screenshot観測が必要）・host側はorchestrationのみで実CLIはコンテナ内実行という役割分担は
+`docs/vm-install-test.md`。
+
+最新source同一の確定結果: 親の`sh tools/docker/check-installer-tests.sh`は3＋19＋2と
+`tests/package/check_install.py`が全PASS、最新frame/controller unitを含む全Python unitは87/87PASS。
+最新engine mode-sync fix後の親独立fresh normal/ASanは
+`/tmp/opencode/installed-gtk2-parent-review-20261016/final-sync-{normal,asan}/`（core build ro repo・
+no host home・network none・user1000・tmpfs rw/exec、log `final-sync-{normal,asan}-ctest.log`）で
+各14/14EXIT0。先の`final-{normal,asan}`14/14はmode-sync fix前の結果であり、最新buildの結果として
+流用しない。既存の未追跡`docs/.gui-trial.md.swp`（本作業の生成物ではない）による
+`tools/audit_repository.py --working-tree`のfull監査FAILは未解消のまま保持する。
+
 ## 2026-10-15 mainへのinstaller移植状況
 
 installer staging/system install toolingをmain `1ec24b1`を土台に移植済み。
