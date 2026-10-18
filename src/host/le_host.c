@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "le_host.h"
+#include "account.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +84,8 @@ static void link_sessions(void)
 }
 int host_open(const char *path,atok_output_fn fn)
 {
+    const char *user_name=host_account_name();
+    if (!user_name) { fputs("LE host: cannot resolve worker account\n",stderr); return -1; }
     output=fn;
     void *module=dlopen(path,RTLD_LAZY);
     if (!module) { fprintf(stderr,"dlopen: %s\n",dlerror()); return -1; }
@@ -108,10 +111,10 @@ int host_open(const char *path,atok_output_fn fn)
     if (!methods->if_OpenIF(&interface)) return -1;
     opened=1;
     desktop=(iml_desktop_t){0}; desktop.If=&interface;
-    desktop.user_name="probe"; desktop.host_name="localhost";
+    desktop.user_name=(char *)user_name; desktop.host_name="localhost";
     desktop.display_id="ipc"; desktop.client_group="connector";
     interface.desktop_list=&desktop; interface.desktop_count=1;
-    IMArg user[]={{UI_USER_NAME,"probe"},{UI_HOST_NAME,"localhost"},
+    IMArg user[]={{UI_USER_NAME,(char *)user_name},{UI_HOST_NAME,"localhost"},
         {UI_DISPLAY_ID,"ipc"},{UI_PROTOCOL_TYPE,UI_PROTOCOL_TYPE_IIIMP},
         {UI_CLIENT_TYPE,UI_CLIENT_TYPE_UNKNOWN},{UI_OS_NAME,"Linux"},
         {UI_OS_ARCH,"i386"},{UI_OS_VERSION,"prototype"},{UI_CLIENT_GROUP,"connector"}};

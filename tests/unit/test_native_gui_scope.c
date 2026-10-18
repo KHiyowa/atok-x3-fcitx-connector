@@ -157,8 +157,9 @@ int main(void)
     int sfd=host_native_store_dup(); assert(sfd>=0);
     assert(mkdirat(sfd,"users",0700)==0);
     int ufd=openat(sfd,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(ufd>=0);
-    assert(mkdirat(ufd,"probe",0700)==0);
-    int pfd2=openat(ufd,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(pfd2>=0);
+    const char *user_name=host_account_name(); assert(user_name);
+    assert(mkdirat(ufd,user_name,0700)==0);
+    int pfd2=openat(ufd,user_name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(pfd2>=0);
     int wfd=openat(pfd2,"atokx3.aen",O_WRONLY|O_CREAT|O_EXCL,0600); assert(wfd>=0);
     assert(write(wfd,profile,sizeof(profile)-1)==(ssize_t)(sizeof(profile)-1));
     close(wfd); close(pfd2); close(ufd); close(sfd);

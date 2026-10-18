@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "../host/le_host.h"
+#include "../host/account.h"
 #include "../host/native_store.h"
 #include "../host/readonly_policy.h"
 #include "../ipc/wire.h"
@@ -64,7 +65,9 @@ static int attest_fresh_store(void)
     int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); int saved=errno; close(root);
     if (users<0) return saved==ENOENT;
     if (fstat(users,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(users); return 0; }
-    int probe=openat(users,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); saved=errno; close(users);
+    const char *user_name=host_account_name();
+    if (!user_name) { close(users); return 0; }
+    int probe=openat(users,user_name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); saved=errno; close(users);
     if (probe<0) return saved==ENOENT;
     if (fstat(probe,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(probe); return 0; }
     int fd=openat(probe,"atokx3.aen",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -88,13 +91,15 @@ static int dicut_session(uint32_t id)
 static int read_profile_file(int root,dicset_profile **out)
 {
     /* root is an already validated private directory fd. Re-check owner/mode for
-     * the whole users/probe/atokx3.aen chain, then race-check the read. */
+     * the whole users/<account>/atokx3.aen chain, then race-check the read. */
     struct stat st;
     if (fstat(root,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0022)) return -1;
     int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
     if (users<0) return -1;
     if (fstat(users,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(users); return -1; }
-    int probe=openat(users,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(users);
+    const char *user_name=host_account_name();
+    if (!user_name) { close(users); return -1; }
+    int probe=openat(users,user_name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); close(users);
     if (probe<0) return -1;
     if (fstat(probe,&st)<0 || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) { close(probe); return -1; }
     int fd=openat(probe,"atokx3.aen",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -663,6 +668,7 @@ int main(int argc,char **argv)
     else {
         fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store [--native-gui]]\n",argv[0]); return 2;
     }
+    if (!host_account_name()) { fputs("Cannot resolve worker account\n",stderr); return 2; }
     if (argc>=5 && host_native_store(argv[4])<0) { perror("private native store"); return 2; }
     native_gui_enabled=native_gui_arg;
     fresh_store_attested=!host_native_mode() && (allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
