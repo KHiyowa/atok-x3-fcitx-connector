@@ -1,5 +1,11 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-18 VM検証更新: 利用者の明示承認で本VMへインストール後、固定ユーザー名 `probe` による
+worker起動クラッシュを修正し、撤去・再インストールしました。LEへのユーザー名とprofile読取先は
+実効UIDのNSSアカウント名を使用します。`probe` のない隔離コンテナで実LEの入力・確定・設定
+Save/readbackを確認済みですが、修正後の実デスクトップ入力は未確認です。以下の「未承認」等は
+2026-10-16時点の記録です。詳細は `docs/evidence/REPORT.md` の2026-10-18追記を参照。
+
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
 現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオン＋インストール済みGTK2設定GUI** まで。
 単一contextのheadless入力検証済み。インストール済みGTK2設定GUIは、使い捨てDockerコンテナ内でのみ

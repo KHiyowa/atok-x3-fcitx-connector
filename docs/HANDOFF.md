@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+最新VMフィードバック（2026-10-18再インストール後）:
+[`vm-feedback-20261018.md`](vm-feedback-20261018.md)。23:38:09のworker切断は新coreなし、
+無通信10秒EXIT10経路を隔離再現（GUI原因は未確定）。DicUTはmain未取込ではなくinstalled/native未統合。
+利用者は開発環境で修正する方針で、このVMでは追加修正・再インストールを行わない。
+
+## 2026-10-18 VMインストールと固定ユーザー名クラッシュ修正
+
+利用者の明示承認で本VMへインストールし、workerの固定 `probe` identityが原因の起動時SIGSEGVを
+修正して、インストーラで撤去・再インストール済み（71ファイルの整合性確認済み）。ユーザーデータ・
+Fcitx profile・GTK2依存パッケージは保持。Fcitx5の再起動は利用者が手動で行う。
+`src/host/account.h` が実効UIDからNSSアカウント名を取得・検証・複写し、LEのdesktop/UI_USER_NAMEと
+workerのfresh attestation／native profile読取が同じ名前を使用する。USER/LOGNAMEには依存しない。
+アカウント不明は起動拒否し、socket権限・peer UID・storeのsymlink等の検査は維持する。
+`probe` のないUID1000 `vmtester` の隔離コンテナで新 `tests/ipc/check_account.py` による実LEの
+入力・確定・native GUI roleのSave/readbackをPASS。単体試験とinstaller回帰もPASS。
+修正後のnative Wayland/XWayland GUI入力は未確認。別件のFcitx5本体SIGSEGVは未解決。
+以下の「host/VM未承認」は過去時点の記録。詳細・試験の制限は `docs/evidence/REPORT.md` の追記を参照。
+
 ## 2026-10-16 インストーラGTK2設定GUI統合（隔離コンテナ検証まで完了）
 
 インストール済みGTK2設定GUIまでの新実装をworking treeへ反映済み。使い捨てDockerコンテナ内の
