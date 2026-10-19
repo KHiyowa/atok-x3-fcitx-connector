@@ -5390,3 +5390,50 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
 - `/tmp` の7.7GB tmpfsが満杯になったため後半の生成物は `/var/tmp` を使用し、既存証跡は削除しなかった。
   本追記前のREPORT先頭502711 bytes、SHA256
   `7ea3f42b819f591940381b4bdaa9bc6f3732573262c1d9cf3df02e2a075eede8` を保全する。
+
+### 2026-10-20 続報: 省入力の実LE再現を親も確認、内部解析は追加委譲
+
+- 初回担当のFINDINGSが到着。factory設定の非空行を持つ状態でも31キーGetが空になり、
+  Saveはラベル付き4fieldを保持、worker再起動でもGet空、空Saveで既存値を消すという切り分けを報告した。
+  ただし担当は再委譲のdepth limitを理由に、予定したLE内部の逆アセンブルを未実施だったと明示した。
+  よって初回の「調査完了」を内部原因の確定とは扱わない。
+- 親が `/var/tmp/atok-shonyuryoku-readback-parent-20261020-01/check.py` を書き、
+  同担当の再現sequenceへ独立client／assertを追加してDocker内で再実行した。使用workerは親の
+  新独立build `1f4a384969aa288a25566d04b5c349bdcddef46cbb0dc6ab8b7710a1e8648d5c`。
+  network none／製品ro／private tmpfs fresh store／synthetic passwd／UID1000を維持した。
+- 親clientは生wireを切り詰めず `run-01/ipc.jsonl` に記録し、31キー名・status・token・全空値、
+  初期storeの5項目、駅名ON Save後の表示名を含む値と他4項目の保持、同storeの新worker、
+  空Save後の全30枠空値をassertしてPASS。段階store内容も `parent-check-01.log` に保存した。
+  元の初回probeはhexを400文字で切り詰め、詳細recordをstdoutだけに出していたため、
+  そのsummary.jsonのokだけで全キーの独立照合成功とは扱わなかった。
+- 確認したのは**保存失敗ではなく読み戻し不良**と、その空値の再保存による消去。
+  空欄再表示のままOK保存しないよう注意する。実VMの既存storeが既に消去されているとは断定せず、
+  実ホーム読取り・書換え・factory値の復元は行っていない。純正GUIのこの項目の実クリックは未追加。
+- 保存値の4field・表示名保持は実測できたが、それだけで正しいGet応答もINIそのままとは確定しない。
+  電子辞典でSaveとGetの末尾形式が違った経験を踏まえ、formatter／fallbackの根拠なしに補正を転用しない。
+- 新しいDisassemblerに、再帰委譲ではなく本人が直接解析する担当として、質問書のQ1／Q2のみを再依頼した。
+  background session `ses_eaab10030ffeTvJUCpH2j4opEh`、成果先
+  `/var/tmp/atok-shonyuryoku-readback-analysis-20261020-01/disasm/FINDINGS-q1-q2.md`。
+  Q3〜Q7の全writer追跡は今回の追加依頼に含めない。省入力のproduction修正は引き続き未実装。
+
+### 2026-10-20 続報: 省入力の専用reader・fallback抑制経路とGet形式の特定
+
+- 追加DisassemblerのQ1／Q2が完了。成果は
+  `/var/tmp/atok-shonyuryoku-readback-analysis-20261020-01/disasm/FINDINGS-q1-q2.md`。
+  Docker内静的解析で、製品ro・既存証跡不変。親自身はバイナリ解析を行わず報告を確認した。
+- 報告による確定事項: configの `GetProfileFromATOKOPENPARM` に省入力データ分岐があり、
+  全角１〜３０の接尾語を照合して `GetStr_ArDicData_pszArSystemDic` を呼ぶ。
+  電子辞典のblockとは異なるAr blockを参照する。ユーザーデータkeyはこの30枠readerに一致しない。
+- readerは非NULLのpath slotが空文字でもrc=1、空の出力文字列を返す経路を持ち、
+  保存ファイルへのfallbackを抑える。この静的経路は「store非空／Get成功だが値空」の実測と整合する。
+  ただし実行時にどのblockがどの初期化経路で空のまま残るかの追跡は、本passの範囲外。
+  全31キーを同じreader経路が処理しているという意味ではない。
+- **初回FINDINGS §3／§5の「INI行をそのままGetへ返す」提案を訂正する。**
+  Ar readerの非空値formatterは `%s,1,%s,`。flagとbasenameを使い、末尾カンマあり・表示名なし。
+  一方、実測Saveは表示名付き4fieldを保持する。保存値の形式とGetの生成形式は一致しない。
+  初回提案をそのまま実装することは避ける。元のFINDINGSは履歴として上書きせず残す。
+- readerの生成形式自体は静的根拠があるが、GUI codec4がその値をどう受理し、表示名をどこから補完するかは
+  未検証。formatter形式を返す補正も、純正GUIの表示・再保存・再表示試験前に完成扱いしない。
+  次に修正へ進むならclient consumer／fallback codecを絞って確認し、独立したREDとGUI受入を作る。
+- 省入力の修正、ユーザー設定の復元・書換え、commit／push／導入は行っていない。
+  この追加解析sessionは完了し、現在動作中のbackground解析はない。
