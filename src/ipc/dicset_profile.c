@@ -36,6 +36,22 @@ static int canonical_suffix(const char *s,const char *prefix)
     const unsigned char*q=(const unsigned char*)s+p;size_t r=n-p;
     return r==3&&q[0]==0xef&&q[1]==0xbc&&q[2]>=0x90&&q[2]<=0x99;
 }
+int dicset_profile_edict_key(const char *key)
+{
+    const char *prefix=NULL;
+    if(!strncmp(key,"日本語辞書",strlen("日本語辞書")))prefix="日本語辞書";
+    else if(!strncmp(key,"英語辞書",strlen("英語辞書")))prefix="英語辞書";
+    if(!prefix)return 0;
+    const unsigned char *s=(const unsigned char *)key+strlen(prefix);
+    size_t n=strlen((const char *)s);
+    if(n!=3&&n!=6)return 0;
+    if(s[0]!=0xef||s[1]!=0xbc||s[2]<0x91||s[2]>0x99)return 0;
+    unsigned value=s[2]-0x90;
+    if(n==3)return value<=9;
+    if(s[3]!=0xef||s[4]!=0xbc||s[5]<0x90||s[5]>0x99)return 0;
+    value=value*10+s[5]-0x90;
+    return value>=10&&value<=30;
+}
 static int target_key(const char *section,size_t sn,const char *key,size_t kn)
 {
     char *s=copy(section,sn),*k=copy(key,kn);if(!s||!k){free(s);free(k);return 0;}
@@ -69,7 +85,11 @@ dicset_profile *dicset_profile_parse(const char *buf,size_t bytes)
         const char *eq=memchr(line,'=',n);if(!eq||!section||eq==line)goto bad;
         size_t kn=(size_t)(eq-line),vn=n-kn-1;const char *v=eq+1;
         if(memchr(line,'[',kn)||memchr(line,']',kn))goto bad;
-        int known=target_key(section,sn,line,kn);
+        char *key_for_validation=copy(line,kn);
+        if(!key_for_validation)goto bad;
+        int known=target_key(section,sn,line,kn) ||
+            (sn==strlen("辞書引き")&&!memcmp(section,"辞書引き",sn)&&dicset_profile_edict_key(key_for_validation));
+        free(key_for_validation);
         if(known&&memchr(v,'\\',vn))goto bad;
         if(vn&&v[0]=='"'){
             if(vn<2||v[vn-1]!='"')goto bad;
@@ -141,4 +161,27 @@ int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
         return 0;
     }
     return 1;
+}
+int dicset_profile_edict_value(const dicset_profile *p,const char *key,
+                               const char **flag,const char **basename)
+{
+    if(!p||!key||!flag||!basename||!dicset_profile_edict_key(key))return 1;
+    const entry *match=NULL;
+    for(const entry *e=p->head;e;e=e->next)
+        if(!strcmp(e->section,"辞書引き")&&!strcmp(e->key,key)){match=e;break;}
+    if(!match)return 1;
+    const char *v=match->value;
+    if(!*v){*flag=v;*basename=v;return 0;}
+    const char *comma=strchr(v,',');
+    if(!comma)return -1;
+    size_t flag_length=(size_t)(comma-v);
+    if(!((flag_length==2&&!memcmp(v,"ON",2))||
+         (flag_length==3&&!memcmp(v,"OFF",3))))return -1;
+    if(strlen(comma)<3||comma[1]!='1'||comma[2]!=',')return -1;
+    const char *name=comma+3;size_t n=strlen(name);
+    if(!n||n>NAME_MAX||name[0]=='.'||n<5||memcmp(name+n-4,".drt",4))return -1;
+    for(size_t i=0;i<n;i++){unsigned char c=(unsigned char)name[i];
+        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'))return -1;
+    }
+    *flag=v;*basename=name;return 0;
 }

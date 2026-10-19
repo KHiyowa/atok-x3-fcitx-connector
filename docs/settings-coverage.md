@@ -1,11 +1,14 @@
 # 設定カバレッジ監査（隔離・native LE）
 
-更新: 2026-10-19。対象: ATOK X3 Fcitx Connector の設定項目横断監査。
+更新: 2026-10-20。対象: ATOK X3 Fcitx Connector の設定項目横断監査。
 
 本文書は「全設定の解放」に向けた、現時点の**実測範囲と未検証範囲**の切り分けを記録する。
 全設定の対応完了や、純正GUI・Fcitx・実デスクトップでの動作を意味しない。
 
-**2026-10-19 現在（最新）**: これまで確認した2欠陥は、いずれも**限られた範囲で修正・独立検証済み**:
+**2026-10-20 追加**: 電子辞典設定の空リストGetも、既知形式に限定して修正・純正GUIで独立検証済み（§5.12）。
+他のmaskの注意と実デスクトップ未検証は継続する。
+
+**2026-10-19 時点の到達点**: これまで確認した2欠陥は、いずれも**限られた範囲で修正・独立検証済み**:
 
 1. **既存input contextへの伝播不具合** → `src/worker/main.c`（`a6934ae2…`）の内部 canonical Main Finish
    fan-outで修正。親がCLI（multi-bulk、両 ordinary SC）と**純正installed GTK2＋実Fcitx**の句読点GUIで
@@ -16,7 +19,7 @@
    上書きしうるため**警告は継続**。
 
 以下の §5.3〜§5.10 は**経緯（historical）**であり、上記最新状況で一部 superseded（当時の未修正状態を
-記録）。最新の到達点は **§5.11** と **§6** を参照。修正の適用はまだ rollout していない。
+記録）。最新の到達点は **§5.11／§5.12** と **§6** を参照。今回の修正はまだ実環境へ配置していない。
 
 ## 1. 目的と検証境界
 
@@ -47,7 +50,7 @@
 | 軸 | 意味 | 現状 |
 |---|---|---|
 | storage | Saveがstoreに書かれ保持されるか | 実測で成立（75 matrix persistence＋direct） |
-| GET/readback | 保存値がGetで読み戻せるか | **実測2 maskのみ修正・独立検証済み**（`句読点モード`/`スペースキー全角入力`、5.11）。他codec-3（~20静的推定）は未修正でUI bulk OKで上書きしうる→警告継続 |
+| GET/readback | 保存値がGetで読み戻せるか | 実測2 mask（5.11）と電子辞典の既知リスト形式（5.12）を修正・独立検証済み。他codec-3（~20静的推定）は未修正でUI bulk OKで上書きしうる→警告継続 |
 | new input IC effect | Save後に**新規作成**したinput contextで実入力が変わるか | 実測で成立（入力文字種5択、space、punctuation） |
 | preexisting input IC effect | Save前から存在するinput contextで実入力が変わるか | **修正・CLI＋純正GUI句読点で独立検証済み**（5.10／5.11）。他設定／VMは未検証 |
 | worker restart | worker再起動後も保持されるか | 実測で成立（新store・新worker） |
@@ -365,6 +368,26 @@
 - 展開: 新fixは**未rollout**（fresh private Docker installのみ）。repo／`build/`／workerは**旧のまま**、
   利用者のVM installedも旧のまま。host install／入力config／製品原本変更／commit／pushなし。sourceは
   未commit。`git diff --check` clean。
+
+### 5.12 電子辞典リストの空Get修正と純正GUI再表示（2026-10-20）
+
+- `[辞書引き]` の日本語・英語各30枠で、保存済みなのに製品Getが空値を成功として返し、
+  OKでその空値を保存する不具合を再現した。contextの空名slotがINI fallbackを抑制する経路を解析。
+  正確な初期化instanceの配線までは未確定で、LE内部の初期化を全面修正したとは扱わない。
+- workerはGUI roleだけでlive pinned profileを読み、既知の `ON/OFF,1,basename.drt` を
+  製品と同じ末尾カンマ付きGetへ変換する。空枠とOFFを区別、missingはLE値保持。
+  basename／IDの範囲は保守的で、不正・unsafeなprofileは失敗する。Save cache・保存値の直接変更はない。
+- C合成回帰: 全60枠・123返信文字列、全角１〜３０、通常roleの非変更、返信correlation、
+  不正権限／path、live更新、OFF、古い非空LE値の明示的削除を確認。既存suiteに登録し、ASan／UBSanもPASS。
+  Python単体182件、space2例・句読点6例の既存context／bulk／新worker再試験もPASS。
+- 実GUI: 隔離GTK2＋Fcitx＋Xvfb／openboxで、駅名・単漢字の日本語2辞典と英語の駅名が表示されることを確認。
+  OK後の再表示でも保持し、駅名をOFFにした別試験でもOFFのまま再表示されることをwidgetとwireで確認。
+  両方の保存済みstoreをコピーし、新しいcontainer／workerで開く試験も成功した。
+- 最終worker SHA256 `80025619ab58f1b7210844f81dd2e30fda3a7cc79f4d39015f25ad06351fb7ac`。
+  親の独立再ビルドと一致。主証跡は `/var/tmp/atok-edict-gui-parent-green-20261020-03/`、
+  `/var/tmp/atok-edict-gui-off-parent-20261020-01/`、親build配下のspace／punctuation。
+- 全設定・任意の追加辞典・実デスクトップの互換完成ではない。実環境への配置は未実施。
+  別窓表示は依然設計段階。他の未修正maskに関するCancel推奨の注意は維持する。
 
 ## 6. 未検証 / ペンディング
 
