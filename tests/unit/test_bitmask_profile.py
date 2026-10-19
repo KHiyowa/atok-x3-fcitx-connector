@@ -1,0 +1,76 @@
+"""Narrow, validated profile readback contract; no product assets required."""
+import ctypes
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class BitmaskProfileTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.scratch = tempfile.TemporaryDirectory(prefix='bitmask-profile-')
+        library = Path(cls.scratch.name) / 'profile.so'
+        subprocess.run(['gcc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC',
+                        str(ROOT / 'src/ipc/dicset_profile.c'), '-o', str(library)], check=True)
+        cls.lib = ctypes.CDLL(str(library))
+        cls.lib.dicset_profile_parse.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        cls.lib.dicset_profile_parse.restype = ctypes.c_void_p
+        cls.lib.dicset_profile_free.argtypes = [ctypes.c_void_p]
+        cls.lookup = cls.lib.dicset_profile_bitmask_value
+        cls.lookup.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                               ctypes.POINTER(ctypes.c_char_p)]
+        cls.lookup.restype = ctypes.c_int
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.scratch.cleanup()
+
+    def query(self, text, section='入力・変換', key='句読点モード'):
+        data = text.encode()
+        profile = self.lib.dicset_profile_parse(data, len(data))
+        self.assertTrue(profile, 'fixture must parse before testing the lookup')
+        try:
+            out = ctypes.c_char_p(b'unchanged')
+            code = self.lookup(profile, section.encode(), key.encode(), ctypes.byref(out))
+            return code, out.value
+        finally:
+            self.lib.dicset_profile_free(profile)
+
+    def test_punctuation_preserves_exact_text_and_bit_order(self):
+        for value in ('1111', '0111', '1011', '1101', '1110', '0000'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n句読点モード=' + value + '\n'),
+                                 (0, value.encode()))
+
+    def test_space_preserves_mixed_flags_and_leading_zeroes(self):
+        for value in ('11111', '00000', '11010', '00101'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\nスペースキー全角入力=' + value + '\n',
+                                            key='スペースキー全角入力'), (0, value.encode()))
+
+    def test_wrong_width_or_nonbinary_value_is_error_not_fabricated_default(self):
+        for key, values in [('句読点モード', ('', '111', '11111', '1112', '-111', ' 1111', '1111 ')),
+                            ('スペースキー全角入力', ('', '1111', '111111', '00x00'))]:
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                     (-1, b'unchanged'))
+
+    def test_missing_and_unverified_keys_do_not_expand_the_whitelist(self):
+        text = '[入力・変換]\n入力文字種=全角カタカナ\n未知のビット設定=0101\n'
+        self.assertEqual(self.query(text), (1, b'unchanged'))
+        for key in ('入力文字種', '未知のビット設定', '句読点モード/../x'):
+            self.assertEqual(self.query(text, key=key), (1, b'unchanged'))
+        self.assertEqual(self.query('[Other]\n句読点モード=0000\n', section='Other'),
+                         (1, b'unchanged'))
+
+    def test_each_query_uses_its_profile_not_a_saved_value_cache(self):
+        self.assertEqual(self.query('[入力・変換]\n句読点モード=0111\n'), (0, b'0111'))
+        self.assertEqual(self.query('[入力・変換]\n句読点モード=1011\n'), (0, b'1011'))
+
+
+if __name__ == '__main__':
+    unittest.main()
