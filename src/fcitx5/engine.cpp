@@ -143,6 +143,10 @@ Engine::Engine(fcitx::Instance *instance)
         [this](const std::string &reason) { failure(reason); }) {
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
+    if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
+        detailBridge_=std::make_unique<DetailBridge>(instance_->eventLoop());
+        if (!detailBridge_->start(helper)) { detailBridge_.reset(); FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled"; }
+    }
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
     propertyModeOptIn_=modeSave && std::string_view(modeSave)=="1";
@@ -315,7 +319,7 @@ void Engine::openDicUT() {
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
+Engine::~Engine() { invalidateDetail(false); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -362,6 +366,24 @@ void Engine::clearPanel() {
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 }
+void Engine::invalidateDetail(bool hide) {
+    ++compositionGeneration_; detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+    latestSnapshotValid_=false;
+    if (hide && detailBridge_ && detailBridge_->enabled())
+        detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
+}
+void Engine::maybeQueryDetail(const Request &q) {
+    if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
+        q.epoch!=epoch_ || !active_ || resetChecking_ || !created_ || session_!=q.session ||
+        !client_.alive() || client_.busy() || !latestSnapshotValid_ || !latestSnapshot_.focused ||
+        !latestSnapshot_.visible || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>latestSnapshot_.total ||
+        latestSnapshot_.ordinal>65535 || latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
+        !context_.get() || !context_.get()->hasFocus()) return;
+    const auto ticket=++compositionGeneration_;
+    detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_; detailReplySeen_=false; pendingDetail_=DetailData{};
+    Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
+    if (!client_.enqueue(std::move(detail))) detailTicket_=0;
+}
 void Engine::showCandidates(const SnapshotData &state) {
     ++candidateGeneration_;
     candidatesVisible_=state.visible && !state.candidates.empty();
@@ -384,6 +406,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
         !active_ || resetChecking_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
+    invalidateDetail(true);
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
 void Engine::observeNativeWorkerExit(const char *context) {
@@ -414,7 +437,7 @@ void Engine::failure(const std::string &reason) {
     // supervised worker's exit code or terminating signal here.
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
-    resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
+    invalidateDetail(true); resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
@@ -574,7 +597,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
-    active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    invalidateDetail(true); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
     handoffReady_=false;
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
@@ -591,7 +614,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
-    ++epoch_; deferredKeys_.clear(); clearPanel();
+    invalidateDetail(true); ++epoch_; deferredKeys_.clear(); clearPanel();
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
@@ -606,6 +629,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
+    invalidateDetail(true); ++detailContextGeneration_;
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
@@ -640,6 +664,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
+    invalidateDetail(true);
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
         (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down ||
@@ -681,6 +706,35 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.type==GetDetail) {
+        if (!detailBridge_ || !detailBridge_->enabled()) return;
+        // Worker transactions fan out snapshots for all live sessions. Those
+        // are unrelated state notifications and must not invalidate the
+        // detail-only feature or influence the requesting input context.
+        if (r.type==Snapshot) return;
+        if (r.session!=q.session) { detailBridge_->disable(); detailTicket_=0; return; }
+        if (r.type==Commit || r.type==Forward) { detailBridge_->disable(); detailTicket_=0; return; }
+        if (r.type==Error || (r.type==Done && r.code)) { detailBridge_->disable(); detailTicket_=0; detailReplySeen_=false; return; }
+        if (!q.auxTag || q.auxTag!=detailTicket_ || q.epoch!=epoch_ || q.session!=session_ ||
+            !active_ || resetChecking_ || !context_.get() || !context_.get()->hasFocus()) return;
+        if (r.type==DetailReply) {
+            if (detailReplySeen_ || r.request==0) { detailBridge_->disable(); detailTicket_=0; return; }
+            detailRequestId_=r.request; pendingDetail_=r.detail; detailReplySeen_=true; return;
+        }
+        if (r.type==Done) {
+            if (detailReplySeen_ && r.request==detailRequestId_ && q.epoch==epoch_ && q.auxTag==detailTicket_) {
+                if (pendingDetail_.kind==1 && pendingDetail_.ordinal==detailExpectedOrdinal_ &&
+                    pendingDetail_.ordinal==latestSnapshot_.ordinal && latestSnapshotValid_ &&
+                    latestSnapshot_.visible && latestSnapshot_.focused)
+                    detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
+                                           pendingDetail_.title.utf8,pendingDetail_.body.utf8);
+                else detailBridge_->hide(q.session,detailContextGeneration_,detailTicket_);
+            }
+            detailTicket_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; return;
+        }
+        if (r.type==Snapshot) return;
+        detailBridge_->disable(); detailTicket_=0; return;
+    }
     if (auxService_ && auxService_->onReply(q,r)) return;
     if (q.inputModeQuery && r.type==AuxReply) {
         if (q.epoch!=epoch_ || resetChecking_ || !active_ || q.session!=session_) return;
@@ -786,6 +840,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
             for (const auto &key:deferred) if (client_.alive() && key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
         }
+        maybeQueryDetail(q);
         return;
     }
     if (r.type==Forward) {
@@ -800,6 +855,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             FCITX_INFO() << "ATOK discarded stale COMMIT session=" << q.session << " epoch=" << q.epoch;
         if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->commitString(r.text.utf8);
     } else if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && ic && active_ && ic->hasFocus() && r.state.focused) {
+        if (q.type!=State) { latestSnapshot_=r.state; latestSnapshotValid_=true; }
         fcitx::Text text;
         if (!r.state.preedit.utf8.empty()) {
             auto &state=r.state;

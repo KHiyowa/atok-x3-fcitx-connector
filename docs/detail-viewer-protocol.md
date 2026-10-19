@@ -1,0 +1,72 @@
+# Detail viewer stdin protocol (schema version 1)
+
+The optional `atok-detail-viewer` is a separate-process helper. The experimental
+Fcitx bridge connects it to the worker's readonly homonym detail export only when
+`ATOK_FCITX_DETAIL_HELPER` names an explicitly selected safe executable. It is
+disabled by default; electronic-dictionary retrieval is not connected yet.
+Send UTF-8 JSON over stdin in frames consisting of
+an unsigned 32-bit big-endian byte length followed by exactly that many bytes.
+The length must be 1..262144. Frames may be fragmented or coalesced. A malformed,
+oversize, or invalid-UTF-8/JSON message hides the window; EOF hides it and exits.
+The helper never displays content before it receives a valid `display` message.
+
+`display` schema (unknown fields are ignored):
+
+```json
+{"version":1,"action":"display","token":"opaque-request-token",
+ "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+              "ordinal":2,"dictionaryId":"homonym"},
+ "format":"plain","kind":"同音語用例","heading":"候補見出し",
+ "dictionaries":[{"id":"homonym","name":"同音語用例","body":"plain body"}]}
+```
+
+Identity integer fields are JSON integers: session and ordinal are 1..2^32-1;
+generations are 0..2^53-1. The JSON numeric limit is deliberate: values beyond
+2^53-1 cannot be represented exactly by Qt's double-backed JSON number type and
+are rejected. `token` is a
+nonempty opaque string. `format` is required and is either `plain` or `atok`.
+`plain` body is rendered as literal preformatted text; it must never be parsed
+as ATOK markup. `atok` body is the raw ATOK-markup `body` passed to the strict
+markup renderer; there is no separate `markup` field. Dictionary
+array length is 1..32, `name` <=256 UTF-16 units, and body <=262144 UTF-8 bytes.
+The selected dictionary can be changed in the viewer. No link opens externally
+or as a dictionary navigation in this initial helper.
+
+Hide schema is `{"version":1,"action":"hide","identity":{...}}`; it carries
+the complete identity shape but uses `ordinal: 0` as the invalidation sentinel.
+`session: 0` is also valid for a global hide before a live session exists. These
+sentinels are accepted only for hide; display requires nonzero session and ordinal.
+`compositionGeneration` is a sender-global monotonic generation, including
+across session/context changes. Hide at generation G is a tombstone: every
+display at generation <=G is rejected, so delayed show messages cannot reopen
+a hidden popup. A display must advance the last seen generation. Malformed
+frames/schema and invalid markup hide stale content and terminate without
+attempting stream resynchronization. EOF after complete frames hides and exits
+successfully; partial-frame EOF is an error. A regular old display/hide is ignored
+without dismissing newer content or terminating the reader. The bridge validates
+the executable and parent directories, uses bounded nonblocking writes, and closes
+the channel on feature failure; helper failure does not stop normal input. No
+automatic reconnection or helper restart is implemented.
+
+The ATOK renderer recognizes `EXT01`, `EXT02`, `I1`, `I2`, `KWIC`, `URL`, `A`
+and a small HTML subset (`br`, `p`, `b`, `strong`, `i`, `em`, `ul`, `ol`, `li`),
+with no arbitrary attributes. Indentation/headings map to constrained Qt rich
+text styles. Unknown, mismatched, malformed, or excessive-nesting tags are
+marked visibly as unsupported while surrounding text is preserved; unsupported
+markup is never emitted as active HTML. Only HTTP(S) `URL` and relative
+dictionary `A` targets are retained as opaque link records, not active hrefs.
+
+## Build and current scope
+
+Build with `-DATOK_BUILD_DETAIL_VIEWER=ON` (default OFF). Qt6 Widgets is required
+only for this helper and its tests; the Fcitx module itself does not link Qt.
+The helper also builds when `BUILD_TESTING=OFF`. The development Dockerfile is
+`tools/docker/Dockerfile.detail`, with Japanese fonts for isolated rendering tests.
+No installed launcher, persistent environment setting, or package payload has
+been changed to enable the feature.
+
+The current bridge exports an already available, selected homonym explanation as
+plain text after input completes. It does not inject End, implement pointer hover,
+request electronic-dictionary bodies, or wire the standalone one-second controller
+into live retrieval. Existing candidate comments are retained. Offscreen/headless
+tests do not establish native Wayland placement or real-desktop focus preservation.

@@ -5,6 +5,7 @@
 #include "kana_layout.h"
 #include "connector_config.h"
 #include "native_worker.h"
+#include "detail_bridge.h"
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -45,6 +46,8 @@ private:
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
+    void invalidateDetail(bool hide);
+    void maybeQueryDetail(const Request &);
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
     void openDicUT();
@@ -55,6 +58,7 @@ private:
     fcitx::Instance *instance_;
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
+    std::unique_ptr<DetailBridge> detailBridge_;
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
     bool workerStarting_=false;
@@ -85,6 +89,13 @@ private:
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;
     uint64_t epoch_=1;
+    uint64_t compositionGeneration_=1, detailTicket_=0, detailContextGeneration_=1;
+    uint32_t detailRequestId_=0;
+    uint32_t detailExpectedOrdinal_=0;
+    bool detailReplySeen_=false;
+    DetailData pendingDetail_;
+    SnapshotData latestSnapshot_;
+    bool latestSnapshotValid_=false;
     std::deque<DeferredKey> deferredKeys_;
     bool candidatesVisible_=false;
     uint64_t candidateGeneration_=0;

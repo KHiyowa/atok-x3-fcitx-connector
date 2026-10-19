@@ -14,7 +14,8 @@ if options.working_tree:
 names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".cpp", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
 special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "tools/docker/Dockerfile",
-           "tools/docker/fcitx5/Dockerfile", "tools/docker/propertyaux/Dockerfile",
+            "tools/docker/fcitx5/Dockerfile", "tools/docker/Dockerfile.detail",
+            "tools/docker/propertyaux/Dockerfile",
             "tools/docker/propertyaux/diagnostic.Dockerfile", "tools/docker/dicut/Dockerfile",
              "tools/docker/dicut-ui/Dockerfile", "tools/docker/dicut/diagnostic.Dockerfile",
              "tools/docker/installed-gtk2/Dockerfile",

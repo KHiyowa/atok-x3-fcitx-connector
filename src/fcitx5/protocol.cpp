@@ -16,6 +16,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
     if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
+    if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1)) throw std::runtime_error("invalid detail request");
     Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
     return out;
@@ -117,6 +118,16 @@ Reply decode(const Bytes &frame) {
             if (high) throw std::runtime_error("unpaired AUX surrogate");
         }
         r.opaqueBytes.assign(frame.begin()+20,frame.end());
+        break;
+    }
+    case DetailReply: {
+        auto schema=in.word(); auto kind=in.word(); auto ordinal=in.word();
+        if (schema!=1 || kind>1 || (kind==0 ? ordinal!=0 : ordinal==0 || ordinal>65535)) throw std::runtime_error("invalid detail header");
+        r.detail.kind=kind; r.detail.ordinal=ordinal;
+        r.detail.title=in.text(); r.detail.dictionaryId=in.text(); r.detail.body=in.text();
+        if (kind==0) {
+            if (!r.detail.title.utf8.empty() || !r.detail.dictionaryId.utf8.empty() || !r.detail.body.utf8.empty()) throw std::runtime_error("invalid empty detail");
+        } else if (r.detail.title.utf8.empty() || r.detail.body.utf8.empty() || !r.detail.dictionaryId.utf8.empty()) throw std::runtime_error("invalid homonym detail");
         break;
     }
     default: throw std::runtime_error("unknown reply");

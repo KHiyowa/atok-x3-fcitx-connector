@@ -5315,3 +5315,78 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
   今回の辞典一覧・ON/OFF保持の成功を、全設定の互換完成と扱わない。別窓表示は実装していない。
 - 以前のREPORT・管理外の失敗記録・製品本文は保全。今回のsource/testに製品資産は含めない。
   README／HANDOFF／settings-coverageと別窓設計の現在状態を更新する。
+
+## 2026-10-20 省入力データ再表示の調査依頼／用例別窓の初期実装
+
+### 依頼と作業の分離
+
+- 利用者から、入力・変換→省入力・推測変換→省入力データ→追加・削除で、右側の
+  「乗換案内 駅名省入力データ」に「<追加」を行っても再表示で空欄になると報告された。
+  Disassemblerに保存・Get・GUI反映の正確な経路と形式の調査だけを委譲した。
+  電子辞典と同根だとは仮定せず、今回この設定を直接書換えるproduction修正は行っていない。
+  background session `ses_eaae0253cffe7ifseykwsuwjJU`、成果先は
+  `/var/tmp/atok-shonyuryoku-readback-analysis-20261020-01/`。本追記時点は解析結果待ち。
+- 並行して用例別窓を初期実装した。親が合成REDテストを作成・Dockerで失敗を確認し、
+  `coder(deepseek-v4.1-flash-free)` に実装を委譲。親は独立試験・証跡照合を担当した。
+  実デスクトップの設定操作や入力経路の変更は行っていない。
+
+### 実装範囲
+
+- 通常role専用GET_DETAIL=17、DETAIL_REPLY=107で選択中の同音語用例cacheを構造化して取り出す。
+  schema1、noneまたはhomonym、global ordinal、title／空dictionary ID／plain本文。
+  focus・候補一覧・同音語表示・候補ページの対応を確認し、通常コメントは本文として流用しない。
+  LEへの追加呼出し・End注入・設定IOなし。既存v3 snapshot/commentsは不変、GUI／DicUT roleは拒否する。
+- `ATOK_FCITX_DETAIL_HELPER` を明示した場合だけFcitxが安全なhelperをspawnする。
+  shellは使わず、socketpairによる非同期・有界のstdin通信、request完了後の照会、ticket／入力世代／
+  context／session／ordinal／候補見出しの照合で古い応答を破棄する。別sessionの正規snapshotは無視する。
+  詳細取得中の異常出力や未対応workerは別窓のみ無効化し、通常入力のerror規則を緩めない。
+- `src/detail/` のQt6 viewerはplain／ATOK markupを区別し、限定HTMLへ変換して表示する。
+  EXT01／EXT02、I1／I2、KWIC、URL／Aと限定した通常HTMLを扱い、不明タグは本文を残して可視化する。
+  文字列・配列・深さ・frame長を制限、全resource取得・リンク起動は禁止。見出しはPlainText。
+  focusを要求しないwindow flags、非同期stdin読取り、hide tombstone、EOF終了を備える。
+  flagsやoffscreenでの成功だけで実デスクトップのfocus保持を保証しない。
+- 1秒静止判定は独立modelと単体試験まで。本番の自動取得、pointer hover、電子辞典の本文輸送／切替、
+  native Waylandでの候補窓横への配置は未実装／未検証。従来の同音語候補コメントは撤去しない。
+  viewer buildは `ATOK_BUILD_DETAIL_VIEWER=ON` のときだけ（既定OFF）、Fcitx module自身はQtへlinkしない。
+
+### REDで見つけた不整合と最終検証
+
+- 親REDは `test_detail_model.cpp`、`test_detail_model_edges.cpp`、`test_detail_worker.c`、
+  `test_detail_protocol.cpp`、`test_detail_engine.cpp`、`test_detail_viewer_acceptance.cpp`。
+  存在しないAPI／未接続でのREDに加え、URL閉じタグ、entity二重decode、focus復帰の静止判定、
+  実viewerのbody field／非active属性／hide ordinal0／旧世代の扱いのREDを確認してから修正した。
+  reader単独やmock QTextBrowserでは通る不具合を、実Viewerと実Bridgeの往復で検査した。
+- 親full Docker CTest: Qt ON **26/26 PASS**、Qt OFF **22/22 PASS**。
+  Qt側最終log: `/var/tmp/atok-detail-parent-build-20261020-01/ctest-final.log`。
+  Qtなしbuild: `/var/tmp/atok-detail-parent-core-20261020-01/build/`。
+  Pythonは最終 **182/182 PASS（18.529s）**。readonly FOP C suiteもPASS。
+  親のmodel2 fixtureとworker詳細fixtureはASan／UBSan・leak検査有効でPASS。
+  担当によるcore ASan／UBSanは22/22PASS（既存方針のdetect_leaks=0、親の同一full suite再実行ではない）。
+- 親の新出力dirが0775だった初回core試験はhelper安全検査で拒否され、baseline／staleの2件がFAIL。
+  guardは緩めず、親が新規作成した出力dirだけ0700へ変更し、全22件を再実行してPASSした。
+  readonly C suiteの初回はsynthetic passwd mountがなくaccount解決で失敗し、既存のpasswd mount付きでPASS。
+- 親の実Engine→実DetailBridge→**実Qt viewer**の往復（workerだけ合成mock）はbaseline／staleでPASS。
+  別session snapshot、遅延応答破棄、plain本文、候補コメント維持、確定後hide、EOFでviewer exit0を確認。
+  `/var/tmp/atok-detail-parent-build-20261020-01/final_roundtrip.sh` と
+  `actual-viewer-final-status.txt`（`0`, `0`）。proxyは試験用teeであり配布しない。
+- 親が32bit workerを独立再build。SHA256
+  `1f4a384969aa288a25566d04b5c349bdcddef46cbb0dc6ab8b7710a1e8648d5c`。
+  `/var/tmp/atok-detail-real-parent-20261020-01/real-final-01/` の実LE fresh-store受入で、
+  `taishou`→候補一覧→Endから選択用例を取得、候補とのordinal／見出し／本文一致、
+  Get前後snapshot不変、GetにCOMMIT／FORWARDなし、focusout後none、worker exit0を確認した。
+  network none・製品ro・synthetic passwd・private tmpfs fresh store。実ホームには接続していない。
+- 以前取得した駅名／単漢字の実本文を管理外から読取り、実Viewerの書式変換・日本語描画を独立確認。
+  PNGは `/var/tmp/atok-detail-real-parent-20261020-01/cjk-render/`。親が両PNGの日本語を確認した。
+  最初のfontなしimageは豆腐だったためその画像を成功根拠にせず、開発DockerだけへNoto CJKを追加した
+  別tag `atok-x3-fcitx5:detail-qt6-cjk` で再試験。元の失敗画像は上書きしない。
+  これは取得済み本文の描画試験であり、本番worker→電子辞典別窓の通信成功とは扱わない。
+
+### 制限・保全
+
+- 実LEの読取り試験とmock-workerの実viewer往復は別々の試験。実LEから実GUI新別窓までの全経路受入、
+  native Wayland／KWin／XWaylandの実入力・配置・focus保持、長期安定性は未検証。
+- ホストの依存導入・入力設定・環境変数の永続変更・インストールは行わない。既存repo `build/`、
+  製品原本、実ユーザーデータ、`D AGENTS.md`、swapは保持した。HEAD `3b15570`、今回の変更は未commit／未push。
+- `/tmp` の7.7GB tmpfsが満杯になったため後半の生成物は `/var/tmp` を使用し、既存証跡は削除しなかった。
+  本追記前のREPORT先頭502711 bytes、SHA256
+  `7ea3f42b819f591940381b4bdaa9bc6f3732573262c1d9cf3df02e2a075eede8` を保全する。

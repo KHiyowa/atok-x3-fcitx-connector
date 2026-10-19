@@ -1,5 +1,32 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 用例別窓の初期実装
+
+- 別窓は既定無効の試作。`ATOK_FCITX_DETAIL_HELPER` で安全なhelperを明示した場合のみ起動。
+  workerは通常role専用type17／107で表示中の選択候補の同音語用例cacheを返す。LE呼出しなし、
+  旧v3 snapshot/comments不変、旧workerの拒否・helper停止は別窓だけ無効化して入力を継続する。
+- `src/fcitx5/detail_bridge.*` が非同期・有界stdin通信、Engineが入力世代／ticket／ordinalを照合し、
+  DONE前や古い結果を捨てる。入力／確定／取消／focus離脱等でhide。従来の候補コメントは残す。
+- `src/detail/` は限定HTML変換・独立した1秒静止判定model・Qt6 viewer。plain/atokを区別し、
+  全resource読込み／リンク起動を拒否。書式不明を可視化し、世代tombstoneで古い表示を抑止する。
+  Qt6は `ATOK_BUILD_DETAIL_VIEWER=ON` のhelperだけに必要（既定OFF）。本番電子辞典取得・切替と
+  1秒自動取得の接続、hover、実Waylandでの横配置／focus保持は未完了。ホスト導入なし。
+- 親検証: full CTest Qt ON **26/26**、Qt OFF **22/22**、Python **182/182**、readonly C suite PASS。
+  model2 fixtureとworker detail fixtureのASan／UBSan（leak検査有効）PASS。担当のcore ASanは22/22（leak検査無効）。
+  親の実Engine→実Bridge→実Qt viewer（mock worker、offscreen）はbaseline／stale、確定hide／EOF成功を確認。
+- 親の独立worker `/var/tmp/atok-detail-real-parent-20261020-01/worker/atok-worker`、SHA256
+  `1f4a384969aa288a25566d04b5c349bdcddef46cbb0dc6ab8b7710a1e8648d5c`。
+  実LE fresh storeの `taishou`／Endで同音語本文を取得、snapshot不変・取得時COMMIT/FORWARDなし・focusoutでnoneを確認。
+  証跡は同dir `real-final-01/`。取得済み駅名／単漢字本文の描画と日本語PNGは `cjk-render/`。
+  電子辞典本文の本番通信や、実LE→新別窓の全経路を通した実デスクトップ受入ではない。
+- 親build／CTest: `/var/tmp/atok-detail-parent-build-20261020-01/`（Qt）、
+  `/var/tmp/atok-detail-parent-core-20261020-01/`（Qtなし）。`/tmp` が満杯のため後半は `/var/tmp` 使用。
+  既存証跡は削除せず、新出力dirの0775がhelper安全検査に拒否された際は親が作成したdirだけ0700へ変更した。
+- 利用者の指示により、用例別窓のsource/test/docsと省入力取得の調査文書を別々のcommitに分ける。
+  push／インストールは行っていない。
+  repo `build/`、既存 `D AGENTS.md`／swap、製品・実ホーム・入力設定は変更していない。
+  別窓の次の課題は電子辞典の構造化輸送と経路別GUI受入。
+
 ## 2026-10-20 電子辞典設定の空リスト再表示を修正（最新）
 
 - 利用者の依頼により、電子辞典を保存したのにGUI再表示で一覧が空になり、OKで保存値まで消える問題を修正。
