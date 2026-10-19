@@ -88,13 +88,16 @@ ENTRY_WINDOW_TITLE = 'ATOK native entry'
 SECOND_ENTRY_WINDOW_TITLE = 'ATOK second entry'
 PROPERTYAUX_WINDOW_TITLE = 'ATOK プロパティ'
 # ``close_method`` selects how the genuine DicUT toplevel is asked to finish:
-# ``windowclose`` keeps the historical xdotool client-message close, while
-# ``titlebar`` performs a real XTest pointer click on the window-manager
-# decoration's close button (openbox on the private Xvfb).  The observed value
-# is what the acceptance checker asserts.
+# ``windowclose`` keeps the historical xdotool client-message close, ``titlebar``
+# performs a real XTest pointer click on the window-manager decoration's close
+# button (openbox on the private Xvfb) and ``exit-button`` performs a real XTest
+# pointer click on the product's own bottom 終了 control (which hides the window
+# directly and then sends its index-5 AUX Close SET).  The observed value is what
+# the acceptance checker asserts.
 CLOSE_METHODS = {
     'windowclose': 'xdotool_windowclose',
     'titlebar': 'wm_titlebar_button',
+    'exit-button': 'dicuit_exit_button',
 }
 # Shared GUI lock the installed launcher takes for *both* tools.  The path is
 # the parent of the private AuxService endpoint (``/run/atok/atokx3``).
@@ -137,6 +140,12 @@ DEFAULT_DICUT_CLICKS = {
     'search': [211, 201],
     'search_button': [443, 201],
     'search_confirm': [333, 418],
+    # The product's own bottom 終了 control (window-relative), calibrated from the
+    # real installed client's settled startup screenshot (the control sits at the
+    # bottom-right, left of ヘルプ).  Override with ``--ui-clicks`` when the layout
+    # differs.  Clicking it hides the primary without a delete-event and sends the
+    # index-5 AUX Close SET.
+    'exit_button': [520, 577],
 }
 CHECKER_BOOL_TRUE = (
     'isolated_install_completed', 'real_gui', 'real_le', 'real_fcitx_engine',
@@ -1022,6 +1031,34 @@ def _frame_extents(container, env, window):
     return None
 
 
+def _click_exit_button(container, env, output, window, clicks, *,
+                       label='exit-button'):
+    """A real XTest pointer click on the genuine DicUT window's own 終了 control.
+
+    The product's Exit control hides the primary *directly* - it never raises a
+    delete-event - and then dispatches its index-5 AUX Close SET; the acceptance
+    observes the resulting real launcher/product exit and flock release, not a
+    synthetic client message.  The target is window-relative and calibrated
+    against the real installed client; override it with ``--ui-clicks`` when the
+    installed layout differs.
+    """
+    _screenshot(container, env, output, f'{label}-before')
+    attempts = []
+    relative = clicks['exit_button']
+    for _ in range(4):
+        current = _find_titled_window(container, env, output, DICUT_WINDOW_TITLE)
+        if current is None:
+            break
+        point = (current['x'] + relative[0], current['y'] + relative[1])
+        attempts.append({'point': list(point), 'window': current['window'],
+                         'geometry': [current['x'], current['y'],
+                                      current['width'], current['height']]})
+        docker_exec(container, ['xdotool', 'mousemove', '--sync', str(point[0]), str(point[1]),
+                                'click', '1'], env=env, check=False)
+        time.sleep(1.0)
+    return attempts, list(relative)
+
+
 def _click_titlebar_close(container, env, output, summary, window, *,
                           title=DICUT_WINDOW_TITLE,
                           attempts_key='titlebar_close_attempts',
@@ -1481,7 +1518,7 @@ def _drive(container, private, output, summary, args, target, paths, clicks):
 
     _registration_phase(container, env, output, summary, private, window, target, clicks)
     _close_and_confirm(container, env, output, summary, private, window,
-                       summary['close_method'])
+                       summary['close_method'], clicks)
     if args.stop_after == 'close':
         summary['phase'] = 'diagnostic_close'
         summary['blocked_reason'] = 'diagnostic stop after the genuine DicUT close'
@@ -1639,19 +1676,25 @@ def _probe_settings_refusal(container, env, output, summary, private):
     return window
 
 
-def _close_and_confirm(container, env, output, summary, private, window, close_method):
+def _close_and_confirm(container, env, output, summary, private, window, close_method, clicks):
     """Close the genuine DicUT GUI and read the *real* launcher/product status.
 
     ``close_method`` selects the exact close path.  ``wm_titlebar_button``
     performs a real XTest pointer click on the window-manager decoration's
-    close button of the genuine toplevel (openbox on the private Xvfb); it is
-    never replaced by a synthetic XDestroyWindow or a WM close message.  A
-    window that merely disappears is not accepted as an exit: the launcher
-    wrapper's recorded return code and an explicit lingering-process probe
-    decide success.
+    close button of the genuine toplevel (openbox on the private Xvfb);
+    ``dicuit_exit_button`` performs a real XTest pointer click on the product's
+    own bottom 終了 control (which hides the window directly and then sends its
+    index-5 AUX Close SET).  Neither is ever replaced by a synthetic
+    XDestroyWindow or a WM close message.  A window that merely disappears is
+    not accepted as an exit: the launcher wrapper's recorded return code and an
+    explicit lingering-process probe decide success.
     """
     if close_method == 'wm_titlebar_button':
         _click_titlebar_close(container, env, output, summary, window)
+    elif close_method == 'dicuit_exit_button':
+        attempts, relative = _click_exit_button(container, env, output, window, clicks)
+        summary['exit_button_close_attempts'] = attempts
+        summary['exit_button_close_point'] = relative
     else:
         docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
     wait_for(lambda: _find_dicut_window(container, env, output) is None, 25,
@@ -2085,6 +2128,11 @@ def _worker_restart_persistence(container, env, output, summary, private, target
                               attempts_key='post_restart_titlebar_close_attempts',
                               extents_key='post_restart_titlebar_close_frame_extents',
                               label='post-restart-titlebar')
+    elif post_close_method == 'dicuit_exit_button':
+        attempts, relative = _click_exit_button(container, env, output, window, clicks,
+                                                label='post-restart-exit-button')
+        summary['post_restart_exit_button_close_attempts'] = attempts
+        summary['post_restart_exit_button_close_point'] = relative
     else:
         # Explicit legacy diagnostic path only; never the acceptance path.
         docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
@@ -2112,6 +2160,11 @@ def _fcitx_alive(container, private):
 def _finalize(summary, output, private, root, unrelated, home,
               controller_image, controller):
     frames = merged_frames(private)
+    # ``real_le`` is first sampled right after the normal session is ready, which
+    # can race the worker-log flush.  Re-affirm it from the complete frame set:
+    # any genuine aux exchange is real-LE evidence (never a fabricated flag).
+    if not summary.get('real_le'):
+        summary['real_le'] = any(e.get('aux') for e in frames)
     (output / 'worker-frames.json').write_text(
         json.dumps(frames, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     analysis = analyze_frames(frames)
@@ -2169,7 +2222,7 @@ def _finalize(summary, output, private, root, unrelated, home,
         for key in CLOSE_CHECKER_BOOL_FALSE:
             if summary.get(key) is not False:
                 missing.append(key)
-        if summary.get('close_method') != 'wm_titlebar_button':
+        if summary.get('close_method') not in ('wm_titlebar_button', 'dicuit_exit_button'):
             missing.append('close_method')
         if summary.get('propertyaux_exit_status') not in (0, 1):
             missing.append('propertyaux_exit_status')

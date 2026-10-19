@@ -1,5 +1,40 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-19 DicUT「終了」ボタン（直接hide）対応：明示AAP Close SETによる終了認可
+
+VM報告（`d46009d`）で、辞書窓下部の製品「終了」ボタンは `delete-event` を出さず製品自身が
+`gtk_widget_hide()` を直接呼び、DicUTAux/launcherが `installed-gui.lock` を保持し続けることを確認した。
+`src/propertyaux/shim.c` の DicUT限定opt-inブリッジに、`gtk_widget_hide` interposeを追加した。
+可視・非transient `GTK_WINDOW_TOPLEVEL` のhideを実hide前にdestroy watch付きで候補記録し、製品自身の
+**index5（class 5）AAP Close SET** `[4,0,0xff000000,0]`（ns=0・DicUTAux名）が公開AUX APIで
+正常dispatchされたときだけ、最外 `gtk_main`（level1）・他に可視toplevel無し・対象が隠れた条件で
+`gtk_main_quit()` を要求する。任意のhide終了・時間窓・widget破棄・kill・XDestroyWindow・flock解放・
+status捏造はしない。delete-event（タイトルバー×）は独立・単回の認可として維持し、destroyed targetは
+認可しない。create単独／別command／`iv[3]!=0`／string付き／dispatch拒否／起動時hide／入れ子loop／
+reenterは終了しない。
+
+公開GTK2 fixtureは **39/39 PASS**（`tests/probe/dicut_close_mock.h` のmock worker peerで公開IIIMCF
+API経由にClose SETをforward。mockのackはlifecycle scopeの検査で、真正製品の成功とは区別）。shim mock契約も
+PASS。実製品では **Exitボタン経路** のstrict受入を追加（実XTestで辞書窓の「終了」をクリック→
+製品/launcher exit1・非残存・実flock再取得→設定GUI→元/別client入力・handoff→idle再作成→worker再起動
+保持→2回目もExit）。runner `check_installed_dicut_close.py` は `--close-method {titlebar,exit-button}` で、
+タイトルバー経路も同一runner/checkerでstrict受入PASS。verify設定モードの `_finalize` は検証close methodを
+実経路2種（`wm_titlebar_button`／`dicuit_exit_button`）に限定し、診断専用legacy `xdotool_windowclose` は
+fail-closedで除外する。凍結source `shim.c` SHA256 `ae2d13cd…`、bridge
+`libiiimcf.so.3` SHA256 `d8faf479…`。証跡・再現command・
+限界は `docs/evidence/REPORT.md` の同節。実KWin/Wayland手動確認、実home/既存辞書、host installは未実施で、
+隔離成功を実GUI成功とは扱わない。commit／pushなし。
+
+親の独立最終検証: source `ae2d13cd…` のbookworm再ビルドはbridge `d8faf479…` と一致。
+GTK2回帰39/39、全Python単体 **151/151 PASS**。最終runner（`da1e500f…`）で実製品strictを
+両経路とも再実行しPASS: Exitは `/var/tmp/atok-x3-exit-button-parent-20261019-02/`、
+タイトルバー×は `/var/tmp/atok-x3-titlebar-parent-20261019-03/`。各phase=`installed_dicut_pass`、
+unfulfilled=`[]`、DicUT exit1・実flock解放・設定GUI exit0・元/別client入力・handoff復帰・
+11.5秒idle・明示worker再起動後の登録語保持・2回目close・uninstall store保持を確認。
+途中のタイトルバー `-02` はinstall時ENOSPCでGUI起動前に失敗した記録として保存した。
+working-tree監査は既存の `docs/.gui-trial.md.swp` のみを拒否し、同ファイルと `D AGENTS.md` は保持。
+今回もcommit/push・host/VM install・入力設定変更なし。詳細と再現commandはREPORT末尾。
+
 ## 2026-10-19 `7f16a76` VM再現の修正：delete-event対象ベースの終了ブリッジ
 
 実KWin/Waylandセッションで、先行のinstalled DicUT終了ブリッジがarmされず、タイトルバー×後も

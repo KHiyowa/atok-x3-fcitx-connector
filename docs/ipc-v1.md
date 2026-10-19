@@ -297,6 +297,18 @@ LE再起動後の永続化はこの文書では保証しません。
 
 ## installed DicUTのタイトルバー×終了ブリッジ（2026-10-19、GTK側・wire変更なし）
 
+同日続報（`d46009d`）: 画面内「終了」ボタンは `delete-event` を出さないため、直接hideの
+観測と、製品自身が正常dispatchしたindex5の名前付きAUX_SETVALUES
+`[4,0,0xff000000,0]`（文字列なし）を同じ `gtk_main` invocation内で確認する経路を追加した。
+hide前にdestroy監視を接続し、破棄済み窓は拒否する。単なるhide・通知の生成だけ・別command／
+不正shape・worker拒否は終了認可にならない。対象が隠れ、他に可視toplevelがなく、最外loopである
+条件は維持する。タイトルバーdeleteは単回認可とし、拒否されたdeleteが後の無関係なhideへ
+持ち越されないようにする。通知の正常応答に失敗した場合は終了を強制しない。
+wire typeやcapabilityの変更はなく、既存installed DicUT opt-in限定である。
+最終確認はGTK2回帰39/39・Python単体151/151・隔離実製品の「終了」／タイトルバー×の両strict
+受入まで。実KWin/Wayland・XWaylandの手動確認や実home接続を保証しない。
+以下はタイトルバー方式を導入した時点の記録。
+
 `ATOK_DICUT_EXIT_ON_CLOSE=1` と `ATOK_AUX_TOOL=DicUTAux` の両方が揃ったinstalled DicUTだけで、
 preload shimが公開 `delete-event` のemission hookにより、可視・非transientの
 `GTK_WINDOW_TOPLEVEL` が隠され、他に可視トップレベルが無くなった時点で最外 `gtk_main` の終了を

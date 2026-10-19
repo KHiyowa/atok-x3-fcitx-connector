@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""WM titlebar-close, subsequent settings launch and same/other-client input."""
+"""Genuine DicUT close (WM titlebar or the product's own Exit control) plus
+subsequent settings launch and same/other-client input."""
 import argparse
 import json
 from pathlib import Path
@@ -9,6 +10,10 @@ import sys
 from check_installed_dicut import validate as validate_dictionary
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# ``--close-method`` -> the summary close_method it must produce.
+CLOSE_METHOD_NAMES = {'titlebar': 'wm_titlebar_button',
+                      'exit-button': 'dicuit_exit_button'}
 
 # GTK/GLib/X errors that prove a genuine product GUI toplevel was torn down
 # before the application itself ran its own cleanup.  Their presence means the
@@ -58,9 +63,12 @@ def validate_product_logs(output):
     return logs
 
 
-def validate(report):
+def validate(report, close_method='wm_titlebar_button'):
     validate_dictionary(report)
-    assert report['close_method'] == 'wm_titlebar_button', report['close_method']
+    assert report['close_method'] == close_method, report['close_method']
+    if 'post_restart_close_method' in report:
+        assert report['post_restart_close_method'] == close_method, \
+            report['post_restart_close_method']
     for key in ('propertyaux_after_dicut_started', 'propertyaux_after_dicut_closed',
                 'gui_lock_reacquired_after_dicut', 'original_client_after_settings',
                 'second_client_after_settings', 'original_client_handoff_back',
@@ -81,6 +89,9 @@ def main():
     parser.add_argument('--addon', type=Path)
     parser.add_argument('--worker', type=Path)
     parser.add_argument('--bridge', type=Path)
+    parser.add_argument('--close-method', choices=tuple(CLOSE_METHOD_NAMES), default='titlebar',
+                        help='titlebar = real WM decoration click, '
+                             'exit-button = real click on the product 終了 control')
     parser.add_argument('--scratch-root', type=Path,
                         help='scratch root forwarded to the runner; must be /tmp/opencode '
                              'or a private child of it (otherwise the installer refuses the '
@@ -91,16 +102,18 @@ def main():
     assert ROOT not in fixture.parents
     command = [sys.executable, str(ROOT / 'tools/probe/run_installed_dicut.py'),
                '--output-dir', str(output), '--fixture', str(fixture),
-               '--close-method', 'titlebar', '--verify-settings-after-close']
+               '--close-method', args.close_method, '--verify-settings-after-close']
     for name in ('addon', 'worker', 'bridge'):
         if getattr(args, name):
             command += ['--' + name, str(getattr(args, name))]
     if args.scratch_root:
         command += ['--scratch-root', str(args.scratch_root)]
     subprocess.run(command, check=True)
-    validate(json.loads((output / 'summary.json').read_text()))
+    validate(json.loads((output / 'summary.json').read_text()),
+             CLOSE_METHOD_NAMES[args.close_method])
     validate_product_logs(output)
-    print('PASS installed DicUT WM titlebar close -> settings -> original/second-client input')
+    print(f'PASS installed DicUT {args.close_method} close -> settings -> '
+          'original/second-client input')
 
 
 if __name__ == '__main__':

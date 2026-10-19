@@ -104,6 +104,7 @@ static int g_native_property_pending;
 static uint32_t g_native_save_owner;
 static int dicut_tool_mode(void);
 static int dicut_initial_enabled(void);
+static void aap_note_close_request(uint32_t type,const IIIMP_card16 *name,uint32_t cls,int ni,const IIIMP_card32 *iv,int ns);
 static uint32_t gui_aux_index(void){int mode=dicut_tool_mode();return mode==1&&dicut_initial_enabled()?5u:mode==0?4u:0u;}
 static int generic_registration(uint32_t cls,const uint32_t *iv,uint32_t ni,uint32_t ns){
     uint32_t expected=gui_aux_index();
@@ -236,7 +237,8 @@ static int dicut_initial_enabled(void){const char *v=getenv("ATOK_DICUT_ALLOW_IN
  * protocol shapes are established, even the correctly named event fails
  * closed here rather than falling through to PropertyAux index 4. */
 static int dicut_tool_mode(void){const char *v=getenv("ATOK_AUX_TOOL");if(!v)return 0;return !strcmp(v,"DicUTAux")?1:-1;}
-static int dicut_aux_name(const IIIMCF_event e){static const uint16_t short_name[]={'D','i','c','U','T','A','u','x'};static const uint16_t long_name[]={'j','p','.','c','o','.','j','u','s','t','s','y','s','t','e','m','.','a','t','o','k','x','3','.','D','i','c','U','T','A','u','x'};if(!e||!e->name)return 0;for(size_t k=0;k<2;k++){const uint16_t *want=k?long_name:short_name;size_t n=k?sizeof(long_name)/sizeof(long_name[0]):sizeof(short_name)/sizeof(short_name[0]),i=0;for(;i<n&&e->name[i]==want[i];i++){}if(i==n&&e->name[n]==0)return 1;}return 0;}
+static int dicut_aux_name_ptr(const IIIMP_card16 *name){static const uint16_t short_name[]={'D','i','c','U','T','A','u','x'};static const uint16_t long_name[]={'j','p','.','c','o','.','j','u','s','t','s','y','s','t','e','m','.','a','t','o','k','x','3','.','D','i','c','U','T','A','u','x'};if(!name)return 0;for(size_t k=0;k<2;k++){const uint16_t *want=k?long_name:short_name;size_t n=k?sizeof(long_name)/sizeof(long_name[0]):sizeof(short_name)/sizeof(short_name[0]),i=0;for(;i<n&&name[i]==want[i];i++){}if(i==n&&name[n]==0)return 1;}return 0;}
+static int dicut_aux_name(const IIIMCF_event e){return e?dicut_aux_name_ptr(e->name):0;}
 static int dicut_family(uint32_t command){return (command&0xff000000u)==0xff000000u||(command&0xffff0000u)==0x05200000u;}
 static int kana_mode_only(void){const char *v=getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");return v&&!strcmp(v,"1");}
 static aux_value *aux_values(const IIIMCF_event e){if(!e||e->ns<0||(e->ns&&!e->strings))return NULL;aux_value *v=calloc(e->ns?(size_t)e->ns:1,sizeof(*v));if(!v)return NULL;for(int i=0;i<e->ns;i++){if(!e->strings[i]){free(v);return NULL;}size_t n=0;while(n<=32768&&e->strings[i][n])n++;if(n>32768){free(v);return NULL;}v[i].length=(uint32_t)n;v[i].units=(uint16_t*)e->strings[i];}return v;}
@@ -417,7 +419,12 @@ IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){
         for(int i=0;i<e->ns;i++){texts[i].length=values[i].length;texts[i].units=values[i].units;}
         uint32_t sid=context_number(c);
         int rc=dicut_event(e->type==0x80005?0x62:0x60,e->ints,(uint32_t)e->ni,texts,(uint32_t)e->ns,e->name,sid,0);
-        free(texts);free(values);return rc;
+        free(texts);free(values);
+        /* Only a successfully dispatched index-5 Close SET authorises finishing
+         * the loop; a constructed-but-unforwarded, different or rejected event
+         * never does.  The bridge only records it, it never fabricates one. */
+        if(rc==0)aap_note_close_request(e->type,e->name,e->class_idx,e->ni,e->ints,e->ns);
+        return rc;
     }
     uint32_t event_command=(e->ni>=3&&e->ints)?e->ints[2]:0;
     int get_save_finish=e->type==0x80005&&e->class_idx==4&&
@@ -554,6 +561,7 @@ typedef gulong (*shim_signal_connect_t)(gpointer, const char *, void (*)(void),
         gpointer, void (*)(gpointer, void *), int);
 typedef void (*shim_handler_disconnect_t)(gpointer, gulong);
 typedef void (*shim_list_free_t)(GListLink *);
+typedef void (*shim_widget_hide_t)(GtkWidget *);
 
 static shim_gtk_main_t lc_real_gtk_main;         /* RTLD_NEXT gtk_main */
 static shim_main_quit_t lc_main_quit;            /* RTLD_NEXT gtk_main_quit */
@@ -573,36 +581,45 @@ static shim_value_object_t lc_value_get_object;
 static shim_signal_connect_t lc_signal_connect;
 static shim_handler_disconnect_t lc_handler_disconnect;
 static shim_list_free_t lc_list_free;          /* releases the GList, never the widgets (required, never leaked) */
+static shim_widget_hide_t lc_real_widget_hide; /* RTLD_NEXT gtk_widget_hide, resolved lazily */
 static int lc_ready;             /* public GTK entry points + delete-event hook installed */
 static int lc_failed;            /* install already failed (missing symbol); never retried */
-static guint lc_idle_source;     /* pending idle check, never a timeout */
+static guint lc_idle_source;     /* pending confirmation, never a timeout */
 /*
  * Invocation identity.  Every interposed gtk_main() invocation gets a fresh id
  * from a separate monotonic counter, and the id of the *innermost running*
  * invocation is kept in lc_active_loop.  lc_active_loop is saved and restored
  * around the real call, so returning from a nested loop restores the outer
  * invocation's id (a plain shared counter would leave the nested id current and
- * capture the wrong generation for a later outer delete).  An observation
+ * capture the wrong generation for a later outer delete).  Close evidence
  * records the active id at capture; when the invocation that recorded it
- * returns, the pending observation is cancelled, so a close queued in a loop the
+ * returns, the pending evidence is cancelled, so a close queued in a loop the
  * product already returned from can never finish a later, unrelated loop
  * (fixtures "reenter" and "nested-then-reenter").
  */
 static unsigned long lc_loop_counter;
 static unsigned long lc_active_loop;
-static unsigned long lc_target_generation;
+static unsigned long lc_pending_generation;
 /*
- * The most recent genuine delete-event target, owned by the product.  The
- * bridge deliberately does not scan for a "primary" at gtk_main() entry: the
- * genuine dictionary utility is created from inside its main loop and calls
- * gtk_main() while every TOPLEVEL is still hidden (VM finding), so a startup
- * scan can never arm.  Instead the delete-event emission hook records the very
- * window the user closed, which is independent of show ordering.
+ * Close evidence.  The bridge deliberately does not scan for a "primary" at
+ * gtk_main() entry: the genuine dictionary utility is created from inside its
+ * main loop and calls gtk_main() while every TOPLEVEL is still hidden (VM
+ * finding), so a startup scan can never arm.  Two independent, explicit forms of
+ * user close are accepted instead:
+ *   - the product's own "delete-event" on a qualified window (titlebar close),
+ *     recorded by the public emission hook below; or
+ *   - a qualified toplevel hide followed by the product's own index-5 AAP Close
+ *     SET (0xff000000) successfully dispatched through its public AUX API.
+ * A bare hide - including the startup hide/re-show - never finishes the loop.
  */
-static GtkWidget *lc_target;         /* window whose delete-event was just seen */
+static int lc_pending;               /* close evidence is being confirmed in lc_pending_generation */
+static GtkWidget *lc_target;         /* window whose delete-event/hide was seen, may be NULL */
 static int lc_target_dead;           /* lc_target already ran its destroy signal */
 static GtkWidget *lc_target_watched; /* pointer whose destroy signal is connected */
 static gulong lc_target_handler;     /* its destroy handler, disconnected on switch */
+static int lc_delete_authorized;     /* the user closed the window through its delete-event */
+static int lc_hide_seen;             /* a qualified toplevel hide was seen */
+static int lc_close_seen;            /* the product's index-5 AAP Close SET was dispatched */
 
 #define LC_DICUT_EXIT_ON_CLOSE_ENV "ATOK_DICUT_EXIT_ON_CLOSE"
 
@@ -654,22 +671,88 @@ static void lc_on_destroy(GtkWidget *widget, gpointer data) {
     }
 }
 
-static gboolean lc_idle_check(gpointer data) {
+/* Forward declaration: lc_note_evidence() schedules the confirmation below. */
+static gboolean lc_close_check(gpointer data);
+
+/* Drop pending close evidence and its idle source.  Called when the gtk_main()
+ * invocation that recorded it returns, so a queued close can never be actioned
+ * by a later, unrelated loop. */
+static void lc_cancel_observation(void) {
+    if(lc_idle_source){
+        if(lc_source_remove)lc_source_remove(lc_idle_source);
+        lc_idle_source=0;
+    }
+    lc_pending=0;
+    lc_target=NULL;
+    lc_target_dead=0;
+    lc_delete_authorized=0;
+    lc_hide_seen=0;
+    lc_close_seen=0;
+}
+
+/* Remember the single window whose destroy must invalidate our pointer.  The
+ * product keeps ownership of destruction; the bridge never destroys anything and
+ * keeps at most one connection, dropping the previous one on a target switch. */
+static void lc_watch_target(GtkWidget *widget) {
+    if(widget!=lc_target_watched){
+        if(lc_target_watched&&lc_target_handler)
+            lc_handler_disconnect(lc_target_watched,lc_target_handler);
+        lc_target_watched=widget;
+        lc_target_handler=lc_signal_connect(widget,"destroy",
+                (void (*)(void))lc_on_destroy,NULL,NULL,0);
+        lc_target_dead=0;
+    }
+    lc_target=widget;
+}
+
+/* Record close evidence for the current outermost invocation and schedule the
+ * confirmation.  Nested loops fail closed: quitting one would merely resume the
+ * dialog and the product may return from it before the check runs, which would
+ * let the idle see the outer level and quit the wrong loop. */
+static int lc_note_evidence(void) {
+    if(!lc_ready)return 0;
+    guint level=lc_main_level();
+    if(level!=1){lc_diag_level("blocked_nested_main",level);return 0;}
+    if(!lc_pending){lc_pending=1;lc_pending_generation=lc_active_loop;}
+    if(!lc_idle_source)lc_idle_source=lc_idle_add(lc_close_check,NULL);
+    return 1;
+}
+
+static gboolean lc_close_check(gpointer data) {
     (void)data;
     lc_idle_source=0;
+    if(!lc_ready||!lc_pending)return FALSE;
+    /* The close belongs to the invocation that recorded it.  If a different
+     * invocation is active now (a nested loop was entered meanwhile) quitting
+     * would end the wrong loop. */
+    if(lc_active_loop!=lc_pending_generation){lc_diag("blocked_loop_changed");lc_cancel_observation();return FALSE;}
+    /* A delete-event is a single-use observation: consume it now so a declined
+     * delete (a confirm dialog, or a window that stays visible) can never let a
+     * later, unrelated programmatic hide finish the loop.  The Exit/OK path
+     * needs both the qualified hide and the successfully dispatched Close SET. */
+    int delete_request=lc_delete_authorized;
+    lc_delete_authorized=0;
+    int close_request=lc_hide_seen&&lc_close_seen;
+    if(!delete_request&&!close_request){
+        if(!(lc_hide_seen||lc_close_seen))lc_cancel_observation();
+        return FALSE;
+    }
     GtkWidget *target=lc_target;
-    /* Consume the observation exactly once: a genuine close must not let a
-     * later, unrelated hide finish the tool. */
-    lc_target=NULL;
-    if(!target||lc_target_dead)return FALSE;
-    /* The observation belongs to the invocation that was active when the
-     * delete-event was seen.  If a different invocation is active now (a nested
-     * loop was entered meanwhile) quitting would end the wrong loop. */
-    if(lc_active_loop!=lc_target_generation){lc_diag("blocked_loop_changed");return FALSE;}
-    /* The product's own delete-event handler hides the window synchronously.
-     * If it is still visible the close was declined (for example a confirm
-     * dialog); leave the product's original behaviour untouched. */
-    if(lc_widget_visible(target)){lc_diag("blocked_target_visible");return FALSE;}
+    if(!target||lc_target_dead){
+        /* The Close SET may legitimately precede the hide; otherwise there is no
+         * live window to confirm, so drop everything and never action a pointer
+         * the product may already have freed. */
+        if(lc_close_seen&&!lc_hide_seen)return FALSE;
+        lc_cancel_observation();
+        return FALSE;
+    }
+    /* A still-visible tracked window means the close was declined (for example a
+     * confirm dialog); leave the product's original behaviour untouched. */
+    if(lc_widget_visible(target)){
+        lc_diag("blocked_target_visible");
+        if(!close_request)lc_cancel_observation();
+        return FALSE;
+    }
     /* Any other visible toplevel - a still-open dialog, popup or second window -
      * means the tool is not finished.  gtk_window_list_toplevels() returns a
      * caller-owned GList; release it on every branch and never touch the
@@ -681,7 +764,11 @@ static gboolean lc_idle_check(gpointer data) {
         if(widget&&widget!=target&&lc_widget_visible(widget)){others=1;break;}
     }
     lc_list_free(toplevels);
-    if(others){lc_diag("blocked_other_visible");return FALSE;}
+    if(others){
+        lc_diag("blocked_other_visible");
+        if(!close_request)lc_cancel_observation();
+        return FALSE;
+    }
     /* Never tear the product's widget tree down: that would run the product's
      * destroy handlers before its own post-gtk_main cleanup and leave its
      * global widget pointers dangling (the observed invalid unclassed pointer /
@@ -695,21 +782,10 @@ static gboolean lc_idle_check(gpointer data) {
         lc_diag_level("blocked_nested_main",level);
         return FALSE;
     }
+    lc_cancel_observation();
     lc_diag("quit_main");
     lc_main_quit();
     return FALSE;
-}
-
-/* Drop a pending close observation and its idle source.  Called when the
- * gtk_main() invocation that recorded the observation returns, so a queued
- * close can never be actioned by a later, unrelated loop. */
-static void lc_cancel_observation(void) {
-    if(lc_idle_source){
-        if(lc_source_remove)lc_source_remove(lc_idle_source);
-        lc_idle_source=0;
-    }
-    lc_target=NULL;
-    lc_target_dead=0;
 }
 
 /* Emission hook on the public "delete-event" signal.  It runs before the
@@ -722,28 +798,11 @@ static gboolean lc_delete_hook(GSignalInvocationHint *hint,guint n_param_values,
     if(!lc_ready||!params||n_param_values<1)return 1;   /* validate the public param count */
     GtkWidget *widget=(GtkWidget *)lc_value_get_object(params);
     if(!lc_qualify(widget))return 1;
-    /* Reject a delete-event seen inside a nested gtk_main() loop: quitting a
-     * nested modal loop merely resumes the dialog, and the product may return
-     * from that loop before any idle check runs, which would make the idle see
-     * the outer level and quit the wrong loop.  Only the outermost loop is a
-     * genuine process close. */
-    guint level=lc_main_level();
-    if(level!=1){lc_diag_level("blocked_nested_main",level);return 1;}
-    if(widget!=lc_target_watched){
-        /* Bound the watch to a single live connection: drop the previous
-         * target's destroy handler before installing the new one.  The previous
-         * target is still alive here (a destroyed one clears lc_target_watched
-         * in lc_on_destroy), so the disconnect is safe. */
-        if(lc_target_watched&&lc_target_handler)
-            lc_handler_disconnect(lc_target_watched,lc_target_handler);
-        lc_target_watched=widget;
-        lc_target_handler=lc_signal_connect(widget,"destroy",
-                (void (*)(void))lc_on_destroy,NULL,NULL,0);
-        lc_target_dead=0;
-    }
-    lc_target=widget;
-    lc_target_generation=lc_active_loop;
-    if(!lc_idle_source)lc_idle_source=lc_idle_add(lc_idle_check,NULL);
+    /* A delete-event on a qualified window is the user's own titlebar close, so
+     * it authorises by itself; the window's own handler hides it synchronously
+     * and the confirmation only fires once every visible toplevel is gone. */
+    if(lc_note_evidence())lc_delete_authorized=1;
+    if(lc_delete_authorized)lc_watch_target(widget);
     return 1; /* keep the emission hook installed */
 }
 
@@ -783,6 +842,64 @@ static int lc_install(void) {
     return 0;
 }
 
+/* The genuine dictionary utility announces a user close through its public AAP
+ * Close notification: an index-5 (class 5) named AUX_SETVALUES of
+ * ``[4,0,0xff000000,0]`` with no strings, sent after it hides the primary.
+ * Established static analysis shows exactly one callsite (its OK/exit handler),
+ * so only a successfully dispatched copy is accepted; a constructed-but-not-
+ * forwarded event, a different command, or a rejected dispatch never authorise.
+ * The bridge only observes this - it never fabricates a product notification. */
+#define LC_AAP_CLOSE_COMMAND 0xff000000u
+static void aap_note_close_request(uint32_t type,const IIIMP_card16 *name,uint32_t cls,
+        int ni,const IIIMP_card32 *iv,int ns) {
+    if(type!=0x80003||cls!=5||ni!=4||ns!=0||!iv)return;
+    if(iv[0]!=4||iv[1]!=0||iv[2]!=LC_AAP_CLOSE_COMMAND||iv[3]!=0)return;
+    /* Require the exact DicUT aux name (long or short form): the genuine Close
+     * SET carries it, so a differently addressed event never authorises. */
+    if(!name||!dicut_aux_name_ptr(name))return;
+    if(!dicut_exit_on_close())return;
+    if(lc_note_evidence())lc_close_seen=1;
+}
+
+/* The product's Exit action hides the primary directly, without any
+ * delete-event.  Record that hide as one half of the evidence; the loop is only
+ * finished once the matching Close SET has also been dispatched successfully, so
+ * an ordinary or startup hide on its own never terminates the tool.  Called
+ * *before* the real hide so the borrowed pointer and its destroy watch are in
+ * place before the product may free the widget. */
+static void lc_note_hide(GtkWidget *widget) {
+    if(!lc_ready)return;
+    if(lc_note_evidence()){lc_hide_seen=1;lc_watch_target(widget);}
+}
+
+/* Resolve the real gtk_widget_hide behind the interposition.  RTLD_DEFAULT must
+ * never be used: it would resolve back to this definition and recurse.  The
+ * no-load handle fallback and the loud diagnostic make a missing symbol visible
+ * instead of silently swallowing the product's hide. */
+static shim_widget_hide_t lc_resolve_widget_hide(void) {
+    shim_widget_hide_t fn=(shim_widget_hide_t)dlsym(RTLD_NEXT,"gtk_widget_hide");
+    if(!fn){
+        void *gtk=dlopen("libgtk-x11-2.0.so.0",RTLD_LAZY|RTLD_NOLOAD);
+        if(gtk)fn=(shim_widget_hide_t)dlsym(gtk,"gtk_widget_hide");
+        if(!fn)lc_diag("hide_symbol_unavailable");
+    }
+    return fn;
+}
+
+/* Interposed public gtk_widget_hide().  When the opt-in is absent this is a pure
+ * pass-through and the qualification is skipped. */
+void gtk_widget_hide(GtkWidget *widget) {
+    if(!lc_real_widget_hide)lc_real_widget_hide=lc_resolve_widget_hide();
+    /* Qualification must be evaluated while the window is still visible, and the
+     * candidate is recorded (with its destroy watch) *before* the real hide: the
+     * product's hide handler may destroy/finalize the widget, so touching it
+     * afterwards would be a use-after-free.  The public destroy signal then
+     * clears the borrowed pointer and the confirmation refuses to action it. */
+    if(widget&&lc_real_widget_hide&&dicut_exit_on_close()&&lc_install()==0&&lc_qualify(widget))
+        lc_note_hide(widget);
+    if(lc_real_widget_hide)lc_real_widget_hide(widget);
+}
+
 /* Interposed public entry point.  When the opt-in is absent or another tool is
  * selected this is a pure pass-through. */
 void gtk_main(void) {
@@ -797,8 +914,8 @@ void gtk_main(void) {
     lc_active_loop=invocation;
     if(lc_real_gtk_main)lc_real_gtk_main();
     lc_active_loop=previous_active;
-    /* This invocation has returned.  An observation recorded inside it must not
-     * be actioned by a later, unrelated loop (fixtures "reenter",
+    /* This invocation has returned.  Evidence recorded inside it must not be
+     * actioned by a later, unrelated loop (fixtures "reenter",
      * "nested-then-reenter"). */
-    if(lc_ready&&lc_target&&lc_target_generation==invocation)lc_cancel_observation();
+    if(lc_ready&&lc_pending&&lc_pending_generation==invocation)lc_cancel_observation();
 }

@@ -4415,3 +4415,290 @@ unit setupの前提・中間失敗（正式受入とは区別）:
   `python3 tests/probe/check_installed_dicut_close.py --output-dir <空dir> --fixture <fixture>
   --bridge <bridge>`（親は `/var/tmp/atok-x3-delayed-close-parent-20261019-02` を使用。
   scratch rootは `/tmp/opencode` 配下に限る）。
+
+## 2026-10-19 利用者指示による撤去と `6e1710a` 再インストール（VM）
+
+利用者から「修正したので撤去して再インストール」と依頼を受け、`6e1710a`
+（`fix: handle delayed DicUT display and scope close requests to GTK loops`）で実施。
+開始時点のHEADは `6e1710a`、作業ツリーはクリーン。前回装着（`7f16a76`）を先に撤去した。
+
+- 撤去: `sudo python3 tools/package/install_system.py --uninstall` のdry-runが
+  `verified 71 unchanged installed files; no files removed`、`--apply` が
+  `PASS uninstalled 71 files; per-user data and Fcitx profiles retained`。
+  `/opt/atokx3`・`/usr/lib/x86_64-linux-gnu/atokx3`・`.../fcitx5/atokx3.so`・
+  `/var/lib/atokx3-fcitx/manifest.json` の消滅を確認。per-user store
+  `/home/khiyowa/.local/share/atokx3/le-store` は保持。
+- bundle再ビルド: `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh
+  tools/package/build-installer-bundle.sh` がEXIT0（host apt変更なし）。
+- 装着: dry-runが `destination root=/; files=71`、conflict 0。`--apply` が
+  `PASS installed 71 files under /`。直後のuninstall dry-runも
+  `verified 71 unchanged installed files` で整合。
+- 一致確認: addonは `16071f65ab7150b370b9bb9cc610de12efd285998c2752a97ed91bf6b145b3d4`
+  （前回と同一 = `src/fcitx5`系は未変更）、workerは
+  `d456f659d56386c44042348d7aa26a505ec0d483392dc037ecb5f9ec4eb78f64`（同一）。
+  今回の機能差は `src/propertyaux/shim.c` のブリッジのみで、装着物
+  `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` は
+  `7aebf1f2a84777bd5bee2a0a493d129cd9bc9fa84cfefbe09e03a82767a3188e`（開発側の凍結
+  source `2f86d8b3…` からの独立再ビルド報告と一致）。`installed_gui.py` の差はコメントのみ。
+- manifest SHA256 `c1c432474447800f2b9fe31d4c04b0841d8586e1bf86386c528539cc3907e521`。
+- ローダ確認（非root、`--list`）: 64bit addon、32bit worker、32bit `DicUTAux`／`PropertyAux`
+  いずれも `not found` なし。
+- 未実施: Fcitx5再起動、実GUIでの辞書×→設定起動／入力確認、設定変更、commit/push。
+  addon／workerは前回と同一ハッシュのため、ブリッジ修正は次回の辞書起動で読み込まれる
+  （Fcitx再起動は必須ではない）。
+- 証跡: `/tmp/opencode/uninstall-dryrun-20261019-c.txt`、
+  `/tmp/opencode/uninstall-apply-20261019-c.txt`、`/tmp/opencode/build-20261019-c.txt`、
+  `/tmp/opencode/install-dryrun-20261019-c.txt`、`/tmp/opencode/install-apply-20261019-c.txt`。
+
+## 2026-10-19 「再表示できない」原因特定: 辞書ウィンドウ内「終了」ボタンは delete-event を出さない（VM実機）
+
+利用者から `6e1710a` 再装着後に「やはり再表示しない」との報告。再起動・Fcitx再起動・
+kill は行わずに採取したところ、`6e1710a` の delete-event 方式では拾えない閉じ経路が
+あることを実機で特定した。ブリッジ実装の欠陥ではなく、製品側のもう一つの閉じ経路。
+
+利用者症状の実測（12:40:10 起動の辞書ユーティリティ、PID 12832/12834）:
+- 起動時に `PAUX_BRIDGE event=dicut_close_bridge_ready` は出る（新ブリッジが
+  `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` で読み込まれている）。
+- 12:41 時点で辞書ウィンドウ `0x1c0001e` は `IsUnMapped`、DicUTAux 12834 は生存、
+  launcher 12832 が `installed-gui.lock` を保持。以降の辞書再表示・設定起動は
+  `another ATOK settings GUI is already active` で拒否（12:39:19 / 12:40:14 に記録）。
+- ブリッジ診断は `ready` のみで `quit_main` も `blocked_*` も出ていない。gdb 実測でも
+  `lc_ready=1 lc_target=NULL lc_target_generation=0 lc_target_watched=NULL`
+  → delete-event emission hook は**一度も発火していない**（`lc_target` が消費された
+  のではなく hook 自体が呼ばれていない）。
+
+対照: タイトルバー×に相当する経路は正常（この装着で確認）:
+- KWin スクリプトの `window.closeWindow()`（タイトルバー×と同じ `Client::closeWindow()`）
+  → `ready` → `quit_main`、DicUTAux 終了、window消滅、lock解放。
+- X から合成した素の `WM_DELETE_WINDOW` ClientMessage でも同じく `quit_main` → 終了。
+- なお `_NET_CLOSE_WINDOW` を root へ送る版は KWin に無視され不成立（窓は開いたまま）。
+- フォーカス喪失（別窓アクティブ化）でも、Escape でも隠れない。
+
+原因（製品の「終了」ボタン経路）:
+- 画面上の辞書ウィンドウ（632x628、`ATOK 辞書ユーティリティ`）を取得・確認したところ、
+  下部に製品の「終了」ボタンがある（window-relative 約 497,606 付近、ラベル `終了`）。
+- このボタンを XTest でクリックすると、ウィンドウは `IsUnMapped` になり、DicUTAux は
+  生存したまま、lock も保持され、ブリッジは `ready` のみ（`quit_main` なし）。
+  利用者症状を完全に再現できる。
+- 同プロセスを gdb で覗くと、辞書toplevel `ATOK 辞書ユーティリティ` の widget は破棄
+  されず `visible=0`（隠しただけ）で生存。プロセスは15秒以上そのまま。
+- `gtk_widget_hide` にブレークポイントを置いて「終了」を押すと、製品自身のコードから
+  呼ばれている。バックトレース（製品バイナリはシンボルあり）:
+  `CAtdicutDlg::XWindowProc` / `CAtdicutDlg::XVWindowProc` →
+  `CAtdicutDlg::OnAAPSaveUIInfo(CAuxData*)` → `CAtdicutDlg::SendAAPClose()` →
+  `CWnd::ShowWindow(int)` → `ShowWindow(_GtkWidget*, int)` → `gtk_widget_hide()`。
+- つまり「終了」は delete-event を媒介せず、製品が直接 `gtk_widget_hide()` で窓を隠す。
+  旧ATOK補助ツールは常駐前提のため、窓を隠してもプロセスは終了しない。connector の
+  launcher は子プロセス終了まで共有 lock を保持するので、結果的に再表示・設定起動が
+  すべて拒否される。
+
+対策の方向（開発側判断用。当VMではコード変更・再装着はしていない）:
+- shim（`src/propertyaux/shim.c`）で `gtk_widget_hide` を interpose し、対象が
+  「可視の非transient GTK_WINDOW_TOPLEVEL」「外側 gtk_main level==1」「他に可視toplevel
+  なし」の条件で `gtk_main_quit` する（delete-event 側の `lc_qualify`／`lc_idle_check`
+  と同じ判定を再利用できる）。注目点: hide は emission hook ではないので
+  `gtk_widget_hide` の interpose か、対象toplevelの可視性変化（`notify::visible`／
+  unmap）の監視が必要。
+- あるいは製品が「終了」時に送る AAP close 通知（`SendAAPClose`）を addon／launcher 側で
+  捕まえ、GUIプロセスを正常終了させる（製品はAAPへcloseを通知している）。
+
+補足・後始末:
+- 採取中に残っていた阻害プロセス（launcher＋DicUTAux）は `SIGTERM` で正常終了させ、
+  lock 解放・残留なしを確認（`pgrep -x DicUTAux` なし、`installed-gui.lock` 解放）。
+  設定変更・Fcitx再起動・入力メソッド変更は行っていない。
+- ブリッジ診断は stderr 出力のため、addon 起動時は journal（`kwin_wayland_wrapper[PID]`）、
+  手動起動時は launcher の stderr に出る。
+- 証跡: `/tmp/opencode/evidence-hide-trace-20261019.txt`（gdb `gtk_widget_hide`
+  ブレークポイントのバックトレース）、
+  `/tmp/opencode/evidence-dicut-終了-button-20261019.png`（辞書ウィンドウの取得画像）、
+  `/tmp/opencode/dicut-launch-20261019-{c,d,e,f}.txt`（合成×／KWin close／
+  フォーカス・Escape／「終了」ボタン各試行のブリッジ診断）、
+  再現用補助: `/tmp/opencode/send_wm_delete.py`、`/tmp/opencode/send_net_close_window.py`、
+  `/tmp/opencode/click_at.py`、`/tmp/opencode/send_key.py`、`/tmp/opencode/grab_window.py`。
+
+## 2026-10-19 `d46009d` VM報告の取込と「終了」ボタンの親RED
+
+開発側HEAD `6e1710a` で `git fetch origin` を実行し、報告ブランチの更新
+`b05a468..d46009d` を取得した。上の再インストール・終了ボタン調査の2節は、既存の
+REPORTを上書きせず、報告側の追加本文をそのまま末尾へ取り込んだ。取込後にGit本文との完全一致と
+ローカルHEADのREPORT全体がprefixとして残ることを確認した。VM一時ファイルの生ログ／画像は
+未転送で、Gitの報告本文を根拠とする。開発側からhost/VMへ再インストール・設定操作はしていない。
+
+親が公開GTK2 fixtureへ `button-*` ケースを追加した。実 `GtkButton::clicked` のhandlerから
+直接 `gtk_widget_hide()` を呼び、`delete-event` が一度も発火しないことも検査する。
+既存の `6e1710a` bridge（`7aebf1f2…`）に対し、元の14ケースとbuttonの除外条件は通るが、
+`button-main`／`button-late-main` はrc7（timerまでmainが返らず、既定quit診断も無し）でRED。
+続けて非同期返信後のhideを模した `button-async-*` を追加した。これらは公開GTKだけの
+合成回帰で、純正製品の受入とは区別する。保存先は
+`/tmp/opencode/dicut-button-close-20261019-parent/{lifecycle-red.log,lifecycle-async-red.log}`。
+起動時のprogrammatic hide/showを終了と誤認しない既存 `startup` 回帰も維持する。
+
+検証開始時 `/tmp` の空きが約146MiBだったため、完了済みscratch 6件を削除せず
+`/var/tmp/atok-x3-button-close-archive-20261019-01/` へ移し、元pathにsymlinkを保存した。
+対象は `installed-dicut-{49rmzm46,42a3vws4,7c7embq8,u7qaguad,cncpo0ea,bz630auh}`。
+実行中Dockerのbind mountがどの対象にも該当しないことを移動前に確認した。
+archiveは保全用で、新しいrunner scratchとしては使用しない。新規scratchがresolve後も
+`/tmp/opencode` 配下でなければならない安全検査は変更していない。
+
+## 2026-10-19 開発側: DicUT「終了」ボタン（直接 hide）の終了認可 — 明示AAP Close SET観測
+
+VM報告（`d46009d`）で、辞書窓下部の製品「終了」ボタンは `delete-event` を出さず、製品自身が
+`CAtdicutDlg::OnAAPSaveUIInfo` → `gtk_widget_hide()` を直接呼ぶことを確認した（hideの後に
+`SendAAPClose`＝index5 AUX_SETVALUES `[4,0,0xff000000,0]`）。この経路では従来のdelete-event方式の
+bridgeが発動せず、DicUTAux/launcher が生存して `installed-gui.lock` を保持し続けた。
+親のRED（`tests/probe/test_dicut_close_lifecycle.c`＋`tests/probe/dicut_close_mock.h`、39モード）に
+対し、`src/propertyaux/shim.c` の DicUT限定opt-inブリッジを拡張した。既存のdelete-event方式
+（タイトルバー×）は独立・単回の認可として維持する。
+
+設計（公開GTK2/GLibと公開IIIMCFのみ、明示opt-in限定。任意のhide終了や時間窓は使わない）:
+- `gtk_widget_hide` を interpose。opt-in（`ATOK_DICUT_EXIT_ON_CLOSE=1`＋`ATOK_AUX_TOOL=DicUTAux`）時のみ、
+  可視・非transientの `GTK_WINDOW_TOPLEVEL` のhideを「終了候補」として、**実hideの前**に
+  destroy watch付きで記録する。hide handlerがwidgetを破棄・finalizeしても、借用pointerは
+  destroy signalで無効化され、以降そのpointerへ触れない。
+- 終了の認可は、製品自身の **index5（class 5）のAAP Close SET** `[4,0,0xff000000,0]`（ns=0、
+  DicUTAux名）が **公開AUX APIで実dispatchされworker応答が成功**したときだけ与える。
+  create単独（未forward）・別command・`iv[3]!=0`・string付き・dispatch拒否は認可しない。
+  ブリッジ自身が通知を捏造することはない。
+- 認可後も、対象toplevelが隠れ・他に可視toplevelが無く・`gtk_main_level()==1`（最外loop）の
+  ときだけ、製品自身のpost-main cleanupへ戻すため `gtk_main_quit()` を要求する。widget破棄・
+  kill・XDestroyWindow・flock解放・exit status捏造はしない。
+- delete-event由来の認可は単回（旧実装と同じ）：拒否されたdeleteの後に来る無関係なprogrammatic
+  hideでは終了しない。起動時hide/show、単なるhide、marker先行、入れ子`gtk_main`、
+  modal/popup/other-visible、reenter／nested-then-reenter、その後に関連loopが返った場合の
+  持ち越しは、既存のloop generation機構で取消す。
+
+検証（すべて隔離Docker。repo/製品/外部IIIMF ro、network none、UID1000、fresh store）:
+- 公開GTK2 fixture **39/39 PASS**。`button-*` は `dicut_close_mock.h` のmock worker peer（実private
+  Unix socket・実framing）で、製品のindex5 Close SETを公開IIIMCF API経由でforwardする。
+  create-only／rejected／wrong-close／wrong-token（iv[3]=1）／with-string（ns=1）／unnotified／
+  destroy-in-hide／refuse-then-hide／other-visible-then-hide の負例を含む。mockのackはlifecycle
+  scopeの検査であり、真正製品の成功を意味しない。
+- shim mock契約: `style_queries`、`test_shim_contract`（通常／badid／dicut-start）、`test_shim_kana`
+  4モード = 7/7 PASS。
+- 実製品strict受入（**Exitボタン経路**、runnerは `--close-method exit-button`）: 私有Xvfb/openboxで
+  実辞書窓の「終了」を実XTestでクリック → 製品/launcherがexit1・非残存・実flock再取得 →
+  以降の設定GUI（実WM×）→元client（同一PID/window）／別client入力・handoff復帰 → context破棄
+  11.5s後の再作成入力 → worker再起動（新世代socket）後の登録語保持 → **2回目もExitボタン**で
+  exit1。製品logはstrict checker通過。`summary.json` は `phase=installed_dicut_pass`、
+  `unfulfilled=[]`、`close_method=dicuit_exit_button`（`post_restart_close_method` も同じ）、
+  `gui_exit_status=1`／`post_restart_gui_exit_status=1`、`gui_product_lingering_after_close=false`、
+  `gui_lock_reacquired_after_dicut=true`、`propertyaux_exit_status=0`、
+  `original_client_pid/window_reused=true`、`second_client_pid_reused=true`、
+  `original_client_handoff_back=true`、`idle_seconds_after_context_destroy=11.500108969048597`、
+  `worker_pid_changed_on_restart=true`、`real_le_list_after_restart_matches=true`、
+  `uninstall_completed=true`。窓相対 `exit_button_close_point=[520,577]` をroot(827,874)へ1回
+  clickして製品が終了した（2回目も同一）。
+  証跡: `/var/tmp/atok-x3-exit-button-dev-02/`（ログ `exit-button-acceptance-dev-02.log`、最終行
+  `PASS installed DicUT exit-button close -> settings -> original/second-client input`）。
+- タイトルバー経路は `--close-method titlebar`（既定）。同一runner/checkerで
+  `/var/tmp/atok-x3-titlebar-dev-01/` も `phase=installed_dicut_pass`、`unfulfilled=[]`、
+  `close_method` と `post_restart_close_method` は `wm_titlebar_button`、`gui_exit_status=1`、
+  `gui_lock_reacquired_after_dicut=true`、`propertyaux_exit_status=0`、`real_le=true`、
+  `uninstall_completed=true`、最終行
+  `PASS installed DicUT titlebar close -> settings -> original/second-client input` PASS。
+  両runの `private/gui-product-*.log` はいずれも禁止GTK/X痕跡なし。
+
+実装・runner変更（RED fixtureは親所有・無改変。`src/propertyaux/shim.c` のみ実装変更）:
+- `src/propertyaux/shim.c`: `gtk_widget_hide` interpose、AAP Close SET認可、hide候補の実hide前記録、
+  delete単回消費、destroyed targetの拒否、`lc_resolve_widget_hide` のRTLD_NEXT解決＋
+  no-load handle fallback＋明示診断（RTLD_DEFAULTは再帰するため使わない）。
+- `tools/probe/run_installed_dicut.py`: `exit-button`（`dicuit_exit_button`）close method、窓相対の
+  `exit_button` クリック、post-restartも同経路、`_close_and_confirm` への `clicks` 受渡し、
+  `_finalize` の検証close methodを実経路2種（`wm_titlebar_button`／`dicuit_exit_button`）に限定
+  （診断専用のlegacy `xdotool_windowclose` はverifyモードでfail-closedに除外）、早期raceする
+  `real_le` の全フレーム再評価。未使用の `attempts_key`／`point_key` 引数を削除（`_click_exit_button`
+  はattempts/pointを戻り値で返すため後方互換に影響なし）。
+- `tests/probe/check_installed_dicut_close.py`: `--close-method {titlebar,exit-button}` と
+  `post_restart_close_method` 整合検査。
+
+artifact／hash（開発側凍結source）:
+- source `src/propertyaux/shim.c` SHA256
+  `ae2d13cd48dcd552ed4a02f5601c4d0b8e580c1efd432252551f1d97149a321e`。
+- runner `tools/probe/run_installed_dicut.py` SHA256
+  `da1e500face56bc6eba903fe9228b49e293f7d2d60a3a0a330760e3de484cba6`。
+- checker `tests/probe/check_installed_dicut_close.py` SHA256
+  `cb9f30c69538c2e89de9acdadfba50e8656aa2902a210cbe2cf7ed0ac480c703`。
+- bridge `libiiimcf.so.3` SHA256
+  `d8faf479555aef9ef8edf762e35ed456b2c6cde284e31ddcf7d42505592be8e2`
+  （`/var/tmp/atok-x3-button-close-dev-01/bridge/`、親の独立再ビルドと一致）。
+- lifecycle 39/39ログ: `/var/tmp/atok-x3-button-close-dev-01/lifecycle-39-green.log`。
+  shim mock契約は同bridgeで7/7。
+
+再現command（隔離Docker。実assetは別途用意する前提）:
+- lifecycle:
+  `python3 tools/probe/check_dicut_close_lifecycle.py --bridge <bridge>`
+- build:
+  `IIIMF_SOURCE_DIR=<ext>/source/trunk ATOK_PROPERTYAUX_BUILD_DIR=<out>/bridge sh tools/build_propertyaux.sh`
+  （`atok-x3-test:bookworm`）
+- 実製品 Exitボタン:
+  `ATOK_EXTERNAL_DIR=<ext> python3 tests/probe/check_installed_dicut_close.py --output-dir <空dir> --fixture <fixture> --bridge <bridge> --close-method exit-button`
+  （titlebar経路は `--close-method titlebar`。scratch rootは `/tmp/opencode` 配下に限る）
+
+未確認・限界: 実KWin/Wayland・XWaylandの手動確認、実home／既存辞書、host installは未実施。
+隔離Xvfb/openboxの成功を実GUI成功とは扱わない。物理tray操作ではなく試験専用addonの公開activate APIで
+起動している。worker側のAAP Close SET応答に依存する認可であり、応答失敗時はfail-closedで
+従来どおり生存する（exit statusの捏造はしない）。commit／push／host設定変更は行っていない。
+
+### 親の独立最終検証：Exit／タイトルバー×の両strict受入PASS
+
+親はsource `ae2d13cd48dcd552ed4a02f5601c4d0b8e580c1efd432252551f1d97149a321e` を
+hashで固定し、bookwormで独立再ビルドした。bridgeは `d8faf479555aef9ef8edf762e35ed456b2c6cde284e31ddcf7d42505592be8e2`
+で開発側と一致。source／fixture／mock header／fixture runnerはbuild前後と最終受入後にも一致を
+確認した。証跡rootは `/var/tmp/atok-x3-button-close-parent-20261019-01/`。
+
+- `bridge-build.log` と `source-hashes.json`: repo／外部header ro、network none、UID1000、
+  `atok-x3-test:bookworm` でbuild成功。成果は同rootの `bridge/`。
+- `lifecycle-independent.log`: 公開GTK2＋明示mock transportの回帰 **39/39 PASS**。
+  初期のclicked-only試験は、その後、既存の専任解析結果
+  `/tmp/opencode/dicut-launch-noshow-20261015-1700/FINDINGS.md` の既知Close SET契約に合わせて
+  mock peerと公開APIを経由する試験へ精密化した。peerは実際に受信したSET件数も検査する。
+- 親は途中の実装に対し `refuse-then-hide` と `button-destroy-in-hide-main` がrc12となる
+  誤終了を独立再現した。前者はdelete拒否後の無関係なhide、後者はhide callbackによる対象破棄を
+  誤認する回帰で、単回認可消費・hide前のdestroy監視・NULL/dead target拒否で解消した。
+  保存先 `/tmp/opencode/dicut-button-close-20261019-parent/lifecycle-parent-review-intermediate.log`。
+  後続の `other-visible-then-hide` も含めた39ケースで最終GREENを確認した。
+- runnerのverified-close gateが一時的に診断専用 `xdotool_windowclose` まで許可していた点は、
+  親RED `test_verified_close_does_not_accept_the_legacy_destroy_path` で修正した。
+  Exitクリックの座標・実XTestコマンド・記録値のbehavior testも親が追加した。
+  `runner-legacy-gate-red.log` にREDを保存。最終runnerは実2経路だけを許可する
+  `da1e500face56bc6eba903fe9228b49e293f7d2d60a3a0a330760e3de484cba6`。
+- `python-unit-final.log`: 全Python単体 **151/151 PASS（17.093s）**。
+  `atok-installed-gtk2:resolute`、ro repo/header、tmpfs `/work/build`、synthetic `/etc/passwd`。
+  開発側の全unit試行では `test_propertyaux_build` がro build領域への書込みで失敗したが、親は
+  従来どおりbuildだけprivate tmpfsにして全件を独立実行した。失敗試行を全件成功とは数えない。
+- 最終runnerを使った実製品strictを両方とも独立再実行した（repo／製品ro、network none、
+  fresh private store、private Docker Xvfb/openbox、実XTest、公開action API、受動readback）。
+
+| 経路 | 最終証跡 | 元client → 別client | worker明示再起動 | idle |
+|---|---|---|---|---|
+| 終了ボタン | `/var/tmp/atok-x3-exit-button-parent-20261019-02/` | PID55/window6291459 → PID1118/window8388611 | 115→1865 | 11.500108246982563s |
+| タイトルバー× | `/var/tmp/atok-x3-titlebar-parent-20261019-03/` | PID54/window6291459 → PID1130/window8388611 | 115→1877 | 11.500107815023512s |
+
+両方でphase=`installed_dicut_pass`、unfulfilled=`[]`、初回と再起動後のDicUT exit1、
+製品／launcher非残存、**実flock再取得**、PropertyAux起動と実WM×（exit0・非残存）、元clientの
+PID/window保持・別client入力・元clientへのhandoff復帰、worker exit0、再起動後の登録語読戻し、
+uninstall後store保持を確認。Exit側は初回・2回目ともroot座標(827,874)へ1回ずつ実クリックし、
+`close_method`／`post_restart_close_method` は `dicuit_exit_button`。タイトルバー側は両方とも
+`wm_titlebar_button`。両runの全 `private/gui-product-*.log` はstrict checkerの禁止GTK/X痕跡検査を
+通過した。logは親rootの `strict-exit-button-final.log`／`strict-titlebar-final-03.log`。
+
+途中のタイトルバー `/var/tmp/atok-x3-titlebar-parent-20261019-02/` は、isolated install時の
+`ERROR: [Errno 28] No space left on device` でGUI起動前に失敗した（`strict-titlebar-final.log`）。
+GUI失敗や受入成功とは扱わない。容量確保のため、完了済み3件と当該失敗scratchを、実行中Docker
+mountに使用されていないことを確認して `/var/tmp/atok-x3-button-close-archive-20261019-02/` へ
+保全し、元pathにsymlinkを残した。対象は `installed-dicut-{dvq41ewp,pzs9f3wj,6_jq_xc_,xfl44a47}`。
+新しいタイトルバー `-03` はresolve後も `/tmp/opencode` 配下の新規scratchを使用した。
+
+記述上の訂正: 上の開発側記録のshim mock「7/7」は、列挙したstyle query 1件＋contract 3件＋
+kana 4件と数が一致しないため、合計件数の根拠には使わない。個別契約のPASS記録として読む。
+また「marker先行」はそれだけでは終了せず、同じ有効loopでqualified hideが揃うまで待つ。
+loop復帰後のmarkerが前loopのhideを利用できないことは `button-unnotified-reenter` で検査した。
+
+working-tree監査（`audit-working-tree.log`）は保持中の既存 `docs/.gui-trial.md.swp` だけを
+Unapproved file type／Binary/archive／Not UTF8として拒否した。swapと既存の `D AGENTS.md` は保存。
+`git diff --check` はPASS。実KWin/Wayland・XWaylandや既存home/辞書は今回も未確認で、host/VM
+install・入力設定変更・commit・pushは行っていない。別件Fcitx5 SIGSEGVの解消とも扱わない。
+
+再現（各outputは未作成の空きpathを指定。fixtureはrepo外の利用者指定入力を保持）:
+`ATOK_EXTERNAL_DIR=<ext> python3 tests/probe/check_installed_dicut_close.py --output-dir <new-output> --fixture <fixture> --bridge /var/tmp/atok-x3-button-close-parent-20261019-01/bridge --close-method exit-button`
+（タイトルバーは `--close-method titlebar`）。実デスクトップでの確認は利用者が手動で行う。

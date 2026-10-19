@@ -139,6 +139,31 @@ class CloseRunnerContract(unittest.TestCase):
         self.assertIn('CLOSE_CHECKER_BOOL_TRUE', body)
         self.assertIn('CLOSE_CHECKER_BOOL_FALSE', body)
 
+    def test_verified_close_does_not_accept_the_legacy_destroy_path(self):
+        body = _function('_finalize')
+        # Adding a second real control must not broaden strict verification to
+        # every diagnostic method (notably xdotool's legacy windowclose).
+        self.assertNotIn('CLOSE_METHODS.values()', body)
+        self.assertIn('wm_titlebar_button', body)
+        self.assertIn('dicuit_exit_button', body)
+
+    def test_exit_control_is_a_real_click_and_records_the_actual_target(self):
+        from unittest.mock import patch
+        window = {'window': '42', 'x': 100, 'y': 200, 'width': 632, 'height': 592}
+        with patch.object(runner, '_screenshot'), \
+                patch.object(runner, '_find_titled_window', side_effect=[window, None]), \
+                patch.object(runner, 'docker_exec') as execute, \
+                patch.object(runner.time, 'sleep'):
+            attempts, relative = runner._click_exit_button(
+                'fixture-container', {}, Path('/tmp/opencode/evidence'), window,
+                {'exit_button': [520, 577]})
+        self.assertEqual(relative, [520, 577])
+        self.assertEqual(attempts[0]['point'], [620, 777])
+        self.assertEqual(attempts[0]['window'], '42')
+        self.assertEqual(execute.call_args.args[1],
+                         ['xdotool', 'mousemove', '--sync', '620', '777', 'click', '1'])
+        self.assertEqual(runner.CLOSE_METHODS['exit-button'], 'dicuit_exit_button')
+
     def test_settings_gui_is_closed_by_the_real_wm_button_not_a_destroy(self):
         body = _function('_verify_settings_after_close')
         # The settings window must be finished the same way the user finishes it.
