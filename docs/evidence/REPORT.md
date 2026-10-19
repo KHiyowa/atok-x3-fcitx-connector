@@ -3869,3 +3869,59 @@ normal／ASan CTest各15/15、Python unit123/123、標準IPC suite（external bi
 XWayland上の実アプリ経路、既存の実home／辞書、全設定項目、長期安定性。
 本作業はhost install・host設定変更・commit/pushを行っていない。
 `tools/audit_repository.py --working-tree` は既存の保持指定 `docs/.gui-trial.md.swp` だけでFAILのまま。
+
+## 2026-10-19 開発側修正（d51be5e）後のVM再インストール（利用者指示）
+
+利用者の「インストーラ更新しました。再インストールして」の指示により、開発側修正
+`d51be5e`（`fix: preserve idle worker sessions and integrate installed DicUT`）を
+既存の明示承認（2026-10-18の本VM検証）と同一のVM環境で再インストールした。
+開始時 `git status --short` は空、HEADは `d51be5e`（`origin/investigation/installer-staging` と一致）。
+`a9845f1`（報告）と `b706e55`（固定probe修正）が `d51be5e` の祖先であることを
+`git merge-base --is-ancestor` で確認（開発側が取り込み済み）。
+
+実施:
+
+1. bundle再ビルド: `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh tools/package/build-installer-bundle.sh`
+   → EXIT0 `PASS built addon and native worker`。network無効・read-only・UID1000、イメージtagのみ
+   `26.04`（repo既定の `resolute` は本VMに無い）。ホストへの開発パッケージ追加なし。
+2. dry-run（書込みなし）: `python3 tools/package/install_system.py --assets-root /home/khiyowa
+   --with-gtk2 --propertyaux-bridge build/installer-propertyaux` → EXIT0、`files=71`、既存パス衝突0、
+   計画に `/opt/atokx3/lib/client/xaux/DicUTAux` を含む。出力は
+   `/tmp/opencode/install-dryrun-20261019.txt`（一時領域、repo非収録）。
+3. apply: 同コマンドに `--apply` と sudo → `PASS installed 71 files under /`、EXIT0。
+4. 検証: `python3 tools/package/install_system.py --uninstall`（dry-run）→
+   `verified 71 unchanged installed files`、削除なし。manifestは `/var/lib/atokx3-fcitx/manifest.json`。
+   配置binaryはbuild成果物とSHA256一致:
+   worker `d456f659d56386d44042348d7aa26a505ec0d483392dc037ecb5f9ec4eb78f64`、
+   addon `eaabdb396a9eb5a53aae61bb8b2370e943df4ea3c2b6edc8d3331a10e1f1c274`。
+   旧インストール時とはhashが変化（新source反映）。
+5. 非rootの動的リンカ検査（製品コード実行なし）: 64bit addon、32bit worker、32bit LEはいずれも
+   `not found` なし。32bit GTK2ツールは `libpangox-1.0.so.0` を
+   `/legacy/usr/lib/i386-linux-gnu` 経由で解決（PropertyAux・DicUTAuxとも）。
+   i386 GTK2ランタイムと `/legacy` は利用者の判断で保持済みのものを再利用し、今回apt変更なし。
+
+host状態の区別: 本作業はVM root（`/`）への再インストールと配置検証まで。Fcitx5の再起動、IM選択、
+環境変数、自動起動は変更していない（実行中Fcitx5 PID18392は削除済み旧addonをマップしたままで、
+新addonのloadには再起動が必要）。native Wayland/KWin・XWayland上の実GUI入力、純正tray右クリック、
+辞書ウインドウの実操作、登録語の永続保持、別件Fcitx本体SIGSEGVは未確認。コンテナ内の隔離検証成功を
+実デスクトップ成功とは扱わない。rollbackは従来どおり
+`sudo python3 tools/package/install_system.py --uninstall --apply`（per-userデータ・profile保持）。
+
+## 2026-10-19 DicUTを閉じた後の設定起動拒否・入力不能のVM調査
+
+利用者の再現報告により `d51be5e` のVMログとprocess/socket/lock、sourceを調査。
+詳細は `docs/vm-feedback-20261019.md`。既存の本REPORT変更を保持して追記した。
+
+- 09:16:19 DicUTAux起動、09:16:34/47・09:17:14の設定起動は
+  `another ATOK settings GUI is already active` で拒否。共通GUI lockがその時点では保持中。
+  ウインドウ終了後の純正GUI／launcher残存が疑われるが、当時の保持者PIDと待ちstackは未取得。
+- 09:17:36/40にcontext handoff保留を確認。フラグ詳細がないため該当条件未特定。
+- 09:17:42のworker切断はKDEログアウトのSIGTERM(15)後。最初の不具合の原因とは断定しない。
+- 再ログイン後はFcitx5 PID2924生存／worker不在、listenerのない旧worker.sock（09:16:04生成）が
+  残り、NativeWorker::startの既存path拒否で入力を再開できないことを確認。
+  現在GUI lockの保持者なし。新coreもなし。既存socketの削除や安全検査緩和はしていない。
+- build/配置hash一致。新しいソース修正・再install・GUI操作・設定変更・Fcitx再起動なし。
+  新規証跡は `/tmp/opencode/dicut-close-20261019-a7vp_ubv/` に保存し、報告書には
+  lock／handoff／再起動後stale socketを分け、次回のGUI手動確認と採取点を記載。
+- 利用者追加回答: 辞書の閉じ方は「タイトルバーの×だったと思う」。記憶ベースの情報として
+  詳細報告へ追記し、実操作ログによる確認とは区別した。
