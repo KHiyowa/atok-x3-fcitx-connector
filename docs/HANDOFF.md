@@ -5,6 +5,61 @@
 無通信10秒EXIT10経路を隔離再現（GUI原因は未確定）。DicUTはmain未取込ではなくinstalled/native未統合。
 利用者は開発環境で修正する方針で、このVMでは追加修正・再インストールを行わない。
 
+## 2026-10-19 開発環境での切断対策・親独立回帰
+
+最終: インストール済みDicUTの厳格な総合受入も親が独立再実行してPASS。
+`/tmp/opencode/vm-feedback-parent-review-20261019-01/dicut-gui-02-same-client/`。
+日本語入力、登録・一覧・変換、元アプリのPID54／window6291459維持のままの入力復帰、
+context破棄後11.5秒idleからの再入力、明示的Fcitx再起動後の新workerでの登録語一覧保持、
+製品GUI exit1／worker exit0、uninstall保持を確認。worker PID113→1264、同じprivate storeを使用。
+日本語入力はXTestの実KEY→LE COMMIT→受動GTK readbackで検証し、登録fixture充填と分離した。
+試験専用menu addonの公開activate API・launcher終了状態記録wrapper・受動GTK moduleを使用し、
+実tray操作や実Wayland/KWin確認ではない。全Python unitはDocker内で123/123PASS。
+これにより後述の「runner未完」「元アプリ復帰未確認」は当時の経過となった。
+
+`origin/report/vm-feedback-20261018` をfetchし、installer branchへ `b706e55` までfast-forward済み。
+完全IPCフレーム間は無期限待機とし、途中のheader／payloadだけ従来の受信timeoutで打ち切る。
+実LEでcontext破棄→11秒無通信→新context作成・入力を確認済み。終了診断は
+`ATOK_IPC_DIAG=1`で最終要求の時刻・種別、受信errno、close、waitpidのexit/signalを記録し、
+Fcitx側の観測待ちはイベントループで非同期に行う。worker死亡時の自動再起動は追加していない。
+VMでの実切断原因や別件のFcitx本体SIGSEGVが解消したとは扱わない。
+
+親の独立normal／ASan CTest各15/15、wire 32bit／ASan+UBSan、no-probe NSS実LEの入力／設定保存と
+native DicUT Negotiate／権限分離、既存installer回帰はPASS。
+`/tmp/opencode/vm-feedback-parent-review-20261019-01/settings-gui-03` で設定GUIの
+Save／readback／通常入力同期／close後Fcitx生存／uninstall後store保持も独立再確認PASS。
+製品GUI exit1、worker exit0。これは隔離XvfbのPropertyAux回帰で、DicUTの総合受入とは別。
+親追加のnative DicUT COMMIT/FORWARD遮断・不正SETのE_STATE検査も修正後PASS。
+経過・失敗試行・build metadata条件は `docs/evidence/REPORT.md` の末尾に追記した。
+
+## 2026-10-19 インストール済みDicUT経路（PHASE 2 CORE）
+
+完全payloadのインストール済みアドオンが `atokx3-dicut` actionを登録し、standalone launcher
+（`atokx3-tool.py --tool dicut --socket <private endpoint> --owner-pid <PID>`）を専用endpointで
+起動できるようにした。IPCは新type 16 `CREATE_NATIVE_DICUT`（worker内 `ROLE_NATIVE_DICUT`）で、
+worker起動argv `--native-store /private/store --native-dicut`（6引数、または`--native-gui`併記の
+7引数・順序不問）のときだけ有効。環境変数では付与できない。type 13/14はnative辞書roleについても
+専用のargv capabilityとpinned native storeだけで認可し、fresh tmpfs attestationや
+`ATOK_DICUT_ALLOW_INITIAL_VIEW`を再利用しない。fresh/legacy DicUT（type 12/13/14）と従来5引数
+native worker、`CREATE_NATIVE_GUI`（type 15）のgateは不変。native workerのargvは
+settings-only起動（`--native-gui`のみ）とdictionary-only起動（`--native-dicut`のみ）を分離した。
+
+検証（すべてDocker内、repo ro／外部assets ro／network none／UID1000／fresh store）:
+`atok-x3-fcitx5:resolute`のCTest normal・ASan各15/15PASS（新`fcitx_installed_dicut_menu`、親REDの
+`fcitx_installed_scope`を含む）。実LEの `tests/ipc/check_native_dicut.py` は
+「explicit capability, legacy rejection and cross-tool isolation」PASS。`make check-ipc`（nested
+Docker）はcheck_worker／native_save／native_gui／dicut_negotiate／dicut_permissions／selection
+23/23／internal_escapeが全PASS。`check_account.py`（probeなしUID1000）PASS。installed_dicutの
+environment/launcher/package/acceptance unitとnative_lifecycle/wire/aux_wire/native_worker_port
+もPASS。当初 `test_installed_dicut_runner_review` はFAILだったが、その後の親レビュー修正と
+最終総合受入で解消した（上記の最終結果を参照）。
+
+制約: 検証済みは隔離Docker内の実LE IPC・CTest・unitまで。純正tray右クリックからの実起動、
+実Wayland/KWin/デスクトップでの辞書操作、既存辞書・実home接続は未確認。
+新規の隔離native storeに限った登録語の再起動後保持は上記最終受入で確認済み。
+本開発環境への新たなhost/VM installは行っておらず、commit/pushもしていない。詳細は
+`docs/ipc-v1.md`の2026-10-19追記と`docs/evidence/REPORT.md`を参照。
+
 ## 2026-10-18 VMインストールと固定ユーザー名クラッシュ修正
 
 利用者の明示承認で本VMへインストールし、workerの固定 `probe` identityが原因の起動時SIGSEGVを
@@ -31,7 +86,8 @@ IPC: 新type 15 `CREATE_NATIVE_GUI`（worker内 `ROLE_NATIVE_PROPERTYAUX`）。w
 とpinned native storeを要求する。従来5引数`--native-store`／通常3引数のfresh role／従来
 CREATE_GUI roleのgateは変更していない。Profile Getの辞書セット補完はnative store rootの
 dup fd（`host_native_store_dup()`）で読み、fresh tmpfs attestationは一切再利用しない。
-native store上のDicUTは未対応、fresh DicUT経路は不変。詳細は `docs/ipc-v1.md`。
+native store上のDicUTは未対応、fresh DicUT経路は不変（native store DicUTは2026-10-19の
+PHASE 2 COREで追加。上の新セクション参照）。詳細は `docs/ipc-v1.md`。
 
 担当worker報告: Docker bookwormで `tests/unit/test_readonly_fop.sh`、`test_native_store.sh`、
 `make worker check-ipc`、`tests/ipc/check_native_gui.py --worker-binary build/worker/atok-worker`

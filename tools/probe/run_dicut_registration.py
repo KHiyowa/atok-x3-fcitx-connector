@@ -57,13 +57,14 @@ def one_segment_evidence(word, before, left, right):
     }
 
 
-def decode_registration_evidence(gui_text, target):
-    """Validate captured native DicUT frames; never infer fields from GUI text."""
-    supported_pos_codes = {'固有人他': 4}
-    try:
-        expected_pos_code = supported_pos_codes[target['part_of_speech']]
-    except (KeyError, TypeError) as error:
-        raise ValueError('unsupported part-of-speech label') from error
+def parse_capture_frames(gui_text):
+    """Parse every ``DICUT_CAPTURE`` line into (event, command, ints, strings).
+
+    The genuine product shim (src/propertyaux/shim.c) emits these frames on its
+    stderr whenever ``ATOK_DICUT_CAPTURE_PAYLOAD=1`` is set.  Both the full
+    registration decoder and the post-restart listing check in the installed
+    runner consume the exact same frames, so the parsing lives here once.
+    """
     frame_re = re.compile(r'DICUT_CAPTURE event=(\w+) .*?command=0x([0-9a-fA-F]+) ni=(\d+) ns=(\d+) ints=([0-9,]*)(.*)')
     frames = []
     for line in gui_text.splitlines():
@@ -83,6 +84,17 @@ def decode_registration_evidence(gui_text, target):
         if len(values) != int(ni) or len(strings) != int(ns):
             raise ValueError('captured frame count mismatch')
         frames.append({'event': event, 'command': int(cmd, 16), 'ints': values, 'strings': strings})
+    return frames
+
+
+def decode_registration_evidence(gui_text, target):
+    """Validate captured native DicUT frames; never infer fields from GUI text."""
+    supported_pos_codes = {'固有人他': 4}
+    try:
+        expected_pos_code = supported_pos_codes[target['part_of_speech']]
+    except (KeyError, TypeError) as error:
+        raise ValueError('unsupported part-of-speech label') from error
+    frames = parse_capture_frames(gui_text)
 
     resolved = []
     for dicset in frames:

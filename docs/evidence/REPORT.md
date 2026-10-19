@@ -3575,3 +3575,297 @@ network無効・製品mount読取専用・UID1000で実施、ホスト開発パ�
   CREATE_DICUTを拒否しており、installed DicUT統合が未実装。main未追従とは区別する。
 - 報告書にstack traceの時刻別分類、再現ログ、関連ソース、未コミット修正の移送対象、開発優先度を記載。
   core・製品資産・実homeデータはrepoへ収録せず、commit/pushなし。
+
+## 2026-10-19 worker切断lifecycle修正（PHASE 1）の開発側報告
+
+対象は親レビューのPHASE 1、すなわち「完全なIPCフレーム間の無通信を異常としない」「未完の
+header/payloadはSO_RCVTIMEOで有界に失敗させる」「malformed/EOFを安全に扱う」「監督下native
+workerの終了を診断する」のみ。PHASE 2のDicUT統合は実装せず、`fcitx_installed_scope` のREDは
+意図的失敗として残す。ソース修正とビルド・試験はすべてDocker内、製品資産はrepo外、repoはDocker
+経由、network none・製品mount読取専用・UID1000・fresh storeを維持した。commit/pushはしていない。
+
+変更:
+
+- `src/ipc/wire.c`: フレーム先頭待ちを `poll(POLLIN, -1)` にし、完全フレーム間の無通信を
+  受信timeoutと混同しない。いったん開始したheader/payloadの受信は従来どおり `SO_RCVTIMEO` で
+  有界。`receive` は 0=clean EOF、-2=開始後EOF（truncated）、-1=errorを返す。`wire_read` は
+  -2と「header完了後、payload 0byte以上を読む前の即時EOF」を `ECONNRESET`、時間切れは元の
+  `EAGAIN` errnoを保持、clean EOFは0/errno=0とする。
+- `src/worker/main.c`: monotonic `at_ms`・`last_request_ms`・`idle_ms`・最終request種別/長を出力。
+  `read_end` は受信errnoを保持。peer/storeのcloseとsocket unlinkにmarkerを追加。`close()` は
+  LinuxではEINTRでもfdが閉じているためretryを削除（危険な再試行を広げない）。
+- `src/fcitx5/native_worker.{h,cpp}`: `pid()` を追加。`exited()` を実際にreapした時だけ
+  `exitStatus_` を設定。`stop()` の最終waitpid失敗では `exitStatus_=0` を捏造せず-1、
+  ECHILDはpid/statusを-1、新規spawn成功時にstatusを-1へリセット。
+- `src/fcitx5/engine.{h,cpp}`: `logNativeWorkerExit()` はsleepせず、既に得たpid/status/observedを
+  出力するだけにした。`observeNativeWorkerExit()` は `ATOK_IPC_DIAG=1` の時のみ
+  `EventSourceTime` の10ms×最大50回（500ms）でwaitpidを非同期観測し、Fcitx/UI threadを
+  ブロックしない。startup timeout時は実際のpidとreap statusを記録する。
+- `tests/fcitx5/mock_native_worker.py` に `ATOK_TEST_MOCK_EXIT_DELAY_MS` を追加し、
+  >40ms遅延終了でも実監督経路で観測できるfixtureにした。
+- `Makefile` のunitに `test_native_lifecycle_diagnostics.py` を組み込み。
+
+回帰試験:
+
+- `tests/unit/test_wire_idle.c`（親追加の `truncated_payload_eof()` を含む）を
+  `tests/unit/test_wire.sh` から32bitとASan/UBSanで実行。完全フレーム間idle、未完payload、
+  malformed header、clean EOF、truncated payloadの全caseで
+  `PASS wire: endian, coalesced frames, EOF, bounds, truncation, 1000 generated lengths`。
+- `python3 tests/unit/test_native_lifecycle_diagnostics.py` → OK。`src/fcitx5/engine.cpp` から
+  `std::this_thread::sleep_for` は排除（`grep` で0件）。
+- `make check-ipc`（bookworm、repo rw・外部assets ro・Docker socket、EXIT=0、PASS 50行）に
+  成功。実LEで `real LE idle 11s between complete frames keeps the worker alive`、
+  `real LE CREATE after DESTROY + idle 11s accepts input`、malformedのoversize/short-frame/
+  wrong-version/partial-header/partial-payloadを確認。既存のselection 23/23、internal Escape、
+  native Save/GUI、DicUT Negotiate/permissionsもPASS。
+- `tests/ipc/check_account.py` を、UID1000でprobeなしの `/etc/passwd`
+  （`vmtester:x:1000:1000:...:/tmp:/bin/sh`）fixtureで再実行。
+  `PASS non-probe account: input/commit, native GUI Save/readback, account store`。
+  同時に `tests/unit/test_native_store.sh` も同fixtureでPASS（account安全検査は緩めていない）。
+- CTest normal（`atok-x3-fcitx5:resolute`）: `13/14` PASS。`fcitx_ipc` は15.70秒でPASS。
+  失敗は `fcitx_installed_scope` のみで、これはPHASE 2の意図的RED。
+- CTest ASan（同image、`ASAN_OPTIONS=detect_leaks=0`）: `13/14` PASS、同じく
+  `fcitx_installed_scope` のみ。`fcitx_ipc` は16.03秒でPASS。
+- `tests/fcitx5/test_client.cpp` の `nativeWorkerExitDiagnosticTest` は、通常exit code 7、
+  SIGTERM signal 15、遅延exit code 9の3 caseで、`ATOK_IPC_DIAG` の
+  `component=engine event=worker_exit context=failure observed=1 ...` を検証。
+- Python unit（no_settings、native_lifecycle、repository_audit、installer_main_port、
+  installed_gtk2 package/launcher）はbookworm内でOK。親担当のlauncher installed 30/30は
+  親側で独立確認済み。
+- PHASE 2準備として親が独立coderに依頼した `aux_service.{cpp,h}` / `protocol.h` / `wire.h` の
+  変更により、CTestの `fcitx_installed_gui` はrole mappingを含めてPASSする状態になった。
+  ただしengine/main側はPHASE 1スコープを維持しており、DicUT登録を行う
+  `fcitx_installed_scope` は意図的にREDのまま。
+
+診断の実測:
+
+- 実worker（`ATOK_IPC_DIAG=1`）のpartial-payloadで `read_end ... errno=104`（ECONNRESET）、
+  wrong-versionで `errno=71`（EPROTO）、idle 11秒workerで `at_ms=22082 last_request_ms=22082`
+  を確認。ログにrequest本文・key出力・入力文字列は含まれない。
+- Engine側は上記のexit code/signalを `ATOK_IPC_DIAG` 時のみ、非ブロッキングのイベントループ
+  タイマで記録する。入力喪失時の自動再起動や安全検査の緩和はしていない。
+
+制約と未確定:
+
+- 別のFcitx5本体クラッシュ／VM側の根本原因は引き続き未確定。コンテナ内のIPC成功を実GUI入力の
+  成功とは扱わない。実Wayland/KWin/Fcitx5/GUIアプリ確認は利用者が手動で行う。
+- `make test` 全体はbookworm内の `test-kana-baseline` ASanが `AddressSanitizer:DEADLYSIGNAL` で
+  再現失敗するため完走しない。これは本変更以前からの環境依存事象で、同じkana baselineは
+  resolute imageのCTest ASanではPASSする。他のunitは個別にPASS済み。
+- `tests/fcitx5/test_installed_scope.cpp` の完全payload DicUT登録REDはPHASE 2として未実装のまま。
+  上記CTest結果ではこの1件だけを除外して評価する。
+- 成果物は `build/`・`/tmp/opencode` 配下のみ。製品バイナリ・辞書・製品設定・実home
+  ユーザーデータ・配布アーカイブ・同梱IIIMFソースはrepoへコピー・stage・commitしていない。
+
+## 2026-10-19 インストール済みDicUT経路（PHASE 2 CORE）の開発側報告
+
+親のPHASE 2 CORE、すなわち「インストール済みnative storeでもDicUTを本物のworker/engine
+経由で起動できるようにする」を実装した。完全payloadのインストール済みアドオンが
+`atokx3-dicut` actionを登録し、standalone launcher（`atokx3-tool.py --tool dicut`）を
+専用endpointで起動できるようにしつつ、fresh/legacy DicUTのgateは変更していない。
+ソース修正と全試験はDocker内、製品資産はrepo外（`/home/khiyowa/ATOK for Linux X3/investigation`）、
+network none・製品mount読取専用・UID1000・fresh storeを維持し、repoへ製品をコピーしていない。
+commit/pushはしていない。
+
+### 実装
+
+- `src/ipc/wire.h` / `src/fcitx5/protocol.h`: 新type 16 `W_CREATE_NATIVE_DICUT` /
+  `CreateNativeDicut` を追加。既存type 12 `CREATE_DICUT` はfresh専用のまま。
+- `src/worker/main.c`: `native_dicut_enabled` と `ROLE_NATIVE_DICUT=4`、`native_dicut_session()`
+  を追加。この能力は環境変数では付与できず、worker起動argvが
+  `LE.so sock --native-store /private/store --native-dicut`（6引数）または
+  `--native-gui` 併記（7引数、順序不問）のときだけ有効。type 16作成は
+  `native_dicut_enabled && host_native_mode()` の両方を要求し、それ以外はE_STATE。
+  type 13/14（DICUT_INITIAL/SET）はnative roleについても専用の`native_dicut_enabled &&
+  host_native_mode()`とpinned native storeだけで認可し、fresh tmpfs attestationや
+  `ATOK_DICUT_ALLOW_INITIAL_VIEW`を再利用しない。native roleではindex 5以外・未知shapeを
+  E_STATEとして拒否する。従来argc 3/5/6の意味は不変。
+- `src/fcitx5/aux_service.cpp`: インストール済みendpoint（`installed_`）がDictionaryを作る際、
+  type 12ではなくtype 16をworkerへ送る。fresh経路はtype 12のまま。
+- `src/fcitx5/native_worker.{h,cpp}`: `setInstalledDicut(bool)` と `installedDicut_` を追加し、
+  `--native-dicut` を `setInstalledGui` とは独立に付与する。settings-only起動のargvは不変で、
+  dictionary-only起動は `--native-dicut` だけを追加する。
+- `src/fcitx5/engine.{h,cpp}`: インストール済みendpointで `startAuxService(socketPath,false,true,
+  true,true)` とし、`atokx3-propertyaux` に加えて `atokx3-dicut` actionを登録。
+  `openDicUT()` のインストール済み分岐は `{guiPython_, guiLauncher_, "--tool","dicut",
+  "--socket", installedSocketPath_, "--owner-pid", getpid()}` を起動する。fresh分岐は不変。
+  `activate()` で `nativeWorker_->setInstalledDicut(installedDicut_)` を設定。
+
+### 回帰試験（すべてDocker内）
+
+- CTest（`atok-x3-fcitx5:resolute`、normal・ASan/UBSan）: 各15/15 PASS。
+  新規 `fcitx_installed_dicut_menu`（`test_client.cpp --installed-dicut-menu`）を含む。
+  親REDの `fcitx_installed_scope`（完全payloadで`atokx3-dicut`登録、
+  native=0／isolated socketで拒否）も PASS。normal buildディレクトリは
+  `BUILD_TESTING=OFF` のまま残っていたため `-DBUILD_TESTING=ON` で再configureして実行した。
+- `tests/ipc/check_native_dicut.py`（実LE・product-ro container）:
+  `PASS native DicUT explicit capability, legacy rejection and cross-tool isolation`。
+  `--native-dicut`有無で type16が受理／E_STATE、legacy type12は常にE_STATE、
+  PropertyAux Save(11)・KEY(2)・cross-index(13 index1/2)はnative辞書sessionから拒否される。
+- `make check-ipc`（`atok-x3-test:bookworm`、nested Docker、EXIT=0）: `check_worker.py`、
+  `check_native_save.py`、`check_native_gui.py`、`check_dicut_negotiate.py`、
+  `check_dicut_permissions.py`、`check_selection.py`（23/23）、`check_internal_escape.py` が全PASS。
+- `tests/ipc/check_account.py`（UID1000・probeなし`/etc/passwd` fixture、実LE）:
+  `PASS non-probe account: input/commit, native GUI Save/readback, account store`。
+- `tests/unit/test_installed_dicut_environment/launcher/package/acceptance`:
+  全PASS。`test_native_lifecycle_diagnostics.py`、`test_wire.sh`（新`test_wire_idle.c`含む）、
+  `test_aux_wire`、`test_native_worker_port`、repository/installer/gtk2 unitもPASS。
+- `tools/probe/run_installed_dicut.py` を参照する `test_installed_dicut_runner` は全PASSだが、
+  `test_installed_dicut_runner_review` の2件（窓消滅をexit status 0にしない／worker死亡時の
+  自動復帰を要求しない）は現行runner scriptに対してFAIL。これはrunner（別担当）側の範囲で、
+  本COREの変更では`tools/probe/run_installed_dicut.py`を編集していない。
+
+### 環境上の注意（本変更前からのもの）
+
+- `atok-x3-test:bookworm` には `/usr/bin/python3` が無く、ASan PIEバイナリはこのホストカーネルで
+  `AddressSanitizer:DEADLYSIGNAL` になる。`make test` 完走には、rootで
+  `ln -sf /usr/local/bin/python3 /usr/bin/python3`、`--security-opt seccomp=unconfined` と
+  `setarch x86_64 -R`（ASLR無効）、UID1000用passwd fixtureが必要。これらはいずれも
+  テスト環境側の回避で、安全検査やテスト内容は緩めていない。fcitx5 CTestのASanは
+  `-fno-pie -no-pie` 指定のため影響を受けない。
+
+### 制約と未確定
+
+- 検証済みは隔離Docker内の実LE IPC・CTest・unitまで。純正tray右クリックからの実起動、
+  実Wayland/KWin/デスクトップでの辞書操作、登録語の永続辞書保持は未確認で、
+  実ユーザーデータ・実homeには接続していない。コンテナ内の成功を実GUI入力の成功とは扱わない。
+- `tools/probe/run_installed_dicut.py` によるインストール済みDicUTの総合受入（GUI入力・登録・
+  worker再起動後の保持・uninstallまで）はrunner側の未完項目が残るため、未達のまま。
+- 成果物は `build/`・`/tmp/opencode` 配下のみ。製品バイナリ・辞書・製品設定・ユーザーデータ・
+  配布アーカイブ・同梱IIIMFソース／ヘッダはrepoへコピー・stage・commitしていない。
+
+## 2026-10-19 親の独立再検証とnative DicUT追加レビュー
+
+親の独立fresh buildは `/tmp/opencode/vm-feedback-parent-review-20261019-01/`。
+`atok-x3-fcitx5:resolute`、repo ro、network none、UID1000、host home非接続、exec付きtmpfsで
+normal／ASanを別directoryへconfigure/buildし、CTest各15/15 PASSを確認した。
+ログは `normal-{configure,build,ctest}.log` と `asan-{configure,build,ctest}.log`。
+ASanは `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1`、UBSanは `halt_on_error=1` であり、
+リーク検査まで成功したとは扱わない。
+
+親はさらにbookworm内で `test_wire_idle.c` の32bit／ASan+UBSan実行と
+`test_native_lifecycle_diagnostics.py` を独立実行しPASS。
+`sh tools/docker/check-installer-tests.sh` も3＋19＋2件と隔離install/uninstall CLIをすべてPASS。
+
+workerレビューでは二つの不足をREDテストで確認し、別のcoderが修正した。
+
+- native DicUT roleからの予期しないCOMMIT／FORWARDを、fresh DicUT同様exit9で遮断する。
+  修正前の親 `test_native_gui_scope.c` は子processのexit9要求でFAILした。
+- native DicUT SETのindex／command family不一致は、GET同様E_STATEとする。
+  修正前はE_REQUESTで親の拒否code検査がFAIL。malformed framingのE_REQUESTとfreshの従来挙動は維持。
+
+親は修正後のscope testをno-probe passwd fixtureで独立再実行し、COMMIT／FORWARDの両方の
+fail-fastと拒否codeをPASS確認。最新scratch workerは
+`/tmp/opencode/review-scratch-20261019-01/worker/atok-worker`。
+同workerを `atok-installed-gtk2:resolute` 内で、製品ro／repo ro／network none／UID1000
+`vmtester`（probeなし）／fresh tmpfs native storeに接続し、拡張した `check_native_dicut.py`
+（実Negotiate返信のsequence・NSS名、index5でのcross-family GET/SET拒否を含む）と
+`check_account.py` の両方を親が独立実行しPASSした。
+
+親の設定GUI再試験の失敗も保持する。`settings-gui-01` は `ATOK_EXTERNAL_DIR` 指定漏れで
+製品起動前に停止。`settings-gui-02` は親の単体試験用CMake metadataがdistro標準配置ではなく、
+Fcitxが `atokx3.so` とmenu probeを探索できずFAILした。これは設定保存の失敗やworker crashの
+観測ではない。以後のGUI再試験は公式bundleと同じ `CMAKE_INSTALL_PREFIX=/usr` と
+`FCITX_INSTALL_USE_FCITX_SYS_PATHS=ON` で別buildする。失敗ログを上書きしない。
+
+この時点では総合DicUT GUI受入は未達。runner内の窓消滅からexit0を作る判定と、worker死亡時の
+未対応な自動再起動を要求する試験は親レビューで拒否し、実終了status・明示的なFcitx再起動・
+新workerでの辞書一覧再取得を必須にした。実デスクトップの操作・設定変更・host install、
+commit/pushは行っていない。
+
+### 親の設定GUI回帰 `settings-gui-03` PASS
+
+上記の配置metadataを修正した親の別build（`installed/`、Release、公式bundle同様の
+`/usr`／distro標準multiarch設定）で、最新scratch workerと既存公式bridgeを指定して実行した。
+`ATOK_EXTERNAL_DIR='<外部investigation>' python3 tests/probe/check_installed_gtk2.py
+--output-dir /tmp/opencode/vm-feedback-parent-review-20261019-01/settings-gui-03
+--addon /tmp/opencode/vm-feedback-parent-review-20261019-01/installed/atokx3.so
+--worker /tmp/opencode/review-scratch-20261019-01/worker/atok-worker
+--bridge build/installer-propertyaux --ui-clicks 427,142 --ui-ok 472,507` はEXIT0。
+
+実actionを試験専用addonの公開activate APIから起動し、純正GTK2設定画面のSave／再表示readback、
+通常入力session自身のMODE_GET同期、通常入力・実entry readback一致、GUI終了後Fcitx生存、
+uninstall後のprivate store・無関係ファイル保持を再確認した。summaryは
+`Ｒ漢 → カナ漢`、両readback `カナ漢`、実COMMITとentryとも `地`、製品GUI exit1、worker exit0。
+これは既存設定GUIの隔離Xvfb回帰であり、DicUTの登録・保持成功や実tray右クリック、
+Wayland/KWin上の確認へ流用しない。
+
+### native DicUT回帰の標準suite組込みと親再実行
+
+親の `test_native_dicut_wiring.py` のRED（Makefile未登録・worker helper引数不足）に対し、
+coderが `check-ipc` へ新native DicUT試験を登録し、helperの明示 `native_dicut` 引数と
+Docker orchestration／直接container実行の二つの試験起動経路を実装した。
+どちらも同じ実Negotiate・NSS identity・role分離・cross-index／family拒否を検査する。
+
+親は信頼済みDocker controllerから `make -o worker check-ipc` を独立実行しEXIT0。
+`-o worker` はrunnerの公式bundle生成と競合しないよう既存成果物の再ビルドだけを省く指定であり、
+各IPC試験は省略していない。実LE idle 11秒とcontext再生成、native settings、追加native DicUT、
+fresh DicUT、selection 23/23、internal EscapeがPASS。
+`check_native_save.py` のunattested external bind-store caseは、外部connector-storesが
+absent／read-onlyのため明示SKIP。他のfresh/native Save検査のPASSと区別し、当該caseの成功とは扱わない。
+追加native DicUT単独試験は別途no-probe `vmtester` でもPASS済み。
+
+### DicUT総合受入の先行PASSと、元アプリ復帰条件の追加レビュー
+
+担当は純正 `DicUTAux` の登録・一覧・変換、制御されたFcitx再起動後の新worker
+での一覧再取得、11.5秒idle後のcontext再生成、実GUI exit1／worker exit0、uninstall保持まで
+先行checkerでPASSした（証跡
+`/tmp/opencode/dicut-run-evidence/installed-dicut-parent-final-20261019-032334/` ほか）。
+親も別ディレクトリ `vm-feedback-parent-review-20261019-01/dicut-gui-01` で同checkerを独立実行し
+EXIT0。ただし、この版のrunnerはDicUT終了後に通常入力クライアントを閉じて再作成していた。
+よってこのPASSだけで「元のアプリへ戻ってそのまま入力できる」とは主張しない。
+
+親はcheckerに `original_client_input_after_gui` を必須として追加し、元process／元windowを
+維持した入力再開を要求した。既存の担当最終summaryを新checkerへ渡すDocker試験は実際に
+`KeyError: original_client_input_after_gui` でRED。この条件を含む総合受入は後続結果まで未達。
+また、試験proxyの古いsocket掃除は有界のworker終了待ちが尽きた場合に失敗することを要求し、
+旧workerが残っていても無条件unlinkするrunnerの不足を親の追加REDで検出した。
+これらは試験条件を弱めず、実際の復帰と終了を検証するための追加レビューである。
+
+### 親のPython全unit再実行
+
+親は `atok-installed-gtk2:resolute`、network none／read-only root／repo ro／UID1000で
+`python3 -m unittest discover -s tests/unit -p 'test_*.py'` を実行し123/123 PASS。
+IIIMF headersは外部treeを `/iiimf` へro mountし、`IIIMF_SOURCE_DIR=/iiimf`、
+`/work/build` は新規rw/exec tmpfsとした。bridgeの再buildとmock契約試験もDocker内で完走し、
+ホストのmake・headers・コンパイラには依存していない。ログは
+`/tmp/opencode/vm-feedback-parent-review-20261019-01/python-unit.log`。
+
+## 2026-10-19 最終：同じ元アプリ復帰を含むinstalled DicUT親独立受入PASS
+
+先行runnerの元アプリ再作成を廃し、元のwindow／PIDがDicUT終了後も一致することを検査した。
+X focusをいったん外して元のGtkEntryへ戻す操作で、同じアプリの実FOCUS／KEY／COMMITが到達し、
+受動widget readbackと一致する。先行runnerが新CREATEだけを待っていたことから、元アプリでは
+入力できない製品制限と断定した説明は撤回する。coreの追加変更は不要だった。
+試験proxy socket掃除も、有界の終了待ちでworkerが残る場合は明示失敗するようにした。
+
+担当の厳格受入 `/tmp/opencode/dicut-run-evidence/installed-dicut-same-client-20261019-03`
+に続き、親は別の新規directoryで次のコマンドを独立実行してEXIT0を確認した。
+
+```sh
+ATOK_EXTERNAL_DIR='/home/khiyowa/ATOK for Linux X3/investigation' \
+  python3 tests/probe/check_installed_dicut.py \
+    --output-dir /tmp/opencode/vm-feedback-parent-review-20261019-01/dicut-gui-02-same-client \
+    --fixture /tmp/opencode/dicut-registration-target-20261015-01.json \
+    --bridge build/installer-propertyaux
+```
+
+親summaryは `phase=installed_dicut_pass`。元clientのwindow6291459・PID54は終了後も同じで、
+`original_client_no_restart=true` と `original_client_input_after_gui=true` を確認。
+純正GUI内の実日本語入力と受動readback、実登録成功ACK・登録語一覧・通常入力での変換を観測。
+contextの実DESTROY後に11.500秒idleし再入力成功。Fcitxを明示的に停止・再起動した別世代では、
+同じprivate native storeでworker PID113→1264となり、新GUI／新workerからの実辞書一覧でも
+登録語・読み・品詞が一致した。個別の登録文字列は外部fixture／外部証跡にのみ保持する。
+製品GUIは最初と再起動後とも実exit1、旧／最終workerはexit0。Fcitx生存、uninstall後のstore保持もPASS。
+
+試験専用addonが実登録actionを公開activate APIで起動し、終了status記録wrapperが引数／環境を
+無改変で実インストール済みlauncherへ転送する。受動GTK moduleは読み取りのみ。
+製品資産ro、network none、UID1000、新規private native store、私有Xvfb／DBus／homeを維持し、
+runtimeからrepo全体やhost display／host homeは見せていない。先行版や失敗分は上書きしない。
+
+確定範囲: 切断lifecycle回帰、native DicUT role統合、純正GTK2両GUIの隔離総合受入、
+normal／ASan CTest各15/15、Python unit123/123、標準IPC suite（external bind-storeの明示SKIP1件を除く）。
+未確認範囲: VMでの実切断の直接原因、別件Fcitx本体SIGSEGV、物理tray操作、native Wayland/KWin／
+XWayland上の実アプリ経路、既存の実home／辞書、全設定項目、長期安定性。
+本作業はhost install・host設定変更・commit/pushを行っていない。
+`tools/audit_repository.py --working-tree` は既存の保持指定 `docs/.gui-trial.md.swp` だけでFAILのまま。

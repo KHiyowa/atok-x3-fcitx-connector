@@ -6,6 +6,7 @@ test: test-kana-baseline test-dicset-profile nativeunit
 	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g tests/unit/test_aux_wire.c src/ipc/aux_wire.c src/ipc/wire.c -o build/unit/test_aux_wire
 	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
+	python3 tests/unit/test_native_lifecycle_diagnostics.py
 	python3 tests/unit/test_repository_audit.py
 	python3 tests/unit/test_installer_main_port.py
 	python3 -m unittest tests.unit.test_installed_gtk2_package tests.unit.test_installed_gtk2_launcher
@@ -43,6 +44,7 @@ check-ipc: worker
 	python3 tests/ipc/check_worker.py
 	python3 tests/ipc/check_native_save.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_native_gui.py --worker-binary build/worker/atok-worker
+	python3 tests/ipc/check_native_dicut.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_dicut_negotiate.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_dicut_permissions.py --worker-binary build/worker/atok-worker
 	python3 tests/ipc/check_selection.py

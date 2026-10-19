@@ -19,12 +19,17 @@
 #include <linux/magic.h>
 #include <limits.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 static int peer=-1;
 static uint32_t request_id;
 static int ipc_diag;
 static uint32_t diag_type, diag_session;
+/* Monotonic lifecycle metadata for ATOK_IPC_DIAG. Never contains input text. */
+static uint64_t diag_started_ms;
+static uint64_t diag_last_request_ms;
+static uint32_t diag_last_type, diag_last_session, diag_last_length;
 static uint32_t save_owner;
 static int save_unknown;
 static int save_expected_mode=-1;
@@ -39,7 +44,12 @@ static int fresh_store_attested;
  * `--native-store ... --native-gui` launcher form sets this; no environment
  * variable can grant it. */
 static int native_gui_enabled;
-enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2, ROLE_NATIVE_PROPERTYAUX=3 };
+/* Installed private native store dictionary capability. Only the explicit
+ * `--native-store ... --native-dicut` launcher form sets this; it is disjoint
+ * from native_gui_enabled and no environment variable can grant it. */
+static int native_dicut_enabled;
+enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2, ROLE_NATIVE_PROPERTYAUX=3,
+       ROLE_NATIVE_DICUT=4 };
 static unsigned char gui_role[HOST_SESSIONS];
 static int open_store_root(void)
 {
@@ -86,6 +96,11 @@ static int native_gui_session(uint32_t id)
 static int dicut_session(uint32_t id)
 {
     for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_DICUT; }
+    return 0;
+}
+static int native_dicut_session(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_NATIVE_DICUT; }
     return 0;
 }
 static int read_profile_file(int root,dicset_profile **out)
@@ -255,15 +270,36 @@ static const char *type_name(uint32_t type)
     case W_STOP: return "STOP"; case W_AUX_GET: return "AUX_GET"; case W_AUX_SAVE: return "AUX_SAVE"; case W_NATIVE_SAVE: return "NATIVE_SAVE";
     case W_CREATE_DICUT: return "CREATE_DICUT"; case W_DICUT_INITIAL: return "DICUT_INITIAL"; case W_DICUT_SET: return "DICUT_SET";
     case W_CREATE_NATIVE_GUI: return "CREATE_NATIVE_GUI";
+    case W_CREATE_NATIVE_DICUT: return "CREATE_NATIVE_DICUT";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
     default: return "UNKNOWN";
     }
 }
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC,&ts)<0) return 0;
+    return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;
+}
 static void diag(const char *stage, long result)
 {
-    if (ipc_diag) { fprintf(stderr,"IPC_DIAG stage=%s request=%u session=%u type=%s result=%ld errno=%d\n",stage,request_id,diag_session,type_name(diag_type),result,errno); fflush(stderr); }
+    if (ipc_diag) {
+        uint64_t now=monotonic_ms();
+        uint64_t uptime=diag_started_ms && now>=diag_started_ms ? now-diag_started_ms : 0;
+        uint64_t last=diag_last_request_ms && diag_last_request_ms>=diag_started_ms ?
+            diag_last_request_ms-diag_started_ms : 0;
+        fprintf(stderr,
+            "IPC_DIAG stage=%s at_ms=%llu last_request_ms=%llu idle_ms=%llu "
+            "request=%u session=%u type=%s last_type=%s last_session=%u "
+            "last_length=%u result=%ld errno=%d\n",
+            stage,(unsigned long long)uptime,(unsigned long long)last,
+            (unsigned long long)(diag_last_request_ms ? now-diag_last_request_ms : 0),
+            request_id,diag_session,type_name(diag_type),type_name(diag_last_type),
+            diag_last_session,diag_last_length,result,errno);
+        fflush(stderr);
+    }
 }
 static void send_message(uint32_t type,uint32_t session,const void *data,uint32_t n)
 {
@@ -285,7 +321,7 @@ static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
     host_session *s=user;
-    if (dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
+    if (dicut_session(s->id) || native_dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
     if (kind==ATOK_COMMIT) {
         const IMText *t=data;
         unsigned char buffer[4+2*32768];
@@ -354,10 +390,16 @@ static int aux_get(const wire_message *m, int saving)
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
     uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
+    /* The installed native dictionary route is authorized by its own explicit
+     * argv capability and the pinned native store, never by fresh attestation.
+     * Its dedicated route is strict: a PropertyAux index/command or an unknown
+     * shape is an E_STATE authorization failure, not a request error. */
+    const int native_dicut=saving==3 && native_dicut_session(m->session);
+    if (native_dicut && (!native_dicut_enabled || !host_native_mode())) { result=-3; goto done; }
     /* Decode strings separately from the integer prefix; all offsets are bounded by codec. */
     if (m->length<12) goto done;
     index=wire_u32(m->data); ni=wire_u32(m->data+4); ns=wire_u32(m->data+8);
-    if (saving==3 ? index!=5 : index!=4) goto done;
+    if (saving==3 ? index!=5 : index!=4) { if (native_dicut) result=-3; goto done; }
     if (!ni || ni>AUX_WIRE_MAX_VALUES || ns>AUX_WIRE_MAX_VALUES ||
         ni>(m->length-12)/4) goto done;
     integers=calloc(ni,sizeof(*integers));
@@ -377,7 +419,11 @@ static int aux_get(const wire_message *m, int saving)
             (integers[2]!=0x04200004 && integers[2]!=0x04200008 && integers[2]!=0x04200009 &&
              integers[2]!=0x0420000a && integers[2]!=0x0420000b)) goto done;
     } else if (saving==3) {
-        if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session) ||
+        if (native_dicut) {
+            /* Authorization already checked above; require the real DicUT
+             * negotiation shape on the pinned native store. */
+            if (ni<4 || integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) { result=-3; goto done; }
+        } else if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session) ||
             ni<4 || integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) { result=-3; goto done; }
         } else if (saving) {
         if (host_native_mode()) { result=-3; goto done; }
@@ -535,14 +581,20 @@ static int aux_set_dicut(const wire_message *m)
     uint32_t index=0,ni=0,ns=0; aux_value *values=NULL;
     uint32_t *integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     int result=-1;
-    if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session)) return -3;
+    int native=native_dicut_session(m->session);
+    if (native) {
+        /* Dedicated native dictionary authorization on the pinned store. A
+         * decoded index/shape mismatch is an authorization failure (E_STATE),
+         * while malformed framing below stays a request error. */
+        if (!native_dicut_enabled || !host_native_mode()) return -3;
+    } else if (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested || !dicut_session(m->session)) return -3;
     if (aux_wire_decode(m->data,m->length,&index,&ni,&values,&ns)<0) return -1;
-    if (index!=5 || ni<4) goto done;
+    if (index!=5 || ni<4) { if (native) result=-3; goto done; }
     integers=calloc(ni,sizeof(*integers));
     if (!integers) { result=-2; goto done; }
-    if (m->length<12+4u*ni) goto done;
+    if (m->length<12+4u*ni) { if (native) result=-3; goto done; }
     for (uint32_t i=0;i<ni;i++) integers[i]=wire_u32(m->data+12+4*i);
-    if (integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) goto done;
+    if (integers[0]!=ni || integers[1]!=ns || !dicut_family(integers[2])) { if (native) result=-3; goto done; }
     texts=calloc(ns?ns:1,sizeof(*texts)); storage=calloc(ns?ns:1,sizeof(*storage));
     if (!texts || !storage) { result=-2; goto done; }
     for (uint32_t i=0;i<ns;i++) {
@@ -572,22 +624,25 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_STOP) {
         if (m->session || n) err=E_REQUEST;
         else stop=1;
-    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT || m->type==W_CREATE_NATIVE_GUI) {
+    } else if (m->type==W_CREATE || m->type==W_CREATE_GUI || m->type==W_CREATE_DICUT || m->type==W_CREATE_NATIVE_GUI ||
+               m->type==W_CREATE_NATIVE_DICUT) {
         if (!m->session || n) err=E_REQUEST;
         else if (s) err=E_SESSION;
         else if (m->type==W_CREATE_GUI && (host_native_mode() || (!allow_kana_save && !allow_native_save) || !fresh_store_attested)) err=E_STATE;
         else if (m->type==W_CREATE_DICUT && (host_native_mode() || !allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
         else if (m->type==W_CREATE_NATIVE_GUI && !(native_gui_enabled && host_native_mode())) err=E_STATE;
+        else if (m->type==W_CREATE_NATIVE_DICUT && !(native_dicut_enabled && host_native_mode())) err=E_STATE;
         else {
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
-            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : ROLE_NORMAL); } }
+            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : m->type==W_CREATE_NATIVE_DICUT ? ROLE_NATIVE_DICUT : ROLE_NORMAL); } }
         }
     } else if (!s) err=E_SESSION;
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
+    else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
     case W_FOCUS:
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
@@ -609,13 +664,17 @@ static int dispatch(const wire_message *m)
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
     case W_DICUT_INITIAL:
-        { int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
-          if (busy) err=E_STATE;
+        { int native=native_dicut_session(m->session);
+          int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
+          if (!dicut_session(m->session) && !native) err=E_STATE;
+          else if (busy) err=E_STATE;
           else { int rc=aux_get(m,3); if (rc<0) err=rc==-2 ? E_ENGINE : rc==-3 ? E_STATE : E_REQUEST; } }
         break;
     case W_DICUT_SET:
-        { int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
-          if (!dicut_session(m->session) || !allow_dicut_initial_view || !fresh_store_attested) err=E_STATE;
+        { int native=native_dicut_session(m->session);
+          int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
+          if (!dicut_session(m->session) && !native) err=E_STATE;
+          else if (!native && (!allow_dicut_initial_view || !fresh_store_attested)) err=E_STATE;
           else if (busy) err=E_STATE;
           else { int rc=aux_set_dicut(m); if(rc<0) err=rc==-2 ? E_ENGINE : rc==-3 ? E_STATE : E_REQUEST; } }
         break;
@@ -654,6 +713,7 @@ int main(int argc,char **argv)
     setvbuf(stderr,NULL,_IONBF,0);
     const char *diag_env=getenv("ATOK_IPC_DIAG");
     ipc_diag=diag_env && strcmp(diag_env,"1")==0;
+    diag_started_ms=monotonic_ms();
     const char *save_env=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
     allow_kana_save=save_env && strcmp(save_env,"1")==0;
     const char *native_env=getenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
@@ -661,16 +721,22 @@ int main(int argc,char **argv)
     const char *dicut_env=getenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     allow_dicut_initial_view=dicut_env && strcmp(dicut_env,"1")==0;
     fresh_store_attested=0;
-    int native_gui_arg=0;
+    int native_gui_arg=0, native_dicut_arg=0;
     if (argc==3) { /* normal fresh-store worker */ }
-    else if (argc==5 && !strcmp(argv[3],"--native-store")) { /* native store; GUI roles/Save stay denied */ }
+    else if (argc==5 && !strcmp(argv[3],"--native-store")) { /* native store; GUI/DicUT roles and Save stay denied */ }
     else if (argc==6 && !strcmp(argv[3],"--native-store") && !strcmp(argv[5],"--native-gui")) native_gui_arg=1;
-    else {
-        fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store [--native-gui]]\n",argv[0]); return 2;
+    else if (argc==6 && !strcmp(argv[3],"--native-store") && !strcmp(argv[5],"--native-dicut")) native_dicut_arg=1;
+    else if (argc==7 && !strcmp(argv[3],"--native-store") &&
+             ((!strcmp(argv[5],"--native-gui") && !strcmp(argv[6],"--native-dicut")) ||
+              (!strcmp(argv[5],"--native-dicut") && !strcmp(argv[6],"--native-gui")))) {
+        native_gui_arg=1; native_dicut_arg=1;
+    } else {
+        fprintf(stderr,"usage: %s LE.so /private-directory/worker.sock [--native-store /private/store [--native-gui] [--native-dicut]]\n",argv[0]); return 2;
     }
     if (!host_account_name()) { fputs("Cannot resolve worker account\n",stderr); return 2; }
     if (argc>=5 && host_native_store(argv[4])<0) { perror("private native store"); return 2; }
     native_gui_enabled=native_gui_arg;
+    native_dicut_enabled=native_dicut_arg;
     fresh_store_attested=!host_native_mode() && (allow_kana_save || allow_native_save || allow_dicut_initial_view) && attest_fresh_store();
     struct sockaddr_un address={.sun_family=AF_UNIX};
     if (strlen(argv[2])>=sizeof(address.sun_path)) return 2;
@@ -703,16 +769,41 @@ int main(int argc,char **argv)
     if (host_open(argv[1],output)<0) { fputs("LE initialization failed\n",stderr); unlink(argv[2]); _Exit(9); }
     int status=0;
     for (;;) {
-        wire_message m; int rc=wire_read(peer,&m);
-        if (rc!=1) { diag("read_end",rc); status=rc<0 ? 10 : 0; break; }
+        wire_message m;
+        errno=0;
+        int rc=wire_read(peer,&m);
+        int read_errno=errno;
+        if (rc!=1) {
+            errno=read_errno; /* wire_read preserves timeout/protocol/EOF errno. */
+            diag("read_end",rc);
+            status=rc<0 ? 10 : 0;
+            break;
+        }
         request_id=m.request;
         diag_type=m.type; diag_session=m.session;
+        diag_last_request_ms=monotonic_ms();
+        diag_last_type=m.type; diag_last_session=m.session; diag_last_length=m.length;
         diag("frame_read",m.length);
         int stop=dispatch(&m); wire_free(&m);
         if (stop) break;
     }
-    close(peer); peer=-1;
+    diag("peer_close_begin",status);
+    errno=0;
+    /* Linux closes the descriptor even when close() reports EINTR. Do not retry:
+     * the number may already have been reused by another thread or callback. */
+    int close_rc=close(peer);
+    int close_errno=errno;
+    peer=-1;
+    errno=close_errno;
+    diag("peer_close_end",close_rc);
+    diag("store_close_begin",status);
+    host_close();
+    diag("store_close_end",status);
+    errno=0;
+    int unlink_rc=unlink(argv[2]);
+    int unlink_errno=errno;
+    errno=unlink_errno;
+    diag("socket_unlink",unlink_rc);
     diag("disconnect",status);
-    host_close(); unlink(argv[2]);
     _Exit(status); /* Explicit lifecycle, deferred ELF/C++ destructor issue. */
 }

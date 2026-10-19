@@ -192,10 +192,13 @@ bool NativeWorker::start(std::string &error) {
     envp.push_back(nullptr);
     char nativeStore[]="--native-store";
     char nativeGui[]="--native-gui";
+    char nativeDicut[]="--native-dicut";
     std::vector<char *> argv{executable_.data(), lePath_.data(), socketPath_.data(), nativeStore, storePath_.data()};
-    // Only the installed settings role adds the sixth argument; the plain
-    // native startup contract (LE socket --native-store store) is unchanged.
+    // The plain native startup contract (LE socket --native-store store) stays
+    // five arguments. Each installed capability appends only its own flag, so a
+    // settings-only start never advertises the dictionary role and vice versa.
     if (installedGui_) argv.push_back(nativeGui);
+    if (installedDicut_) argv.push_back(nativeDicut);
     argv.push_back(nullptr);
     pid_t child = -1;
     int rc = posix_spawn(&child, executable_.c_str(), nullptr, nullptr, argv.data(), envp.data());
@@ -204,6 +207,7 @@ bool NativeWorker::start(std::string &error) {
         return false;
     }
     pid_ = child;
+    exitStatus_ = -1; /* Never carry a previous worker's status into a new one. */
     return true;
 }
 
@@ -225,6 +229,7 @@ bool NativeWorker::exited() {
     }
     if (result < 0 && errno == ECHILD) {
         pid_=-1;
+        exitStatus_=-1; /* Reaped elsewhere: do not present a stale status. */
         return true;
     }
     return false;
@@ -235,24 +240,32 @@ void NativeWorker::stop() {
     for (int attempt = 0; attempt < 50; ++attempt) {
         int status = 0;
         pid_t result = waitpid(pid_, &status, WNOHANG);
-        if (result == pid_ || (result < 0 && errno == ECHILD)) {
+        if (result == pid_) {
+            exitStatus_ = status;
             pid_ = -1;
             return;
         }
+        if (result < 0 && errno == ECHILD) { pid_ = -1; exitStatus_ = -1; return; }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     kill(pid_, SIGTERM);
     for (int attempt = 0; attempt < 25; ++attempt) {
         int status = 0;
         pid_t result = waitpid(pid_, &status, WNOHANG);
-        if (result == pid_ || (result < 0 && errno == ECHILD)) {
+        if (result == pid_) {
+            exitStatus_ = status;
             pid_ = -1;
             return;
         }
+        if (result < 0 && errno == ECHILD) { pid_ = -1; exitStatus_ = -1; return; }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     kill(pid_, SIGKILL);
-    while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
+    int status = 0;
+    pid_t result;
+    do { result = waitpid(pid_, &status, 0); } while (result < 0 && errno == EINTR);
+    /* A failed final reap must not fabricate status 0 (a successful exit). */
+    exitStatus_ = result == pid_ ? status : -1;
     pid_ = -1;
 }
 } // namespace atok

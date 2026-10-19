@@ -216,7 +216,10 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         guiWorkerSession_=worker; guiCreatePending_=true; dicutRole_=true;
         uint64_t tag=0; if (!allocateTag(tag)) return false;
         routes_[tag]={generation_,id,sid,worker,type,0};
-        Request q{CreateDicut,worker,{}}; q.auxTag=tag;
+        // Installed settings need the native-store disposable dictionary role;
+        // the fresh trial path keeps the historical attestation-gated role.
+        const uint32_t create=installed_ ? CreateNativeDicut : CreateDicut;
+        Request q{create,worker,{}}; q.auxTag=tag;
         if (!enqueue_(std::move(q))) { routes_.erase(tag); guiWorkerSession_=0; guiCreatePending_=false; dicutRole_=false; return false; }
         return true;
     }

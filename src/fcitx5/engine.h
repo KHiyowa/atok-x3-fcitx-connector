@@ -40,6 +40,7 @@ private:
     };
     void reply(const Request &, const Reply &);
     void failure(const std::string &);
+    void observeNativeWorkerExit(const char *);
     void clearPanel();
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
@@ -63,7 +64,7 @@ private:
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;
     std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
     std::string dicutLauncher_, dicutSession_, dicutPython_, dicutDisplay_, dicutXauthority_;
-    bool installedGui_=false, nativeRequested_=false;
+    bool installedGui_=false, installedDicut_=false, nativeRequested_=false;
     std::string guiLauncher_, guiPython_, installedSocketPath_;
     bool compositionActive_=false;
     ConnectorConfig config_;
@@ -91,6 +92,11 @@ private:
     std::deque<PendingKey> keys_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
     std::unique_ptr<fcitx::EventSourceTime> heartbeat_;
+    // Nonblocking, bounded waitpid observation for native-worker diagnostics.
+    std::unique_ptr<fcitx::EventSourceTime> workerExitTimer_;
+    std::string workerExitContext_;
+    pid_t workerExitPid_=-1;
+    int workerExitAttempts_=0;
 };
 } // namespace atok
 #endif

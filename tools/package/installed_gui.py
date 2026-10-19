@@ -8,7 +8,9 @@ layout, so ``--help`` keeps working after the script is relocated.
 
 The launcher never edits the running input-method configuration and never
 claims a successful save: it only plans or spawns the genuine product GUI
-through the shipped bridge launcher.
+through the shipped bridge launcher.  ``--tool propertyaux`` (the default)
+keeps the settings contract; ``--tool dicut`` launches the dictionary utility
+with its own XIM/tool opt-in and never inherits the settings save capability.
 """
 from __future__ import annotations
 
@@ -28,6 +30,15 @@ import time
 
 LAYOUT_NAME = "installed-gui.json"
 LOCAL_DISPLAY = re.compile(r":([0-9]+)(?:\.[0-9]+)?\Z")
+# Only these installed product GUIs may be selected.  The tool name is never
+# treated as a path, so a caller cannot point the launcher at another binary.
+TOOL_PROPERTYAUX = "propertyaux"
+TOOL_DICUT = "dicut"
+TOOLS = {
+    TOOL_PROPERTYAUX: "PropertyAux",
+    TOOL_DICUT: "DicUTAux",
+}
+DEFAULT_TOOL = TOOL_PROPERTYAUX
 LEGACY_LIBRARY_DIRS = ("/lib32", "/usr/lib32",
                        "/lib/i386-linux-gnu", "/usr/lib/i386-linux-gnu",
                        "/opt/atokx3/lib/server")
@@ -47,6 +58,9 @@ CACHE_LINE = re.compile(r"^\s*(?P<name>[^\s(]+)\s*\((?P<architecture>[^)]*)\)\s*
 # Inherited values that must not reach the product GUI unchanged.
 FILTERED_ENV = ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH",
                 "ATOK_AUX_SOCKET",
+                "ATOK_AUX_TOOL",
+                "ATOK_DICUT_ALLOW_INITIAL_VIEW",
+                "ATOK_DICUT_SESSION", "ATOK_DICUT_LAUNCHER", "ATOK_DICUT_PYTHON",
                 "ATOK_PROPERTYAUX_ALLOW_KANA_SAVE",
                 "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY",
                 "ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE")
@@ -210,8 +224,20 @@ def private_home(endpoint: pathlib.Path) -> pathlib.Path:
     return endpoint.parent / HOME_NAME
 
 
+def require_tool(tool: str) -> str:
+    """Return an allowlisted tool name or refuse before any path is built."""
+    if tool not in TOOLS:
+        raise LauncherError(f"unsupported installed GUI tool: {tool}")
+    return tool
+
+
+def tool_executable(product: pathlib.Path, tool: str) -> pathlib.Path:
+    return product / "lib/client/xaux" / TOOLS[require_tool(tool)]
+
+
 def build_environment(bridge: pathlib.Path, product: pathlib.Path, endpoint: pathlib.Path,
-                      read_only: bool) -> dict:
+                      read_only: bool, tool: str = DEFAULT_TOOL) -> dict:
+    tool = require_tool(tool)
     environment = {}
     for key, value in os.environ.items():
         if key in FILTERED_ENV:
@@ -235,17 +261,30 @@ def build_environment(bridge: pathlib.Path, product: pathlib.Path, endpoint: pat
     environment["XDG_DATA_HOME"] = str(home / ".local/share")
     environment["XDG_RUNTIME_DIR"] = str(home / "runtime")
     environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(home / DBUS_NAME)
-    environment["GTK_IM_MODULE"] = "gtk-im-context-simple"
-    environment["XMODIFIERS"] = "@im=none"
-    if not read_only:
-        # Only the installed native-store worker may accept GUI-local saves.
-        environment[SAVE_ENV] = "1"
+    # Never inherit which product tool or capability a previous launch selected.
+    environment.pop("ATOK_AUX_TOOL", None)
+    environment.pop("ATOK_DICUT_ALLOW_INITIAL_VIEW", None)
+    if tool == TOOL_DICUT:
+        # DicUT needs a real XIM connection for Japanese input and a dedicated
+        # initial-view opt-in.  It is not a request for PropertyAux native save.
+        environment["GTK_IM_MODULE"] = "xim"
+        environment["XMODIFIERS"] = "@im=fcitx"
+        environment["ATOK_AUX_TOOL"] = "DicUTAux"
+        environment["ATOK_DICUT_ALLOW_INITIAL_VIEW"] = "1"
+        environment.pop(SAVE_ENV, None)
+    else:
+        environment["GTK_IM_MODULE"] = "gtk-im-context-simple"
+        environment["XMODIFIERS"] = "@im=none"
+        if not read_only:
+            # Only the installed native-store worker may accept GUI-local saves.
+            environment[SAVE_ENV] = "1"
     return environment
 
 
-def build_argv(bridge: pathlib.Path, product: pathlib.Path) -> list:
+def build_argv(bridge: pathlib.Path, product: pathlib.Path,
+               tool: str = DEFAULT_TOOL) -> list:
     return [str(bridge / "propertyaux-launcher"),
-            str(product / "lib/client/xaux/PropertyAux")]
+            str(tool_executable(product, tool))]
 
 
 def _elf_needed(path: pathlib.Path) -> list:
@@ -371,7 +410,9 @@ def _cache_library(name: str, entries: dict) -> pathlib.Path | None:
     return None
 
 
-def missing_dependencies(bridge: pathlib.Path, product: pathlib.Path) -> list:
+def missing_dependencies(bridge: pathlib.Path, product: pathlib.Path,
+                         tool: str = DEFAULT_TOOL) -> list:
+    tool = require_tool(tool)
     search = [bridge, product / "lib/client", product / "lib/server"]
     search.extend(pathlib.Path(part) for part in LEGACY_LIBRARY_DIRS)
     search.extend([pathlib.Path("/lib"), pathlib.Path("/usr/lib"),
@@ -383,7 +424,7 @@ def missing_dependencies(bridge: pathlib.Path, product: pathlib.Path) -> list:
             break
     else:
         missing.append("32-bit ELF loader (looked for " + ", ".join(LOADER_CANDIDATES) + ")")
-    subjects = [product / "lib/client/xaux/PropertyAux",
+    subjects = [tool_executable(product, tool),
                 bridge / "libiiimcf.so.3", bridge / "libiiimp.so.1",
                 bridge / "propertyaux-launcher"]
     for subject in subjects:
@@ -409,12 +450,13 @@ def missing_dependencies(bridge: pathlib.Path, product: pathlib.Path) -> list:
     return missing
 
 
-def run_check(bridge: pathlib.Path, product: pathlib.Path) -> int:
-    missing = missing_dependencies(bridge, product)
+def run_check(bridge: pathlib.Path, product: pathlib.Path,
+              tool: str = DEFAULT_TOOL) -> int:
+    missing = missing_dependencies(bridge, product, tool)
     if not missing:
-        print("installed GUI prerequisites satisfied")
+        print(f"installed {TOOLS[require_tool(tool)]} prerequisites satisfied")
         return 0
-    print("installed GUI prerequisites are missing:", file=sys.stderr)
+    print(f"installed {TOOLS[require_tool(tool)]} prerequisites are missing:", file=sys.stderr)
     for item in missing:
         print(f"  - {item}", file=sys.stderr)
     print("no package is installed automatically; install the 32-bit runtime "
@@ -537,6 +579,8 @@ def main() -> int:
                         help="Fcitx AuxService endpoint for this GUI")
     parser.add_argument("--owner-pid", type=int,
                         help="owning process that this GUI must follow")
+    parser.add_argument("--tool", choices=tuple(TOOLS), default=DEFAULT_TOOL,
+                        help="installed product GUI to launch (default: propertyaux)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the planned argv and environment as JSON")
     parser.add_argument("--read-only", action="store_true",
@@ -549,6 +593,11 @@ def main() -> int:
         print("atokx3-tool.py refuses to run as root", file=sys.stderr)
         return 1
     try:
+        tool = require_tool(arguments.tool)
+        if tool == TOOL_DICUT and arguments.read_only:
+            raise LauncherError(
+                "DicUT is not a read-only dictionary tool; "
+                "--tool dicut cannot be combined with --read-only")
         layout = load_layout(script_directory())
         bridge = layout["bridge_dir"]
         product = layout["product_root"]
@@ -557,21 +606,24 @@ def main() -> int:
         require_installed_file(bridge / "propertyaux-launcher", "bridge launcher", True)
         require_installed_file(bridge / "libiiimcf.so.3", "bridge shim")
         require_installed_file(bridge / "libiiimp.so.1", "bridge protocol library")
-        require_installed_file(product / "lib/client/xaux/PropertyAux", "product GUI", True)
+        # Apply the launch-time executable safety checks before --check as well;
+        # dependency inspection must never follow a symlink or unsafe file.
+        require_installed_file(tool_executable(product, tool),
+                               f"{TOOLS[tool]} product GUI", True)
         if arguments.check:
-            return run_check(bridge, product)
+            return run_check(bridge, product, tool)
         endpoint = arguments.socket or default_endpoint()
         owner_pid = arguments.owner_pid if arguments.owner_pid is not None else os.getppid()
         owner_identity = validate_owner(owner_pid)
         validate_endpoint(endpoint, owner_pid)
-        environment = build_environment(bridge, product, endpoint, arguments.read_only)
-        argv = build_argv(bridge, product)
+        environment = build_environment(bridge, product, endpoint, arguments.read_only, tool)
+        argv = build_argv(bridge, product, tool)
         if arguments.dry_run:
             print(json.dumps({"argv": argv, "env": environment}, sort_keys=True))
             return 0
-        missing = missing_dependencies(bridge, product)
+        missing = missing_dependencies(bridge, product, tool)
         if missing:
-            return run_check(bridge, product)
+            return run_check(bridge, product, tool)
         return spawn(bridge, product, argv, environment, owner_pid, owner_identity)
     except LauncherError as error:
         print(f"atokx3-tool.py: {error}", file=sys.stderr)

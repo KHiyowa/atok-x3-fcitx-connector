@@ -7,9 +7,11 @@
 #include <fcitx-utils/misc.h>
 #include <fcitx/statusarea.h>
 #include <fcitx-config/iniparser.h>
+#include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <string_view>
 
 #ifndef ATOK_DEFAULT_GUI_LAUNCHER
@@ -44,6 +46,26 @@ bool safeInstalledInterpreter(const std::string &path) {
     if (st.st_uid!=0 && st.st_uid!=geteuid()) return false;
     if (st.st_mode & 0022) return false;
     return (st.st_mode & 0111) && access(path.c_str(),X_OK)==0;
+}
+bool ipcDiagnostic() {
+    const char *value=std::getenv("ATOK_IPC_DIAG");
+    return value && std::string_view(value)=="1";
+}
+// Report the status already collected by waitpid/NativeWorker. The failure
+// path observes it from a bounded event-loop timer, never by sleeping on the
+// Fcitx/UI thread. The log contains no request payload, key output or text.
+void logNativeWorkerExit(const char *context, pid_t pid, bool observed, int status) {
+    if (!ipcDiagnostic()) return;
+    const bool exited=observed && status>=0 && WIFEXITED(status);
+    const bool signaled=observed && status>=0 && WIFSIGNALED(status);
+    const int exitCode=exited ? WEXITSTATUS(status) : -1;
+    const int signal=signaled ? WTERMSIG(status) : 0;
+    std::fprintf(stderr,
+        "ATOK_IPC_DIAG component=engine event=worker_exit context=%s observed=%d "
+        "pid=%ld wait_status=%d exited=%d exit_code=%d signaled=%d signal=%d\n",
+        context,observed ? 1 : 0,(long)pid,status,exited ? 1 : 0,exitCode,
+        signaled ? 1 : 0,signal);
+    std::fflush(stderr);
 }
 bool decodeInputMode(const Bytes &b, int &mode) {
     if (b.size()<12) return false;
@@ -196,9 +218,14 @@ Engine::Engine(fcitx::Instance *instance)
     if (!isolatedRequested && !propertyAuxAction_ && nativeRequested_ &&
         safeInstalledFile(guiLauncher,false) && safeInstalledInterpreter(ATOK_DEFAULT_GUI_PYTHON)) {
         std::string socketPath, error;
+        // The installed endpoint serves the genuine settings GUI and the
+        // genuine dictionary utility. Enable the dictionary route explicitly so
+        // a native dictionary session is authorized, but never from the fresh
+        // DicUT opt-in environment.
         if (NativeWorker::installedGuiSocketPath(socketPath,error) &&
-            startAuxService(socketPath,false,true,false,true)) {
+            startAuxService(socketPath,false,true,true,true)) {
             installedGui_=true;
+            installedDicut_=true;
             guiLauncher_=guiLauncher;
             guiPython_=ATOK_DEFAULT_GUI_PYTHON;
             installedSocketPath_=socketPath;
@@ -207,7 +234,12 @@ Engine::Engine(fcitx::Instance *instance)
             propertyAuxAction_->setIcon("preferences-system");
             propertyAuxAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openPropertyAux(); });
             if (!propertyAuxAction_->registerAction("atokx3-propertyaux",&instance_->userInterfaceManager())) propertyAuxAction_.reset();
-            else FCITX_INFO() << "ATOK installed settings GUI endpoint ready: " << socketPath;
+            dicutAction_=std::make_unique<fcitx::SimpleAction>();
+            dicutAction_->setShortText("ATOK辞書ユーティリティ");
+            dicutAction_->setIcon("accessories-dictionary");
+            dicutAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openDicUT(); });
+            if (!dicutAction_->registerAction("atokx3-dicut",&instance_->userInterfaceManager())) dicutAction_.reset();
+            FCITX_INFO() << "ATOK installed settings GUI endpoint ready: " << socketPath;
         } else if (!error.empty()) {
             FCITX_WARN() << "ATOK installed settings GUI unavailable: " << error;
         }
@@ -272,10 +304,18 @@ void Engine::openDicUT() {
         FCITX_WARN() << "ATOK DicUT requires initialized idle input session";
         return;
     }
+    if (installedGui_) {
+        // The installed standalone launcher owns its private runtime, home and
+        // endpoint validation. Select the dictionary tool explicitly; the
+        // launcher never inherits the settings save capability for it.
+        fcitx::startProcess({guiPython_,guiLauncher_,"--tool","dicut","--socket",installedSocketPath_,
+                             "--owner-pid",std::to_string(getpid())});
+        return;
+    }
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
+Engine::~Engine() { workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -346,7 +386,33 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     ++candidateGeneration_;
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
+void Engine::observeNativeWorkerExit(const char *context) {
+    if (!ipcDiagnostic() || !nativeWorker_ || workerExitTimer_) return;
+    workerExitContext_=context;
+    workerExitPid_=nativeWorker_->pid();
+    workerExitAttempts_=0;
+    if (nativeWorker_->exited()) {
+        logNativeWorkerExit(context,workerExitPid_,true,nativeWorker_->exitStatus());
+        return;
+    }
+    // Socket EOF can arrive a few milliseconds before the child is reapable.
+    // Poll waitpid from the event loop (not by sleeping) for at most 500ms.
+    workerExitTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+        fcitx::now(CLOCK_MONOTONIC)+10000,0,[this](fcitx::EventSourceTime *timer,uint64_t) {
+            ++workerExitAttempts_;
+            const bool observed=nativeWorker_ && nativeWorker_->exited();
+            if (observed || workerExitAttempts_>=50) {
+                const int status=nativeWorker_ ? nativeWorker_->exitStatus() : -1;
+                logNativeWorkerExit(workerExitContext_.c_str(),workerExitPid_,observed,status);
+                return false; // Leave the source allocated until the next start/destruction.
+            }
+            timer->setNextInterval(10000); timer->setOneShot(); return true;
+        });
+}
 void Engine::failure(const std::string &reason) {
+    // This runs on real socket EOF/deadline failures, so waitpid records the
+    // supervised worker's exit code or terminating signal here.
+    observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
@@ -409,8 +475,12 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             if (useNative) {
                 if (!nativeWorker_) nativeWorker_=std::make_unique<NativeWorker>();
                 nativeWorker_->setInstalledGui(installedGui_);
+                nativeWorker_->setInstalledDicut(installedDicut_);
                 std::string error;
                 if (!nativeWorker_->start(error)) { FCITX_ERROR() << "ATOK native worker: " << error; session_=0; return; }
+                // A previous worker's observation timer belongs to that pid.
+                workerExitTimer_.reset();
+                workerExitContext_.clear(); workerExitPid_=-1; workerExitAttempts_=0;
                 workerStarting_=true; active_=true;
                 const uint32_t startupSession=session_;
                 const uint64_t startupEpoch=epoch_;
@@ -445,7 +515,12 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                         if (!nativeWorker_ || nativeWorker_->exited() || fcitx::now(CLOCK_MONOTONIC)>=workerReadyDeadline_) {
                             workerStarting_=false; startupKeys_.clear(); active_=false; created_=false; failed_=true;
                             session_=0; context_.unwatch(); keys_.clear();
-                            if (nativeWorker_) nativeWorker_->stop();
+                            if (nativeWorker_) {
+                                const pid_t timedOutPid=nativeWorker_->pid();
+                                nativeWorker_->stop();
+                                const int status=nativeWorker_->exitStatus();
+                                logNativeWorkerExit("startup_timeout",timedOutPid,status>=0,status);
+                            }
                             FCITX_ERROR()<<"ATOK native worker failed to become ready before the startup deadline";
                             return false;
                         }

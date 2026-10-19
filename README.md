@@ -6,13 +6,25 @@ worker起動クラッシュを修正し、撤去・再インストールしま�
 Save/readbackを確認済みですが、修正後の実デスクトップ入力は未確認です。以下の「未承認」等は
 2026-10-16時点の記録です。詳細は `docs/evidence/REPORT.md` の2026-10-18追記を参照。
 
+2026-10-19 インストール済みDicUT統合・隔離総合受入完了: 完全payloadのインストール済みアドオンが
+`atokx3-dicut` actionを登録し、standalone launcher（`atokx3-tool.py --tool dicut`）を専用endpointで
+起動できるようにしました。workerへ新type 16 `CREATE_NATIVE_DICUT`（専用argv `--native-dicut`と
+pinned native storeのみで認可、fresh attestationを再利用しない）を追加し、fresh/legacy DicUT
+（type 12/13/14）のgateは不変です。`atok-x3-fcitx5:resolute`のCTest normal・ASan各15/15PASS、
+実LEを使う `tests/ipc/check_native_dicut.py`・`make check-ipc`・`check_account.py`・unitがPASSです。
+純正DicUTでの日本語入力・登録・一覧・変換、同じ元アプリへの入力復帰、context破棄後11.5秒の
+無通信からの再入力、Fcitx／workerの明示的再起動後の辞書一覧保持、GUI終了とuninstall時のstore保持を、
+隔離Docker／Xvfbで親も独立再実行して確認しました。Python unitは123/123PASSです。
+完全IPCフレーム間の無通信によるworker終了も修正し、途中frameのtimeoutと終了診断は維持しています。
+ただし純正tray右クリック・実Wayland/KWin/デスクトップ・既存ユーザーデータは未確認です。
+VMでの実切断原因や別件Fcitx本体SIGSEGVの解消を証明するものではありません。詳細は
+`docs/ipc-v1.md`の2026-10-19追記と`docs/evidence/REPORT.md`を参照。
+
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
-現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオン＋インストール済みGTK2設定GUI** まで。
-単一contextのheadless入力検証済み。インストール済みGTK2設定GUIは、使い捨てDockerコンテナ内でのみ
-（純正GTK2 PropertyAuxをXTestで操作する）設定変更・保存・通常入力・GUI終了後もFcitx生存・
-uninstall保持まで検証済みです。ただしnative Wayland/KWin・実デスクトップ・既存の実home・
-永続辞書／LE再起動後の保持・全設定項目は未確認で、実ユーザーデータには未接続、VM/hostへの
-実installは未承認です。
+現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオン＋インストール済みGTK2設定／辞書GUI** まで。
+両GUIの隔離総合試験は成功していますが、全設定項目・長期安定性・実デスクトップの経路別検証は
+未完了で、実ユーザーデータには接続していません。過去VMでの承認済み導入と、開発環境への新たな
+導入は別です。ホストへのインストール・設定変更は、この作業では行っていません。
 
 **新環境・新セッションで再開する場合は [docs/HANDOFF.md](docs/HANDOFF.md) を先に読んでください。**
 IPC追加分と引き継ぎ文書を含む最新コミットを移動してください。
@@ -103,7 +115,10 @@ Windows版の互換配列は同梱しません。必要な場合は独自のXKB�
 worker／試験Fcitx起動とATOK選択は `tools/gui/start-trial.sh` でまとめて行えます。
 
 辞書ユーティリティはパレットを経由せず、Fcitx右クリックの「ATOK辞書ユーティリティ」から起動します。
-fresh storeでの純正GUI登録・一覧・1文節変換まで隔離検証済みです。
+fresh storeでの純正GUI登録・一覧・1文節変換まで隔離検証済みです。2026-10-19のPHASE 2 COREで、
+インストール済みnative store向けにも同じactionとstandalone launcher（`--tool dicut`）を
+登録する経路を追加し、隔離Docker内の実LE IPC・CTest・unitで確認しました。実デスクトップでの
+メニュー起動・辞書操作・登録語の永続保持は未確認です。
 利用者はtrial `E3ZxMwMb`で辞書画面内の日本語入力・確定、Kateへの復帰、指定語登録と変換を確認しました。
 辞書画面ではXIM向けフロートpreeditを使用し、試験辞書は終了時に破棄されます。
 起動・手動確認・制限は[DicUT runtime](docs/dicut-runtime.md)を参照してください。

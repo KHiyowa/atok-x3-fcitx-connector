@@ -10,6 +10,7 @@
 #include "aux_service.h"
 #include "native_worker.h"
 #include <fcitx-utils/event.h>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -75,10 +76,12 @@ namespace {
 // The installed AuxService alone decides the worker CREATE type.
 void installedRoleMappingTest() {
     TempDir dir;
-    struct Case { bool installed; uint32_t expected; const char *why; };
+    struct Case { bool installed; bool dicut; uint32_t expected; const char *why; };
     const Case cases[] = {
-        {true, WireCreateNativeGui, "installed endpoint must request the native-gui role"},
-        {false, CreateGui, "fresh native save opt-in must keep CreateGui"},
+        {true, false, WireCreateNativeGui, "installed endpoint must request the native-gui role"},
+        {false, false, CreateGui, "fresh native save opt-in must keep CreateGui"},
+        {true, true, 16, "installed dictionary endpoint must request the dedicated native DicUT role"},
+        {false, true, CreateDicut, "fresh dictionary endpoint must retain the legacy fresh DicUT role"},
     };
     for (const auto &item : cases) {
         fcitx::EventLoop loop;
@@ -87,11 +90,11 @@ void installedRoleMappingTest() {
             [&](Request q) { worker.push_back(std::move(q)); return true; },
             [] { return std::optional<AuxService::Binding>{{11, 1}}; }, [] { return 42u; }, {},
             /*allowKanaSave=*/false, /*SaveCallback=*/{}, /*allowNativeSave=*/true,
-            /*allowDicutInitialView=*/false, /*installed=*/item.installed);
+            /*allowDicutInitialView=*/item.dicut, /*installed=*/item.installed);
         const auto path = dir.path + (item.installed ? "/aux-installed.sock" : "/aux-fresh.sock");
         check(service.start(path), "installed role endpoint");
         int gui = connectGui(path);
-        writeAll(gui, frame(Create, 1, 1));
+        writeAll(gui, frame(item.dicut ? CreateDicut : Create, 1, 1));
         unsigned ticks = 0, phase = 0;
         Bytes received;
         std::vector<Reply> replies;
@@ -139,6 +142,93 @@ void installedRoleMappingTest() {
     std::cout << "PASS installed GUI CREATE requests the native-gui role; opt-ins alone keep CreateGui\n";
 }
 
+Bytes auxGetPayload() {
+    // Valid read-only PropertyAux request; only the DicUT role may refuse it.
+    return integers({4, 7, 0, 7, 0, 0xff200000, 0, 0, 0, 0, 0});
+}
+
+Bytes nativeSavePayload() {
+    // Valid PropertyAux native Save request; only the DicUT role may refuse it.
+    Bytes out = integers({4, 4, 2, 4, 2, 0x04200008, 17});
+    put(out, 2); out.push_back(0); out.push_back('a');
+    put(out, 2); out.push_back(0); out.push_back('b');
+    return out;
+}
+
+// A dedicated dictionary session must not borrow PropertyAux Save or input
+// routing from the installed settings role.
+void installedDicutIsolationTest() {
+    TempDir dir;
+    fcitx::EventLoop loop;
+    std::vector<Request> worker;
+    AuxService service(loop,
+        [&](Request q) { worker.push_back(std::move(q)); return true; },
+        [] { return std::optional<AuxService::Binding>{{11, 1}}; }, [] { return 42u; }, {},
+        /*allowKanaSave=*/false, /*SaveCallback=*/{}, /*allowNativeSave=*/true,
+        /*allowDicutInitialView=*/true, /*installed=*/true);
+    const auto path = dir.path + "/aux-installed-dicut.sock";
+    check(service.start(path), "installed DicUT endpoint");
+    int gui = connectGui(path);
+    writeAll(gui, frame(CreateDicut, 1, 1));
+    unsigned ticks = 0, phase = 0;
+    Bytes received;
+    std::vector<Reply> replies;
+    auto hasReply = [&](uint32_t id) {
+        return std::any_of(replies.begin(), replies.end(),
+                           [id](const Reply &r) { return r.request == id; });
+    };
+    auto replyFor = [&](uint32_t id) -> const Reply & {
+        for (const auto &r : replies) if (r.request == id) return r;
+        throw std::runtime_error("missing DicUT isolation reply");
+    };
+    auto timer = loop.addTimeEvent(CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 1000, 1000,
+        [&](fcitx::EventSourceTime *source, uint64_t) {
+            check(++ticks < 1000, "installed DicUT isolation timeout");
+            if (phase == 0 && !worker.empty()) {
+                check(worker.size() == 1 && worker[0].type == CreateNativeDicut &&
+                      worker[0].session == 42, "installed DicUT uses the dedicated native role");
+                Reply done{};
+                done.type = Done;
+                done.session = worker[0].session;
+                check(service.onReply(worker[0], done), "installed DicUT completion routed");
+                phase = 1;
+            }
+            uint8_t buffer[4096];
+            for (;;) {
+                auto n = recv(gui, buffer, sizeof(buffer), 0);
+                if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                received.insert(received.end(), buffer, buffer + n);
+            }
+            while (received.size() >= 4) {
+                auto n = u32(received.data());
+                if (received.size() < size_t(n) + 4) break;
+                replies.push_back(decode(Bytes(received.begin(), received.begin() + n + 4)));
+                received.erase(received.begin(), received.begin() + n + 4);
+            }
+            if (phase == 1 && hasReply(1)) {
+                writeAll(gui, frame(Key, 2, 1, integers({65, 97, 0})));
+                writeAll(gui, frame(AuxGet, 3, 1, auxGetPayload()));
+                writeAll(gui, frame(NativeAuxSave, 4, 1, nativeSavePayload()));
+                phase = 2;
+            }
+            if (phase == 2 && hasReply(2) && hasReply(3) && hasReply(4)) {
+                for (uint32_t id = 2; id <= 4; ++id)
+                    check(replyFor(id).type == Error, "DicUT role must reject cross-tool routing");
+                check(worker.size() == 1, "cross-tool requests must not reach the worker");
+                loop.exit();
+                return true;
+            }
+            source->setNextInterval(1000);
+            source->setOneShot();
+            return true;
+        });
+    check(loop.exec(), "installed DicUT event loop");
+    close(gui);
+    std::cout << "PASS installed DicUT uses type 16 and refuses PropertyAux/key cross-tool routing\n";
+}
+
 // A tiny stand-in worker that records argv and the save environment, then binds
 // the worker socket and waits to be terminated.
 std::string mockWorker(const std::string &path) {
@@ -175,10 +265,11 @@ void installedWorkerArgvTest() {
     setenv("ATOKX3_LE_MODULE", le.c_str(), 1);
     setenv("ATOK_TEST_RECORD", record.c_str(), 1);
 
-    auto runOnce = [&](bool installedGui) {
+    auto runOnce = [&](bool installedGui, bool installedDicut) {
         unlink(record.c_str());
         NativeWorker worker;
         worker.setInstalledGui(installedGui);
+        worker.setInstalledDicut(installedDicut);
         std::string error;
         const bool started = worker.start(error);
         check(started, error.c_str());
@@ -194,20 +285,28 @@ void installedWorkerArgvTest() {
         return lines;
     };
 
-    const auto plain = runOnce(false);
-    const auto installed = runOnce(true);
+    const auto plain = runOnce(false, false);
+    const auto settings = runOnce(true, false);
+    const auto dictionary = runOnce(false, true);
+    const auto both = runOnce(true, true);
     check(plain.size() == 5, "plain native startup keeps the five-argument contract");
     check(plain[2] == "--native-store" && plain[3] == data + "/atokx3/le-store", "plain store contract");
     check(plain[4] == "SAVE=None", "plain native worker must not grant the installed save role");
-    check(installed.size() == 6 && installed[4] == "--native-gui", "installed worker appends the GUI flag");
-    check(installed[5] == "SAVE=1", "installed worker grants the GUI-local save role");
-    std::cout << "PASS installed native worker appends --native-gui and grants save; plain startup unchanged\n";
+    check(settings.size() == 6 && settings[4] == "--native-gui", "settings-only worker appends only the GUI flag");
+    check(settings[5] == "SAVE=1", "settings-only worker grants the GUI-local save role");
+    check(dictionary.size() == 6 && dictionary[4] == "--native-dicut", "dictionary-only worker appends only the dictionary flag");
+    check(dictionary[5] == "SAVE=None", "dictionary-only worker must not inherit the settings save role");
+    check(both.size() == 7 && both[4] == "--native-gui" && both[5] == "--native-dicut",
+          "combined worker appends both installed capability flags");
+    check(both[6] == "SAVE=1", "combined worker still grants only the settings save role");
+    std::cout << "PASS installed native worker appends GUI/dictionary flags independently; plain startup unchanged\n";
 }
 } // namespace
 
 int main() {
     try {
         installedRoleMappingTest();
+        installedDicutIsolationTest();
         installedWorkerArgvTest();
         return 0;
     } catch (const std::exception &e) {

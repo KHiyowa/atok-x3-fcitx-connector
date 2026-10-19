@@ -51,13 +51,14 @@ std::string safeLauncher(const std::string &scratch) {
 // Build an Engine under the current environment and report whether the
 // installed settings role was granted, optionally exposing whether the Engine
 // reads the LE input mode back (required for a genuine post-save mode sync).
-bool installedGranted(const std::string &scratch, bool *modeReadback = nullptr) {
+bool installedGranted(const std::string &scratch, bool *modeReadback = nullptr, bool *dictionary = nullptr) {
     char arg0[] = "atok-installed-scope", arg1[] = "--disable=all";
     char *args[] = {arg0, arg1};
     optind = 0;
     fcitx::Instance instance(2, args);
     instance.initialize();
     Engine engine(&instance);
+    if (dictionary) *dictionary = instance.userInterfaceManager().lookupAction("atokx3-dicut") != nullptr;
     if (modeReadback) *modeReadback = engine.modeReadbackEnabled();
     if (instance.userInterfaceManager().lookupAction("atokx3-propertyaux")) return true;
     struct stat st{};
@@ -131,18 +132,21 @@ int main() {
             setenv("ATOKX3_GUI_LAUNCHER", script.c_str(), 1);
             setenv("ATOKX3_NATIVE_WORKER", worker.c_str(), 1);
             setenv("ATOKX3_LE_MODULE", le.c_str(), 1);
-            bool readback = false;
-            check(installedGranted(scratch, &readback), "complete installed payload must register settings without environment opt-in");
+            bool readback = false, dictionary = false;
+            check(installedGranted(scratch, &readback, &dictionary), "complete installed payload must register settings without environment opt-in");
             check(readback, "the auto-detected installed payload must read the LE input mode back");
+            check(dictionary, "complete installed payload must register DicUT without fresh-trial environment variables");
             setenv("ATOK_FCITX_ENABLE_NATIVE", "0", 1);
             readback = true;
-            check(!installedGranted(scratch, &readback), "explicit native disable overrides complete installed payload");
+            check(!installedGranted(scratch, &readback, &dictionary), "explicit native disable overrides complete installed payload");
+            check(!dictionary, "explicit native disable must not grant installed DicUT");
             check(!readback, "explicit native disable overrides the installed mode readback");
             unsetenv("ATOK_FCITX_ENABLE_NATIVE");
             setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
             setenv("ATOK_FCITX_SOCKET", (scratch + "/trial.sock").c_str(), 1);
             readback = true;
-            check(!installedGranted(scratch, &readback), "isolated socket overrides complete installed payload");
+            check(!installedGranted(scratch, &readback, &dictionary), "isolated socket overrides complete installed payload");
+            check(!dictionary, "isolated input without fresh DicUT capability must not grant installed DicUT");
             check(!readback, "isolated socket overrides the installed mode readback");
         }
         std::cout << "PASS installed GUI scope: complete installation or explicit enable; isolated socket, native=0 and launcher-only refuse\n";
