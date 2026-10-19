@@ -294,3 +294,18 @@ AuxServiceのendpoint（private runtime配下の`aux.sock`）へ接続し、priv
 GUI終了後もFcitx生存・uninstall後のprivate store保持まで確認済みです（手順は
 `docs/vm-install-test.md`）。ただし全設定項目、native Wayland/KWin・実デスクトップ、既存の実home、
 LE再起動後の永続化はこの文書では保証しません。
+
+## installed DicUTのタイトルバー×終了ブリッジ（2026-10-19、GTK側・wire変更なし）
+
+`ATOK_DICUT_EXIT_ON_CLOSE=1` と `ATOK_AUX_TOOL=DicUTAux` の両方が揃ったinstalled DicUTだけで、
+preload shimが公開 `delete-event` のemission hookにより、可視・非transientの
+`GTK_WINDOW_TOPLEVEL` が隠され、他に可視トップレベルが無くなった時点で最外 `gtk_main` の終了を
+要求します。IPC typeやwireは変更しません。入れ子 `gtk_main`（level≠1）はhook時点で対象外とし、
+返った `gtk_main` invocationに属する保留観測はloop scopeでcancelするため、後の無関係なloopを
+終わらせません。kill／XDestroyWindow／flock強制解除／exit status捏造は行いません。
+lifecycle診断（`PAUX_BRIDGE event=dicut_close_bridge_*`）は `ATOK_IPC_DIAG` 未設定でも既定で
+出力し、他のIPC traceは既定で有効化しません。検証は隔離GTK2 fixture 14/14、shim mock契約、
+親の独立最終検証（bookwormでの独立再ビルド `libiiimcf.so.3` が `7aebf1f2…` で一致、Python unit
+149/149、core CTest normal/ASan各15/15、実製品strict受入は `phase=installed_dicut_pass`・
+`unfulfilled=[]`）まで。条件はnetwork none／製品ro／fresh store／private Docker Xvfb+openbox／
+test public actionで、物理tray・実KWin/Wayland/XWaylandの手動確認は未実施です。

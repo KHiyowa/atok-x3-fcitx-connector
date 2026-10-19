@@ -275,8 +275,9 @@ def build_environment(bridge: pathlib.Path, product: pathlib.Path, endpoint: pat
         environment["ATOK_DICUT_ALLOW_INITIAL_VIEW"] = "1"
         # The genuine dictionary utility only hides its primary window on a
         # titlebar close, which keeps the shared installed-GUI lock held.  The
-        # preload bridge may finish that window's normal GTK destroy path so the
-        # product's own cleanup and exit status run; PropertyAux never gets it.
+        # preload bridge may ask the product's own outer gtk_main loop to return
+        # (without destroying any widget) so the product runs its own cleanup and
+        # exit status; PropertyAux never gets it.
         environment["ATOK_DICUT_EXIT_ON_CLOSE"] = "1"
         environment.pop(SAVE_ENV, None)
     else:

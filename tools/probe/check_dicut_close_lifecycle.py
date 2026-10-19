@@ -6,14 +6,44 @@ GTK2 image and runs every mode against an already-built bridge.  The fixture is
 a synthetic GTK2 application: it emits the real public ``delete-event`` signal
 and never fabricates a product IPC reply.
 
-  * ``main``       : the bridge must let ``gtk_main`` return *without* destroying
-                     the widget tree, so the application's own post-main cleanup
-                     performs the destroy (a hide-only exit, or a premature
-                     destroy during the loop, is a fail).
-  * ``modal``      : a transient dialog close must never finish the main window.
-  * ``startup``    : hiding/re-showing the main window at startup must not quit.
-  * ``propertyaux``: ATOK_AUX_TOOL=PropertyAux must never install the bridge.
-  * ``optout``     : ATOK_DICUT_EXIT_ON_CLOSE=0 must never install the bridge.
+  * ``main``        : the bridge must let ``gtk_main`` return *without* destroying
+                      the widget tree, so the application's own post-main cleanup
+                      performs the destroy (a hide-only exit, or a premature
+                      destroy during the loop, is a fail).
+  * ``late-main``   : the same as ``main`` but the window is first shown from
+                      *inside* the loop, after ``gtk_main`` has already been
+                      entered (the real VM ordering); a bridge that only looks at
+                      startup visibility can never arm here.
+  * ``late-modal``  : a transient dialog closed from inside the loop must not
+                      finish the main window.
+  * ``other-visible``: the main window's delete while another toplevel is still
+                      visible must not quit.
+  * ``nested``      : a delete seen inside a nested ``gtk_main`` must not finish
+                      the outer loop.
+  * ``nested-unwind``: the product itself quits its nested loop from the delete
+                      handler and returns to the outer loop before the bridge's
+                      idle can run; the bridge must not then mistake the outer
+                      level for a genuine close.
+  * ``reenter``     : the product's own delete handler quits the first outer loop
+                      with the window still hidden and then enters a second
+                      ``gtk_main``; a close observation queued from the returned
+                      loop must never finish the new, unrelated loop.
+  * ``nested-then-reenter``: a nested loop runs and returns first, then the still
+                      active outer loop sees the delete and quits; the pending
+                      observation must belong to/restored for the outer loop (not
+                      the returned nested id) so the following loop is untouched.
+  * ``refuse-close``: a delete handler that declines to hide the window must not
+                      quit.
+  * ``popup``       : a popup window's delete must never finish the main loop.
+  * ``modal``       : a transient dialog close must never finish the main window.
+  * ``startup``     : hiding/re-showing the main window at startup must not quit.
+  * ``propertyaux`` : ATOK_AUX_TOOL=PropertyAux must never install the bridge.
+  * ``optout``      : ATOK_DICUT_EXIT_ON_CLOSE=0 must never install the bridge.
+
+``main``/``late-main`` must also emit the concise ``dicut_close_bridge_quit_main``
+lifecycle diagnostic on stderr *without* ATOK_IPC_DIAG: the installed launcher
+does not set it, and a silent arm/quit failure is what hid the earlier VM lock
+leak.  No other IPC tracing is required or enabled by default.
 
 No product asset, dictionary or user string is read; the fixture and the bridge
 are the only inputs and nothing is written into the repository.
@@ -27,6 +57,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 # mode -> (ATOK_AUX_TOOL, ATOK_DICUT_EXIT_ON_CLOSE or None, expected return code)
 MODES = (
     ('main', 'DicUTAux', '1', 0),
+    ('late-main', 'DicUTAux', '1', 0),
+    ('late-modal', 'DicUTAux', '1', 0),
+    ('other-visible', 'DicUTAux', '1', 0),
+    ('nested', 'DicUTAux', '1', 0),
+    ('nested-unwind', 'DicUTAux', '1', 0),
+    ('reenter', 'DicUTAux', '1', 0),
+    ('nested-then-reenter', 'DicUTAux', '1', 0),
+    ('refuse-close', 'DicUTAux', '1', 0),
+    ('popup', 'DicUTAux', '1', 0),
     ('modal', 'DicUTAux', '1', 0),
     ('startup', 'DicUTAux', '1', 0),
     ('propertyaux', 'PropertyAux', '1', 0),
@@ -54,8 +93,28 @@ run_mode() {
             /tmp/close-fixture "$name" 2>"/tmp/fixture-$name.err" || rc=$?
     fi
     printf 'MODE %s rc=%s\n' "$name" "$rc"
+    cat "/tmp/fixture-$name.err"
+    if grep -E 'Gtk-CRITICAL|GLib-GObject-CRITICAL|invalid unclassed pointer' "/tmp/fixture-$name.err"; then
+        printf 'ERROR lifecycle GTK warning in %s\n' "$name"
+    fi
+    case "$name" in
+        main|late-main)
+            if ! grep -q 'PAUX_BRIDGE event=dicut_close_bridge_quit_main' "/tmp/fixture-$name.err"; then
+                printf 'ERROR lifecycle default diagnostics missing in %s\n' "$name"
+            fi
+            ;;
+    esac
 }
 run_mode main DicUTAux 1
+run_mode late-main DicUTAux 1
+run_mode late-modal DicUTAux 1
+run_mode other-visible DicUTAux 1
+run_mode nested DicUTAux 1
+run_mode nested-unwind DicUTAux 1
+run_mode reenter DicUTAux 1
+run_mode nested-then-reenter DicUTAux 1
+run_mode refuse-close DicUTAux 1
+run_mode popup DicUTAux 1
 run_mode modal DicUTAux 1
 run_mode startup DicUTAux 1
 run_mode propertyaux PropertyAux 1
@@ -84,6 +143,9 @@ def main() -> int:
     result = subprocess.run(command, text=True, capture_output=True)
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
+    if result.returncode or 'ERROR lifecycle' in result.stdout:
+        print('FAIL lifecycle execution or diagnostics', file=sys.stderr)
+        return 1
     observed = {}
     for line in result.stdout.splitlines():
         parts = line.split()

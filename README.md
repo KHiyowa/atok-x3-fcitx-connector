@@ -1,8 +1,22 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-19 VM追試にもとづく終了ブリッジ修正: 実KWin/Waylandセッションでは、先行のinstalled DicUT
+終了ブリッジが `gtk_main()` 突入時に可視トップレベルを走査してarmする方式だったため、製品が
+`gtk_main()` に入った後に窓を `gtk_widget_show()` する順序と噛み合わず一度もarmされず、
+タイトルバー×後もGUI lockが残ることをVM報告で確定しました。`delete-event` emission hookが受ける
+対象ウィンドウ自体を記録する方式へ変更し、入れ子 `gtk_main` を拒否するとともに、返ったloopの
+保留観測をloop scopeでcancelして後の無関係なloopを終わらせないようにしました。既定で
+lifecycle診断（ready/blocked/quit）を出します。隔離GTK2 fixture14/14、shim mock契約はPASS。
+親の独立最終検証もPASS: source `shim.c` SHA256 `2f86d8b3…` で凍結、bookworm独立再ビルドの
+`libiiimcf.so.3` は `7aebf1f2…`（開発側 `-04` と一致）、Python unit 149/149、core CTest
+normal/ASan各15/15、実製品の隔離strict受入は `phase=installed_dicut_pass`・`unfulfilled=[]`。
+ただしnetwork none／製品ro／fresh store／private Docker Xvfb+openbox／test public action条件で、
+物理tray・実KWin/Wayland/XWaylandの手動確認は未実施であり、隔離成功を実GUI成功とは扱いません。
+
 2026-10-19追加VM報告: 辞書のタイトルバー×が窓を非表示にするだけでGUI lockを保持する問題を
-隔離環境で再現し、installed DicUT限定のpublic GTK終了処理を追加しました。親独立の実WM×→
-設定GUI→同じ元アプリ／別アプリ入力・再引き継ぎ、GTK破棄異常なし、再起動後の登録語保持を確認済みです。
+隔離環境で再現し、installed DicUT限定のpublic GTK終了処理を追加しました。隔離Xvfb/openboxでの
+親独立の実WM×（タイトルバー操作）→設定GUI→同じ元アプリ／別アプリ入力・再引き継ぎ、
+GTK破棄異常なし、再起動後の登録語保持を確認済みです。
 再ログイン時の残留socketは、既存socketを削除せずworkerごとの私有世代pathを使う方式へ変更しました。
 以下の先行受入の「GUI終了」は実WM×を保証していなかったため、
 最新状況と訂正は `docs/HANDOFF.md`／`docs/evidence/REPORT.md` を参照してください。
