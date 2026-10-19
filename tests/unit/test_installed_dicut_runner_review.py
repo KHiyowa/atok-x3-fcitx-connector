@@ -18,15 +18,20 @@ class InstalledDicUTRunnerReview(unittest.TestCase):
         self.assertTrue('the Engine must restart it' not in self.source(),
                         'persistence test must deliberately restart Fcitx/worker; automatic recovery on worker death is not supported or requested')
 
-    def test_expired_worker_wait_must_not_remove_live_socket(self):
+    def test_bootstrap_never_removes_a_fixed_worker_socket(self):
         tree = ast.parse(self.source())
         bootstrap = next(node for node in tree.body
                          if isinstance(node, ast.FunctionDef) and node.name == 'bootstrap_script')
         script = next(node.value.value for node in ast.walk(bootstrap)
                       if isinstance(node, ast.Return) and isinstance(node.value, ast.Constant))
-        removal = script.index('rm -f /run/atok/atokx3/worker.sock')
-        self.assertTrue('test "$busy" -eq 0 ||' in script[:removal],
-                        'bounded worker wait exhaustion must fail closed before stale proxy socket removal')
+        # The native supervisor creates an unpredictable per-generation 0700
+        # directory and removes only its own pinned socket inode, so the test
+        # supervisor must not unlink any socket path at all: no blind release,
+        # no manual cleanup workaround, and never a live socket.
+        self.assertNotIn('/run/atok/atokx3/worker.sock', script,
+                         'test supervisor must not touch a fixed worker socket path')
+        self.assertFalse(any('rm' in line and '.sock' in line for line in script.splitlines()),
+                         'test supervisor must not remove any socket path to work around a stale socket')
 
 
 if __name__ == '__main__':

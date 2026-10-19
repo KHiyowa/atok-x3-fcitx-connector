@@ -158,23 +158,63 @@ bool NativeWorker::installedGuiSocketPath(std::string &path, std::string &error)
 
 bool NativeWorker::start(std::string &error) {
     if (pid_ > 0) return true;
+    // A previous generation only ever released its anchors through stop(); if
+    // the child was reaped by exited() without one, do not leak the descriptors
+    // into this spawn.
+    closeGenerationDescriptors();
     std::string directory;
     if (!privateRuntime(directory, error)) return false;
-    socketPath_ = directory + "/worker.sock";
-    if (socketPath_.size() >= sizeof(((sockaddr_un *)nullptr)->sun_path)) {
-        error = "ATOK worker socket path exceeds Unix socket limit";
+    // Every spawn gets a fresh, unpredictable 0700 generation directory below
+    // the validated private runtime root. The socket lives inside it, so a
+    // stale or live legacy worker.sock (or any unrelated file) in the runtime
+    // root is never reused, blocked on, or removed, and a previous worker that
+    // exited on a signal and left its socket behind cannot poison the next
+    // login: the next generation simply creates a different directory.
+    std::string tmpl = directory + "/generation-XXXXXX";
+    std::vector<char> buffer(tmpl.begin(), tmpl.end());
+    buffer.push_back('\0');
+    if (!mkdtemp(buffer.data())) {
+        error = "cannot create private ATOK worker generation directory";
         return false;
     }
-    struct stat st{};
-    if (lstat(socketPath_.c_str(), &st) == 0 || errno != ENOENT) {
-        error = "worker socket path already exists; refusing to remove or reuse it";
+    generationDirectory_.assign(buffer.data());
+    // Pin this generation's own directory immediately, before anything can be
+    // renamed over it: the descriptor anchors later openat/unlinkat calls and
+    // the dev/ino is what lets cleanup prove the name still means our directory.
+    generationFd_ = open(generationDirectory_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat generation{};
+    if (generationFd_ < 0 || fstat(generationFd_, &generation) < 0 ||
+        !S_ISDIR(generation.st_mode) || generation.st_uid != geteuid() ||
+        (generation.st_mode & 0077)) {
+        error = "ATOK worker generation directory is unsafe";
+        abortGeneration();
+        return false;
+    }
+    generationDevice_ = generation.st_dev;
+    generationInode_ = generation.st_ino;
+    // Anchor the private runtime root too, so a replaced parent cannot redirect
+    // the directory removal below into an unknown tree.
+    runtimeFd_ = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    socketPinned_ = false;
+    socketDevice_ = 0;
+    socketInode_ = 0;
+    socketPath_ = generationDirectory_ + "/worker.sock";
+    if (socketPath_.size() >= sizeof(((sockaddr_un *)nullptr)->sun_path)) {
+        // Only remove the directory mkdtemp just gave us, and only while it is
+        // still empty; rmdir fails closed if anything unexpected is inside.
+        error = "ATOK worker socket path exceeds Unix socket limit";
+        abortGeneration();
         return false;
     }
     if (access(executable_.c_str(), X_OK) < 0 || access(lePath_.c_str(), R_OK) < 0) {
+        abortGeneration();
         error = "installed worker or ATOK LE is unavailable";
         return false;
     }
-    if (!privateStore(storePath_,error)) return false;
+    if (!privateStore(storePath_, error)) {
+        abortGeneration();
+        return false;
+    }
 
     std::vector<std::string> environment = childEnvironment();
     if (installedGui_) {
@@ -203,6 +243,7 @@ bool NativeWorker::start(std::string &error) {
     pid_t child = -1;
     int rc = posix_spawn(&child, executable_.c_str(), nullptr, nullptr, argv.data(), envp.data());
     if (rc != 0) {
+        abortGeneration();
         error = std::string("cannot start native ATOK worker: ") + std::strerror(rc);
         return false;
     }
@@ -213,9 +254,106 @@ bool NativeWorker::start(std::string &error) {
 
 bool NativeWorker::ready() const {
     if (socketPath_.empty()) return false;
+    // The socket only belongs to this generation while it still lives in the
+    // directory created for it. A renamed-and-replaced directory (different
+    // inode, or a symlink) is rejected before anything is pinned, so neither a
+    // replacement socket nor a replacement directory can ever be adopted.
+    struct stat dir{};
+    if (lstat(generationDirectory_.c_str(), &dir) != 0 || !S_ISDIR(dir.st_mode) ||
+        dir.st_dev != generationDevice_ || dir.st_ino != generationInode_) return false;
     struct stat st{};
-    return lstat(socketPath_.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) &&
-           st.st_uid == geteuid() && !(st.st_mode & 0077);
+    if (lstat(socketPath_.c_str(), &st) != 0 || !S_ISSOCK(st.st_mode) ||
+        st.st_uid != geteuid() || (st.st_mode & 0077)) return false;
+    // The first identity observed for this generation is immutable. Later
+    // calls may only confirm it: a different inode (or device) at the same path
+    // is a replacement and is rejected here, never adopted, so the inode
+    // cleanup may remove remains exactly the one this supervisor spawned.
+    if (socketPinned_)
+        return st.st_dev == socketDevice_ && st.st_ino == socketInode_;
+    // First observation, made while the child is known to be starting. Pin it
+    // so a later replacement can no longer be mistaken for our own socket.
+    socketPinned_ = true;
+    socketDevice_ = st.st_dev;
+    socketInode_ = st.st_ino;
+    return true;
+}
+
+void NativeWorker::closeGenerationDescriptors() {
+    if (generationFd_ >= 0) { close(generationFd_); generationFd_ = -1; }
+    if (runtimeFd_ >= 0) { close(runtimeFd_); runtimeFd_ = -1; }
+}
+
+void NativeWorker::abortGeneration() {
+    // start() failed before a child owned anything. Drop the anchors and remove
+    // only the fresh, still-empty directory mkdtemp just created for us -- and
+    // only while the path still names the pinned inode. rmdir fails closed if
+    // anything unexpected already appeared inside it.
+    closeGenerationDescriptors();
+    if (!generationDirectory_.empty()) {
+        struct stat current{};
+        if (generationInode_ != 0 && lstat(generationDirectory_.c_str(), &current) == 0 &&
+            S_ISDIR(current.st_mode) && current.st_dev == generationDevice_ &&
+            current.st_ino == generationInode_)
+            rmdir(generationDirectory_.c_str());
+        generationDirectory_.clear();
+    }
+    socketPinned_ = false;
+    socketDevice_ = 0;
+    socketInode_ = 0;
+    generationDevice_ = 0;
+    generationInode_ = 0;
+}
+
+void NativeWorker::cleanupGeneration() {
+    if (generationDirectory_.empty()) { closeGenerationDescriptors(); return; }
+    // Prove the path still names the very directory this generation created:
+    // lstat never follows a final symlink, and a rename-and-replace leaves a
+    // different inode, so a replaced generation directory is left untouched --
+    // neither its contents nor the directory itself are ever removed.
+    struct stat directory{};
+    const bool ownedDirectory =
+        lstat(generationDirectory_.c_str(), &directory) == 0 && S_ISDIR(directory.st_mode) &&
+        directory.st_uid == geteuid() && directory.st_dev == generationDevice_ &&
+        directory.st_ino == generationInode_;
+    if (ownedDirectory && socketPinned_) {
+        struct stat st{};
+        // Anchored at the opened generation directory: fstatat/unlinkat never
+        // follow a symlink and cannot be redirected if the name was moved.
+        const bool observed = generationFd_ >= 0
+            ? fstatat(generationFd_, "worker.sock", &st, AT_SYMLINK_NOFOLLOW) == 0
+            : lstat(socketPath_.c_str(), &st) == 0;
+        // Remove only the socket inode this supervisor pinned, while it is
+        // still an owned socket. Any replacement (different inode, another
+        // type, foreign owner) is left untouched and the rmdir below fails
+        // closed on the non-empty directory. Nothing is removed at all when no
+        // socket was ever observed: an unproven path is preserved.
+        if (observed && S_ISSOCK(st.st_mode) && st.st_uid == geteuid() &&
+            st.st_dev == socketDevice_ && st.st_ino == socketInode_) {
+            if (generationFd_ >= 0) unlinkat(generationFd_, "worker.sock", 0);
+            else unlink(socketPath_.c_str());
+        }
+    }
+    if (ownedDirectory) {
+        // Only ever removes this generation's own directory, and only when
+        // empty; unrelated user files keep the directory in place for a later
+        // generation. unlinkat(AT_REMOVEDIR) is anchored at the private runtime
+        // root so a replaced parent cannot redirect it.
+        if (runtimeFd_ >= 0) {
+            const auto slash = generationDirectory_.rfind('/');
+            const std::string name = slash == std::string::npos
+                ? generationDirectory_ : generationDirectory_.substr(slash + 1);
+            unlinkat(runtimeFd_, name.c_str(), AT_REMOVEDIR);
+        } else {
+            rmdir(generationDirectory_.c_str());
+        }
+    }
+    closeGenerationDescriptors();
+    generationDirectory_.clear();
+    socketPinned_ = false;
+    socketDevice_ = 0;
+    socketInode_ = 0;
+    generationDevice_ = 0;
+    generationInode_ = 0;
 }
 
 bool NativeWorker::exited() {
@@ -236,36 +374,49 @@ bool NativeWorker::exited() {
 }
 
 void NativeWorker::stop() {
-    if (pid_ <= 0) return;
+    // The child may already have been reaped by exited(); the private
+    // generation directory and (when an inode was pinned) our own socket are
+    // still cleaned up in that case, while unknown paths are preserved.
+    if (pid_ <= 0) { cleanupGeneration(); return; }
+    // No socket inode is captured here. The only trustworthy observation is the
+    // one ready() made while the child was starting, so a path that was never
+    // observed -- or was replaced after ready() pinned it -- is preserved
+    // rather than adopted and deleted.
+    bool reaped = false;
     for (int attempt = 0; attempt < 50; ++attempt) {
         int status = 0;
         pid_t result = waitpid(pid_, &status, WNOHANG);
         if (result == pid_) {
             exitStatus_ = status;
-            pid_ = -1;
-            return;
+            reaped = true;
+            break;
         }
-        if (result < 0 && errno == ECHILD) { pid_ = -1; exitStatus_ = -1; return; }
+        if (result < 0 && errno == ECHILD) { exitStatus_ = -1; reaped = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    kill(pid_, SIGTERM);
-    for (int attempt = 0; attempt < 25; ++attempt) {
+    if (!reaped) {
+        kill(pid_, SIGTERM);
+        for (int attempt = 0; attempt < 25; ++attempt) {
+            int status = 0;
+            pid_t result = waitpid(pid_, &status, WNOHANG);
+            if (result == pid_) {
+                exitStatus_ = status;
+                reaped = true;
+                break;
+            }
+            if (result < 0 && errno == ECHILD) { exitStatus_ = -1; reaped = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    if (!reaped) {
+        kill(pid_, SIGKILL);
         int status = 0;
-        pid_t result = waitpid(pid_, &status, WNOHANG);
-        if (result == pid_) {
-            exitStatus_ = status;
-            pid_ = -1;
-            return;
-        }
-        if (result < 0 && errno == ECHILD) { pid_ = -1; exitStatus_ = -1; return; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        pid_t result;
+        do { result = waitpid(pid_, &status, 0); } while (result < 0 && errno == EINTR);
+        /* A failed final reap must not fabricate status 0 (a successful exit). */
+        exitStatus_ = result == pid_ ? status : -1;
     }
-    kill(pid_, SIGKILL);
-    int status = 0;
-    pid_t result;
-    do { result = waitpid(pid_, &status, 0); } while (result < 0 && errno == EINTR);
-    /* A failed final reap must not fabricate status 0 (a successful exit). */
-    exitStatus_ = result == pid_ ? status : -1;
     pid_ = -1;
+    cleanupGeneration();
 }
 } // namespace atok

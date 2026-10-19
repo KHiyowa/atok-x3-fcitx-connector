@@ -60,6 +60,7 @@ FILTERED_ENV = ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH",
                 "ATOK_AUX_SOCKET",
                 "ATOK_AUX_TOOL",
                 "ATOK_DICUT_ALLOW_INITIAL_VIEW",
+                "ATOK_DICUT_EXIT_ON_CLOSE",
                 "ATOK_DICUT_SESSION", "ATOK_DICUT_LAUNCHER", "ATOK_DICUT_PYTHON",
                 "ATOK_PROPERTYAUX_ALLOW_KANA_SAVE",
                 "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY",
@@ -264,6 +265,7 @@ def build_environment(bridge: pathlib.Path, product: pathlib.Path, endpoint: pat
     # Never inherit which product tool or capability a previous launch selected.
     environment.pop("ATOK_AUX_TOOL", None)
     environment.pop("ATOK_DICUT_ALLOW_INITIAL_VIEW", None)
+    environment.pop("ATOK_DICUT_EXIT_ON_CLOSE", None)
     if tool == TOOL_DICUT:
         # DicUT needs a real XIM connection for Japanese input and a dedicated
         # initial-view opt-in.  It is not a request for PropertyAux native save.
@@ -271,6 +273,11 @@ def build_environment(bridge: pathlib.Path, product: pathlib.Path, endpoint: pat
         environment["XMODIFIERS"] = "@im=fcitx"
         environment["ATOK_AUX_TOOL"] = "DicUTAux"
         environment["ATOK_DICUT_ALLOW_INITIAL_VIEW"] = "1"
+        # The genuine dictionary utility only hides its primary window on a
+        # titlebar close, which keeps the shared installed-GUI lock held.  The
+        # preload bridge may finish that window's normal GTK destroy path so the
+        # product's own cleanup and exit status run; PropertyAux never gets it.
+        environment["ATOK_DICUT_EXIT_ON_CLOSE"] = "1"
         environment.pop(SAVE_ENV, None)
     else:
         environment["GTK_IM_MODULE"] = "gtk-im-context-simple"
@@ -465,10 +472,25 @@ def run_check(bridge: pathlib.Path, product: pathlib.Path,
 
 
 class LaunchLock:
-    """One settings GUI at a time; the lock file is created but never removed."""
+    """One ATOK product GUI at a time; the lock file is created but never removed.
 
-    def __init__(self, directory: pathlib.Path):
+    While the lock is held, the holder records a bounded, printable identity
+    (its own pid, the product tool it launched, the owner process it follows
+    and the start time) inside the private 0600 lock file.  A later launch that
+    the kernel refuses *because a live process still holds the ``flock``* can
+    then name the active tool/process instead of emitting a bare, misleading
+    message.  The recorded text is never itself treated as proof of a holder:
+    only a real failed ``flock`` reports one, and an empty lock file is never
+    described as a holder.
+
+    Because the metadata write truncates and rewrites the file, a lock file that
+    is hardlinked to any other same-UID file is refused outright (before the
+    ``flock`` and before any write) so unrelated private data is never clobbered.
+    """
+
+    def __init__(self, directory: pathlib.Path, identity: dict | None = None):
         self.path = directory / LOCK_NAME
+        self.identity = identity or {}
         self.fd = -1
 
     def __enter__(self):
@@ -482,13 +504,59 @@ class LaunchLock:
             os.close(self.fd)
             self.fd = -1
             raise LauncherError("settings lock is not a private same-UID file")
+        if info.st_nlink != 1:
+            # Writing bounded holder metadata truncates the file; a hardlink to
+            # another private file must never be truncated, so refuse and leave
+            # every link untouched.
+            os.close(self.fd)
+            self.fd = -1
+            raise LauncherError(
+                "settings lock is hardlinked to another private file; refusing to "
+                "write holder metadata into it")
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
+            holder = self._read_holder()
             os.close(self.fd)
             self.fd = -1
-            raise LauncherError("another ATOK settings GUI is already active") from exc
+            detail = f": {holder}" if holder else " (the holder did not record its identity)"
+            raise LauncherError(
+                "another ATOK settings GUI is already active" + detail) from exc
+        self._record_identity()
         return self
+
+    def _read_holder(self) -> str:
+        """Sanitised holder text recorded in the lock file (diagnostics only)."""
+        try:
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            raw = os.read(self.fd, 512).decode("utf-8", "replace")
+        except OSError:
+            return ""
+        printable = "".join(ch for ch in raw if ch.isprintable() and ch not in "\r\n\t")
+        return printable.strip()
+
+    def _record_identity(self) -> None:
+        """Write this holder's identity into the held private lock file."""
+        fields = []
+        for key in ("pid", "tool", "owner_pid", "started"):
+            value = self.identity.get(key)
+            if value is None:
+                continue
+            text = "".join(ch if (ch.isalnum() or ch in "-_.:+") else "_"
+                           for ch in str(value))
+            if text:
+                fields.append(f"{key}={text}")
+        if not fields:
+            return
+        line = " ".join(fields).encode("utf-8")[:1023] + b"\n"
+        try:
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            os.ftruncate(self.fd, 0)
+            os.write(self.fd, line)
+            os.fsync(self.fd)
+        except OSError:
+            # Metadata is only a diagnostic aid; never fail a valid launch.
+            pass
 
     def __exit__(self, *_exc):
         if self.fd >= 0:
@@ -541,7 +609,7 @@ def prepare_private_home(home: pathlib.Path) -> None:
 
 
 def spawn(bridge: pathlib.Path, product: pathlib.Path, argv: list, environment: dict,
-          owner_pid: int, owner_identity) -> int:
+          owner_pid: int, owner_identity, tool: str = DEFAULT_TOOL) -> int:
     lock_directory = require_private_directory(pathlib.Path(
         environment["ATOK_AUX_SOCKET"]).parent, "socket parent")
     stopping = {"value": False}
@@ -549,7 +617,10 @@ def spawn(bridge: pathlib.Path, product: pathlib.Path, argv: list, environment: 
     def forward(_signum, _frame):
         stopping["value"] = True
 
-    with LaunchLock(lock_directory):
+    identity = {"pid": os.getpid(), "tool": TOOLS.get(tool, tool),
+                "owner_pid": owner_pid,
+                "started": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())}
+    with LaunchLock(lock_directory, identity):
         prepare_private_home(pathlib.Path(environment["HOME"]))
         signal.signal(signal.SIGTERM, forward)
         signal.signal(signal.SIGINT, forward)
@@ -624,7 +695,7 @@ def main() -> int:
         missing = missing_dependencies(bridge, product, tool)
         if missing:
             return run_check(bridge, product, tool)
-        return spawn(bridge, product, argv, environment, owner_pid, owner_identity)
+        return spawn(bridge, product, argv, environment, owner_pid, owner_identity, tool)
     except LauncherError as error:
         print(f"atokx3-tool.py: {error}", file=sys.stderr)
         return 1

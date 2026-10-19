@@ -41,6 +41,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -51,6 +52,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = ROOT / 'tools/probe'
 TESTS_PROBE = ROOT / 'tests/probe'
+# The installer only permits an alternate install root below /tmp/opencode, so
+# the runner's scratch root is restricted to the same boundary: the default
+# root or a private child of it.  Anywhere else can only fail later when
+# stage/install runs, so it is rejected up front instead.
+SCRATCH_ROOT_BASE = Path('/tmp/opencode')
 sys.path.insert(0, str(PROBE))
 sys.path.insert(0, str(TESTS_PROBE))
 from external_paths import assets  # noqa: E402
@@ -77,6 +83,32 @@ WIRE_AUX_REPLY = 106
 ACTION_NAME = 'atokx3-dicut'
 DICUT_WINDOW_TITLE = 'ATOK 辞書ユーティリティ'
 ENTRY_WINDOW_TITLE = 'ATOK native entry'
+# The settings GUI is opened through its *own* registered product action so the
+# close/metadata probe can prove the shared GUI lock is free again.
+SECOND_ENTRY_WINDOW_TITLE = 'ATOK second entry'
+PROPERTYAUX_WINDOW_TITLE = 'ATOK プロパティ'
+# ``close_method`` selects how the genuine DicUT toplevel is asked to finish:
+# ``windowclose`` keeps the historical xdotool client-message close, while
+# ``titlebar`` performs a real XTest pointer click on the window-manager
+# decoration's close button (openbox on the private Xvfb).  The observed value
+# is what the acceptance checker asserts.
+CLOSE_METHODS = {
+    'windowclose': 'xdotool_windowclose',
+    'titlebar': 'wm_titlebar_button',
+}
+# Shared GUI lock the installed launcher takes for *both* tools.  The path is
+# the parent of the private AuxService endpoint (``/run/atok/atokx3``).
+GUI_LOCK_PATH = '/run/atok/atokx3/installed-gui.lock'
+# Close/metadata acceptance fields required by
+# ``tests/probe/check_installed_dicut_close.py`` only when
+# ``--verify-settings-after-close`` is requested.
+CLOSE_CHECKER_BOOL_TRUE = (
+    'propertyaux_after_dicut_started', 'propertyaux_after_dicut_closed',
+    'gui_lock_reacquired_after_dicut', 'original_client_after_settings',
+    'second_client_after_settings',
+)
+CLOSE_CHECKER_BOOL_FALSE = ('gui_product_lingering_after_close',)
+CLOSE_CHECKER_SCALARS = ('close_method', 'propertyaux_exit_status')
 # Test-only GTK2 module loaded through GTK_MODULES by the genuine 32-bit GUI.
 GTK_OBSERVER = 'atokx3dicutobserver'
 GTK_OBSERVER_SO = f'lib{GTK_OBSERVER}.so'
@@ -191,30 +223,10 @@ while test ! -f /evidence/private/stop; do
   fcitx_session=$((fcitx_session + 1))
   rm -f /evidence/private/restart-fcitx
   printf '%s' "$fcitx_session" > /evidence/private/fcitx-generation
-  if test "$fcitx_session" -gt 1; then
-    # The previous Engine session has ended and its real native worker exits
-    # with it (the runner observes that worker EXIT 0).  The addon correctly
-    # refuses to reuse a worker socket it did not create, so the supervisor --
-    # which owns this private runtime directory -- waits for the old worker to
-    # be gone and then clears only that stale per-session socket.
-    for i in $(seq 1 100); do
-      busy=0
-      for p in /proc/[0-9]*; do
-        exe=$(readlink "$p/exe" 2>/dev/null || true)
-        case "$exe" in */atok-worker) busy=1 ;; esac
-      done
-      if test "$busy" -eq 0; then break; fi
-      sleep 0.1
-    done
-    # Fail closed: this supervisor only owns the *test proxy* runtime directory.
-    # If the real worker is still alive after the bounded wait, the stale
-    # per-session proxy socket must not be removed underneath a live process.
-    test "$busy" -eq 0 || {
-      echo 'real native worker still alive; refusing to remove its proxy socket' >&2
-      exit 1
-    }
-    rm -f /run/atok/atokx3/worker.sock
-  fi
+  # The native supervisor gives every spawn its own unpredictable 0700
+  # generation directory, so a previous worker that exited on a signal and left
+  # its socket behind can never block the next session.  No stale fixed path is
+  # removed here and no live process is ever unlinked underneath.
   dbus-run-session -- sh -c '
     fcitx5 --replace >/evidence/fcitx-'"$fcitx_session"'.log 2>&1 &
     fcitx_pid=$!
@@ -254,13 +266,17 @@ n=0
 test -f "$dir/worker-generation" && n=$(cat "$dir/worker-generation")
 n=$((n + 1))
 printf '%s' "$n" > "$dir/worker-generation"
+# The Engine-provided socket argv is the native supervisor's unpredictable
+# per-generation path; the proxy's upstream socket lives beside it so no fixed
+# runtime-root path is created, reused or removed across generations.
+real="$(dirname "$2")/worker-real.sock"
 exec python3 /probe/native_worker_proxy.py \\
   --log "$dir/worker-frames-$n.json" \\
   --exit-status "$dir/worker-exit-status-$n" \\
   --argv-out "$dir/worker-argv-$n.json" \\
   --worker-stderr "$dir/worker-stderr-$n.log" \\
   --worker {worker_path} \\
-  --real-socket "/run/atok/atokx3/worker-real-$n.sock" \\
+  --real-socket "$real" \\
   -- "$@"
 '''
 
@@ -497,6 +513,20 @@ def summary_template(output):
         'gui_input_source': None, 'commit_source': None,
         'gui_exit_status': None, 'worker_exit_status': None,
         'idle_seconds_after_context_destroy': None,
+        # close-method / post-DicUT settings metadata (check_installed_dicut_close)
+        'close_method': None, 'propertyaux_after_dicut_started': None,
+        'propertyaux_after_dicut_closed': None, 'gui_lock_reacquired_after_dicut': None,
+        'original_client_after_settings': None, 'second_client_after_settings': None,
+        'gui_product_lingering_after_close': None, 'propertyaux_exit_status': None,
+        'second_client_window': None, 'second_client_pid': None,
+        'second_client_pid_reused': None, 'second_client_window_reused': None,
+        'close_diagnostic': None, 'gui_lock_probe': None,
+        'propertyaux_refusal_engine_log': None, 'propertyaux_refusal_action_log': None,
+        'propertyaux_refusal_launcher_log': None,
+        'propertyaux_lingering_after_close': None, 'propertyaux_close_diagnostic': None,
+        'propertyaux_titlebar_close_attempts': None,
+        'propertyaux_titlebar_close_frame_extents': None,
+        'dicuit_window_after_close': None,
         # diagnostics
         'worker_generations': 0, 'worker_argv': None, 'worker_native_dicut_arg': False,
         'window_map_state': None, 'window_title': None, 'window_geometry': None,
@@ -508,7 +538,11 @@ def summary_template(output):
         'restart_old_worker_pid': None, 'restart_old_worker_generation': None,
         'restart_old_worker_exit_status': None, 'restart_new_worker_pid': None,
         'restart_new_worker_generation': None, 'restart_fcitx_generation': None,
-        'post_restart_gui_exit_status': None, 'entry_text_after_recreate': None,
+        'post_restart_gui_exit_status': None,
+        'post_restart_close_method': None,
+        'post_restart_titlebar_close_attempts': None,
+        'post_restart_titlebar_close_frame_extents': None,
+        'post_restart_dicuit_window_after_close': None, 'entry_text_after_recreate': None,
         'entry_text_after_conversion': None,
         'original_client_window': None, 'original_client_pid': None,
         'original_client_window_after': None, 'original_client_pid_after': None,
@@ -540,10 +574,60 @@ def parse_clicks(arguments_value):
     return clicks
 
 
+def validated_scratch_root(value):
+    """Return a validated scratch root for this run's private workroot.
+
+    The runner stages ~100 MB per run, so the scratch root is configurable.  It
+    is, however, bounded by the installer contract: ``install_system.py`` only
+    permits an alternate install root below ``/tmp/opencode``, so only the
+    default root or a private child of it is supported and anything else is
+    rejected up front (never accepted here and then failed during install).  The
+    path must be absolute, a real (never symlinked) directory owned by this UID
+    and not group/other writable.  A fresh, unpredictable ``mkdtemp`` 0700
+    directory is created below it on every run, so no existing evidence is ever
+    overwritten.
+    """
+    scratch = Path(value).expanduser()
+    if not scratch.is_absolute():
+        raise SystemExit(f'--scratch-root must be an absolute path: {value}')
+    if scratch.is_symlink():
+        raise SystemExit(f'--scratch-root must not be a symlink: {scratch}')
+    resolved = scratch.resolve()
+    if resolved != SCRATCH_ROOT_BASE and SCRATCH_ROOT_BASE not in resolved.parents:
+        raise SystemExit(
+            f'--scratch-root must be {SCRATCH_ROOT_BASE} or a private child of it '
+            f'(the installer only allows alternate roots below {SCRATCH_ROOT_BASE}); '
+            f'got {scratch}')
+    if resolved == ROOT or ROOT in resolved.parents:
+        raise SystemExit(f'--scratch-root must stay outside the repository: {scratch}')
+    try:
+        scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as error:
+        raise SystemExit(f'--scratch-root is not creatable: {scratch}: {error}')
+    if scratch.is_symlink() or not scratch.is_dir():
+        raise SystemExit(f'--scratch-root must be a real directory: {scratch}')
+    resolved = scratch.resolve()
+    if resolved != SCRATCH_ROOT_BASE and SCRATCH_ROOT_BASE not in resolved.parents:
+        raise SystemExit(f'--scratch-root resolves outside {SCRATCH_ROOT_BASE}: {resolved}')
+    info = scratch.stat()
+    if info.st_uid != os.getuid():
+        raise SystemExit(f'--scratch-root must be owned by UID {os.getuid()}: {scratch}')
+    if info.st_mode & 0o022:
+        raise SystemExit(f'--scratch-root must not be group/other writable: {scratch}')
+    if not os.access(scratch, os.W_OK | os.X_OK):
+        raise SystemExit(f'--scratch-root must be writable and searchable: {scratch}')
+    return scratch
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--fixture', type=Path, required=True)
+    parser.add_argument('--scratch-root', type=Path,
+                        default=Path(os.environ.get('ATOK_DICUT_SCRATCH_ROOT', str(SCRATCH_ROOT_BASE))),
+                        help=f'directory for the per-run private 0700 workroot; must be '
+                             f'{SCRATCH_ROOT_BASE} or a private child of it (the installer '
+                             f'only allows alternate roots below {SCRATCH_ROOT_BASE})')
     parser.add_argument('--artifacts', type=Path,
                         help='directory with fcitx5/atokx3.so, worker/atok-worker, propertyaux/*')
     parser.add_argument('--addon', type=Path)
@@ -551,8 +635,14 @@ def main():
     parser.add_argument('--bridge', type=Path)
     parser.add_argument('--image', default='atok-installed-gtk2:resolute')
     parser.add_argument('--ui-clicks', help='JSON object overriding window-relative DicUT XTest points')
-    parser.add_argument('--stop-after', choices=('window', 'menu'),
-                        help='diagnostic: stop once the menu action / GUI window is observed')
+    parser.add_argument('--close-method', choices=tuple(CLOSE_METHODS), default='windowclose',
+                        help='how the genuine DicUT toplevel is asked to finish '
+                             '(windowclose=xdotool client message, titlebar=real WM decoration click)')
+    parser.add_argument('--verify-settings-after-close', action='store_true',
+                        help='after the DicUT close prove the shared GUI lock is free again and '
+                             'the registered settings action still opens/closes with input handoff')
+    parser.add_argument('--stop-after', choices=('window', 'menu', 'close'),
+                        help='diagnostic: stop once the menu action / GUI window / close is observed')
     args = parser.parse_args()
 
     output = args.output_dir.expanduser().resolve()
@@ -583,6 +673,8 @@ def main():
         raise SystemExit('isolated installed GUI probe requires host UID 1000')
 
     summary = summary_template(output)
+    summary['close_method'] = CLOSE_METHODS[args.close_method]
+    summary['verify_settings_after_close'] = bool(args.verify_settings_after_close)
     summary['clicks'] = clicks
     atomic_json(output / 'summary.json', summary)
 
@@ -618,6 +710,7 @@ def main():
     shutil.copy2(PROBE / 'native_worker_proxy.py', probe_dir / 'native_worker_proxy.py')
     shutil.copy2(PROBE / 'native_xim_entry.c', probe_dir / 'native_xim_entry.c')
     shutil.copy2(TESTS_PROBE / 'fcitx_dicut_menu_probe.cpp', probe_dir / 'fcitx_dicut_menu_probe.cpp')
+    shutil.copy2(TESTS_PROBE / 'fcitx_menu_probe.cpp', probe_dir / 'fcitx_menu_probe.cpp')
     shutil.copy2(TESTS_PROBE / 'dicut_gtk_observer.c', probe_dir / 'dicut_gtk_observer.c')
     shutil.copy2(TESTS_PROBE / 'dicut_gui_launcher.py', probe_dir / 'dicut-gui-launcher.py')
     (probe_dir / 'dicut-gui-launcher.py').chmod(0o755)
@@ -638,11 +731,13 @@ def main():
             raise SystemExit(f'external product asset missing: {required}')
     if not (external / 'root/opt/atokx3/lib/client/xaux/DicUTAux').is_file():
         raise SystemExit('external product DicUTAux asset missing')
-    workroot = Path(tempfile.mkdtemp(prefix='installed-dicut-', dir='/tmp/opencode'))
+    scratch = validated_scratch_root(args.scratch_root)
+    workroot = Path(tempfile.mkdtemp(prefix='installed-dicut-', dir=str(scratch)))
     workroot.chmod(0o700)
     stage = workroot / 'stage'
     root = workroot / 'install-root'
     root.mkdir(mode=0o755)
+    summary['scratch_root'] = str(scratch)
     summary['workroot'] = str(workroot)
     controller_image = os.environ.get(gtk2.CONTROLLER_IMAGE_ENV, gtk2.CONTROLLER_IMAGE_DEFAULT)
     summary['controller_image'] = controller_image
@@ -683,6 +778,17 @@ def main():
     run_in_controller(args.image, controller_mounts([(str(probe_dir), False)]), [
         'sh', '-c', f'g++ -std=c++20 -O2 -fPIC -shared -o {probe_dir}/atokx3dicutmenupprobe.so '
                     f'{probe_dir}/fcitx_dicut_menu_probe.cpp $(pkg-config --cflags --libs Fcitx5Core)'])
+    # A second test-only probe addon activates the *settings* action
+    # "atokx3-propertyaux" through the same public Fcitx API, so the post-DicUT
+    # lock/handoff proof goes through the registered product action and not a
+    # runner-spawned launcher.
+    (probe_dir / 'fcitx_menu_probe.conf').write_text(
+        '[Addon]\nName=ATOK X3 installed menu probe (test only)\n'
+        'Type=SharedLibrary\nLibrary=atokx3menupprobe\n'
+        'Category=Module\nVersion=1\nConfigurable=False\n', encoding='utf-8')
+    run_in_controller(args.image, controller_mounts([(str(probe_dir), False)]), [
+        'sh', '-c', f'g++ -std=c++20 -O2 -fPIC -shared -o {probe_dir}/atokx3menupprobe.so '
+                    f'{probe_dir}/fcitx_menu_probe.cpp $(pkg-config --cflags --libs Fcitx5Core)'])
 
     # ---- test-only passive GTK2 observer module ----------------------------
     # The installed launcher fixes LD_PRELOAD, so the observer is a real
@@ -750,6 +856,10 @@ def main():
                      paths['FCITX_ADDON_DIR'] + '/atokx3dicutmenupprobe.so')
     command += mount(probe_dir / 'fcitx_dicut_menu_probe.conf',
                      paths['FCITX_DATA_DIR'] + '/addon/atokx3dicutmenupprobe.conf')
+    command += mount(probe_dir / 'atokx3menupprobe.so',
+                     paths['FCITX_ADDON_DIR'] + '/atokx3menupprobe.so')
+    command += mount(probe_dir / 'fcitx_menu_probe.conf',
+                     paths['FCITX_DATA_DIR'] + '/addon/atokx3menupprobe.conf')
     command += mount(home, '/home/probe', readonly=False)
     command += mount(output, '/evidence', readonly=False)
     command += mount(probe_dir, '/probe')
@@ -771,6 +881,8 @@ def main():
         summary['real_fcitx_engine'] = 'Loaded addon atokx3' in read_text(fcitx_log(output, 1))
         wait_for(lambda: 'Loaded addon atokx3dicutmenupprobe' in read_text(fcitx_log(output, 1)), 20,
                  'installed DicUT menu probe addon', fcitx_log(output, 1), process)
+        wait_for(lambda: 'Loaded addon atokx3menupprobe' in read_text(fcitx_log(output, 1)), 20,
+                 'installed settings menu probe addon', fcitx_log(output, 1), process)
         summary['phase'] = 'running'
         _drive(container, private, output, summary, args, target, paths, clicks)
     except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
@@ -839,6 +951,283 @@ def _pid_alive(container, env, pid):
     return docker_exec(container, ['kill', '-0', str(pid)], env=env, check=False).returncode == 0
 
 
+def _find_titled_window(container, env, output, needle, only_viewable=True):
+    """The top-level whose xwininfo title contains ``needle``.
+
+    ``only_viewable`` keeps the historical behaviour (the live GUI); passing
+    False also reports a client that closed/iconified itself, which is how the
+    close chain is proven not to be inferred from map state alone.
+    """
+    tree = docker_exec(container, ['xwininfo', '-root', '-tree'], env=env, check=False).stdout
+    (output / 'window-tree.txt').write_text(tree, encoding='utf-8')
+    for line in tree.splitlines():
+        if not re.search(r'^\s*0x[0-9a-f]+', line) or needle not in line:
+            continue
+        window = re.match(r'\s*(0x[0-9a-f]+)', line).group(1)
+        info = docker_exec(container, ['xwininfo', '-id', window], env=env, check=False).stdout
+        fields = {}
+        for key in ('Map State', 'Width', 'Height', 'Absolute upper-left X', 'Absolute upper-left Y'):
+            match = re.search(re.escape(key) + r':\s*(\S+)', info)
+            if match:
+                fields[key] = match.group(1)
+        title = re.search(r'^xwininfo: Window id: \S+ "(.*)"', info, re.M)
+        if only_viewable and fields.get('Map State') != 'IsViewable':
+            continue
+        return {'window': window, 'map_state': fields.get('Map State'),
+                'width': int(fields.get('Width', 0)), 'height': int(fields.get('Height', 0)),
+                'x': int(fields.get('Absolute upper-left X', 0)),
+                'y': int(fields.get('Absolute upper-left Y', 0)),
+                'title': title.group(1) if title else ''}
+    return None
+
+
+def _dicuit_window_state(container, env, output):
+    """Dump the DicUT toplevel's map state/WM state after a close attempt.
+
+    A closed (WM_DELETE_WINDOW honoured) client and an iconified/hidden client
+    both leave the screen, so the raw state is preserved as evidence instead of
+    being inferred from the window's absence.
+    """
+    found = _find_titled_window(container, env, output, DICUT_WINDOW_TITLE, only_viewable=False)
+    if found is None:
+        return None
+    window = found['window']
+    wm_state = docker_exec(container, ['xprop', '-id', window, 'WM_STATE', '_NET_WM_STATE'],
+                           env=env, check=False).stdout
+    pid = _window_pid(container, env, window)
+    state = {'window': window, 'map_state': found['map_state'], 'pid': pid,
+             'wm_properties': wm_state, 'pid_alive': bool(pid) and _pid_alive(container, env, pid)}
+    (output / 'dicuit-window-after-close.txt').write_text(
+        f"xwininfo: {window} map_state={found['map_state']} pid={pid}\n{wm_state}", encoding='utf-8')
+    return state
+
+
+def _find_propertyaux_window(container, env, output):
+    return _find_titled_window(container, env, output, PROPERTYAUX_WINDOW_TITLE)
+
+
+def _second_window(container, env):
+    found = docker_exec(container, ['xdotool', 'search', '--name', SECOND_ENTRY_WINDOW_TITLE],
+                        env=env, check=False).stdout.strip().split()
+    return found[0] if found else None
+
+
+def _frame_extents(container, env, window):
+    """The real WM-reported frame extents (left, right, top, bottom), or None."""
+    text = docker_exec(container, ['xprop', '-id', window, '_NET_FRAME_EXTENTS'],
+                       env=env, check=False).stdout
+    match = re.search(r'_NET_FRAME_EXTENTS\s*=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)', text)
+    if match:
+        return tuple(int(match.group(i)) for i in range(1, 5))
+    return None
+
+
+def _click_titlebar_close(container, env, output, summary, window, *,
+                          title=DICUT_WINDOW_TITLE,
+                          attempts_key='titlebar_close_attempts',
+                          extents_key='titlebar_close_frame_extents',
+                          label='titlebar'):
+    """A real XTest pointer click on the openbox decoration's close button.
+
+    The genuine toplevel is reparented into a window-manager frame; its close
+    control is the rightmost titlebar button.  The pointer target is derived
+    from the real client geometry plus the WM-reported ``_NET_FRAME_EXTENTS``,
+    and a screenshot is saved before and after.  A synthetic XDestroyWindow or
+    a window-manager close message is never substituted for the pointer event.
+    """
+    _screenshot(container, env, output, f'{label}-before')
+    attempts = []
+    extents = None
+    for _ in range(4):
+        current = _find_titled_window(container, env, output, title)
+        if current is None:
+            break
+        left, right, top, bottom = _frame_extents(container, env, current['window']) or (0, 4, 24, 0)
+        extents = [left, right, top, bottom]
+        titlebar = top if top > 0 else 22
+        border = right if right > 0 else 4
+        frame_right = current['x'] + current['width'] + border
+        frame_top = current['y'] - titlebar
+        point = (frame_right - 2 - titlebar // 2, frame_top + titlebar // 2)
+        attempts.append({'point': list(point), 'window': current['window'],
+                         'geometry': [current['x'], current['y'], current['width'], current['height']]})
+        docker_exec(container, ['xdotool', 'mousemove', '--sync', str(point[0]), str(point[1]),
+                                'click', '1'], env=env, check=False)
+        time.sleep(1.0)
+    summary[attempts_key] = attempts
+    summary[extents_key] = extents
+    _screenshot(container, env, output, f'{label}-after')
+
+
+def _proc_cmdlines(container, env, needles):
+    """Processes whose /proc cmdline contains any of ``needles``."""
+    script = ('for p in /proc/[0-9]*; do '
+              'line=$(tr "\\0" " " < "$p/cmdline" 2>/dev/null); '
+              'test -n "$line" || continue; echo "${p##*/} $line"; done')
+    result = docker_exec(container, ['sh', '-c', script], env=env, check=False)
+    found = []
+    for line in result.stdout.splitlines():
+        pid, _, cmdline = line.partition(' ')
+        if pid.isdigit() and any(needle in cmdline for needle in needles):
+            found.append({'pid': pid, 'cmdline': cmdline})
+    return found
+
+
+def _product_gui_processes(container, env):
+    """Live ATOK GUI/launcher processes (DicUT, PropertyAux, both launchers)."""
+    return _proc_cmdlines(container, env, ('DicUTAux', 'PropertyAux',
+                                           'atokx3-tool.py', 'dicut-gui-launcher.py',
+                                           'propertyaux-launcher'))
+
+
+def _snapshot_lingering(container, env, private, output, processes,
+                        name='close-lingering-snapshot.txt'):
+    """Preserve PID/state/wchan/fd/locks/window/flags before any cleanup."""
+    lines = []
+    for proc in processes:
+        pid = proc['pid']
+        lines.append(f"== pid {pid} cmdline={proc['cmdline']}")
+        detail = docker_exec(container, ['sh', '-c',
+            f'grep -E "^(State|Uid|Threads):" /proc/{pid}/status 2>/dev/null; '
+            f'echo wchan=$(cat /proc/{pid}/wchan 2>/dev/null); '
+            f'ls -l /proc/{pid}/fd 2>/dev/null'], env=env, check=False)
+        lines.append(detail.stdout)
+    lines.append('== /proc/locks\n' + docker_exec(
+        container, ['sh', '-c', 'cat /proc/locks 2>/dev/null'], env=env, check=False).stdout)
+    fcitx = read_text(private / 'fcitx.pid').strip()
+    if fcitx.isdigit():
+        lines.append('== fcitx env\n' + docker_exec(
+            container, ['sh', '-c',
+                        f'tr "\\0" "\\n" < /proc/{fcitx}/environ 2>/dev/null | '
+                        f'grep -E "^(ATOK|DISPLAY|XDG|DBUS)"'], env=env, check=False).stdout)
+    lines.append('== window tree\n' + docker_exec(
+        container, ['xwininfo', '-root', '-tree'], env=env, check=False).stdout)
+    container_log = read_text(output / 'container.log')
+    lines.append('== container.log tail\n' + container_log[-2000:])
+    text = '\n'.join(lines)
+    (output / name).write_text(text, encoding='utf-8')
+    return text[-4000:]
+
+
+GUI_LOCK_PROBE = '''#!/usr/bin/env python3
+"""Genuinely test the shared installed-GUI flock (never mere file existence)."""
+import fcntl
+import os
+import sys
+
+path = sys.argv[1] if len(sys.argv) > 1 else %r
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print('HELD')
+    sys.exit(1)
+print('FREE')
+''' % GUI_LOCK_PATH
+
+
+def _ensure_lock_probe(private):
+    path = private / 'gui-lock-probe.py'
+    if not path.exists():
+        path.write_text(GUI_LOCK_PROBE, encoding='utf-8')
+    return '/evidence/private/gui-lock-probe.py'
+
+
+def _gui_lock_free(container, env, private):
+    """True only when this process can really take the shared launcher flock."""
+    script = _ensure_lock_probe(private)
+    result = docker_exec(container, ['python3', script, GUI_LOCK_PATH], env=env, check=False)
+    return 'FREE' in result.stdout
+
+
+def _text_at(private, name):
+    try:
+        payload = json.loads(read_text(private / name))
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return payload.get('text') if isinstance(payload, dict) else None
+
+
+def _build_entry(container, env):
+    build = docker_exec(container, ['sh', '-c',
+        'export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig; '
+        'test -x /run/atok/native-xim-entry && exit 0; '
+        'gcc -m32 -O2 /probe/native_xim_entry.c $(pkg-config --cflags --libs gtk+-2.0) '
+        '-o /run/atok/native-xim-entry'], env=env, check=False)
+    if build.returncode:
+        raise RuntimeError(f'could not build the GTK2 XIM client:\n{build.stdout[-2000:]}')
+
+
+def _launch_entry(container, env, private, title=ENTRY_WINDOW_TITLE, geometry=(40, 420),
+                  text_name='entry-text.json', log_name='entry.log'):
+    _build_entry(container, env)
+    extra = ''
+    if title:
+        extra = ' ' + ' '.join(shlex.quote(str(part)) for part in (title, *geometry))
+    docker_exec(container, ['sh', '-c',
+                            'env -u GTK_MODULES -u GTK_PATH GTK_IM_MODULE=xim XMODIFIERS=@im=fcitx '
+                            f'/run/atok/native-xim-entry /evidence/private/{text_name}{extra} '
+                            f'>/evidence/{log_name} 2>&1 &'], env=env, check=False)
+
+
+def _launch_second_entry(container, env, private):
+    _launch_entry(container, env, private, title=SECOND_ENTRY_WINDOW_TITLE,
+                  geometry=(620, 420), text_name='second-entry-text.json',
+                  log_name='second-entry.log')
+
+
+def _focus_client_entry(container, env, window):
+    """Reactivate one ordinary client and click its single GtkEntry."""
+    docker_exec(container, ['xdotool', 'windowactivate', '--sync', window], env=env, check=False)
+    docker_exec(container, ['xdotool', 'windowfocus', '--sync', window], env=env, check=False)
+    geometry = _entry_geometry(container, env, window)
+    if {'Width', 'Height', 'Absolute upper-left X', 'Absolute upper-left Y'} <= set(geometry):
+        point = (geometry['Absolute upper-left X'] + geometry['Width'] // 2,
+                 geometry['Absolute upper-left Y'] + 22)
+        _click(container, env, point)
+    docker_exec(container, ['xdotool', 'windowfocus', '--sync', window], env=env, check=False)
+
+
+def _type_commit(container, env, private, keys, description):
+    """Type real XTest keys into the focused entry, Return-commit, read commits."""
+    frame_mark = len(merged_frames(private))
+    for key in keys:
+        docker_exec(container, ['xdotool', 'key', '--clearmodifiers', key], env=env, check=False)
+        time.sleep(0.15)
+    docker_exec(container, ['xdotool', 'key', '--clearmodifiers', 'Return'], env=env, check=False)
+    wait_for(lambda: commits_after(merged_frames(private), frame_mark), 12,
+             f'real-LE commit for {description}', None)
+    time.sleep(0.5)
+    return commits_after(merged_frames(private), frame_mark)
+
+
+def _client_input(container, env, output, private, window, text_name, tag, expected_pid):
+    """Focus one unchanged ordinary client, commit real input and mirror it.
+
+    The passive GtkEntry mirror holds every commit the client has ever received,
+    so a *reused* application (the same original client) is proven by the text
+    this call actually added: the real-LE commit must be exactly what the widget
+    gained between the before/after mirrors.  A client that never received the
+    commit adds nothing and is still reported as a failure.
+    """
+    current_pid = _window_pid(container, env, window) if window else None
+    if not (window and current_pid and expected_pid and current_pid == expected_pid):
+        return False
+    before = _text_at(private, text_name)
+    if before is None:
+        return False
+    _focus_client_entry(container, env, window)
+    _select_atokx3(container, private, env)
+    time.sleep(0.5)
+    try:
+        commits = _type_commit(container, env, private, (INPUT_CHECK_ROMAJI[0], INPUT_CHECK_ROMAJI[1]), tag)
+    except (TimeoutError, RuntimeError):
+        return False
+    _screenshot(container, env, output, tag)
+    text = _text_at(private, text_name)
+    return bool(text is not None and commits and commits[-1] and text == before + commits[-1])
+
+
 def _entry_geometry(container, env, window):
     """Absolute geometry of the original ordinary client window."""
     info = docker_exec(container, ['xwininfo', '-id', window], env=env, check=False).stdout
@@ -881,19 +1270,6 @@ def _select_atokx3(container, private, env):
         select_env['DBUS_SESSION_BUS_ADDRESS'] = address
     docker_exec(container, ['sh', '-c', 'fcitx5-remote -o; fcitx5-remote -s atokx3; fcitx5-remote -n'],
                 env=select_env, check=False)
-
-
-def _launch_entry(container, env, private):
-    build = docker_exec(container, ['sh', '-c',
-                                    'export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig; '
-                                    'gcc -m32 -O2 /probe/native_xim_entry.c $(pkg-config --cflags --libs gtk+-2.0) '
-                                    '-o /run/atok/native-xim-entry'], env=env, check=False)
-    if build.returncode:
-        raise RuntimeError(f'could not build the GTK2 XIM client:\n{build.stdout[-2000:]}')
-    docker_exec(container, ['sh', '-c',
-                            'env -u GTK_MODULES -u GTK_PATH GTK_IM_MODULE=xim XMODIFIERS=@im=fcitx '
-                            '/run/atok/native-xim-entry /evidence/private/entry-text.json '
-                            '>/evidence/entry.log 2>&1 &'], env=env, check=False)
 
 
 def _installed_launcher_argv(container, env):
@@ -1104,7 +1480,15 @@ def _drive(container, private, output, summary, args, target, paths, clicks):
     _screenshot(container, env, output, 'startup-settled')
 
     _registration_phase(container, env, output, summary, private, window, target, clicks)
-    _close_and_confirm(container, env, output, summary, private, window)
+    _close_and_confirm(container, env, output, summary, private, window,
+                       summary['close_method'])
+    if args.stop_after == 'close':
+        summary['phase'] = 'diagnostic_close'
+        summary['blocked_reason'] = 'diagnostic stop after the genuine DicUT close'
+        atomic_json(output / 'summary.json', summary)
+        raise SystemExit(0)
+    if args.verify_settings_after_close:
+        _verify_settings_after_close(container, env, output, summary, private)
     _conversion_phase(container, env, output, summary, private, target)
     _destroy_idle_recreate(container, env, output, summary, private)
     _worker_restart_persistence(container, env, output, summary, private, target, clicks, paths)
@@ -1228,23 +1612,82 @@ def _registration_phase(container, env, output, summary, private, window, target
     atomic_json(output / 'summary.json', summary)
 
 
-def _close_and_confirm(container, env, output, summary, private, window):
-    """Close the GUI normally and read the *real* launcher/product exit status."""
-    docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
+def _probe_settings_refusal(container, env, output, summary, private):
+    """Activate the product settings action while an old GUI holds the lock.
+
+    The test-only probe triggers the product's own ``atokx3-propertyaux`` action
+    exactly like the status menu would.  When the shared lock is genuinely held
+    the settings GUI must be refused: no settings window appears, and the
+    installed launcher's own refusal text is preserved as the gate evidence.
+    """
+    (private / 'menu-trigger').write_text('1\n', encoding='utf-8')
+    deadline = time.monotonic() + 15
+    window = None
+    launcher_logs_before = set(private.glob('gui-product-*.log'))
+    while time.monotonic() < deadline:
+        window = _find_propertyaux_window(container, env, output)
+        if window is not None:
+            break
+        time.sleep(0.25)
+    summary['propertyaux_after_dicut_started'] = bool(window is not None)
+    summary['propertyaux_window'] = window
+    summary['propertyaux_refusal_engine_log'] = read_text(output / 'fcitx-1.log')[-2000:]
+    summary['propertyaux_refusal_action_log'] = read_text(private / 'menu-action.log')[-500:]
+    summary['propertyaux_refusal_launcher_log'] = ''.join(
+        read_text(path)[-800:] for path in
+        sorted(set(private.glob('gui-product-*.log')) - launcher_logs_before))
+    return window
+
+
+def _close_and_confirm(container, env, output, summary, private, window, close_method):
+    """Close the genuine DicUT GUI and read the *real* launcher/product status.
+
+    ``close_method`` selects the exact close path.  ``wm_titlebar_button``
+    performs a real XTest pointer click on the window-manager decoration's
+    close button of the genuine toplevel (openbox on the private Xvfb); it is
+    never replaced by a synthetic XDestroyWindow or a WM close message.  A
+    window that merely disappears is not accepted as an exit: the launcher
+    wrapper's recorded return code and an explicit lingering-process probe
+    decide success.
+    """
+    if close_method == 'wm_titlebar_button':
+        _click_titlebar_close(container, env, output, summary, window)
+    else:
+        docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
     wait_for(lambda: _find_dicut_window(container, env, output) is None, 25,
              'menu-launched DicUT GUI window to close', output / 'container.log')
+    summary['dicuit_window_after_close'] = _dicuit_window_state(container, env, output)
     record = menu_launcher_record(private)
     if record is None:
         raise RuntimeError('no test-only GUI launcher wrapper record for the menu-launched DicUT GUI')
     generation = record['generation']
     # The genuine standalone DicUT tool tears its session down a while after the
     # last window is destroyed, so allow the real process to finish and record
-    # its true exit status rather than inferring anything from the window.
-    wait_for(lambda: 'returncode' in read_text(private / f'gui-launcher-{generation}.json'), 60,
-             'real installed launcher/product exit status', output / 'container.log')
+    # its true exit status rather than inferring anything from the window.  The
+    # titlebar path gets a bounded window long enough for a hide-without-exit to
+    # be observed as a genuine lingering product instead of a false timeout.
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if 'returncode' in read_text(private / f'gui-launcher-{generation}.json'):
+            break
+        time.sleep(0.25)
     record = json.loads((private / f'gui-launcher-{generation}.json').read_text(encoding='utf-8'))
     summary['gui_launcher_records'] = gui_launcher_records(private)
     summary['gui_exit_status'] = record.get('returncode')
+    lingering = _product_gui_processes(container, env)
+    if lingering and 'returncode' not in record:
+        summary['gui_product_lingering_after_close'] = True
+        summary['close_diagnostic'] = _snapshot_lingering(container, env, private, output, lingering)
+        # Downstream impact, observed rather than inferred: the product's own
+        # registered settings action is activated while the old GUI still holds
+        # the shared lock, and a genuine refusal (no settings window) plus the
+        # launcher's own refusal message are recorded.
+        _probe_settings_refusal(container, env, output, summary, private)
+        atomic_json(output / 'summary.json', summary)
+        raise RuntimeError('the genuine DicUT GUI window disappeared but its product/launcher process '
+                           'is still alive, so the shared installed-GUI lock was never released: '
+                           + json.dumps(lingering, ensure_ascii=False))
+    summary['gui_product_lingering_after_close'] = bool(lingering)
     time.sleep(1.5)
     summary['fcitx_alive_after_gui_close'] = _fcitx_alive(container, private)
     if not summary['fcitx_alive_after_gui_close']:
@@ -1253,6 +1696,111 @@ def _close_and_confirm(container, env, output, summary, private, window):
         raise RuntimeError('the installed launcher/product did not exit cleanly on a normal GUI '
                            f"close: {summary['gui_exit_status']}")
     atomic_json(output / 'summary.json', summary)
+
+
+def _verify_settings_after_close(container, env, output, summary, private):
+    """Prove the shared GUI lock is free and settings + input still work.
+
+    The settings GUI is opened through the *product* action
+    ``atokx3-propertyaux`` (activated by the test-only probe addon through the
+    public Fcitx API).  No runner-spawned launcher and no synthetic commit is
+    used: the original ordinary client and a distinct second ordinary client
+    must each commit real XTest input that the passive GTK2 mirror confirms.
+    """
+    wait_for(lambda: not _product_gui_processes(container, env), 20,
+             'genuine DicUT product process exit (no lingering GUI)', output / 'container.log')
+    summary['gui_lock_reacquired_after_dicut'] = _gui_lock_free(container, env, private)
+    summary['gui_lock_probe'] = {'free': summary['gui_lock_reacquired_after_dicut'],
+                                 'path': GUI_LOCK_PATH}
+    atomic_json(output / 'summary.json', summary)
+    if not summary['gui_lock_reacquired_after_dicut']:
+        holders = _product_gui_processes(container, env)
+        summary['close_diagnostic'] = _snapshot_lingering(container, env, private, output, holders)
+        atomic_json(output / 'summary.json', summary)
+        raise RuntimeError('the shared installed-GUI lock is still held after the DicUT close, so the '
+                           'settings GUI would be refused: ' + json.dumps(holders, ensure_ascii=False))
+
+    launchers_before = len(gui_launcher_records(private))
+    (private / 'menu-trigger').write_text('1\n', encoding='utf-8')
+    window = None
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        window = _find_propertyaux_window(container, env, output)
+        if window is not None:
+            break
+        time.sleep(0.25)
+    summary['propertyaux_after_dicut_started'] = bool(window is not None)
+    summary['propertyaux_window'] = window
+    atomic_json(output / 'summary.json', summary)
+    if window is None:
+        raise RuntimeError('the registered settings action "atokx3-propertyaux" did not open the '
+                           'genuine GUI after the DicUT close: '
+                           + read_text(private / 'menu-action.log')[-500:])
+    _screenshot(container, env, output, 'propertyaux-open')
+
+    _click_titlebar_close(container, env, output, summary, window,
+                          title=PROPERTYAUX_WINDOW_TITLE,
+                          attempts_key='propertyaux_titlebar_close_attempts',
+                          extents_key='propertyaux_titlebar_close_frame_extents',
+                          label='propertyaux-titlebar')
+    wait_for(lambda: _find_propertyaux_window(container, env, output) is None, 25,
+             'settings GUI window to close', output / 'container.log')
+    records = gui_launcher_records(private)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not any(
+            'returncode' in record for record in records[launchers_before:]):
+        time.sleep(0.25)
+        records = gui_launcher_records(private)
+    finished = [record for record in records[launchers_before:] if 'returncode' in record]
+    summary['propertyaux_launcher_records'] = records[launchers_before:]
+    summary['propertyaux_after_dicut_closed'] = bool(finished)
+    summary['propertyaux_exit_status'] = finished[-1]['returncode'] if finished else None
+    # Like the DicUT toplevel, a real WM close may only hide the settings window.
+    # Preserve that state instead of reporting a clean exit that never happened.
+    settings_lingering = _product_gui_processes(container, env)
+    summary['propertyaux_lingering_after_close'] = bool(settings_lingering)
+    if settings_lingering:
+        summary['propertyaux_close_diagnostic'] = _snapshot_lingering(
+            container, env, private, output, settings_lingering,
+            name='propertyaux-close-lingering-snapshot.txt')
+    atomic_json(output / 'summary.json', summary)
+    if not (summary['propertyaux_after_dicut_closed']
+            and summary['propertyaux_exit_status'] in (0, 1)):
+        raise RuntimeError('the genuine settings GUI did not exit cleanly after the DicUT close: '
+                           + json.dumps(summary['propertyaux_launcher_records'], ensure_ascii=False))
+    wait_for(lambda: not _product_gui_processes(container, env), 20,
+             'settings GUI process exit', output / 'container.log')
+
+    # The *same* original ordinary client must still commit real input, and a
+    # distinct second client must do the same; the foreground is handed back.
+    entry = summary.get('original_client_window')
+    original_pid = summary.get('original_client_pid')
+    summary['original_client_after_settings'] = _client_input(
+        container, env, output, private, entry, 'entry-text.json',
+        'original-client-after-settings', original_pid)
+    _launch_second_entry(container, env, private)
+    wait_for(lambda: _second_window(container, env) is not None, 20,
+             'second GTK2 XIM client window', output / 'second-entry.log')
+    second = _second_window(container, env)
+    second_pid = _window_pid(container, env, second)
+    summary['second_client_window'] = second
+    summary['second_client_pid'] = second_pid
+    summary['second_client_pid_reused'] = bool(second_pid and original_pid and second_pid != original_pid)
+    summary['second_client_window_reused'] = bool(second and entry and second != entry)
+    _select_atokx3(container, private, env)
+    summary['second_client_after_settings'] = _client_input(
+        container, env, output, private, second, 'second-entry-text.json',
+        'second-client-after-settings', second_pid)
+    # Hand the foreground back and commit on the original client once more.
+    summary['original_client_handoff_back'] = _client_input(
+        container, env, output, private, entry, 'entry-text.json',
+        'original-client-handoff-back', original_pid)
+    summary['original_client_after_settings'] = bool(
+        summary['original_client_after_settings'] and summary['original_client_handoff_back'])
+    atomic_json(output / 'summary.json', summary)
+    docker_exec(container, ['xdotool', 'windowclose', second], env=env, check=False)
+    wait_for(lambda: _second_window(container, env) is None, 15,
+             'second test client destroy', output / 'second-entry.log')
 
 
 def _conversion_phase(container, env, output, summary, private, target):
@@ -1323,6 +1871,13 @@ def _conversion_phase(container, env, output, summary, private, target):
         raise RuntimeError('no acknowledged ordinary session followed original-client reactivation')
     session = candidates[-1]
     _screenshot(container, env, output, 'conversion-ready-original-client')
+    # The original GtkEntry mirror already holds earlier commits (the client is
+    # deliberately reused, never relaunched).  Record its pre-conversion text so
+    # the post-conversion mirror can be compared on exactly what this real-LE
+    # conversion appended, not on the accumulated buffer.
+    baseline = entry_text(private)
+    if baseline is None:
+        raise RuntimeError('original ordinary GTK2 client has no passive widget mirror before conversion')
     frame_mark = len(merged_frames(private))
     for key in target['romaji']:
         docker_exec(container, ['xdotool', 'key', '--clearmodifiers', key], env=env)
@@ -1348,20 +1903,25 @@ def _conversion_phase(container, env, output, summary, private, target):
     summary['conversion_commits'] = commits_after(merged_frames(private), frame_mark)
     summary['conversion_matches_registered_word'] = target['word'] in summary['conversion_commits']
     # ``normal_input_after_gui`` needs a real ordinary-session KEY/COMMIT ordered
-    # after the genuine DicUT session *and* the commit must match the fresh
-    # passive GTK2 widget mirror of the ordinary entry.
+    # after the genuine DicUT session *and* the commit must match what the fresh
+    # passive GTK2 widget mirror of the ordinary entry gained in this action.
     mirror = entry_text(private)
+    summary['entry_text_before_conversion'] = baseline
     summary['entry_text_after_conversion'] = mirror
     expected = summary['conversion_commits'][-1] if summary['conversion_commits'] else None
+    appended = None
+    if isinstance(baseline, str) and isinstance(mirror, str) and mirror.startswith(baseline):
+        appended = mirror[len(baseline):]
+    summary['conversion_appended_text'] = appended
     summary['normal_input_after_gui'] = bool(normal_input_after_gui(
-        merged_frames(private), session, gui_index) and expected and mirror == expected)
+        merged_frames(private), session, gui_index) and expected and appended == expected)
     summary['original_client_input_after_gui'] = original_client_input_after_gui(
         merged_frames(private), session, gui_index,
         window_reused=summary['original_client_window_reused'],
         pid_reused=summary['original_client_pid_reused'],
         alive=summary['original_client_alive_after_gui_close'],
         no_restart=summary['original_client_no_restart'],
-        mirror=mirror, expected=expected)
+        mirror=appended, expected=expected)
     atomic_json(output / 'summary.json', summary)
 
 
@@ -1432,6 +1992,7 @@ def _worker_restart_persistence(container, env, output, summary, private, target
     # Keep the gen-1 menu probe from re-firing the action as soon as the new
     # session sees an input context; the runner re-arms it explicitly below.
     (private / 'dicut-menu-trigger').write_text('0\n', encoding='utf-8')
+    (private / 'menu-trigger').write_text('0\n', encoding='utf-8')
     (private / 'restart-fcitx').write_text('restart\n', encoding='utf-8')
     wait_for(lambda: fcitx_generation(private) == fcitx_before + 1, 40,
              'controlled Fcitx restart on the same private store', fcitx_log(output, fcitx_before + 1))
@@ -1441,6 +2002,8 @@ def _worker_restart_persistence(container, env, output, summary, private, target
              'real Fcitx atokx3 addon after restart', fcitx_log(output, next_generation))
     wait_for(lambda: 'Loaded addon atokx3dicutmenupprobe' in read_text(fcitx_log(output, next_generation)), 20,
              'DicUT menu probe addon after restart', fcitx_log(output, next_generation))
+    wait_for(lambda: 'Loaded addon atokx3menupprobe' in read_text(fcitx_log(output, next_generation)), 20,
+             'settings menu probe addon after restart', fcitx_log(output, next_generation))
     wait_for(lambda: worker_exit_status(private, generation_before) == 0, 30,
              'old native worker EXIT 0 on controlled Fcitx shutdown', fcitx_log(output, next_generation))
     summary['restart_old_worker_exit_status'] = worker_exit_status(private, generation_before)
@@ -1512,9 +2075,23 @@ def _worker_restart_persistence(container, env, output, summary, private, target
         and summary['worker_pid_changed_on_restart']
         and summary['restart_old_worker_exit_status'] == 0)
 
-    docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
+    post_close_method = summary.get('close_method')
+    summary['post_restart_close_method'] = post_close_method
+    if post_close_method == 'wm_titlebar_button':
+        # Finish the *second* genuine DicUT toplevel the same way the user does:
+        # a real XTest pointer click on the WM decoration, never a synthetic
+        # client-message close (which also triggered BadDrawable/GTK errors).
+        _click_titlebar_close(container, env, output, summary, window,
+                              attempts_key='post_restart_titlebar_close_attempts',
+                              extents_key='post_restart_titlebar_close_frame_extents',
+                              label='post-restart-titlebar')
+    else:
+        # Explicit legacy diagnostic path only; never the acceptance path.
+        docker_exec(container, ['xdotool', 'windowclose', window['window']], env=env, check=False)
     wait_for(lambda: _find_dicut_window(container, env, output) is None, 25,
              'post-restart DicUT GUI window to close', output / 'container.log')
+    summary['post_restart_dicuit_window_after_close'] = _dicuit_window_state(container, env, output)
+    atomic_json(output / 'summary.json', summary)
     wait_for(lambda: 'returncode' in read_text(
         private / f"gui-launcher-{post_record['generation']}.json"), 60,
         'post-restart installed launcher/product exit status', output / 'container.log')
@@ -1585,9 +2162,21 @@ def _finalize(summary, output, private, root, unrelated, home,
     idle = summary.get('idle_seconds_after_context_destroy')
     if not (isinstance(idle, (int, float)) and idle > 10):
         missing.append('idle_seconds_after_context_destroy')
+    if summary.get('verify_settings_after_close'):
+        for key in CLOSE_CHECKER_BOOL_TRUE:
+            if summary.get(key) is not True:
+                missing.append(key)
+        for key in CLOSE_CHECKER_BOOL_FALSE:
+            if summary.get(key) is not False:
+                missing.append(key)
+        if summary.get('close_method') != 'wm_titlebar_button':
+            missing.append('close_method')
+        if summary.get('propertyaux_exit_status') not in (0, 1):
+            missing.append('propertyaux_exit_status')
     summary['unfulfilled'] = sorted(set(missing))
 
-    if summary['phase'] not in ('blocked', 'bootstrap', 'diagnostic_window', 'diagnostic_menu'):
+    if summary['phase'] not in ('blocked', 'bootstrap', 'diagnostic_window', 'diagnostic_menu',
+                                'diagnostic_close'):
         if summary['unfulfilled']:
             summary['phase'] = 'blocked'
             summary['blocked_reason'] = 'acceptance observations missing: ' + ', '.join(summary['unfulfilled'])

@@ -1,5 +1,41 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-19 追加VM報告の取込・タイトルバー×修正（隔離総合受入PASS）
+
+親独立の最終厳格試験 `/var/tmp/atok-x3-vm-close-parent-20261019-06/` はEXIT0、
+phase=installed_dicut_pass、unfulfilled=[]。最終bridge a621d855…。
+実WM×でDicUT exit1・非残存・実flock解放→PropertyAux起動／実WM× exit0→元PID54／window6291459
+を維持した入力と別PID1132／window8388611の入力・元アプリへの再引き継ぎをPASS。
+GTK破棄異常は全製品logで不在。11.5秒idle、worker115→1880の明示再起動後の登録語読戻し、
+2回目の実WM×、uninstall store保持もPASS。Python全unitは親独立149/149PASS（scratch境界回帰追加後）。
+途中の不足・訂正・証跡はREPORT末尾。実Wayland/KWin／XWaylandは別途利用者の手動確認が必要。
+
+`origin/report/vm-feedback-20261018` の `0e17e23` までfast-forward済み。
+[`vm-feedback-20261019.md`](vm-feedback-20261019.md) とREPORTのGit収録証跡要約を転記した。
+VM一時領域の生ログ4ファイルはGit未収録で未転記。VMへの追加操作は行っていない。
+
+実openboxタイトルバー×はDicUT窓だけをhideし、純正processとlauncherが生存して
+共通GUI lockを保持することを隔離再現した。従来の `xdotool windowclose` のexit1は
+BadDrawableを伴う強制X drawable破棄で、正常なWM×終了を示さない。後述の先行受入の
+「close成功」はこの制限付きの過去記録として読むこと。訂正と失敗証跡はREPORT末尾に保存した。
+
+実装済み:
+- native workerは0700 `generation-XXXXXX/worker.sock` をspawnごとに生成し、旧固定socketを
+  live／staleとも削除しない。作成directoryと最初に観測したsocketのdev/inodeを固定し、
+  reap後の同一物だけcleanupする。差替え・無関係ファイルを保存する親の追加REDもGREEN。
+- handoff保留ログに8つの実条件を取消処理前のsnapshotで出力。入力textなし、barrierは変更なし。
+- installed DicUTだけ `ATOK_DICUT_EXIT_ON_CLOSE=1` とし、public GTK delete-event後のhideから
+  製品自身のmain終了処理へ戻す。先行gtk_widget_destroy案は製品cleanup順序のGTK警告を
+  親が検出したため、outer gtk_main_quit方式へ訂正し最終受入PASS。kill／XDestroyWindow／lock強制解除は使わない。
+  modal／起動時hide／PropertyAux／opt-outは通常どおり。親のpublic GTK fixtureも5mode PASS。
+- 実flock拒否時にlauncher/toolのholder metadataを表示。書込み前にhardlinkを拒否する。
+
+親独立のnormal／ASan CTest各15/15（ASan leak検査なし）、新supervisor＋実LEの
+CREATE／FOCUS／KEY／STOPはPASS。証跡 `/tmp/opencode/vm-close-parent-review-20261019-01/`。
+元アプリPID/windowを保持したWM×→設定GUI→元／別アプリ入力・登録語再起動保持の
+最終結果は、REPORTの後続記録を参照すること。実Wayland/KWinとXWaylandは利用者の手動確認待ち。
+既存 `D AGENTS.md`／`docs/.gui-trial.md.swp` は保存し、task変更と混ぜない。
+
 最新VMフィードバック（2026-10-18再インストール後）:
 [`vm-feedback-20261018.md`](vm-feedback-20261018.md)。23:38:09のworker切断は新coreなし、
 無通信10秒EXIT10経路を隔離再現（GUI原因は未確定）。DicUTはmain未取込ではなくinstalled/native未統合。

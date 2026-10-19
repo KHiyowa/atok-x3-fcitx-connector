@@ -276,12 +276,17 @@ void installedWorkerArgvTest() {
         for (int i = 0; i < 400 && !worker.ready(); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         check(worker.ready(), "mock worker socket readiness");
+        const std::string workerSocket = worker.socketPath();
+        check(workerSocket != runtime + "/atokx3/worker.sock",
+              "each spawn must not reuse the fixed legacy worker socket path");
         std::ifstream in(record);
         std::vector<std::string> lines;
         std::string line;
         while (std::getline(in, line)) lines.push_back(line);
         worker.stop();
-        unlink((runtime + "/atokx3/worker.sock").c_str());
+        // The supervisor removes only its own per-generation socket inode.
+        check(access(workerSocket.c_str(), F_OK) != 0,
+              "supervisor must clean up its own per-generation worker socket");
         return lines;
     };
 

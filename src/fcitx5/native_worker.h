@@ -35,14 +35,44 @@ public:
     static bool installedAvailable();
 
 private:
+    // Release the anchored generation/runtime directory descriptors. Held only
+    // for the life of one generation so cleanup can act on the exact inodes the
+    // supervisor created, never on a path an attacker may have re-pointed.
+    void closeGenerationDescriptors();
+    // start() failed before a child owned anything: drop the anchors and remove
+    // only the fresh, still-empty directory mkdtemp just created for us.
+    void abortGeneration();
+    // After the child is reaped: remove only this generation's own socket
+    // (when its pinned inode still matches) and then the now-empty private
+    // generation directory. Unknown replacements and unrelated files stay.
+    void cleanupGeneration();
+
     std::string executable_;
     std::string lePath_;
     std::string socketPath_;
     std::string storePath_;
+    // Unpredictable per-spawn 0700 directory under the validated private
+    // runtime root. Each generation gets its own directory, so a stale or live
+    // legacy socket can never block or be reused by a new worker.
+    std::string generationDirectory_;
+    // Anchored descriptors and the pinned dev/ino of the generation directory
+    // created for this spawn. Both are taken at creation time and stay
+    // immutable, so cleanup can prove the path still names our own directory
+    // before it ever unlinks or rmdirs anything.
+    int generationFd_ = -1;
+    int runtimeFd_ = -1;
+    dev_t generationDevice_ = 0;
+    ino_t generationInode_ = 0;
     bool installedGui_ = false;
     bool installedDicut_ = false;
     pid_t pid_ = -1;
     mutable int exitStatus_ = -1;
+    // First socket identity observed while the child was starting. Immutable
+    // for the generation: ready() never re-pins and stop() never captures a
+    // replacement, so cleanup can only ever remove the inode actually seen.
+    mutable bool socketPinned_ = false;
+    mutable dev_t socketDevice_ = 0;
+    mutable ino_t socketInode_ = 0;
 };
 } // namespace atok
 #endif

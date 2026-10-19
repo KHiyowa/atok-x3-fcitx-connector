@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <iiimcf.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -500,3 +501,195 @@ IIIMF_status iiimcf_peek_next_event(IIIMCF_context c,IIIMCF_event *o){int r=shim
 IIIMF_status iiimcf_get_next_event(IIIMCF_context c,IIIMCF_event *o){int r=shim_impl_get_next_event(c,o);api_trace("iiimcf_get_next_event",r,context_number(c),r==0&&o?*o:NULL,-1);return r;}
 IIIMF_status iiimcf_ignore_event(IIIMCF_event e){int r=shim_impl_ignore_event(e);api_trace("iiimcf_ignore_event",r,context_number((IIIMCF_context)g_context),NULL,-1);return r;}
 IIIMF_status iiimcf_forward_event(IIIMCF_context c,IIIMCF_event e){int r=shim_impl_forward_event(c,e);api_trace("iiimcf_forward_event",r,context_number(c),e,-1);return r;}
+
+/* ---------------------------------------------------------------------------
+ * DicUT-only public GTK2 lifecycle bridge (explicit opt-in).
+ *
+ * The genuine dictionary utility keeps its process alive after the user closes
+ * the primary window: its own delete-event handler only hides the window and
+ * returns TRUE, so GTK's normal destroy path never runs and the installed
+ * launcher keeps the shared installed-GUI flock.  A later settings launch is
+ * then refused even though the user saw the window disappear.
+ *
+ * This bridge makes the *product's own* post-main cleanup and process exit
+ * happen by asking the outer gtk_main loop (level 1) to return after the close
+ * was requested; the widget tree is deliberately left intact until the product
+ * itself tears it down after gtk_main() returns.  It uses only public GTK2/GLib
+ * entry points resolved at runtime, so the shim keeps no build-time dependency
+ * on GTK.  It never kills a process, never destroys X resources directly, never
+ * fabricates an exit status and never releases the flock itself.  It is armed
+ * only when the installed launcher explicitly opts in
+ * (ATOK_DICUT_EXIT_ON_CLOSE=1 together with ATOK_AUX_TOOL=DicUTAux);
+ * PropertyAux and every fresh/legacy launch stay untouched and keep the
+ * product's original hide behaviour.
+ * --------------------------------------------------------------------------- */
+typedef struct _GtkWidget GtkWidget;
+typedef struct _GtkWindow GtkWindow;
+typedef struct _GValue GValue;
+typedef struct _GSignalInvocationHint GSignalInvocationHint;
+typedef unsigned long GType;
+typedef unsigned long gulong;
+typedef struct GListLink { gpointer data; struct GListLink *next; struct GListLink *prev; } GListLink;
+typedef void (*shim_gtk_main_t)(void);
+typedef void (*shim_main_quit_t)(void);
+typedef guint (*shim_main_level_t)(void);
+typedef GListLink *(*shim_toplevels_t)(void);
+typedef int (*shim_widget_bool_t)(GtkWidget *);
+typedef GtkWidget *(*shim_transient_t)(GtkWindow *);
+typedef int (*shim_window_type_t)(GtkWindow *);
+typedef GType (*shim_type_t)(void);
+typedef guint (*shim_signal_lookup_t)(const char *, GType);
+typedef gulong (*shim_add_hook_t)(guint, guint,
+        gboolean (*)(GSignalInvocationHint *, guint, const GValue *, gpointer),
+        gpointer, void (*)(gpointer));
+typedef guint (*shim_idle_add_t)(gboolean (*)(gpointer), gpointer);
+typedef gpointer (*shim_value_object_t)(const GValue *);
+typedef gulong (*shim_signal_connect_t)(gpointer, const char *, void (*)(void),
+        gpointer, void (*)(gpointer, void *), int);
+typedef void (*shim_list_free_t)(GListLink *);
+
+static shim_gtk_main_t lc_real_gtk_main;         /* RTLD_NEXT gtk_main */
+static shim_main_quit_t lc_main_quit;            /* RTLD_NEXT gtk_main_quit */
+static shim_main_level_t lc_main_level;          /* RTLD_NEXT gtk_main_level */
+static shim_toplevels_t lc_list_toplevels;
+static shim_widget_bool_t lc_widget_visible;
+static shim_transient_t lc_window_transient;
+static shim_window_type_t lc_window_type;
+static shim_type_t lc_widget_get_type;
+static shim_signal_lookup_t lc_signal_lookup;
+static shim_add_hook_t lc_add_emission_hook;
+static shim_idle_add_t lc_idle_add;
+static shim_value_object_t lc_value_get_object;
+static shim_signal_connect_t lc_signal_connect;
+static shim_list_free_t lc_list_free;          /* releases the GList, never the widgets (required, never leaked) */
+static int lc_ready;             /* public GTK entry points + hook installed */
+static int lc_armed;             /* the primary window is being watched */
+static int lc_destroyed;         /* the armed window already left the destroy path */
+static guint lc_idle_source;     /* pending idle check, never a timeout */
+static GtkWidget *lc_main_window;
+
+#define LC_DICUT_EXIT_ON_CLOSE_ENV "ATOK_DICUT_EXIT_ON_CLOSE"
+
+static int dicut_exit_on_close(void) {
+    const char *v=getenv(LC_DICUT_EXIT_ON_CLOSE_ENV);
+    return v&&!strcmp(v,"1")&&dicut_tool_mode()==1;
+}
+
+static void lc_on_destroy(GtkWidget *widget, gpointer data) {
+    (void)data;
+    if(widget&&widget==lc_main_window){lc_destroyed=1;lc_armed=0;lc_main_window=NULL;}
+}
+
+static gboolean lc_idle_check(gpointer data) {
+    (void)data;
+    lc_idle_source=0;
+    if(!lc_armed||lc_destroyed||!lc_main_window)return FALSE;
+    GtkWidget *primary=lc_main_window;
+    /* Only a genuine close of the primary window is acted on: it must already
+     * have been hidden by the product's own handler. */
+    if(lc_widget_visible(primary))return FALSE;
+    /* A still-visible dialog/modal/other toplevel means the tool is not done.
+     * gtk_window_list_toplevels() returns a caller-owned GList; release it on
+     * every branch and never touch the widgets it merely points at. */
+    GListLink *toplevels=lc_list_toplevels();
+    int others=0;
+    for(GListLink *item=toplevels;item;item=item->next){
+        GtkWidget *widget=(GtkWidget *)item->data;
+        if(widget&&widget!=primary&&lc_widget_visible(widget)){others=1;break;}
+    }
+    lc_list_free(toplevels);
+    if(others)return FALSE;
+    /* Never tear the product's widget tree down: that would run the product's
+     * destroy handlers before its own post-gtk_main cleanup and leave its
+     * global widget pointers dangling (the observed invalid unclassed pointer /
+     * Gtk-CRITICAL storm).  Ask the outer main loop to return instead, so the
+     * product's own code after gtk_main() cleans up its intact tree.
+     *
+     * Only the outermost loop may be asked: quitting a nested modal loop would
+     * merely resume the dialog and not end the process, so fail closed there. */
+    guint level=lc_main_level();
+    if(level!=1){
+        fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_nested_main level=%u\n",level);
+        return FALSE;
+    }
+    fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_quit_main\n");
+    lc_armed=0;
+    lc_main_quit();
+    return FALSE;
+}
+
+static gboolean lc_delete_hook(GSignalInvocationHint *hint,guint signal_id,
+        const GValue *params,gpointer data) {
+    (void)hint;(void)signal_id;(void)data;
+    if(!lc_armed||lc_destroyed||!lc_main_window||!params)return 1;
+    if(lc_value_get_object(params)!=(gpointer)lc_main_window)return 1;
+    fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_delete_seen\n");
+    if(!lc_idle_source)lc_idle_source=lc_idle_add(lc_idle_check,NULL);
+    return 1; /* keep the emission hook installed */
+}
+
+static int lc_install(void) {
+    if(lc_ready)return 0;
+    lc_real_gtk_main=(shim_gtk_main_t)dlsym(RTLD_NEXT,"gtk_main");
+    lc_main_quit=(shim_main_quit_t)dlsym(RTLD_NEXT,"gtk_main_quit");
+    lc_main_level=(shim_main_level_t)dlsym(RTLD_NEXT,"gtk_main_level");
+    lc_list_toplevels=(shim_toplevels_t)dlsym(RTLD_NEXT,"gtk_window_list_toplevels");
+    lc_widget_visible=(shim_widget_bool_t)dlsym(RTLD_NEXT,"gtk_widget_get_visible");
+    lc_window_transient=(shim_transient_t)dlsym(RTLD_NEXT,"gtk_window_get_transient_for");
+    lc_window_type=(shim_window_type_t)dlsym(RTLD_NEXT,"gtk_window_get_window_type");
+    lc_widget_get_type=(shim_type_t)dlsym(RTLD_NEXT,"gtk_widget_get_type");
+    lc_signal_lookup=(shim_signal_lookup_t)dlsym(RTLD_NEXT,"g_signal_lookup");
+    lc_add_emission_hook=(shim_add_hook_t)dlsym(RTLD_NEXT,"g_signal_add_emission_hook");
+    lc_idle_add=(shim_idle_add_t)dlsym(RTLD_NEXT,"g_idle_add");
+    lc_value_get_object=(shim_value_object_t)dlsym(RTLD_NEXT,"g_value_get_object");
+    lc_signal_connect=(shim_signal_connect_t)dlsym(RTLD_NEXT,"g_signal_connect_data");
+    lc_list_free=(shim_list_free_t)dlsym(RTLD_NEXT,"g_list_free");
+    if(!lc_real_gtk_main||!lc_main_quit||!lc_main_level||!lc_list_toplevels||
+       !lc_widget_visible||!lc_window_transient||!lc_window_type||!lc_widget_get_type||
+       !lc_signal_lookup||!lc_add_emission_hook||!lc_idle_add||!lc_value_get_object||
+       !lc_signal_connect||!lc_list_free)return -1;
+    guint signal_id=lc_signal_lookup("delete-event",lc_widget_get_type());
+    if(!signal_id||!lc_add_emission_hook(signal_id,0,lc_delete_hook,NULL,NULL))return -1;
+    lc_ready=1;
+    fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_ready\n");
+    return 0;
+}
+
+static void lc_arm(void) {
+    if(lc_armed||!lc_ready)return;
+    GListLink *toplevels=lc_list_toplevels();
+    GtkWidget *candidate=NULL;
+    int ambiguous=0;
+    for(GListLink *item=toplevels;item;item=item->next){
+        GtkWidget *widget=(GtkWidget *)item->data;
+        if(!widget)continue;
+        if(lc_window_type((GtkWindow *)widget)!=0)continue;          /* GTK_WINDOW_TOPLEVEL */
+        if(lc_window_transient((GtkWindow *)widget))continue;        /* not the primary window */
+        if(!lc_widget_visible(widget))continue;
+        if(candidate){ambiguous=1;break;}
+        candidate=widget;
+    }
+    lc_list_free(toplevels);
+    /* Never guess which of several candidate primaries the user closed:
+     * destroying the wrong toplevel would be worse than leaving the product's
+     * own hide behaviour, so fail closed instead. */
+    if(ambiguous){
+        fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_ambiguous_primary\n");
+        return;
+    }
+    if(!candidate)return;
+    lc_main_window=candidate;lc_destroyed=0;lc_armed=1;
+    /* The product owns the window.  This only marks our pointer dead the moment
+     * GTK's destroy signal runs, so a later idle check can never touch a freed
+     * one; it deliberately keeps no reference of its own. */
+    lc_signal_connect(candidate,"destroy",(void (*)(void))lc_on_destroy,NULL,NULL,0);
+    fprintf(stderr,"PAUX_BRIDGE event=dicut_close_bridge_armed\n");
+}
+
+/* Interposed public entry point.  When the opt-in is absent or another tool is
+ * selected this is a pure pass-through. */
+void gtk_main(void) {
+    if(dicut_exit_on_close()&&lc_install()==0)lc_arm();
+    if(!lc_real_gtk_main)lc_real_gtk_main=(shim_gtk_main_t)dlsym(RTLD_NEXT,"gtk_main");
+    if(lc_real_gtk_main)lc_real_gtk_main();
+}

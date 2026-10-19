@@ -123,6 +123,19 @@ read errno、peer／store close、socket unlink、終了statusをpayloadや入�
 再接続／自動再起動による入力を失わないsupervisionは未実装。
 同UIDのpeerを信頼するローカル試作であり、攻撃者対応のsandboxではない。
 
+2026-10-19 VM再ログイン対策: native supervisorは検証済みprivate runtimeの下に
+spawnごとに0700 `generation-XXXXXX` を作り、内部の `worker.sock` をargvで渡す。
+旧固定socketはlive／staleとも変更せず、native storeの単一writer lockも維持する。
+supervisorのcleanupは子のreap後にだけ行い、作成directoryのdev/inodeと最初に観測した
+socketのdev/inodeを固定して、同一物だけをanchored unlinkatで削除する。
+別socket／directoryへの差替えや未観測socketは保存するため、異常終了時に私有世代directoryが
+残ることはあるが、次回spawnは別世代を使い、既存socketの削除で起動を回避しない。
+
+context handoff保留の既定ログは、取消処理で状態が変わる前の
+`handoffReady`／`created`／`busy`／`resetChecking`／`compositionActive`／`deferredKeys`／
+`modeQueryPending`／`auxSavePending` を出力する（フラグまたは件数のみ、入力textなし）。
+診断追加によってhandoff barrierや未完了入力の扱いは変更しない。
+
 LEセッション破棄→desktop→IFを明示的に閉じ、`_Exit`する。
 ELF/C++ destructorを回避する従来試験方式の継続で、終了問題の修正ではない。
 切断後のcleanup callbackはwireへ送らない。切断時の学習保存の完全性も未保証。

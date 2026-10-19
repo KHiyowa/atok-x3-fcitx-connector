@@ -1,4 +1,4 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile check-stage check-install nativeunit check-native-worker
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle
 test: test-kana-baseline test-dicset-profile nativeunit
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
@@ -7,6 +7,7 @@ test: test-kana-baseline test-dicset-profile nativeunit
 	build/unit/test_aux_wire
 	python3 tests/unit/test_no_settings_prototype.py
 	python3 tests/unit/test_native_lifecycle_diagnostics.py
+	python3 tests/unit/test_handoff_diagnostics.py
 	python3 tests/unit/test_repository_audit.py
 	python3 tests/unit/test_installer_main_port.py
 	python3 -m unittest tests.unit.test_installed_gtk2_package tests.unit.test_installed_gtk2_launcher
@@ -15,7 +16,7 @@ check-stage:
 check-install:
 	sh tools/docker/check-install.sh
 nativeunit:
-	python3 -m unittest tests.unit.test_native_worker_port
+	python3 -m unittest tests.unit.test_native_worker_port tests.unit.test_native_worker_generation
 check-native-worker: nativeunit
 test-kana-save-policy:
 	mkdir -p build/unit
@@ -70,3 +71,5 @@ check-propertyaux: propertyaux
 	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ATOK_TEST_GET_SAVE=1 ./propertyaux-launcher ./test_shim_kana
 	cd build/propertyaux && ATOK_TEST_MODE_ONLY=1 ATOK_TEST_ROUTED_GUI=1 ATOK_TEST_GET_SAVE=1 ./propertyaux-launcher ./test_shim_kana
 	sh tests/unit/test_readonly_fop.sh
+check-dicut-close-lifecycle: propertyaux
+	python3 tools/probe/check_dicut_close_lifecycle.py --bridge build/propertyaux

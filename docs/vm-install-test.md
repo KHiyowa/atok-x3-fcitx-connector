@@ -206,7 +206,7 @@ After the same bundle build, supply a registration fixture **outside** the repos
 
 ```sh
 ATOK_EXTERNAL_DIR=/absolute/external/investigation \
-  python3 tests/probe/check_installed_dicut.py \
+  python3 tests/probe/check_installed_dicut_close.py \
     --output-dir /tmp/opencode/<new-dicut-dir> \
     --fixture /absolute/external/registration.json \
     --bridge build/installer-propertyaux
@@ -216,20 +216,43 @@ The strict checker covers genuine GUI XTest input and passive GTK readback,
 registration/listing/conversion, return to the **same original application PID and window**,
 context destruction followed by >10s idle and fresh input, a controlled Fcitx/worker restart
 on the same private store, and a real dictionary listing from the new worker. It also checks
-GUI close, Fcitx survival and uninstall retention. GUI input is checked separately from
+GUI close, Fcitx survival and uninstall retention. The close-chain checker additionally
+clicks the actual openbox titlebar close button, waits for DicUT and its launcher to exit
+and the shared lock to become available, opens/closes genuine PropertyAux, and checks
+input in both the same original application and a second application. GUI input is checked separately from
 literal registration-fixture filling; neither fixture injection nor pasted text proves input.
 
 The test-only menu addon calls the real action's public `activate` API; a test wrapper forwards
 the installed launcher unchanged and records its actual exit status. A passive `GTK_MODULES`
 observer reads widgets but never modifies input or focus. This is not a physical tray-click test.
 The GUI can exit 1 after its window closes; the runner waits for the actual process status,
-not window disappearance. It never expects automatic recovery after a worker crash.
-Only the stale test-proxy socket may be removed between controlled generations, after the
-old worker is confirmed gone; timeout exhaustion fails closed.
+not window disappearance. Inspect stderr as well: `BadDrawable` or an unexpectedly destroyed
+GDK window is not proof of a normal titlebar-close path. `xdotool windowclose` is not a
+substitute for the WM button. The installed DicUT-only bridge lets a genuine close request
+return from hide to the product's own post-main cleanup; it never kills the process or releases
+the launcher's lock. PropertyAux and non-installed opt-out launches are not changed.
+It never expects automatic recovery after a worker crash. Each supervised spawn uses a
+private `generation-XXXXXX/worker.sock`; old fixed sockets are not removed, and the runner
+must not manually remove a worker socket to make the next generation start.
 
 The fresh fixture/fonts determine the XTest hit targets. Keep failed evidence, inspect the
 screenshots when adapting the fixture, and never overwrite a previous output directory.
-The final independently repeated evidence is
-`/tmp/opencode/vm-feedback-parent-review-20261019-01/dicut-gui-02-same-client/`.
+The optional `--scratch-root` must remain under `/tmp/opencode`, matching the installer's
+alternate-root safety boundary. `/var/tmp` is not supported for the install scratch; the
+installer refuses it. Use a filesystem with sufficient space and preserve existing evidence
+when making room. The scratch directory must also be absolute, outside the repository,
+same-UID, non-symlink and not group/other writable; new directories are created `0700`.
+The output directory, unlike install scratch, can be placed on another filesystem.
+Use an output path without spaces: the current test-probe compile commands still have
+a shell-quoting limitation. The strict close checker also rejects missing product logs
+and GTK destruction errors; an exit code alone is insufficient.
+Historical independent evidence is
+`/tmp/opencode/vm-feedback-parent-review-20261019-01/dicut-gui-02-same-client/`;
+its old close method did not prove real WM titlebar-close behaviour. See the later
+close-chain evidence and corrections in `docs/evidence/REPORT.md`.
+The final independent strict close-chain run is
+`/var/tmp/atok-x3-vm-close-parent-20261019-06/`: real WM close of both DicUT instances
+and PropertyAux, no GTK destruction errors, original/second-client input and handoff back,
+idle/restart persistence, and uninstall retention all passed.
 Host GUI operation, real-home dictionaries and native Wayland/XWayland desktop routes still
 require separate user-operated validation; this command grants no installation permission.
