@@ -5628,3 +5628,26 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
   利用者の再確認でまだ消える場合だけ、`docs/detail-window-desktop-test.md` の診断手順を使う。
 - 最終 `git diff --check` はPASS。追記前REPORT先頭523304 bytesのSHA256も一致し、append-onlyを確認した。
   working-tree監査は既存の `docs/.gui-trial.md.swp` のみ拒否。swap／既存 `D AGENTS.md` は変更せず保持した。
+## 2026-10-19 VM設定保存追試：空白文字設定がOK後に戻る（原因未確定）
+
+VMのHEADは `a182f3f`。利用者は辞書終了修正について「動いてます」と報告。
+続いて、入力・変換タブの入力補助ツリー「スペースキーで入力する空白文字」を
+「常に半角」にしてOKを押しても、設定画面を再表示すると元に戻ると報告した。
+この画面に「適用」はない。GUI操作は利用者が実施した。
+
+- 稼働中worker PID12805と当初のPropertyAux PID16367の環境に
+  `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1` を確認。保存全体が無効という状態ではない。
+- 利用者が設定画面を閉じた後、installed launcherを
+  `ATOK_IPC_DIAG=1 python3 /usr/lib/x86_64-linux-gnu/atokx3/atokx3-tool.py
+  --socket /run/user/1000/atokx3/aux.sock --owner-pid 12338 --tool propertyaux`
+  で起動。Fcitx/workerの再起動や常設環境設定変更はしていない。
+- 証跡: `/tmp/opencode/propertyaux-space-diag-20261019-01.log`。
+  type11のSave `0x04200004`、追加保存 `0x04200008` / `0x04200009`、
+  `0x0420000b`、最後のFinish `0x0420000a` はreplyとDONE code=0を受信した。
+- `src/worker/main.c` のsaving==2は実LEの応答形状・token・status（1,0）を検査するが、
+  個別設定値の読戻し一致までは検証しない。成功応答を空白設定の保存成功とは扱わない。
+  現行bridgeの診断にはPropertyAuxの文字列payload（設定key/value）が含まれないため、
+  「常に半角」の値が送信されたか・保存されたか・読戻されたかはこのログだけでは未確定。
+  製品LEの保存不良と断定せず、対象key/valueの送信前後比較と読戻しの追加観測が必要。
+- 利用者はこの診断起動でもOKを押し、再表示で値が戻ることを確認した。
+  エージェントによる追加の設定変更・commit・pushはしていない。
