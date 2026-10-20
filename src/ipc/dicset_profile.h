@@ -15,6 +15,8 @@ int dicset_profile_lookup(const dicset_profile *p, const char *section,
                           const char *key, const char **out);
 int dicset_profile_userdic_value(const dicset_profile *p, const char *section,
                                  const char *actual, const char **out);
+int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
+                                 const char *key, const char **out);
 
 #ifdef __cplusplus
 }

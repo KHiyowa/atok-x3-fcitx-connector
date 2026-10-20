@@ -1,5 +1,29 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-19 設定readback／既存context反映の修正（現在の状況）
+
+利用者要請を受け、設定の「保存済みなのに読み戻し・実入力に反映されない」問題を修正した。以下が
+**現時点の到達点**で、未完了を含めて明示する。
+
+- **既存input context反映**: `src/worker/main.c`（sha `a6934ae2…`）が、認可済みGUI Finish ACK後に
+  内部 canonical Main Finish を通常roleへ fan-out。同一id・SC再作成なし・host focusなし・新wireなし。
+  親のCLI（multi-bulk、両 ordinary SC）と**純正installed GTK2＋実Fcitx**（句読点GUI）で独立検証済み。
+- **readback（Get）**: `src/ipc/dicset_profile.c`（sha `cf5ce9fb…`）＋`.h`（`fc628bfb…`）の worker GET
+  overlay。スコープは**実測2 maskのみ**: `入力・変換/句読点モード`(width4)、`スペースキー全角入力`(width5)。
+  **他の codec-3（~20静的推定）は未修正**。live fan-outは維持。Save cache／store書込み／製品patch／
+  新wire typeなし。missing targetはLE値保持、不正bit値／unsafe profileは E_ENGINE。
+- 親独立: Docker build（readonly／network none／synthetic passwd／UID1000）
+  `/tmp/opencode/settings-readback-parent-20261019-01/build/atok-worker` sha `67459033…`、full Python
+  **182/182 PASS（16.612s）**、readonly C scope（新 `test_bitmask_worker.c`）PASS。CLI
+  `space-multi-bulk-01`／`punc-multi-bulk-01` 全 Get/effect PASS。final matrix
+  `matrix-after-readback-01` 75 scalar persistence PASS／150 clean generations。純正GUI acceptance
+  `installed_gtk2_pass`、専用 `check_settings_gui_readback.py` が punc `0111` で PASS。
+- 限界（未完了を明示）: **他codec-3 maskは未修正**（GUI bulk OKで上書きしうる→**警告継続**）。`space`の
+  純正GUI個別検証・実VM/Wayland/KWin/XWayland手動確認は未実施。runnerは診断用 `xdotool windowclose` を
+  使用し proper WM lifecycle は主張しない。**新fixは未rollout**（repo／`build/`／workerは旧、利用者VM
+  installedも旧）。host install／入力config／製品原本変更／commit／pushなし。sourceは未commit。
+- 詳細: `docs/settings-coverage.md`（§5.11／§6）と `docs/evidence/REPORT.md`。
+
 ## 2026-10-19 DicUT「終了」ボタン（直接hide）対応：明示AAP Close SETによる終了認可
 
 VM報告（`d46009d`）で、辞書窓下部の製品「終了」ボタンは `delete-event` を出さず製品自身が

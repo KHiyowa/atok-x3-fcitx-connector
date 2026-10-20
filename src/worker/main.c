@@ -51,6 +51,16 @@ static int native_dicut_enabled;
 enum { ROLE_NORMAL=0, ROLE_PROPERTYAUX=1, ROLE_DICUT=2, ROLE_NATIVE_PROPERTYAUX=3,
        ROLE_NATIVE_DICUT=4 };
 static unsigned char gui_role[HOST_SESSIONS];
+/* Live settings propagation. After an authorized installed-native-GUI Main
+ * Finish (0x0420000a) is acknowledged with the exact canonical 6-integer ACK,
+ * the same canonical Finish is replayed internally to the pre-existing
+ * ordinary input sessions so they adopt the saved settings in place, without
+ * recreating or destroying their contexts. This is worker-internal only: no
+ * wire type or client AUX_GET can reach it. */
+#define REFRESH_FINISH_TOKEN 0x5eb007u
+static int refresh_in_progress;
+static int refresh_output_seen;
+static int refresh_poison;
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -183,6 +193,72 @@ static uint16_t *utf8_to_units(const char *s,uint32_t *length)
     }
     if(!u){free(out);return NULL;}
     *length=(uint32_t)u;return out;
+}
+static int units_name_eq(const aux_value *v,const char *name)
+{
+    uint32_t n=0;uint16_t *u=utf8_to_units(name,&n);
+    if(!u)return 0;
+    int equal=n==v->length&&(n==0||(v->units&&!memcmp(v->units,u,(size_t)n*sizeof(uint16_t))));
+    free(u);return equal;
+}
+static int units_same(const aux_value *a,const aux_value *b)
+{
+    return a->length==b->length&&
+        (a->length==0||(a->units&&b->units&&!memcmp(a->units,b->units,(size_t)a->length*sizeof(uint16_t))));
+}
+static const char *bitmask_key_name(const aux_value *key)
+{
+    if(units_name_eq(key,"句読点モード"))return "句読点モード";
+    if(units_name_eq(key,"スペースキー全角入力"))return "スペースキー全角入力";
+    return NULL;
+}
+/* Overlay the live profile's verified codec-3 bitmask text over the LE reply
+ * for the two empirically confirmed items only. The engine's per-context
+ * ATOKOPENPARM image is never seeded in this runtime, so LE renders these
+ * masks as all-ones regardless of the store; the store is what the engine
+ * reloads at restart, so it is the correct answer for the GUI. Only an
+ * authorized GUI role may reach this; every other request and every
+ * unrecognised key passes through byte-for-byte. */
+static int bitmask_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
+                             aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
+                             aux_value *values,unsigned *emitted,uint16_t **allocated)
+{
+    if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||request[4]!=ns-1)return 0;
+    uint32_t keycount=request[4];
+    if(!units_name_eq(&input[0],"入力・変換"))return 0;
+    int targeted=0;
+    for(uint32_t i=0;i<keycount;++i)if(bitmask_key_name(&input[1+i]))targeted=1;
+    if(!targeted)return 0;
+    /* Correlate the reply against the request before trusting any value: the
+     * section, every key name and its order, the token and all counts must
+     * match, and the request must not name a key twice. */
+    if(out_ni!=7||out_ns!=1+2*keycount||
+       ints[0]!=7||ints[1]!=out_ns||ints[2]!=0x04300003u||ints[3]!=request[3]||
+       ints[4]!=1||ints[5]!=0||ints[6]!=keycount)return -1;
+    if(!units_same(&values[0],&input[0]))return -1;
+    for(uint32_t i=0;i<keycount;++i) {
+        if(!units_same(&values[2*i+1],&input[1+i]))return -1;
+        for(uint32_t j=0;j<i;++j)if(units_same(&input[1+j],&input[1+i]))return -1;
+    }
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,native_gui_session(sid))<0)return -1;
+    *emitted=0;
+    int result=1;
+    for(uint32_t i=0;i<keycount;++i) {
+        const char *name=bitmask_key_name(&input[1+i]);
+        if(!name)continue;
+        const char *value=NULL;
+        int found=dicset_profile_bitmask_value(profile,"入力・変換",name,&value);
+        if(found<0){result=-1;break;}
+        if(found>0)continue; /* whitelisted but absent: keep the LE value */
+        uint32_t length=0;uint16_t *units=utf8_to_units(value,&length);
+        if(!units||*emitted>=2){free(units);result=-1;break;}
+        values[2*i+2].units=units;
+        values[2*i+2].length=length;
+        allocated[(*emitted)++]=units;
+    }
+    dicset_profile_free(profile);
+    return result;
 }
 static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
                             aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
@@ -322,6 +398,15 @@ static void output(void *user,atok_output_kind kind,const void *data)
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
     host_session *s=user;
     if (dicut_session(s->id) || native_dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
+    if (refresh_in_progress) {
+        /* The idle live settings reload must never derive application text.
+         * Suppress any unexpected output and fail the reload closed rather
+         * than change the application or pretend the refresh succeeded. */
+        refresh_output_seen=1;
+        fprintf(stderr,"IPC unexpected output during settings refresh session=%u kind=%d\n",
+                s->id,(int)kind);
+        return;
+    }
     if (kind==ATOK_COMMIT) {
         const IMText *t=data;
         unsigned char buffer[4+2*32768];
@@ -383,6 +468,45 @@ static int dicut_family(uint32_t command)
     return (command&0xff000000u)==0xff000000u ||
            (command&0xffff0000u)==0x05200000u;
 }
+/* Replay the canonical PropertyAux Main Finish to every pre-existing ordinary
+ * input session. Only ROLE_NORMAL sessions are eligible; GUI (PropertyAux,
+ * native settings) and DicUT roles are excluded. The request uses the existing
+ * host_aux_get channel and is validated against the exact canonical ACK. Any
+ * mismatch or unexpected application output fails closed: the caller poisons
+ * further input rather than continue on stale, untrusted context state. */
+static int refresh_ordinary_sessions(uint32_t owner)
+{
+    static const int finish[]={4,0,0x0420000au,(int)REFRESH_FINISH_TOKEN};
+    int focused=0;
+    refresh_output_seen=0;
+    /* The same all-session idle barrier that guards a GUI Save must hold:
+     * no context may have pending composition or a shown UI while the live
+     * reload runs, so the reload cannot derive application text. */
+    for (int i=0;i<HOST_SESSIONS;++i) {
+        host_session *item=host_slot(i);
+        if (!item) continue;
+        if (item->ui.preedit.length || item->ui.visible) return -1;
+        if (item->ui.focused && ++focused>1) return -1;
+    }
+    for (int i=0;i<HOST_SESSIONS;++i) {
+        host_session *target=host_slot(i);
+        if (!target || target->id==owner || gui_role[i]!=ROLE_NORMAL) continue;
+        IMAuxDrawCallbackStruct *reply=NULL;
+        /* host_aux_get may internally re-focus a non-last-focused session while
+         * it handles the event; adapter focus bits are not changed and the
+         * public focus state is left to the client's own FOCUS requests. */
+        refresh_in_progress=1;
+        int rc=host_aux_get(target->id,4,4,finish,0,NULL,&reply);
+        refresh_in_progress=0;
+        int ok=rc==0 && reply && reply->count_integer_values==6 && reply->count_string_values==0 &&
+               reply->integer_values && reply->integer_values[0]==6 && reply->integer_values[1]==0 &&
+               reply->integer_values[2]==0x0430000a && reply->integer_values[3]==(int)REFRESH_FINISH_TOKEN &&
+               reply->integer_values[4]==1 && reply->integer_values[5]==0;
+        if (rc==0) host_aux_get_done(target->id);
+        if (!ok || refresh_output_seen) return -1;
+    }
+    return 0;
+}
 static int aux_get(const wire_message *m, int saving)
 {
     uint32_t index=0,ni=0,ns=0; aux_value *input=NULL,*output_values=NULL;
@@ -390,6 +514,7 @@ static int aux_get(const wire_message *m, int saving)
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
     uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
+    uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
     /* The installed native dictionary route is authorized by its own explicit
      * argv capability and the pinned native store, never by fresh attestation.
      * Its dedicated route is strict: a PropertyAux index/command or an unknown
@@ -515,8 +640,27 @@ static int aux_get(const wire_message *m, int saving)
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
         if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
     }
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
+        if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; goto done; }
+    }
     if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
+    if (bitmask_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=bitmask_profile emitted=%u\n",bitmask_emitted);
+    if (saving==2 && integers[2]==0x0420000a) {
+        /* The authorized installed-native-GUI Main Finish was just verified
+         * with the exact canonical 6-integer ACK above. Replay it to the
+         * pre-existing ordinary input sessions before the external ACK is
+         * returned, so already-open contexts adopt the saved settings without
+         * recreation. The request/owner gate (native_save_pending) is
+         * consumed by clearing it either way; a partial failure is not
+         * retried and poisons further input instead of pretending success. */
+        if (refresh_ordinary_sessions(m->session)<0) {
+            native_save_pending=0; native_property_pending=0; native_save_owner=0;
+            refresh_poison=1;
+            fprintf(stderr,"IPC settings refresh failed; input blocked\n");
+            result=-2; goto done;
+        }
+    }
     if (saving==1 && integers[2]==0x0420000a) {
         static uint16_t section_units[]={0x5165,0x529b,0x30fb,0x5909,0x63db};
         static uint16_t key_units[]={0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9};
@@ -569,6 +713,7 @@ done:
     if (saving==1 && attempted && result<0) save_unknown=1;
     if (called) host_aux_get_done(m->session);
     for (size_t i=0;i<23;++i) free(profile_allocations[i]);
+    for (size_t i=0;i<2;++i) free(bitmask_allocations[i]);
     if (guard && host_readonly_end()<0) result=-2;
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);
@@ -652,10 +797,12 @@ static int dispatch(const wire_message *m)
         if (n!=12 || wire_u32(p)>0xffff || wire_u32(p+4)>0xffff ||
             (wire_u32(p+4)>=0xd800 && wire_u32(p+4)<=0xdfff) || wire_u32(p+8)>0xffff)
             err=E_REQUEST;
+        else if (refresh_poison) err=E_STATE;
         else if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
         break;
     case W_LOOKUP:
         if (n!=8 || wire_u32(p)>7 || wire_u32(p+4)>65535) err=E_REQUEST;
+        else if (refresh_poison) err=E_STATE;
         else if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
         break;
     case W_DESTROY:

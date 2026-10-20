@@ -1,5 +1,17 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-19 設定readback／既存context反映の修正: 利用者要請を受け、保存済み設定が読み戻し・既存
+入力contextに反映されない問題を修正しました。`src/worker/main.c`（sha `a6934ae2…`）が認可済みGUI
+Finish後に内部 canonical Main Finish を通常セッションへ fan-out し（ID保持・SC再作成なし・新wire
+なし）、`src/ipc/dicset_profile.c`（sha `cf5ce9fb…`）の worker GET overlay が**実測2 maskのみ**
+（`入力・変換/句読点モード`、`スペースキー全角入力`）の読み戻しを修正します。親独立でDocker再ビルド
+（`67459033…`）、全Python **182/182 PASS**、CLI（space／punc multi-bulk、両通常SC）全 Get/effect
+PASS、final matrix 75 scalar persistence PASS、純正installed GTK2＋実Fcitxの句読点GUI acceptance
+（`installed_gtk2_pass`）を確認済みです。**他の codec-3 項目（~20の静的推定）は未修正**で、GUIの
+bulk OK は未修正 mask を誤った既定値で上書きしうるため注意（確認後は Cancel 推奨）。`space`の純正GUI
+個別検証、実VM/Wayland/KWin/XWayland手動確認、rolloutは未実施で、repo／`build/`／workerと利用者VM
+installedは旧のままです。詳細は `docs/HANDOFF.md`。
+
 2026-10-19 続報対応: 辞書画面内の「終了」ボタンはタイトルバー×と異なり `delete-event` を
 出さないため、直接hideと製品自身の正常送信済みAAP Close通知を組み合わせる終了処理を追加しました。
 単なる非表示では終了せず、入れ子loop・破棄済み窓・拒否された閉じ操作の保護も維持します。

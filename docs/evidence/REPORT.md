@@ -4702,3 +4702,353 @@ install・入力設定変更・commit・pushは行っていない。別件Fcitx5
 再現（各outputは未作成の空きpathを指定。fixtureはrepo外の利用者指定入力を保持）:
 `ATOK_EXTERNAL_DIR=<ext> python3 tests/probe/check_installed_dicut_close.py --output-dir <new-output> --fixture <fixture> --bridge /var/tmp/atok-x3-button-close-parent-20261019-01/bridge --close-method exit-button`
 （タイトルバーは `--close-method titlebar`）。実デスクトップでの確認は利用者が手動で行う。
+
+## 2026-10-19 設定カバレッジ監査（隔離native LE）：入力文字種5択の実測
+
+判定区分・権限・スキーマ母集団の全体像は `docs/settings-coverage.md` に記録した。以下は今回の
+実測証跡と制約のみ。
+
+- 対象は「入力・変換」section の **入力文字種** 1項目の enum 5択であり、5つの別設定ではない。
+- 親が隔離Docker（network none、repo／製品ro、UID1000、fresh per-case store、実NSS passwd
+  fixture）で `tests/probe/check_settings_input_types.py` を実測。これは **native LE IPC** 試験で、
+  純正GTK2 GUI・Fcitx・実デスクトップは対象外。
+- Save後の**実際のworker再起動**前後で一致: ひらがな→`あいう`（pid 7→8）、全角カタカナ→`アイウ`
+  （9→10）、半角カタカナ→`ｱｲｳ`（11→12）、全角英数→`ａｉｕ`（13→14）、半角英数→`aiu`（15→16）。
+  各generationでprofile Getがtargetと完全一致し、実コミットも一致。
+- 全observationの `worker_exit` は0。親は実行後にworker exit検査を追加し、記録済み exit 0 はその
+  条件を満たす。最終の独立再実行は後日。
+- 判定: 当該1項目の readback／再起動保持と effect は実測。`gui`・Fcitx は `unverified`。純正GUI・
+  実デスクトップでの確認は未実施。
+- source権限: `tools/package/installed_gui.py` の `FILTERED_ENV` は旧 kana-only／mode-only 変数を
+  継承から除去し、書込み可能PropertyAuxで `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1` を設定する。
+  `src/ipc/native_save_policy.c` は Save（index 4）に `0x04200004`/`08`/`09`/`0a`/`0b` を範囲内の
+  任意 section/key で許可し、mode-onlyではない。クリア／保守 `0x04200001`/`0x04200002`/`0x0420000c`
+  はsource拒否。**全機能対応とは扱わない**。
+- schema（repo外 `/tmp/opencode/settings-audit-20261019-01/schema.json`、generator
+  `normalize-schema-v1`、source_sha256 `a5495263…`）: 207 named + 31 excluded、scalar enum
+  codec 82行、一意候補77（入力・変換74／ＡＴＯＫパレット2／辞書引き1）、wire alias 5。未知codec・
+  blob・aliasは明示し、未試行のみを理由に非対応としない。製品ラベル一覧はrepoへ複写しない。
+- 証跡: `/tmp/opencode/settings-audit-20261019-01/input-types-parent-01/summary.json`。
+- 横断matrix runnerは実装中で、残設定は未完了。実測に応じ本節と `docs/settings-coverage.md` を追記する。
+- 利用者報告のDicUT再表示動作は全lifecycleの検証とは扱わない。生産gate不変、host install／設定変更／
+  commit／pushなし。永続化失敗が未観測のため逆アセンブルは開始していない。
+
+## 2026-10-19 設定カバレッジ監査（続報）: matrix 77/77 initial persistence と句読点モードの実測保存失敗
+
+前節の「永続化失敗が未観測」は本節で更新する。`句読点モード` で実測の保存失敗が確定した。
+区分・母集団・再現commandの全体は `docs/settings-coverage.md` を参照。
+
+- 横断matrix initial（親、private Docker `atok-x3-test:bookworm`、network none、repo／製品ro、
+  UID1000、新規の明示scratch tmpfs、前回storeなし）: 207行中 probeable 77、**77/77 persistence
+  passed**（入力・変換 74／ＡＴＯＫパレット 2／辞書引き 1）、skipped 130、effect／gui は全件
+  `unverified`。77本のraw logすべてが STOP と `disconnect` result 0 を記録。
+- ただしrunnerのcode reviewで独立RED（既定scratch storeの再実行間での再利用、非zero worker exitの
+  無視、設定可能なoutput rootによるescape）を検出し、別coderが修正中。initial結果は **fixed runner
+  での pid／status 証跡つき最終再実行が未了**。証跡
+  `/tmp/opencode/settings-audit-20261019-01/matrix-parent-initial-01/{MATRIX.md,matrix.json,summary.json,raw/}`。
+- 句読点モード失敗（codec 3、id `g_InputCnvProfItem:5`、min 0 max 15、enumなし。scalar enum候補では
+  ないためmatrixでは未probe）:
+  - 直接native LE `check_settings_input_types.py --punctuation`: `punctuation-direct-parent-03` で
+    `1111` は control PASS（pre/post Finish readback一致・実commit `あ。`・pid 7→8・exit0）。
+    `0111`／`1011`／`1101`／`1110`／`0000` は **pre-Finish readbackの時点で既に `1111`**、post-Finishも
+    `1111`（pid 9〜13、各 exit0）で **fail**。
+  - 実純正 installed GTK2＋実Fcitx（`gui-punctuation-parent-01`、phase `installed_gtk2_pass`）でも同じ:
+    idx60 Get `1111` → idx177 Save04 が `0111` を送信 → idx178 実LE ACK `6,0,0x04300004,30,1,0` →
+    idx181 DONE0 → idx277 `MainFinish` `0x0420000a` 通過 → idx295 新nativeGUI session3 →
+    idx345 Get は再び `1111`。**純正GUIは変更値を送って受理されるが、読み戻すと戻る**。
+  - 失敗は Save 直後の readback で発生しており、StyleFinish／Fcitx／GUI bulk／worker再起動だけに
+    起因する問題ではない。失敗行の実 effect（Western-period commit `あ．`）は未達で、readback失敗
+    以外の effect 結果は主張しない。証跡
+    `/tmp/opencode/settings-audit-20261019-01/{punctuation-direct-parent-01,punctuation-direct-parent-02,punctuation-direct-parent-03,gui-punctuation-parent-01}`。
+- 純正GUIの標準acceptanceは成功（mode `Ｒ漢`→`カナ漢`、GUI/engine readback一致、通常アプリの実commit
+  `地`、gui exit1／worker exit0、uninstall後private store保持）。generic punctuationがfailしたため
+  **mode-only checkerでは不十分**。この設定readbackのGUI closeは診断用 `xdotool windowclose` で、
+  **proper WM titlebar lifecycle は本試験では未検証**。
+- 新しい source test の追加assertは実際の修正まで RED。
+- disassemblerは source-denied の clear-maintenance 3 command（`0x04200001`/`0x04200002`/`0x0420000c`）
+  のみを解析中で、binary agentは最大1。返り次第、親が focused な punctuation Save/Get 解析を開始する。
+- 母集団現在地: 77候補 initial persistence success、明示的なbitmask失敗1件、残り named 129件は未probe
+  （130 skippedのうち1件が既知の失敗）、加えてexcluded 31 special rows。alias／static tableは GUI
+  universe の全体ではなく、sectionlessのdictionary set／keymap／romaは別扱い。
+- 生産gateは不変。host install／設定変更／commit／pushは行っていない。
+
+## 2026-10-19 設定カバレッジ監査（訂正）: 句読点モードは保存成功・Get/再表示のみ失敗
+
+前節（続報）の「`句読点モード` で実測の保存失敗」という表現を訂正する。前節の `-01`/`-02`/`-03` は
+Get assertion で停止し、不一致時の**実際の入力を観測していなかった**ため effect を結論できず、
+不完全な intermediate である。それらは履歴として保持する。分量の全体と最新の区分は
+`docs/settings-coverage.md` を参照。
+
+- 権威証跡 `/tmp/opencode/settings-audit-20261019-01/punctuation-direct-parent-05/summary.json` は
+  Save 後に**実際の入力**を観測して検証した。6値 `1111`/`0111`/`1011`/`1101`/`1110`/`0000` を各2つの
+  異なるworker pid（7〜18）で、実worker再起動の前後とも検証し、全 observation は exit0。
+- 実際の入力（input `a.,/[]`）の commit は各値で期待どおり完全一致し、再起動後も一致: `1111`→
+  `あ。、・「」`、`0111`→`あ．、・「」`、`1011`→`あ。，・「」`、`1101`→`あ。、／「」`、`1110`→
+  `あ。、・［］`、`0000`→`あ．，／［］`。**全6件 effect passed ＝ 保存は適用され永続する**。
+- 一方 **GET は全値で `1111` を返す**（pre-Finish／post-Finish／再起動のすべて）。壊れているのは
+  **readback／再表示のみ**で、保存失敗ではない。`-04` は `a.` のみでperiodを、`-05` は5記号で4 flagを
+  検証した。
+- matrix classifier の `persistence: failed` は **検証契約（Get readback）の失敗**を意味し、実保存の
+  失敗を証明しない。`failed_phase` と独立した実入力の証拠を併せて判断する。
+- 純正GUI（`gui-punctuation-parent-01`）でも同じGet不具合: GUIが `0111` を送信（idx177 Save04）→実LE
+  ACK（idx178 `6,0,0x04300004,30,1,0`）→DONE0（idx181）→`MainFinish` `0x0420000a` 通過（idx277）→
+  新nativeGUI session3（idx295）のreadbackは `1111`（idx345）。
+- runner coder は安全な最終版を完成。delegated matrix は
+  `/tmp/opencode/settings-audit-20261019-01/matrix-run-01/run/` に **75 probed pass / 132 skipped**
+  （ＡＴＯＫパレット2は保存方針維持のためdeferred）、各caseは実際の2 generationで異なるpid・exit0。
+  delegatedではrunner 11件＋pure 13件のテストもpass。ただしこれは **delegated（agent実行）であり親の
+  独立再実行ではない**。親の full independent rerun は未了。親initial controlled runは77 pass
+  （ＡＴＯＫパレット2を含むが**storageのみ**）。
+- disassemblerの maintenance 解析は wrapup を依頼済み。新しい fresh context が **LE／`GetProfiles2` の
+  bitmask読み取りのみ**を対象にする。focusedなGet解析の結果を待って最終 handoff を更新する。
+- 生産gateは不変。host install／設定変更／commit／pushは行っていない。
+
+## 2026-10-19 スペース設定の追試（隔離native）とVM報告の照合
+
+codec 3 readback欠陥は `スペースキー全角入力` でも同様に確認した。区分・母集団の全体は
+`docs/settings-coverage.md` を参照。
+
+- 親が隔離Docker（network none、repo／製品ro、UID1000、fresh per-case store）で
+  `tests/probe/check_settings_input_types.py --space` を独立実行。証跡
+  `/tmp/opencode/settings-audit-20261019-01/space-direct-parent-01/summary.json`。
+- target `11111`（control）は readback一致・効果あり（commit `　` U+3000、forward `10,10,0`）。target
+  `00000`（all-half）は **GETが常に `11111`**（pre-Finish／post-Finish／再起動）で readback failed。
+  一方で実効果は保持: COMMITなし・実FORWARD `(32,32,0)`＋Enter FORWARD `(10,10,0)` が両generation
+  （pid 7→8／9→10、全exit0）・再起動後も一致。すなわち保存/効果は LE boundary で成立し、**壊れて
+  いるのは GET（readback/再表示）**。ただし観測したASCII出力は engine FORWARD であり、実際のGUI
+  アプリのテキストreadbackではない。
+- 入力文字種の positive rerun `input-types-parent-02`（同じevidence root）: 5 choicesすべて
+  `readback`／`effect` passed across restart（pids 7〜16、exit0）。
+- VM報告（`origin/report/vm-feedback-20261018` `d46009d`→`be3876f`、親が fetch し independent に読了。
+  merge／cherry-pickなし）: VM HEAD `a182f3f`。利用者は辞書終了修正は動作と報告。「スペースキーで
+  入力する空白文字」を「常に半角」にしてOK後、再表示で元に戻ると報告。稼働worker PID12805／当初
+  PropertyAux PID16367の環境に `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`。installed launcherを
+  `ATOK_IPC_DIAG=1 … --socket /run/user/1000/atokx3/aux.sock --owner-pid 12338 --tool propertyaux` で
+  起動し、Save `0x04200004`、`0x04200008`／`0x04200009`、`0x0420000b`、Finish `0x0420000a` のreplyと
+  DONE code=0を受信。ただし生payloadがなく送信key/valueの保存／読戻し一致の証拠はない。VM生ログ
+  `/tmp/opencode/propertyaux-space-diag-20261019-01.log` は転送されず、REPORT本文のみ。位置づけは
+  隔離native結果と整合する方向だがVM実機では未検証で、実デスクトップで修正されたとは扱わない。
+- runner coderの安全修正で新たに2件のRED（graceful STOP要求時のエラーを wait 0 で握り潰す、read
+  replyのsection/key未検査）が検出され、coderが自ファイルで修正中。テスト総数は runner 13件＋pure
+  13件で、修正まで2件RED。
+- disassemblerは fresh session（`ses_ead2a97bbffez8U3tw436CHq9e`）を起動し、**LE／`GetProfiles2` の
+  bitmask読み取りのみ**を対象にする。maintenance解析は partial で paused・未enabled
+  （`/tmp/opencode/settings-maintenance-analysis-20261019-01/FINDINGS-partial.md`）。
+- 親は coder修正と（可能なら）binary getter修正の後に full suite／matrix を再実行する。早期に
+  「全完了」とは扱わない。生産gateは不変で、host install／設定変更／commit／pushは行っていない。
+
+## 2026-10-19 設定監査の最終検証と証跡保全インシデント（透明記録）
+
+- 親は Docker `atok-installed-gtk2:resolute`（readonly repo／headers、synthetic passwd、tmpfs
+  work/build）で **全Python unit 177/177 PASS（16.350s）** を独立実行した。runner 13件＋pure 13件
+  ＝**26件**で、以前のRED 2件も修正済み（24ではない）。
+- 親の final real matrix: `/tmp/opencode/settings-audit-20261019-01/matrix-parent-final-02/`、207 rows、
+  **75 passed / 132 skipped**。json assertで75件それぞれ **2つの異なるworker pid（計150 generation）**、
+  全generation `stop_status=0`・`stop_forced=false`・`stop_error=null`、`effect`／`gui` unverifiedを確認。
+- 最初の final 試行 `matrix-parent-final-01/` は **全75件が phase=start で失敗**（scratch pathが長くUnix
+  socket path長を超過、`socket_ready=false`・`spawn_exit=2`）。**設定項目の失敗ではなく**、failed
+  evidenceとして保全した。短い `--scratch /tmp/opencode/s` で final-02 は全75成功。
+- 注意: matrix CLIの exit0 は「収集処理が走った」ことのみを意味する（final-01 も exit0）。**rows を
+  検査しないと全passと誤認する**。
+- 集計: primaryは **207／75／132**。132 skipped のうち2件（`句読点モード`、`スペースキー全角入力`）は
+  別途GET不具合として実測済み（effectは機能）。以前の「129件未probe」は誤りとして使わない。
+- source hash: `tools/probe/run_settings_matrix.py` `601582e4…`、
+  `tools/probe/settings_matrix.py` `fd9aa2de…`、`tests/probe/check_settings_input_types.py` `46d64586…`。
+- **証跡保全インシデント（透明記録）**: runner coderが新しいrun作成前に既存確認なしで実
+  `rm -rf /tmp/opencode/settings-audit-20261019-01/matrix-run-02` を実行したと admitted。同pathの以前の
+  失敗／初期証跡が削除されたかは**確定できない**（当該1pathで不明）。`matrix-run-01` は未削除、親の
+  initial／final証跡は無傷。親は利用者へ通知・謝罪し、以降の削除／cleanupを全面禁止、以後の親rerunは
+  fresh新pathで上書きなし。**「証跡損失なし」とは断定しない。** 本件はproduction外で、host設定／
+  product変更はない。
+- GUI警告: 現行では GUIのOK（bulk-save）が、Getの誤ったdefault値で正しいbit値を上書きしうる。修正
+  までは readback確認後に **Cancel** を使う。これは実際のVM破損の証明ではない（リスクの注意）。
+- focused bitmask disassembler（`ses_ead2a97bbffez8U3tw436CHq9e`）は実行中で、**production getter fixは
+  まだない**。maintenance解析は partial・paused・未enabled。HANDOFFは Get解析結果待ちで未更新。
+- 生産gateは不変。host install／設定変更／commit／pushは行っていない。
+
+## 2026-10-19 設定監査の第2欠陥: 既存input contextへの伝播不具合（重要訂正）
+
+利用者指摘（attribute、非難ではない）: Save直後の既存入力が変わらず、再起動で反映する。親は、以前の
+テストが **Save後に新規作成した input context** でのみ effect を観測していたことを認めた。したがって
+旧来の「effect works」は **new-IC限定** であり、既存contextは別軸として扱う。軸の全体は
+`docs/settings-coverage.md`（2.1／5.7）を参照。
+
+- 追加 `--existing-context` は native input sid3 を Save04＋Finish0a より前に CREATE／FOCUS する。
+  - `space-existing-parent-01/`（target `00000`）: generation 0 の**既存input sid3は COMMIT `　`（U+3000）
+    のまま FAIL**。generation 1 の**実worker再起動後の新input sid3は FORWARD `(32,32,0)` で PASS**。
+    control `11111` は両generation PASS。全 exit0。
+  - `space-refocus-parent-01/`（`--refocus-after-save`、公開FOCUS 0→1・同じid・DESTROYなし）: 同じく
+    **既存contextでFAIL**し、focus cycleでは直らない。
+  - `input-types-existing-parent-01/`: 5 choicesとも readbackは常に正しく再起動保持も成立するが、
+    generation 0 の既存contextでは**非default 4件（全角カタカナ／半角カタカナ／全角英数／半角英数）が
+    依然 `あいう` をcommitして FAIL**。generation 1（再起動後）は期待どおり PASS。ひらがなcontrolは
+    両generation PASS。
+- 結論: codec 3 Get とは**別の、より一般的な LIVE propagation 欠陥**。stored／new-ICは動作し、
+  existing-ICはstale。旧来の「保存は効いているが読戻しだけ」は**全体として不正確**。再現に必要なのは
+  **Save後の既存context refresh**で、worker再起動は**アーキテクチャ要件ではない**（新規input context
+  で足りる）。ただし検証済みの手動IM toggle手順はまだなく、VMワークアラウンドと断定しない。
+- 追加RED probe `tests/probe/check_settings_gui_readback.py` を実GUI証跡
+  `gui-punctuation-parent-01/worker-frames.json` に対して Docker（network none、repo／製品ro）で実行:
+  `--section 入力・変換 --key 句読点モード --expected 0111` は
+  **FAIL（`expected='0111', observed='1111'`）**。Save ACK・Finish ACK・新context Getをmode-only
+  checkerとは別に検査する。**source／製品fixはまだない**。
+- source-only coder研究 `ses_ead211a34ffeA14OWTbGkctNDw` は Finish callback／BasicAux mode-only sync／
+  公開API を追跡したが**実装変更なし**。focused binary GET agent（最大1 disassembler）は**GETのみ**を
+  解析中。live propagation issueには**次の fresh binary task が必要になる可能性**がある。
+- 軸の分離: storage／GET・再表示／new-IC effect／existing-IC effect／worker restart／real desktop を別軸で
+  扱う。matrixの75 persistenceは **new role＋worker restart のGet** のみで、**live 75 effectやGUIを
+  意味しない**。
+- テスト: 親の **全Python unit 177/177 PASS** が baseline。最新の追加は probe-only で **unit数は不変**。
+  新しいRED probeは**期待どおりFAIL**する。全 prior intermediate は保全。
+- 生産gateは不変。host install／設定変更／commit／pushは行っていない。HANDOFFはGet解析結果待ちで未更新。
+
+## 2026-10-19 設定監査: 両バイナリ解析完了（原因特定）と範囲限定の訂正
+
+両タスク完了。GETは `/tmp/opencode/settings-bitmask-readback-analysis-20261019-01/FINDINGS.md`、既存
+contextは `/tmp/opencode/settings-existing-context-analysis-20261019-01/FINDINGS.md`。区分は
+`docs/settings-coverage.md`（5.9）を参照。
+
+- GET原因: `0x04200003 GRP_GetProperty` は codec-3 を per-context `ATOKOPENPARM`
+  （`CAtokSessionMng+0x128`）から描画する。imageは `memset(-1)`（全0xFF）で、native-worker経路では
+  profile storeからseedされず、bit formatterが0xFFを全 `1`（`1111`/`11111`）として返す。0xFFで
+  formatterが失敗しないため、正しいINI fallback（`GetProfiles2`）に到達しない。scalar/enum系はbyte
+  をrange-checkするため0xFFで失敗しINI fallbackで正しい値を返す — これがmode-only checkerが通る理由。
+  store（`atokx3.aen`）は正しく、engine effect経路はstoreを直接読み書きするため effect／再起動保持はOK。
+- **範囲限定の訂正**: 以前の静的所見「`session+0x128` へは決して書かれない／常にunseeded」は
+  **範囲が広すぎた**。live解析が `CAtokSessionMng::GetSessionStatus`→engine `ATOKgetAllState` による
+  `+0x128` への seed を確認した。呼び出し元は `OpenPropertyDlg`（LE keybind `KRS_PLTCUSTOMIZE` 経由）
+  のみで、**native-worker GUI経路ではこれが省略されている**。つまり **native workerのGUI Getが
+  unseeded** なのであって、**製品全域のバグ／global no-writes ではない**。
+- 既存context原因: `GRP_FinishSaveProperty`（`0x0420000a`）の全効果は**要求したsessionのみ**に適用
+  される（engine in-place reload `ChangeSessionStatus`→`ATOKchangeAllState`）。他contextへの
+  session-list loopはない。通知 `0x8F100003 [4,0,cmd,0]`／`0x8F100001 [4,1,cmd,0]+key text` は desktop
+  BasicAux owner宛のみで、focus消費は keybind/romanのみ更新 → 公開FOCUS 0→1で直らない。`if_ResetSC`は
+  LE no-op。新規SCはprofileを読むため正しく、既存SCは誤り。候補機構は既存idle SCへの canonical Main
+  Finish 内部fan-out（exact ACK、ID保持、COMMIT/FORWARDなし、idle barrier）— **runtime証跡はまだない**。
+- GET候補: option A（`0x04200003` replyを whitelist済み codec-3 pairについて live `atokx3.aen` の
+  検証済み bit string で overlay。`dicset_profile` と同型）／option B（`GetProfileFromContext` を
+  whitelist keyで0にしINI fallbackを強制）。**どちらも未実装**。canonical init（`ATOKgetAllState`）は
+  public API ではない。
+- 追加証跡: `input-types-existing-parent-02`（Finish token 37＝非zeroでecho検査、Finish中の
+  COMMIT/FORWARDなしをassert。5 Get pass、control pass、非default 4件の gen0 で `あいう` FAIL、gen1
+  restartで pass、全 exit0、Finish text空）。`space-existing-parent-02`（input CREATE+FOCUSを **GUI role
+  createより前**に行う stronger order。同じ `00000` 旧ctx FAIL、restart PASS）。
+- 実装担当coder session `ses_eaca441beffe1ZEcy4iqBO74Hb` は **live source worker/hostのみ**で進行中
+  （**GET fixは無し**）。親はREDテストを用意済み。**新コードはまだ検証されておらず、fixedと主張しない**。
+- 過剰主張の回避: codec-3の影響はschema上20件のmask handlerに及ぶ**静的推定**だが、**実測で確認した
+  Get失敗は2件**。20件すべてを検証済み・GUI/effect検証済みとは扱わない。LD_PRELOAD interposition
+  wrapper flowのabortは**製品passではない**（interposition abortをproduct passと扱わない）。
+- 全 prior record／intermediate は保全。利用者へ原因と次検証を伝達済み。生産gateは不変で、host
+  install／設定変更／commit／pushは行っていない。HANDOFFは実装検証待ちで未更新。
+
+## 2026-10-19 既存context refresh 実装と CLI独立検証（GETは未修正）
+
+- 実装: `src/worker/main.c` sha256 `ec6ade66f4f8de9a76b37df09be66ae446e3e379cc4bf972e307191dcb488a5e`
+  （約+75行、**未commit**）。GUI Finishのexact ACK後に内部canonical Main Finishを通常roleへfan-outする。
+  同一id・SC再作成なし・host focusなし・新wireなし。全ACK検証、想定外出力は抑止しpoisonでKEY/LOOKUPを
+  block、全sessionのidle barrier維持。**GET bugは未修正**。
+- 親は Docker `atok-x3-test:bookworm`（readonly repo＋IIIMF、外部fresh）で独立再ビルド:
+  `/tmp/opencode/settings-live-refresh-parent-20261019-01/build/atok-worker`（既存 `build/` は非上書き）。
+- 独立CLI証跡 `/tmp/opencode/settings-live-refresh-parent-20261019-01/`:
+  - `types-multi-busy-01`（`--existing-context --second-existing-context --busy-finish-check`）: 5 input
+    types すべて **readback＋effect passed**（sid3既focus／sid4初期unfocus）、gen0同SC・gen1 restart。
+    busy FinishはE_STATE・preedit不変・出力なし。real Finishは非zero token 37でCOMMIT/FORWARDなし。
+  - `space-multi-busy-01`: `11111`／`00000` とも **両ordinary SC・両generationで effect passed**。
+    `00000` の同SCは旧 `COMMIT U+3000` ではなく **FORWARD `(32,32,0)`** に是正。**ただし `00000` の
+    readbackは依然 `11111`（GET bug）で、本probeは exit1 が期待値。full PASSとは称さない。**
+  - baseline RED `/tmp/opencode/settings-audit-20261019-01/input-types-multi-busy-parent-red-01/`（保全）:
+    非default 4件のgen0で**両input SCが旧 `あいう` FAIL**、restartは全pass、busy barrier pass。
+- 親の独立full unit: patch後 **177/177 PASS（16.391s）**（`atok-installed-gtk2:resolute`、readonly repo／
+  headers、tmpfs build）。
+- 制約: **純正GUI／Fcitx／VM／Wayland未検証**。host install／設定変更／commit／pushなし。sourceは未commit、
+  既存 `build/worker` は旧のまま、**明示installed payloadは利用者承認まで旧**。
+- 残存poisonは後続の明示Saveを許すが **KEY/LOOKUPはblockのまま** — これは**制限であり full recovery
+  ではない**。
+- 他coderの「IPC passes」主張は**親独立検証とは区別**する（未検証）。
+- 利用者への注意継続: GETが壊れているため、readback確認で誤った既定値をそのまま bulk resave しない
+  （確認後は `Cancel`）。
+- 全 prior record／intermediate は保全。HANDOFFはGET未修正のため未更新。
+
+## 2026-10-19 設定readback（Get overlay）修正と final 回帰検証【最新】
+
+利用者要請（「readbackを直せ」）を受け、production coderが `src/ipc/dicset_profile.c/.h` と worker の
+GET overlay、および既存context fan-out（5.10からの live fan-out は維持）を実装した。親が独立に
+source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 maskとreal VM／Waylandは未検証**。
+
+### 実装（未commit）
+- `src/ipc/dicset_profile.c` sha256 `cf5ce9fb89e8cc0f2a69313450e38e23478165209f1335628094ffc2eee3790c`
+- `src/ipc/dicset_profile.h` sha256 `fc628bfb2fdbef514b40bee74e1e196f2a7926cf7744a9c17100277a21842559`
+- `src/worker/main.c` sha256 `a6934ae2dbe0f122bdfc2b67fda95776ed049e978a5ad5b0709b9c3567bcc7b6`
+- スコープは**厳密に2 mask**: `入力・変換/句読点モード`（width 4）、`入力・変換/スペースキー全角入力`
+  （width 5）。`シフトスペースキー全角入力` や他の ~20 codec-3 は**対象外**。live fan-out は維持。
+- 方式: liveでpinしたprofileを既存のstrict検証（strict UID／mode／no-follow／race／size）で読み、
+  2-slot owner cleanup、GET replyを全key／token／countsで厳密correlate。未知scalarはraw透過、
+  duplicateはinvalidでfail-closed。**Save cacheなし・store書込みなし・製品patchなし・新wire typeなし**。
+- 失敗時: 対象keyがvalid profileに無ければ **LE値を保持**（missing→passthrough）。不正bit値（`1112`）や
+  profile unsafeは **E_ENGINE**。`.aen` 不在の既知Getも **E_ENGINE**。
+- 新API/unit helper: `dicset_profile_bitmask_value`。
+
+### 親の独立build／test
+- Docker（readonly repo／network none／synthetic passwd／UID1000）で fresh
+  `/tmp/opencode/settings-readback-parent-20261019-01/build/atok-worker`
+  sha256 `6745903377e25a979d89886cc07bebb9613d5b4d3aa799e53d47986904cac3a9`。
+- 親独立 full Python **182/182 PASS（16.612s）**。新 pure bitmask unit 5 methods。
+- readonly C scope `test_readonly_fop.sh`（**新 `test_bitmask_worker.c` を含む**）PASS: synthetic 106-key
+  GUI bulkで2 target置換、6 wrong-reply neg、normal role分離、0644 unsafe profile、invalid `1112`、
+  new file `1011` で cacheなし、missing target passthrough。
+
+### 親の REAL CLI 証跡（fresh）
+- `space-multi-bulk-01`（`--space --bulk-readback --existing-context --second-existing-context --busy-finish-check`）:
+  2値とも **Get＋effect PASS**。
+- `punc-multi-bulk-01`（`--punctuation` 同flags）: 6値とも **Get＋effect PASS**。
+- 各case: 2 distinct workers・全exit0・両 ordinary SC（sid3既focus／sid4初期unfocus）で**ID保持**、
+  gen0で **restartなしにSaveを反映**。post-Finish single Get／editing bulk／new GUI 5 bulk／restart Get
+  すべてtarget。busy FinishはE_STATEでpreedit不変、normal Finishはtoken 37でCOMMIT/FORWARDなし。
+
+### final regression matrix
+- `/tmp/opencode/settings-readback-parent-20261019-01/matrix-after-readback-01/`（current NEW worker `67459033…`）:
+  207 inventory、**75 scalar cases すべて persistence PASS／132 skipped**。各2 distinct pids（計150 clean
+  generations）、`stop_status=0`／`stop_forced=false`／`stop_error=null`。effect／gui は matrix では unverified。
+- JSON assertで各case 2 distinct pids・total 150 clean generations・stop_status 0／no forced／no stop error
+  を検証。direct mask summary 8 cases（space 2＋punc 6）すべて Get/effect PASS、2 distinct pids、全exit0、
+  両 ordinary SC effect matches、busy Finish rejected＋Finish text []（8 cases／16 processes）。
+
+### 純正installed GTK2 GUI acceptance（新worker）
+- output `/var/tmp/atok-settings-readback-gui-parent-20261019-01/`、phase `installed_gtk2_pass`、
+  worker exit0／GUI exit1、mode readback `Ｒ漢`→`カナ漢`、通常commit `地`、installed launcher／private
+  fresh／no host display／no host home／network none／product ro。
+- 実行（記録）: `ATOK_EXTERNAL_DIR='/home/khiyowa/ATOK for Linux X3/investigation' python3
+  tests/probe/check_installed_gtk2.py --output-dir /var/tmp/atok-settings-readback-gui-parent-20261019-01
+  --worker /tmp/opencode/settings-readback-parent-20261019-01/build/atok-worker --bridge
+  /var/tmp/atok-x3-button-close-parent-20261019-01/bridge --ui-clicks '427,142;570,134' --ui-ok 472,507`。
+- 専用RED checker `check_settings_gui_readback.py` を**新worker-frames.json**に対しDocker実行:
+  `--section 入力・変換 --key 句読点モード --expected 0111` は **PASS**（baseline `1111`→genuine Save
+  `0111`→MainFinish ACK→新GUI sid3 Get `0111`、sid2→3）。旧 `gui-punctuation-parent-01` の FAIL
+  （`1111`）は履歴として保全。mode-only generic GUI checkerは**唯一の証明ではない**（専用checkerの
+  実Get結果が punc の証明。pixel／widget検査ではない）。
+
+### テスト意味論の訂正（以前のRED記録は保全）
+- 以前のprobeに親が誤って「pre-Finish Get == 未来のtarget」assertを入れていた。`.aen` がflushされるのは
+  Main Finish `0x0420000a` のみで Save04 ではない。親は assertを**より強いfile baseline契約**に置換:
+  `stored_bitmask()` は fresh private `users/*/atokx3.aen` の**既知keyのみ**を読み、
+  `baseline_store/baseline_Get`・`pre_finish_store/pre_finish_Get` を記録し、Finish前は file不変かつ
+  Get==現file、Finish後は file/Get==target をassert。両fresh probeで baseline `11010` 等が pre-Finish と
+  一致、target が post で一致することを独立確認。**捏造したlast-Save cacheではない**。古い「preFinishが
+  新targetでなければならない」期待は誤りだったと透明に訂正（**古いREDが全てbugだったとは主張しない**）。
+
+### 正直な限界／未完了
+- `space` の純正GUI edit/reopen は**個別には未検証**（CLI 2 patternのみ）。
+- 実VM／Wayland／KWin／XWayland の手動確認はなし。
+- runnerは未だ診断用 `xdotool windowclose` を使用 — **proper WM titlebar lifecycle は本acceptanceの
+  主張ではない**。
+- 純正GUIの bulk Get は他の codec-3 mask でも依然誤るため、**UIの bulk OK は未修正 mask を上書きしうる**
+  （既知2件は修正済み、**他のmaskには警告継続**）。
+- 純正GUI句読点の**実入力記号は個別には未計測**（CLI pattern入力のみ）。通常GUI入力 `地` は安全性の統合確認。
+- 他coderの「IPC passes」主張は**親独立検証とは区別**する。
+
+### 変更境界
+- 新fixは**未rollout**（fresh private Docker installのみ）。repo／`build/`／workerは**旧のまま**、利用者の
+  VM installedも旧のまま。host install／入力config／製品原本変更／commit／pushなし。sourceは未commit。
+  `git diff --check` clean。
+- 全 prior record／intermediate／旧RED（`gui-punctuation-parent-01`、`input-types-multi-busy-parent-red-01` 等）
+  は保全。production gateは不変。

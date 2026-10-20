@@ -118,3 +118,27 @@ int dicset_profile_userdic_value(const dicset_profile *p,const char *section,
     *out=value;
     return 0;
 }
+/* Read back one verified codec-3 bitmask item as the exact ASCII bit string the
+ * profile store holds. Only the two empirically confirmed (section,key) pairs
+ * are recognized; every other pair is "unknown" (1), never an excuse to invent
+ * a default. A recognized key whose stored value is the wrong width or is not
+ * purely binary is a hard error (-1) so the caller fails closed instead of
+ * serving a fabricated or all-ones string. *out is only written on success. */
+int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
+                                 const char *key,const char **out)
+{
+    if(!p||!section||!key||!out)return -1;
+    size_t width;
+    if(!strcmp(section,"入力・変換")&&!strcmp(key,"句読点モード"))width=4;
+    else if(!strcmp(section,"入力・変換")&&!strcmp(key,"スペースキー全角入力"))width=5;
+    else return 1;
+    for(const entry *e=p->head;e;e=e->next) {
+        if(strcmp(e->section,section)||strcmp(e->key,key))continue;
+        const char *v=e->value;size_t n=strlen(v);
+        if(n!=width)return -1;
+        for(size_t i=0;i<n;++i)if(v[i]!='0'&&v[i]!='1')return -1;
+        *out=v;
+        return 0;
+    }
+    return 1;
+}
