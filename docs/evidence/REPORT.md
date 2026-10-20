@@ -5052,3 +5052,266 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
   `git diff --check` clean。
 - 全 prior record／intermediate／旧RED（`gui-punctuation-parent-01`、`input-types-multi-busy-parent-red-01` 等）
   は保全。production gateは不変。
+
+## 2026-10-19 電子辞典・同音語用例の別窓表示の検討開始
+
+- 利用者より設定修正後に「動くようになった」との報告。HEADは `b7fe83e`。
+  エージェントが実デスクトップで再検証したという意味ではない。
+- 新たな要請は、純正設定GUIで「乗換案内 駅名電子辞典」「単漢字情報」を追加し、未確定の
+  「つ」→「津」で両辞典の応答を調べ、HTMLを表示できる別窓を設計すること。
+  現行用例処理の撤去、アドオンの実装変更、ホスト設定変更はまだ行わない。
+- 製品同梱ヘルプをCP932で読んだ。`pr_douongo_drmouse.html` の自動表示条件は「反転カーソル」を
+  合わせてしばらく待つことで、pointer hoverだけを指していない。表示設定は「する」と「する（自動）」が
+  別で、Endは表示だけでなくページ送り・同音語との切り替えにも使われる。正確な1秒はヘルプから未確定。
+- 現行 `atok_adapter.c` の `0x88100003` は同音語用例で、未知AUXを電子辞典HTMLとして出力する処理はない。
+  `engine.cpp` は意味・用例を `CandidateWord::setComment()` へ流している。
+- Docker内Fcitx 5.1.19-1の公開headerとupstream tag 5.1.19を確認。
+  `CandidateWord` にhover callback、ClassicUIの公開addon APIに候補行の位置取得口はない。
+  ClassicUIのhoverは内部の反転表示であり、`InputContext::cursorRect()` はアプリの入力位置である。
+  Waylandのinput-method popup／overlay surfaceと、別processの通常Qt窓を同一視しない。
+- 設計案は `docs/electronic-dictionary-popup-design.md`。選択中候補の静止判定、HTML描画、
+  候補窓への追従を分離し、取得データの検証・世代管理・focus保持・資源読込み制限を受入条件にする。
+  heartbeat snapshotごとの `candidateGeneration_` 更新を、そのまま静止判定に使わない。
+- Qtは採用候補。既存 `atok-installed-gtk2:resolute` 内の `pkg-config` ではQt6Widgets／Qt6WebEngineWidgetsが
+  未登録だった。Qt UIのビルド・実描画はまだ未検証で、追加依存の導入もしていない。
+- ここまではAPI・ヘルプ・sourceの調査であり、指定2辞典の実応答取得成功を主張する記録ではない。
+  実製品の隔離調査は別途記録する。製品由来のHTML・バイナリ・辞書はgitへ収録しない。
+
+### 電子辞典の隔離実測：駅名本文1件のみ、単漢字情報は未取得
+
+- coder証跡 `/var/tmp/atok-edict-tsu-investigation-20261019-01/deliverable-partial-01/`。
+  `result.json`、GUI追加・チェック画面、入力画面、raw AUX、UTF-16LE payload、入力フレームを管理外に保存。
+  初回fresh private storeに純正GUIで両辞典を追加し、そのコピーで入力試験を実施。
+  network none／製品ro／host display・実home不使用。実ホームの設定変更は行っていない。
+- 親は `genuine-gui-both-enabled.png` で日本語辞典の駅名・単漢字両方のチェックを確認。
+  英語辞典側にも駅名辞典のチェックがある。これを「両本文取得」の根拠とはしない。
+- raw traceの `0x8c100003` は8整数／5文字列で、`j_ekimei.drt`・`atokki.drt` のpathを含む。
+  続く `0x8c100004` は7整数／4文字列で、文字列0が「津」、文字列3が駅名本文321 UTF-16単位。
+- 親がDocker内で生callbackの文字列3をUTF-16BEとして復号し、保存済みUTF-16LE payloadと完全一致を確認。
+  642 bytes、SHA256 `bfdd0fd48018c4cc8c55bb148cff494d772d0e725381dc023f015974629e27c9`。
+  津の読み・ローマ字・住所・鉄道会社・路線参照・外部地図リンクを含む。地図URLにはアクセスしていない。
+- 本文は汎用HTMLだけではない。`EXT01`／`EXT02`／`I1`／`I2`／`URL` と `A` を含むATOKの書式。
+  外部地図のURLと、路線名をhrefにした辞典内リンクを区別する必要がある。
+  設計案に「ATOK書式→検証済み表示用構造→限定HTML等」の変換層を追加した。
+- 入力は `tsu`→Space→1.5秒待機→End。自動表示とEndによる表示を分離した計測ではなく、
+  「1秒の自動表示を実証」とはしない。親も `worker-frames-at-end.json` にtype102 COMMITがないことを確認。
+- 単漢字情報の本文は未取得。別の検索ランタイムでは設定GUIの辞典一覧が空に見え、電子辞典callbackも
+  出なかった。原因未確定であり、未対応や非ヒットの証明ではない。
+- 親のRED checker `/tmp/opencode/check_edict_tsu_contract.py` は両辞典の実本文を要求し、
+  このpartial証跡へのDocker再実行でも `AssertionError: 単漢字情報`。全体の受入は未達。
+  辞典切り替え要求に対象を限定した解析をdisassemblerへ委譲した。親・coderは逆アセンブルを行わない。
+- production source、既存用例処理、ホスト設定は変更なし。設計文書と本REPORT追記のみ。
+
+### 電子辞典追試の前提確認：再表示試験用コピーでの空値保存
+
+- 準備資料 `/var/tmp/atok-edict-followup-prep-20261019-01/PREP.md`。coderは新たなGUI検索・binary解析をせず、
+  実行元とコピー先、既存helperの履歴・trace worker再ビルド手順を整理した。
+- 親もDocker内のreadonly mountで、GUI保存元 `install-root-07` と成功した検索用コピー `install-root-09` の
+  aenを照合。両方とも17626 bytes、SHA256
+  `79850fc96c91b5baa81e42e88a5ffa0feb113030f854b7c9079a028e6241f831`。
+  `[辞書引き]` の検索は「する」、日本語辞書１は `ON,1,j_ekimei.drt`、２は `ON,1,atokki.drt`。
+  検索用コピーに両設定が残っており、単漢字本文未取得を保存消失と同一視しない。
+- 親が `tsu-search-03/worker-frames.json` を独立確認。request29のGet reply `0x04300003` は
+  日本語辞書１／２が空、その後request53のSave `0x04200004` も同じ空値を送っていた。
+  再表示試験用コピー `install-root-10` のaenは17577 bytes、SHA256
+  `b3c2f543dcea33804ea121838d6d30a4fee774cd539187a8a56286f852d38f98` で、両辞典値が空になっていた。
+  **空表示は保存前のGetに既に存在し、その後のOKが空値を保存した**。原因自体はまだ未解明。
+- これは新規の試験用コピー上の結果であり、正常な元store・検索用コピーや実ホームを上書きしたものではない。
+  読み戻し確認のみならCancelを使うという既存の注意を維持する。正常な設定を保ったコピーで追試する。
+
+### 辞典切り替え要求の特定（静的解析、実LE追試前）
+
+- disassembler成果 `/var/tmp/atok-edict-switch-analysis-20261019-01/FINDINGS.md`。
+  Docker内binutils、network none、製品ro。親・coderは逆アセンブルを行っていない。
+- BasicAux `BSELD_Dialog::aapSvlSelectDic(int)`（0x8067fa4）が送る公開要求は、index1のAUX SET
+  `0x8c000002`、整数 `[5,1,command,非zeroのseq,辞典index]`、文字列 `[選択先のUTF-16辞典path]`。
+  製品メニューは現在と異なるindexだけを送る。今回のmetadataの駅名はindex0、単漢字はindex1。
+- metadata `0x8c100003` のcount・選択index・各enableと、本文 `0x8c100004` の複数segmentの形状が
+  製品clientの処理と整合することを同agentが確認。未知argの意味は確定扱いにしない。
+- Endに対応する `0x8c100005` は製品viewerのローカルページ送りであり、辞典選択ではない。
+  原理上設定を再保存せず切り替えられるが、server側の再送動作は静的には未証明。
+- RED checkerが依然要求する「単漢字情報の実本文」を得るため、coderへ同一SCでの公開SET追試を委譲した。
+  新規の管理外診断ソース・成果先のみを使い、本番workerの認可範囲・IPCを拡大しない。
+
+### 辞典切り替えの初回追試は実LE起動前に停止／診断fixtureの誤りを検出
+
+- `/var/tmp/atok-edict-switch-probe-20261019-01/BLOCKED.md`。計測workerはbuildできたが、
+  不要な隔離installerを経由したため `/tmp/opencode` の容量不足でinstall中に停止。
+  SET未送信・実LE未起動であり、辞典切替や単漢字の動作失敗を示す証拠ではない。
+  旧証跡・試験storeは削除せず保持した。
+- 親のsource reviewで、同診断ソースの `path_units` が32bit `int` 配列なのに16bit `UTFCHAR*` にcastされている
+  誤りを発見。parent RED `/tmp/opencode/check_edict_switch_path.py` が実C宣言をgcc -m32で検査し、
+  index1で actual0000／expected006f と失敗することをDocker内で確認した。
+  build済みworker `c2ea9e…` は正しい要求を送る診断として使わない。まだ製品へ送信されていない。
+- coderへ、新規の管理外コピーで型を修正して上記REDをGREENにし、既存CLI試験と同様のdirect native workerで
+  一度だけ追試するよう委譲した。追加GUI・staging・installerは不要。`/var/tmp` に小さいprivate store／出力を
+  作り、network none・製品ro・peer UID・pinned store検査は維持する。ホスト設定の変更ではない。
+
+### 電子辞典追試の最終結果：同じ未確定「津」で2辞典の実本文取得PASS
+
+- 成果 `/var/tmp/atok-edict-switch-direct-20261019-01/`、結果 `run-01/result.json`、
+  原文 `run-01/payloads/`、生callback `run-01/raw_aux_trace.log`、完全log `worker-trace.log`、
+  実IPC `ipc.jsonl`、Docker command、修正差分と `FOLLOWUP.md` を管理外に保存。
+  途中partial・ENOSPC・不正fixtureの証跡は削除・上書きしていない。
+- 純正GUIで追加・保存した `install-root-07` のstoreを新規コピーした。GUIの再表示／OK保存は行わず、
+  direct native workerをDocker（network none、製品／runtime ro、UID1000、private store/socket）で実行した。
+  今回はstaging・installerを使わず、容量不足の境界変更やホスト設定の変更も不要だった。
+- 診断workerは `f318f2e4696a84f7ff9f191d1794b01bcbe449aa8af73550ba85e9c2f3963149`。
+  外部診断コピーのpath配列を `UTFCHAR[]`＋末尾NULにし、char_lengthはNULを除く長さとした。
+  親の `/tmp/opencode/check_edict_switch_path.py` をDocker内gcc -m32で再実行し、実配列と長さが
+  要求先pathに一致することをPASS確認。旧 `c2ea9e…` とは別artifactである。
+- 同一ordinary SC（session1）で `tsu`→Space→End。駅名bodyを受けた後、公開IIIMF `IM_EventAuxSet`、
+  BasicAux index1、`[5,1,0x8c000002,1,1]`＋`/opt/atokx3/share/systemdic/atokki.drt` のUTF-16を1回送信。
+  その後に単漢字bodyが返った。両方を一括返信する方式ではなく、辞典を選択して本文を取得する方式。
+- 駅名本文: 321 UTF-16単位／642 bytes、SHA256
+  `bfdd0fd48018c4cc8c55bb148cff494d772d0e725381dc023f015974629e27c9`。
+  読み・ローマ字・住所・鉄道会社・路線参照・外部地図リンク。地図は開いていない。
+- 単漢字本文: 266 UTF-16単位／532 bytes、SHA256
+  `53e01cc53a174edda8ba2a8a1ee4b9e05f198c11d358bd03f6527dcad5825ee4`。
+  対象字「津」、音読みシン、訓読みつ、部首さんずい、9画、文字コード等を含む。
+  `KWIC` の独自タグ、タグ外の改行・全角空白もあり、通常HTMLへそのまま渡さない設計を維持する。
+- 親の独立検証: 両本文の生callback文字列3を復号し、保存payloadと完全一致・上記hash一致を確認。
+  両callbackの見出しは津、station body時刻 < SET要求時刻 < kanji body時刻。
+  `/tmp/opencode/check_edict_tsu_contract.py`（2タイトル・異なる実本文を要求）のDocker再実行もPASS。
+- 親が実 `ipc.jsonl` を全件検査: COMMIT(type102)／FORWARD(103)／ERROR(104)なし、全DONE成功。
+  Space後・End＋切替後のpreeditは「津」、診断前後のadapter fingerprintも一致。
+  worker exit0。aenの現在ファイルも親がhash照合し、保存元・検索前・検索後すべて
+  `79850fc96c91b5baa81e42e88a5ffa0feb113030f854b7c9079a028e6241f831` で不変。
+- 限界: CLIでは `visible=0` の変換中preeditに対するEnd検索と辞典切り替えを検証した。
+  候補窓へのpointer hover、正確な1秒自動表示、Qt描画、native Wayland／XWaylandの横配置・focus保持は未検証。
+  設定GUIでの空リストGet／OK上書き問題は未修正。外部の診断workerでの成功であり、本番アドオンの
+  AUX受付範囲拡大・IPC追加・用例表示撤去・host install／設定変更・commit／pushは行っていない。
+- 最終設計は `docs/electronic-dictionary-popup-design.md`。ATOK書式の変換と安全なリンク処理、辞典タブ、
+  遅延表示の世代管理、候補と詳細の相対配置を分離する。全設定・全辞典の互換完成は主張しない。
+
+## 2026-10-19 電子辞典の設定再表示：空リストGetの調査・修正開始
+
+- 利用者が別窓実装より先に本件の調査と、可能なら修正まで進めるよう依頼した。
+  HEADは `b7fe83e`。既存のREPORT変更・別窓設計・削除状態のAGENTS・swapは保持する。
+- 親のRED `/tmp/opencode/check_edict_readback_acceptance.py` をDocker内で保存済みの
+  `tsu-search-03/worker-frames.json` に適用し、`日本語辞書１` の値が空で失敗することを確認した。
+  保存済み証跡に対する失敗であり、新たな実LE再現と混同しない。
+- 実GUIの要求は「検索」＋日本語辞書１〜３０＋英語辞書１〜３０の計61キー、
+  request `[5,62,0x04200003,16,61]`、reply `[7,123,0x04300003,16,1,0,61]`。
+  「検索」は正しい「する」、60個の辞典値が空で、後続OK保存も空値を送っている。
+- 取得・保存codecと原因のbinary解析を指定disassemblerへ、独立した直接CLI再現helperの作成を
+  指定coderへ委譲した。まだproduction sourceは変更していない。
+- 親の修正前baseline: Docker内Python unittest 182/182 PASS（16.838秒）。最初の試行は
+  `IIIMF_SOURCE_DIR` 未指定によりbuildテスト1件が失敗したが、同envを外部readonly headerへ指定して全件再実行した。
+  ホストへの依存追加・実ホーム操作・既存証跡の削除・追加インストールは行っていない。
+
+### 新規直接再現と合成worker回帰RED
+
+- 正しいGUIと同じ61キーでの新規再現は `/var/tmp/atok-edict-readback-repro-20261019-02/`。
+  親の既存worker `67459033…`、正常なGUI保存元root07由来のstoreコピーを使用。
+  単独の日本語辞書１、およびbulkの辞典値が空になることを観測、worker exit0、aenは前後不変。
+- 最初の `...-01` のhelperは10以降の番号を一文字で生成しており、重複・非正規キーを含んでいた。
+  親が確認して `/tmp/opencode/check_edict_bulk_keys.py` のREDで検出し、coderが新しい `...-02` へ
+  生成方法を修正して再実行した。元の誤ったbulkは実GUI再現の根拠にしない。単独キーの空値は別途観測している。
+- 親が `tests/unit/test_edict_readback_worker.c` に合成profile＋空のLE応答による回帰REDを追加した。
+  Docker内gcc -m32、実workerの `aux_get` を呼び、日本語辞書１の空値で期待どおり失敗する。
+  role隔離、返信の対応付け、不正profile権限、live変更も試験する予定。製品本文・辞書資産は含めない。
+  初回linkはfixtureのwire_put不足、次はsynthetic passwd未mountで失敗したが、両者を直して本来のREDを確認した。
+  production実装の変更はまだない。
+
+### 2026-10-20 解析結果と修正方針の確定
+
+- 指定disassembler成果 `/var/tmp/atok-edict-readback-analysis-20261019-01/FINDINGS.md`。
+  `GRP_GetProperty` はcontext読取がhandledならINI fallbackを使わない。電子辞典のformatterは
+  path slotがNULLならfallbackを許すが、非NULLの空文字ならhandled成功のまま値を設定しない。
+  これで保存済みの辞典が空値として返る経路が成立する。
+- contextのDrmIF登録枠がどの初期化instanceから来たかは静的には未確定。profile open失敗か別instanceへの
+  配線かを完全に特定したとは主張しない。一般的なcontext初期化修正・公開APIでの再取得方法は未実証で、
+  入力contextへダミー入力を注入して回避しない。
+- 確定した製品Get形式は `ON,1,basename,` または `OFF,1,basename,`（末尾カンマあり）。
+  保存値は `ON,1,basename` の3項目で、素通しでは正しいGUI応答にならない。空スロットとOFFも別物。
+  profileの「検索」は修正対象外。60キーは全角十進表記１〜３０（日本語／英語）。
+- 親のRED checkerとC fixtureの期待値をこの根拠に合わせ、末尾カンマまで厳密にした。
+  C fixtureにはLEが古い非空値を返す場合の上書き、OFF、明示的空値による削除も追加した。
+- workerのAUX文字列から製品への変換は長さを使ってNUL終端を追加するため、元の末尾NUL未確保は
+  本件の直接原因ではない。関連のないtransport変更は行わない。
+- 指定coderへ、既存のprofile補正と同様にlive pinned aenから認可済みGUI向けの既知60項目だけを
+  製品形式へ整形する実装を委譲した。通常role、他の設定、Save経路や認可範囲を拡大しない。
+  別coderは管理外の既存staged payloadをroで使う最小GUI受入を準備し、追加installerや/tmp容量不足を避ける。
+
+### 電子辞典Get補正の最終実装と親独立検証【2026-10-20 最新】
+
+#### 実装と境界
+
+- 指定coderが `src/ipc/dicset_profile.c/.h` と `src/worker/main.c` を変更した。
+  `[辞書引き]` の日本語辞書１〜３０／英語辞書１〜３０のみを認識する共通validatorを使い、
+  GUI／native GUI role限定でlive pinned aenから応答を補正する。通常role／検索／他sectionは不変。
+- 保存形式は空値、または `ON/OFF,1,basename.drt`。ID1、長さNAME_MAX以下、先頭dot不可、
+  basenameはASCII英数字・dot・underscore・hyphenのみで末尾 `.drt`。不正path／追加fieldは拒否する。
+  この保守的範囲外の追加辞典・非ASCII名・別IDまで互換完成とは主張しない。
+- 製品Getに合わせて末尾カンマ付きへ変換する。OFFをONへ戻さず、明示的空値は古い非空LE値も消す。
+  missing keyはLE値を保持。現在のファイルから毎回取得し、Save cacheや保存値の直接書換えはしない。
+  `dicset_profile_edict_value` のflag出力はprofile所有の**全文字列**への参照であり、独立したtokenではない。
+  呼び手はprefix比較を行い、profile解放前に応答を所有コピーする。
+- request／replyのcommand・token・counts・status・section・全key順序・重複を確認してから差し替える。
+  token16だけに固定せず単独Getも扱い、既存token5〜14の辞書セットgateは緩めていない。
+  60本の所有bufferを別管理して成功／エラーとも解放する。既存のUID・権限・nofollow・race・size検査を維持する。
+- 途中実装はtoken16に固定、非空LE値を上書きしない、空とmissingを同一扱いなどで親REDに失敗した。
+  修正後もworker側の重複validatorが３０を取りこぼし、親の値比較で失敗。validatorを共通化して解消した。
+  途中の失敗を成功扱いにはしていない。caster／NULを含む以前の別診断の誤りとは別件である。
+
+#### build・単体・既存機能の回帰
+
+- coder最終build `/var/tmp/atok-edict-readback-final-20261020-01/build/atok-worker`。
+  親もrepo ro・外部IIIMF header ro・network none・UID1000のDockerで独立buildし、
+  `/var/tmp/atok-edict-readback-parent-build-20261020-01/build/atok-worker` と完全一致した。
+  SHA256 **`80025619ab58f1b7210844f81dd2e30fda3a7cc79f4d39015f25ad06351fb7ac`**。
+- 親再実行: `IIIMF_SOURCE_DIR=/iiimf python3 -m unittest discover -s tests/unit -p 'test_*.py'`、
+  `atok-installed-gtk2:resolute` のreadonly source／tmpfs buildで **182/182 PASS（17.071秒）**。
+- `tests/unit/test_readonly_fop.sh` の全C suiteをbookwormで親もPASS確認。
+  新 `test_edict_readback_worker.c` を同suiteに登録済み。日本語／英語30枠、123返信文字列、
+  60個の非空差し替え、全角１０／３０と不正alias、通常role隔離、返信不一致、profile権限、
+  live変更、OFF、明示的空値、不正basenameを検査する。
+  新C fixtureを別途 `-fsanitize=address,undefined`・`ASAN_OPTIONS=detect_leaks=1` でもPASS確認した。
+  coderが報告したexec権限の停止は、親のexec付きtmpfs mountでは再現せず、正しい実行条件で全件通過した。
+- 親buildで従来の `check_settings_input_types.py` も再実行。
+  `space/` の2例、`punctuation/` の6例が readback／effect PASS。
+  いずれも既存2context・bulk Get・busy Finish保護・generationごとの新workerを含む。
+  75件matrix全体は今回再実行していない。過去のmatrix結果を新workerの再実行結果とは記載しない。
+
+#### 実LEの直接Getと、純正GUIの再表示・保存
+
+- 直接Get証跡: `/var/tmp/atok-edict-readback-final-20261020-01/run-01/`。
+  native GUI role、正確な61キーbulk／単独Getで末尾カンマ付きの値を取得。worker exit0。
+  aenは前後 `79850fc96c91b5baa81e42e88a5ffa0feb113030f854b7c9079a028e6241f831` で不変。
+  bulkキーchecker／readback checkerともPASS。登録済み3枠と残り空枠を実storeと照合した。
+- 親のGUI受入REDは `/tmp/opencode/check_edict_gui_reopen.py`。既存staged payloadをro mountし、
+  新private HOME/store、private Xvfb／openbox、genuine Fcitx menu action・PropertyAuxを使う。
+  installerの再実行はせず、旧store・製品・ホスト設定を書き換えない。
+- 最初のGUI RED試行はstageのlauncherがmode0664で安全検査に拒否されたためwindow前で停止した。
+  stageやguardは変更せず、同じlauncher／JSONのprivate copyだけをinstaller相当の0644としてro mountした。
+  `/var/tmp/atok-edict-gui-parent-red-20261020-02/` では旧worker `67459033…` の純正GUIを起動でき、
+  保存済みの辞典が空になる本来のREDを再現した（OK保存せず終了）。
+- 最終GUI ON証跡: **`/var/tmp/atok-edict-gui-parent-green-20261020-03/`**。
+  同じ設定のコピーで、日本語側の駅名／単漢字、英語側の駅名がチェック付きで表示された。
+  実OK click → Save／Finishの実ACK → 別GUI session3で再表示し、全登録名とチェックが保持された。
+  親が `reopened-window.png` と `reopened-screen.png` を確認。生Get値だけの成功ではない。
+- 最初のgreen-01／02では `xwd -root` の再表示画像が黒だったため、GUI画素の証拠として採用しなかった。
+  green-03で明示的な `-screen -root` と対象windowの両方をcaptureし、実widgetを確認した。
+  初回の画面は取得できており、wireも保持していたが、黒画像だけで再表示成功とは主張しない。
+- OFF証跡: **`/var/tmp/atok-edict-gui-off-parent-20261020-01/`**。
+  日本語駅名のcheckboxをOFFにしてOK保存し、別GUIで未チェックのまま再表示された。
+  単漢字と英語駅名はONのまま。親がwidgetとGetの `OFF,1,j_ekimei.drt,` を照合した。
+- 親がON／OFF両方のwireを独立検査。Saveは3項目の値を送り、正しい実Save ACK／Finish ACKと
+  DONE成功がある。保存aenの `[辞書引き]` **全61項目**がそのSaveと一致する。
+  両試験ともCOMMIT／FORWARD／ERRORなし。GUI全体の他sectionは無変更保証の対象外とする。
+- 保存後のstoreをコピーし、**新しいcontainer／Fcitx／worker**からGUIを開く試験もON／OFFともPASS。
+  証跡 `/var/tmp/atok-edict-gui-persisted-parent-20261020-01/`、
+  `/var/tmp/atok-edict-gui-off-persisted-parent-20261020-01/`。
+  同じworker PIDや同じstore inodeのまま再起動した試験ではなく、保存済み内容を新processで読み直した試験である。
+  最後のOFF再読込 `/var/tmp/atok-edict-gui-final-persisted-parent-20261020-01/` には実docker inspectも保存し、
+  network none・readonly rootfs・UID1000・製品3箇所のro mountを試験内でassertした。
+
+#### 未実施・保全
+
+- 実KWin／native Wayland／XWayland、実ホーム・任意の追加辞典は未検証。今回のbuildは未配置。
+  既存のrepo `build/`、利用者の入力設定・起動環境、製品原本は変更していない。commit／pushなし。
+- 他のcodec-3 maskは引き続き未修正のため、GUI全体のbulk OKが無変更で安全とは一般化しない。
+  今回の辞典一覧・ON/OFF保持の成功を、全設定の互換完成と扱わない。別窓表示は実装していない。
+- 以前のREPORT・管理外の失敗記録・製品本文は保全。今回のsource/testに製品資産は含めない。
+  README／HANDOFF／settings-coverageと別窓設計の現在状態を更新する。

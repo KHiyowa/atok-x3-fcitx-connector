@@ -260,6 +260,50 @@ static int bitmask_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,ui
     dicset_profile_free(profile);
     return result;
 }
+static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
+                           aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
+                           aux_value *values,unsigned *emitted,uint16_t **allocated)
+{
+    *emitted=0;
+    if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||request[2]!=0x04200003||
+       request[4]!=ns-1||!units_name_eq(&input[0],"辞書引き"))return 0;
+    int targeted=0;
+    for(uint32_t i=1;i<ns;i++){
+        char *key=utf8_from_units(input[i].units,input[i].length);if(!key)return -1;
+        /* Canonical key recognition is independent of profile lookup. */
+        if(dicset_profile_edict_key(key))targeted=1;
+        free(key);
+    }
+    if(!targeted)return 0;
+    /* Correlate the complete actual reply, including the request token and every
+     * key in order. Do not interpret reply values until all names are trusted. */
+    if(out_ni!=7||out_ns!=2*ns-1||ints[0]!=7||ints[1]!=out_ns||ints[2]!=0x04300003||
+       ints[3]!=request[3]||ints[4]!=1||ints[5]!=0||ints[6]!=ns-1)return -1;
+    if(!units_same(&values[0],&input[0]))return -1;
+    for(uint32_t i=1;i<ns;i++) {
+        if(!units_same(&values[2*i-1],&input[i]))return -1;
+        for(uint32_t j=1;j<i;j++)if(units_same(&input[i],&input[j]))return -1;
+    }
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,native_gui_session(sid))<0)return -1;
+    for(uint32_t i=1;i<ns;i++){
+        char *key=utf8_from_units(input[i].units,input[i].length);if(!key){dicset_profile_free(profile);return -1;}
+        const char *flag=NULL,*base=NULL;
+        int recognized=dicset_profile_edict_value(profile,key,&flag,&base);
+        if(recognized<0){free(key);dicset_profile_free(profile);return -1;}
+        if(!recognized){
+            if(!*flag){ values[2*i].units=NULL; values[2*i].length=0; free(key); continue; }
+            const char *flag_text=!strncmp(flag,"OFF,",4)?"OFF":"ON";
+            char wire[NAME_MAX+16];int n=snprintf(wire,sizeof(wire),"%s,1,%s,",flag_text,base);
+            if(n<0||(size_t)n>=sizeof(wire)||*emitted>=60){free(key);dicset_profile_free(profile);return -1;}
+            uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);
+            if(!units){free(key);dicset_profile_free(profile);return -1;}
+            values[2*i].units=units;values[2*i].length=length;allocated[(*emitted)++]=units;
+        }
+        free(key);
+    }
+    dicset_profile_free(profile);return 0;
+}
 static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
                             aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
                             aux_value *values,unsigned *emitted,uint16_t **allocated)
@@ -515,6 +559,7 @@ static int aux_get(const wire_message *m, int saving)
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
     uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
+    uint16_t *edict_allocations[60]={0}; unsigned edict_emitted=0;
     /* The installed native dictionary route is authorized by its own explicit
      * argv capability and the pinned native store, never by fresh attestation.
      * Its dedicated route is strict: a PropertyAux index/command or an unknown
@@ -643,6 +688,9 @@ static int aux_get(const wire_message *m, int saving)
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; goto done; }
     }
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
+        if (edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; goto done; }
+    }
     if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
     if (bitmask_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=bitmask_profile emitted=%u\n",bitmask_emitted);
@@ -714,6 +762,7 @@ done:
     if (called) host_aux_get_done(m->session);
     for (size_t i=0;i<23;++i) free(profile_allocations[i]);
     for (size_t i=0;i<2;++i) free(bitmask_allocations[i]);
+    for (size_t i=0;i<60;++i) free(edict_allocations[i]);
     if (guard && host_readonly_end()<0) result=-2;
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);

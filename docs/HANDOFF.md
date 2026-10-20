@@ -1,5 +1,29 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 電子辞典設定の空リスト再表示を修正（最新）
+
+- 利用者の依頼により、電子辞典を保存したのにGUI再表示で一覧が空になり、OKで保存値まで消える問題を修正。
+  `src/ipc/dicset_profile.c/.h` と `src/worker/main.c` の狭いGet補正で、Save cacheや製品patchは使わない。
+- 原因として確認した経路: contextの辞典名slotが空文字だと製品Getが「取得成功・値なし」と返し、
+  保存ファイルへのfallbackを抑制する。どの初期化instanceの配線で空になったかまでは未確定。
+- 対象は `[辞書引き]` の日本語辞書１〜３０・英語辞書１〜３０の既知形式のみ。
+  `ON/OFF,1,ASCIIの安全なbasename.drt` を、製品Getの `ON/OFF,1,basename.drt,` に変換。
+  明示的空値は空枠、missing keyはLE値保持。不正・unsafe profileはE_ENGINE。通常role／検索／他sectionは不変。
+- 親独立build: `/var/tmp/atok-edict-readback-parent-build-20261020-01/build/atok-worker`、
+  SHA256 `80025619ab58f1b7210844f81dd2e30fda3a7cc79f4d39015f25ad06351fb7ac`。
+  coderの最終buildと一致。repoの既存 `build/` は更新していない。
+- 親検証: Python182/182、readonly-FOP C suite、新しい電子辞典C fixtureのASan／UBSan（leak検査あり）PASS。
+  既存space2例・句読点6例もbulk／既存2context／busy Finish／新workerを含め再試験PASS。
+- 純正GUI: `/var/tmp/atok-edict-gui-parent-green-20261020-03/` で両辞典がチェック付きで表示され、
+  OK Save／Finish後に再表示して保持。`/var/tmp/atok-edict-gui-off-parent-20261020-01/` で駅名をOFFにして
+  保存・再表示でもOFFを保持。親が実widget画面・wire ACK・aenの辞書引きsectionを照合した。
+  両ケースの保存storeをコピーし、新しいcontainer／workerから開いて保持も確認した。
+- 限界: 実KWin／native Wayland／XWayland・既存実homeは未検証。任意path／別ID／非ASCIIの追加辞典名は
+  対応完了を主張しない。他のcodec-3 maskは未修正のため、GUI全体の無変更OKが全設定を保持する保証はない。
+  実環境への配置・host設定変更・pushは行っていない。利用者の指示で修正・回帰・関連文書をcommit対象にした。
+- `tests/unit/test_edict_readback_worker.c` は `tests/unit/test_readonly_fop.sh` に登録済み。
+  詳細・途中失敗・証跡はREPORT末尾。以前のREPORT変更・別窓設計・`D AGENTS.md`・swapは保持。
+
 ## 2026-10-19 設定readback／既存context反映の修正（現在の状況）
 
 利用者要請を受け、設定の「保存済みなのに読み戻し・実入力に反映されない」問題を修正した。以下が

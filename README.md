@@ -1,5 +1,13 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-20 電子辞典設定の再表示修正: 保存済みの辞典一覧が空で読み戻され、OKで消える問題を、
+認可済みGUI向けのlive profile読戻しで補正しました。日本語・英語各30枠の既知形式に限定し、
+ON／OFF・空枠を区別して製品の応答形式へ変換します。隔離した純正GTK2＋Fcitxで一覧表示、
+OK後の再表示、OFFの保持、保存済み設定から新workerを起動した場合の表示を確認済みです。
+Python単体182件、C回帰、ASan／UBSan、既存space／句読点の再試験もPASS。
+**未インストール**で、実Wayland／KWinは未検証、他の未修正maskに関する注意は継続します。
+詳細は `docs/HANDOFF.md` と `docs/settings-coverage.md` §5.12。
+
 2026-10-19 設定readback／既存context反映の修正: 利用者要請を受け、保存済み設定が読み戻し・既存
 入力contextに反映されない問題を修正しました。`src/worker/main.c`（sha `a6934ae2…`）が認可済みGUI
 Finish後に内部 canonical Main Finish を通常セッションへ fan-out し（ID保持・SC再作成なし・新wire
