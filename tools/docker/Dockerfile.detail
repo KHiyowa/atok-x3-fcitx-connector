@@ -1,0 +1,29 @@
+# Runtime acceptance stage for the Qt6 detail viewer. It extends the
+# product-free installed-Fcitx/GTK2 acceptance image (Xvfb, openbox, xdotool,
+# fonts-noto-cjk, the 32-bit LE runtime) with the Qt6 Widgets runtime and both
+# X11 and Wayland QPA plugins. Build explicitly:
+#   docker build -f tools/docker/Dockerfile.detail --target installed-runtime \
+#     -t atok-installed-detail:resolute tools/docker
+# No product binary, dictionary, configuration, or user data is copied here.
+FROM atok-installed-gtk2:resolute AS installed-runtime
+USER root
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libqt6widgets6 qt6-qpa-plugins qt6-wayland fonts-noto-cjk; \
+    rm -rf /var/lib/apt/lists/*
+# Both QPA plugins are required: xcb for the isolated Xvfb acceptance runs and
+# wayland for the native-Wayland path. Fail the build if either is missing.
+RUN set -eux; \
+    test -n "$(find /usr/lib -path '*/qt6/plugins/platforms/libqxcb.so' -print -quit)"; \
+    test -n "$(find /usr/lib -path '*/qt6/plugins/platforms/libqwayland.so' -print -quit)"; \
+    fc-list :lang=ja | grep -q .
+WORKDIR /work
+
+# Development stage and default build target: Qt6 headers/tools for compiling
+# the helper and its tests. Keeping this stage last preserves the existing
+# plain `docker build -f tools/docker/Dockerfile.detail` behaviour.
+FROM atok-x3-fcitx5:resolute AS development
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qt6-base-dev fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+WORKDIR /work

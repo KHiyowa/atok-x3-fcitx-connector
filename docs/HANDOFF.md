@@ -1,5 +1,68 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 VM報告に基づく用例窓の表示寿命修正（隔離GUI受入PASS・未commit）
+
+- `origin/report/vm-feedback-20261018` をfetchし、`c535056` のEnd後に別窓が一瞬で消える実機報告を確認。
+  reportブランチのmerge／checkoutはしていない。作業HEADは `bfe1035`。
+- 利用者は表示寿命の修正と、再現時に理由を追える診断追加を承認。
+  一度出した本文は候補移動中も維持し、有効な新用例だけに差し替える。用例なしは直前の本文を保持する。
+  候補窓終了・確定／取消し・focus喪失・reset等で閉じる。古いreplyの破棄・安全検査は維持する。
+- 親が `test_detail_engine --lifetime` を追加し、kind0で既存本文を消すREDを確認、coderへ実装修正を委譲した。
+  実LE／実Qtのprobeも「対象」→「対照」→「大正」（用例なし）→「対称」の本文更新／保持を検査するよう拡張。
+  旧Release bundleで `candidate without detail must retain previous window` のREDを独立確認した。
+  旧版での失敗記録: `/var/tmp/atok-detail-lifetime-parent-red-gui-20261020-01/`。
+- ホスト導入・実GUI操作・既存設定変更は行わない。実KWin／native Wayland／XWaylandの再確認は利用者が行う。
+  既存の `D AGENTS.md`／swapは引き続き保持。今回の修正は未commit。
+- 最終実装は取得無効化 `clearDetailFetch()` と終了境界 `hideDetail(reason)` を分離。
+  visible=falseだけでなく空の候補一覧もcloseとし、GetDetail内の自session snapshotも終了判定する。
+  旧返信・他session snapshotから復活させない。helper／protocol異常は従来どおり機能だけfail-closed。
+- `ATOK_FCITX_TRACE_DETAIL=1` の時だけEngineのdisplay／retain／hide／stale理由と、BridgeのHUP／送信失敗等を記録。
+  本文・見出し・入力文字・キー列・パスは出さない。既定OFF。手動手順は `docs/detail-window-desktop-test.md`。
+- 親の最終独立full CTest **37/37 PASS（39.47s）**、Python **202/202**、readonly C suite PASS。
+  最終lifetime／同期化staleも各5回PASS、helper crashのbridge HUP診断と既定OFFを確認。
+  担当のQt OFF **32/32**、ASan／UBSan detail **14/14**（leak検査無効）、反復70/70PASS。
+  親logは `/var/tmp/atok-detail-lifetime-parent-final-20261020-01/`。
+- 最終Release配布物 **`/var/tmp/atok-detail-lifetime-parent-bundle-20261020-02/`**、addon SHA256
+  `1e0ff816c38f17a2ef7667928c822b6d3c67e70d3a1777478f7c9c61de27bf97`。
+  viewer／workerは前版と同じhash。最終の実GUI受入は `/var/tmp/atok-detail-lifetime-parent-gui-20261020-02/` に保存。
+  初回kind0で非表示、対象／対照の更新、大正kind0で対照の実画像同一保持、対称への更新、focus保持、
+  commit／cancel／focus lossで非表示、uninstall後store保持をすべてPASSした。
+  表示経路はprivate Xvfb/openbox＋GTK2 XIM。実VMでEnd直後に消えた全因果の特定やWayland成功とは扱わない。
+- 中間のfull37件中2件FAILと旧stale fixtureのタイミング依存もREPORTへ記録して保存済み。
+  stale fixtureはpipe同期へ変更し、新入力の受理後にだけ旧replyを返す。旧bfeソースでも10/10PASSを確認した。
+
+## 2026-10-20 用例窓の配布・Fcitx設定接続（隔離GUI受入PASS・未commit）
+
+- 利用者の依頼は「まず用例ウインドウを実機で動かせるところまで」。同音語・手動Endを対象に限定し、
+  電子辞典／省入力修正は触らない。ホスト導入や実デスクトップ操作は行わない。
+- `ShowExampleWindow`（既定false、日本語labelあり）をFcitxの標準アドオン設定へ追加。
+  有効時はCMakeの `${libdir}/atokx3/atok-detail-viewer` を安全検査して起動、idle時の無効化で閉じる。
+  従来の環境変数による開発用明示opt-inは独立して残る。
+- stageへ `--detail-viewer`、installerへ `--build-dir`／helper検出、bundle builderへ
+  `ATOK_BUNDLE_BUILD_DIR`／`ATOK_BUILD_DETAIL_VIEWER=1` を追加。Qtの自動導入はしない。
+  system-root preflightはi386 Qtをx86-64と誤認しないようSONAME／ABIを照合する。
+- viewerのtitle・560x420初期サイズ・最小360x220を追加。WMの×はhideのみとし、次のdisplayで再表示。
+  `Dockerfile.detail --target installed-runtime` から `atok-installed-detail:resolute` を作成済み。
+- 最終の親Debug full CTest **31/31**、親Python **202/202**、readonly C suite PASS。
+  担当のQt OFFは26/26、ASan/UBSanのdetail-engine系8/8（leak検査無効）。
+  実GUI E2Eで見つけたKeyReleaseによるticket破棄とlocal queue待ちで照会を予約し損ねる不具合は修正済み。
+  `--release`／`--release-fast` を追加し、releaseでは世代を変更せず、必要ならone-shot timerで最新状態を再照会する。
+- 最終親Release bundle: **`/var/tmp/atok-detail-installed-parent-bundle-20261020-02/`**。
+  addon SHA256 `9fdf9dfb9b6de727deeb148d4e5ed6f0a95ddd31a32b7c541ef635126ad4e848`、
+  viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`、
+  worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`。
+  親の独立Debug build／試験logは `/var/tmp/atok-detail-installed-parent-final-20261020-01/`。
+  実GUIの失敗証跡は `/var/tmp/atok-detail-installed-parent-gui-20261020-{01,02,03}/`。
+  -01はinstallerのroot制約で起動前停止。gateは緩めず、以後controller内の `/tmp/opencode` aliasへ
+  私有scratchをbindし、host `/tmp` 満杯を回避。-03には全payloadhexとfailure-screenを保存した。
+- **実GUIの最終受入は -04／-05 の2回ともPASS**（同prefixの新規dir）。
+  実bundleの隔離install→実Fcitx→実LE→実Qt窓で「対照」の本文を表示。表示／ホイール時の入力先focus保持、
+  説明表示でcommitなし、Returnは選択語だけ1回、Escapeで非表示、再表示、uninstall後store保持を確認した。
+  -04の `detail-window.png`／`detail-screen.png` は親が実画素と日本語を確認済み。
+- 実LE→installed Fcitx→実Qtの受入testは `tests/probe/check_installed_detail.py`。
+  手動確認は `docs/detail-window-desktop-test.md`。実KWin/native Wayland/XWaylandは利用者の確認領域。
+  source/test/docsは未commit、HEAD `c681480`、既存 `D AGENTS.md`／swapとrepo build/は保持。
+
 ## 2026-10-20 省入力データの取得調査（修正未実装）
 
 - ユーザーの新依頼は2本: 省入力データで「乗換案内 駅名省入力データ」を追加しても再表示で空になる問題の
@@ -17,6 +80,33 @@
   `ON/OFF,1,basename,`（末尾comma・表示名なし）で、実測Saveの表示名付き4fieldと異なる。
   GUI codec4の受理・名称補完は未検証なので、これもGUI受入前に完成した修正形式とは断定しない。
   Q3〜Q7、純正GUIのこの項目の実クリック、実VM storeは未確認。追加background解析は現在なし。
+
+## 2026-10-20 用例別窓の初期実装
+
+- 別窓は既定無効の試作。`ATOK_FCITX_DETAIL_HELPER` で安全なhelperを明示した場合のみ起動。
+  workerは通常role専用type17／107で表示中の選択候補の同音語用例cacheを返す。LE呼出しなし、
+  旧v3 snapshot/comments不変、旧workerの拒否・helper停止は別窓だけ無効化して入力を継続する。
+- `src/fcitx5/detail_bridge.*` が非同期・有界stdin通信、Engineが入力世代／ticket／ordinalを照合し、
+  DONE前や古い結果を捨てる。入力／確定／取消／focus離脱等でhide。従来の候補コメントは残す。
+- `src/detail/` は限定HTML変換・独立した1秒静止判定model・Qt6 viewer。plain/atokを区別し、
+  全resource読込み／リンク起動を拒否。書式不明を可視化し、世代tombstoneで古い表示を抑止する。
+  Qt6は `ATOK_BUILD_DETAIL_VIEWER=ON` のhelperだけに必要（既定OFF）。本番電子辞典取得・切替と
+  1秒自動取得の接続、hover、実Waylandでの横配置／focus保持は未完了。ホスト導入なし。
+- 親検証: full CTest Qt ON **26/26**、Qt OFF **22/22**、Python **182/182**、readonly C suite PASS。
+  model2 fixtureとworker detail fixtureのASan／UBSan（leak検査有効）PASS。担当のcore ASanは22/22（leak検査無効）。
+  親の実Engine→実Bridge→実Qt viewer（mock worker、offscreen）はbaseline／stale、確定hide／EOF成功を確認。
+- 親の独立worker `/var/tmp/atok-detail-real-parent-20261020-01/worker/atok-worker`、SHA256
+  `1f4a384969aa288a25566d04b5c349bdcddef46cbb0dc6ab8b7710a1e8648d5c`。
+  実LE fresh storeの `taishou`／Endで同音語本文を取得、snapshot不変・取得時COMMIT/FORWARDなし・focusoutでnoneを確認。
+  証跡は同dir `real-final-01/`。取得済み駅名／単漢字本文の描画と日本語PNGは `cjk-render/`。
+  電子辞典本文の本番通信や、実LE→新別窓の全経路を通した実デスクトップ受入ではない。
+- 親build／CTest: `/var/tmp/atok-detail-parent-build-20261020-01/`（Qt）、
+  `/var/tmp/atok-detail-parent-core-20261020-01/`（Qtなし）。`/tmp` が満杯のため後半は `/var/tmp` 使用。
+  既存証跡は削除せず、新出力dirの0775がhelper安全検査に拒否された際は親が作成したdirだけ0700へ変更した。
+- 利用者の指示により、用例別窓のsource/test/docsと省入力取得の調査文書を別々のcommitに分ける。
+  push／インストールは行っていない。
+  repo `build/`、既存 `D AGENTS.md`／swap、製品・実ホーム・入力設定は変更していない。
+  別窓の次の課題は電子辞典の構造化輸送と経路別GUI受入。
 
 ## 2026-10-20 電子辞典設定の空リスト再表示を修正（最新）
 

@@ -113,6 +113,14 @@ static int native_dicut_session(uint32_t id)
     for (int i=0;i<HOST_SESSIONS;++i) { host_session *s=host_slot(i); if (s && s->id==id) return gui_role[i]==ROLE_NATIVE_DICUT; }
     return 0;
 }
+static int ordinary_session(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) {
+        host_session *s=host_slot(i);
+        if (s && s->id==id) return gui_role[i]==ROLE_NORMAL;
+    }
+    return 0;
+}
 static int read_profile_file(int root,dicset_profile **out)
 {
     /* root is an already validated private directory fd. Re-check owner/mode for
@@ -436,6 +444,45 @@ static size_t put_text(unsigned char *out,const UTFCHAR *data,size_t n)
     wire_put(out,(uint32_t)n);
     for (size_t i=0;i<n;++i) { out[4+2*i]=data[i]>>8; out[5+2*i]=data[i]; }
     return 4+2*n;
+}
+static int detail_reply(host_session *s)
+{
+    unsigned char payload[WIRE_MAX-16]; size_t n=0;
+    atok_adapter *a=&s->ui;
+    const atok_text *title=NULL,*body=NULL;
+    uint32_t kind=0, ordinal=0;
+    if (a->focused && a->visible && a->homonym_visible && a->total>0 && a->total<=65535 &&
+        a->page_count>0 && a->page_count<=9 && a->page_start>=0 &&
+        a->page_start<=a->total && a->page_count<=a->total-a->page_start &&
+        a->page_ordinal>0 && a->page_ordinal<=a->page_count &&
+        a->ordinal==a->page_start+a->page_ordinal &&
+        a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=9) {
+        const atok_text *candidate=&a->candidates[a->page_ordinal-1];
+        if (candidate->data && candidate->length) for (int i=0;i<a->homonym_count;i++)
+            if (a->homonym_words[i].data && a->homonym_words[i].length==candidate->length &&
+                !memcmp(a->homonym_words[i].data,candidate->data,candidate->length*sizeof(UTFCHAR)) &&
+                a->homonym_notes[i].data && a->homonym_notes[i].length) {
+                kind=1; ordinal=(uint32_t)a->ordinal; title=candidate; body=&a->homonym_notes[i]; break;
+            }
+    }
+    wire_put(payload+n,1); n+=4; wire_put(payload+n,kind); n+=4; wire_put(payload+n,ordinal); n+=4;
+    size_t lens[3]={kind?title->length:0,0,kind?body->length:0};
+    if (lens[0]>32768 || lens[2]>32768 || 24+2*(lens[0]+lens[2])>WIRE_MAX-16) return -1;
+    const atok_text *texts[2]={kind?title:NULL,kind?body:NULL};
+    for (unsigned t=0;t<2;t++) if (texts[t]) {
+        for (size_t i=0;i<texts[t]->length;i++) {
+            uint32_t c=texts[t]->data[i];
+            if (!c || (c>=0xdc00 && c<=0xdfff) ||
+                (c>=0xd800 && c<=0xdbff &&
+                 (i+1>=texts[t]->length || texts[t]->data[i+1]<0xdc00 || texts[t]->data[i+1]>0xdfff))) return -1;
+            if (c>=0xd800 && c<=0xdbff) ++i;
+        }
+    }
+    n+=put_text(payload+n,kind?title->data:NULL,lens[0]);
+    n+=put_text(payload+n,NULL,0);
+    n+=put_text(payload+n,kind?body->data:NULL,lens[2]);
+    send_message(W_DETAIL_REPLY,s->id,payload,(uint32_t)n);
+    return 0;
 }
 static void output(void *user,atok_output_kind kind,const void *data)
 {
@@ -835,6 +882,7 @@ static int dispatch(const wire_message *m)
         }
     } else if (!s) err=E_SESSION;
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
+    else if (m->type==W_GET_DETAIL && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -859,6 +907,10 @@ static int dispatch(const wire_message *m)
         else if (host_destroy(m->session)<0) err=E_ENGINE;
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
+    case W_GET_DETAIL:
+        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
+        else if (detail_reply(s)<0) err=E_ENGINE;
+        break;
     case W_DICUT_INITIAL:
         { int native=native_dicut_session(m->session);
           int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
