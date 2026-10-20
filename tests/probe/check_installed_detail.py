@@ -162,6 +162,45 @@ def main():
         r.wait_for(lambda:latest_detail()==(1,1,4),10,'new detail 対称')
         stable_window('new valid detail updates in same window')
         assert retained!=capture('detail-replacement'),'new valid detail did not replace retained body'
+        # A real LE page round-trip must not permanently disable homonyms.
+        # Return to a known detailed candidate, rather than assuming that the
+        # next page contains any candidate with an explanation.
+        # Match the reported operation: repeated Space, not the separate
+        # PageDown/Lookup path. Wait for each authoritative selection change.
+        for _ in range(10):
+            before=snapshot()
+            assert before and before['visible'],'candidate list closed before Space pagination'
+            if before['page_start']>0: break
+            call('xdotool','key','space')
+            r.wait_for(lambda:snapshot() and
+                       (snapshot()['ordinal'],snapshot()['page_start'])!=
+                       (before['ordinal'],before['page_start']),10,'Space advances candidate')
+            stable_window('Space navigation retains the displayed explanation')
+        r.wait_for(lambda:snapshot() and snapshot()['page_start']>0,10,'Space reaches next candidate page')
+        stable_window('pagination retains the last displayed explanation')
+        call('xdotool','key','Page_Up')
+        r.wait_for(lambda:snapshot() and snapshot()['page_start']==0,10,'previous candidate page')
+        for _ in range(9):
+            state=snapshot()
+            if state and state['ordinal']==1: break
+            call('xdotool','key','Up')
+            time.sleep(0.1)
+        r.wait_for(lambda:snapshot() and snapshot()['ordinal']==1 and latest_detail()==(1,1,1),
+                   10,'known detailed candidate recovers after pagination')
+        stable_window('pagination does not freeze the retained explanation')
+        assert target==capture('detail-after-pagination'),'pagination left an obsolete retained body'
+        # End toggles the LE's homonym panel without ending the candidate
+        # lifetime. Require fresh replies for both presses, not an older kind1.
+        for _ in range(2):
+            before_requests=[f['request'] for f in r._frames(private)
+                             if f['direction']=='worker_to_client' and f['type']==107]
+            call('xdotool','key','End')
+            r.wait_for(lambda:len([f for f in r._frames(private)
+                                  if f['direction']=='worker_to_client' and f['type']==107])>
+                       len(before_requests),10,'fresh detail after End toggle')
+            stable_window('End toggle retains the passive viewer while candidates remain open')
+        r.wait_for(lambda:latest_detail()==(1,1,1),10,'End off/on restores known explanation after pagination')
+        assert target==capture('detail-after-end-toggle'),'End toggle changed or lost the restored explanation'
         call('xdotool','key','Return')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on commit')
         r.wait_for(lambda:bool(entry_text()),10,'real entry commit')

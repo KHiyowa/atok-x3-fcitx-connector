@@ -6092,3 +6092,95 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - **実KWinでの横配置・focus保持の受入は未実施**。複数モニターの隣接配置は未実装・未検証で、
   runtimeの複数画面検出時は従来の右上固定。VMで複数モニター試験を要求しない。
   候補コメントの二重表示抑制も別作業のまま。ホストへの導入・設定操作・手動Fcitx再起動は行っていない。
+
+## 2026-10-21 横配置の実機報告と候補ページ切替の不具合
+
+- HEAD `86e0ed9`、ブランチ `feature/homonym-detail-window`。既存AGENTS.md削除とswapは保持。
+- 利用者は実KWinで候補窓横への表示成功を報告。続いて、右端で左へ切替／下端補正はOK、
+  確定／取消し／別アプリ移動で用例窓が閉じて入力が続くこともOKと報告した。
+  一方、同一ページ内は本文を保持するが、ページ切替後は最後に表示した用例のまま更新が止まり、
+  Fcitx候補側の用例も消え、Endでも再表示しないと報告した。入力先のfrontendやページ送り操作は未確認。
+  この結果を横配置全体・全frontendの受入完了とは扱わない。
+- コード確認: `src/host/atok_adapter.c` の新ページ処理は `clear_homonyms()` を呼び、
+  同関数はword／note cacheとhomonym_visibleを消す。workerのDetailReplyと候補コメントは
+  共にこのcache／flagへ依存する。ただし実製品のページ切替時の通知順序・再通知条件は未観測であり、
+  ここが根本原因だとはまだ断定しない。stale本文の再利用を許す修正やfocus処理の回避は行っていない。
+- 親が実LE→installed Fcitx→Qtの既存受入へページ往復検査を追加。
+  用例あり候補「対称」でPageDown→PageUpし、既知の「対象」へ戻ってDetailReplyがkind1へ復帰し、
+  本文も対象の画像へ更新されることを要求する。ページ送り中は既存窓の保持・focus非奪取も検査する。
+- 実行証跡 `/var/tmp/atok-detail-pagination-parent-red-20261021-01/`。
+  network none／fresh store／製品read-onlyでstage／起動後、入力entryをcompileするDocker execが、
+  ホストruncの `/tmp/runc-process...` 作成時に `no space left on device` で失敗した。
+  `/tmp` は7.7GiBのtmpfsが100%、`/var/tmp` のディスクには169GiB空き。
+  **症状のRED再現には到達していない**。元の一時ファイルやホスト設定は変更せず、試験コンテナは終了済み。
+  空き確保後にfreshな証跡directoryで再試験する必要がある。実装・commit・pushはこの調査では行っていない。
+
+- 利用者の補足: 症状が出るページ送りは **Space連打**。PageDownや候補窓ボタンではない。
+  再現fixtureをSpaceで候補を順に進め、各snapshotの選択変化を待って次ページ到達を確認するよう変更した。
+  復帰確認はPageUp→既知の用例あり候補のままとし、発症操作とは区別する。
+  この補足後の容量確認でも `/tmp` は100%。再現試験の実行・不具合原因の確定はまだできていない。
+
+### 一時領域の退避とSpace改ページのRED再現
+
+- 利用者が完了・main統合済み開発データの削除、および `/var/tmp` 利用を許可した。
+  削除でなく退避を選び、`/tmp/opencode/installer-main-port-final-20261015` と
+  `/tmp/opencode/installed-gtk2-parent-review-20261016` の2directoryを
+  `/var/tmp/atok-tmp-archive-20261021-01/` へ移した。通常ファイルのサイズ／SHA256とsymlink先を前後照合し一致。
+  manifestも同退避directoryへ保存し、元の2パスは退避先へのsymlinkとして保持した。
+  移動前に稼働Docker containerのmountと非重複であることを確認した。他の証跡・製品原本・設定は変更しない。
+  `/tmp` に約578MiBの空きができた。最初のhere-documentコマンドは満杯の一時ファイル作成で実行前に失敗し、
+  一時ファイル不要のpython `-c` で同じ限定退避操作を実行した。開発依存のホスト導入はない。
+- 次のfresh実行 `/var/tmp/atok-detail-pagination-parent-red-20261021-02/` では、
+  実LE→installed Fcitx→Qtの従来の表示／用例あり差替／用例なし保持まで成功。
+  Spaceで次ページへ進み窓の保持も確認したが、PageUpとUpでordinal1「対象」へ戻った後、
+  `known detailed candidate recovers after pagination` のDetailReply kind1復帰待ちがtimeoutとなった。
+  **入力試験まで到達した真のRED**。初回01の環境障害とは区別する。
+  network none／製品mount read-only／fresh store／private Docker Xvfb+openboxの隔離条件を維持し、
+  ホストのKWinや入力設定には接続していない。終了時に試験containerも停止済み。
+- この親REDをcoderへ渡し、製品通知順序を確認した上での最小修正と単体・実LE回帰を依頼した。
+  stale用例を別compositionへ再利用するような単純cache保持や、focus／横配置の変更は行わない方針。
+
+- 親がRED02のworker frameを本文なしのmetadataだけで独立確認。
+  request24はDetailReply `(version=1,kind=1,ordinal=4)`。Spaceを順に進め、request37で
+  Snapshot `ordinal=10,page_start=9,visible=1`、request38はDetailReply `(1,0,0)`。
+  PageUpのrequest39でSnapshot `ordinal=1,page_start=0,visible=1` へ復帰したが、
+  request40もDetailReply `(1,0,0)` だった。候補UIは閉じておらず詳細要求も発行されているため、
+  この再現ではviewerの位置処理や要求未送信ではなく、workerが返す用例状態まで問題を絞れた。
+  製品本文・raw payload・画像は外部のprivate証跡に保持し、リポジトリへはコピーしていない。
+
+- 再発防止のため、稼働containerのmountから参照されない過去の `installed-dicut-*` 36directoryも
+  同じ `/var/tmp/atok-tmp-archive-20261021-01/` へ追加退避した。通常ファイル／symlink／directory以外の
+  special fileがあれば停止する条件とし、各treeの移動前後manifest（全通常ファイルのサイズ／SHA256とsymlink先）を
+  照合して一致。元パスはsymlinkで保持し、証跡・隔離storeを捨てず、製品原本や実ホームには触れていない。
+  退避後 `/tmp` は使用3.8GiB・空き3.9GiB（50%）、`/var/tmp` のディスク空き164GiB。
+  新しい試験証跡とbuild出力は引き続き `/var/tmp` に置く。
+
+### ページ切替cache修正・独立GREEN
+
+- coderが実LEの通知順を確認し、ページ更新 `0x81101003` 時に用例cacheと表示状態を消す処理が原因と判断。
+  LEは前ページへ戻った際にも用例payload `0x88100003` を再送しないため、kind0のままになっていた。
+  `src/host/atok_adapter.c` はページ更新でowned cacheを保持するよう変更し、現候補との完全一致条件は維持。
+  明示の用例hide／候補hide、commit、preedit完了、focus喪失、session破棄でcacheを破棄する。
+  Engine／viewer／横配置／IPC形式は変更せず、GetDetailの読取り専用性も維持した。
+- coderがadapter／workerのsynthetic回帰を追加。非一致のページでは用例を返さず、
+  元の語へ戻ればkind1に復帰すること、終了境界後はcacheが残らないことを検査する。
+  初回coder証跡 `/var/tmp/atok-detail-pagination-coder-20261021-01/`。
+- 親reviewでworker fixtureのheap候補上書きによるリークを発見し、test-only修正を別coderへ依頼。
+  さらに親 `ASAN_OPTIONS=detect_leaks=1` で空コメントbuffer上書きの2byte leakをRED確認し、
+  coderが上書き前解放とowned cleanupを補正。productionの追加変更はない。
+- 親が最終workerをDocker内でsourceから独立buildし、拡張した実LE受入を実行。
+  `/var/tmp/atok-detail-pagination-parent-green-20261021-01/` で **PASS**。
+  Space次ページ→前ページ→ordinal1のkind1復帰と往復前後の画像一致を確認した。
+  追加のEnd2回toggleでも両押下のfresh DetailReplyを待ち、元の本文への復帰と画像一致を確認。
+  候補移動中の窓保持・focus非奪取・確定／取消し／focus喪失終了・uninstall時の隔離store保持もPASS。
+- 親の最終回帰証跡 `/var/tmp/atok-detail-pagination-parent-verify-20261021-01/`:
+  `worker-build.log`、`native-regression-final.log`、`feature-ctest.log`、`python-final.log`。
+  adapter通常／ASan・UBSan、readonly/native-scope/bitmask/edict/detail worker/dispatch回帰、
+  detail workerのASan・UBSan＋LeakSanitizerがPASS。横配置feature CTest **43/43**、Python **212件成功（2skip）**。
+  native-regression初回はコンテナpasswd fixture不足、02は上記2byte leakで失敗し、最終runで両方解消した。
+  過去ログは上書きしていない。全build・native試験はDocker内、実LE試験はnetwork none・製品read-only・
+  fresh store・private Xvfb/openboxのみで、実ホームやホスト入力設定へは接続していない。
+- **実KWin／native Wayland／XWaylandでの修正後追試は未実施**。
+  新bundle導入後はworkerを切り替える必要があり、viewer設定OFF／ONだけでは不十分。
+  利用者による通常ログアウト／ログイン後のSpace改ページ往復・End・終了操作を手順へ追記した。
+  手動 `fcitx5 -r` は使わない。ホスト導入・commit・pushは本修正の検証中には行っていない。

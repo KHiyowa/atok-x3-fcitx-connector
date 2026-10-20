@@ -30,7 +30,8 @@ int main(void)
     atok_adapter *a=&s.ui;
     a->focused=1;a->visible=1;a->homonym_visible=1;
     a->page_count=1;a->total=2;a->ordinal=2;a->page_ordinal=1;a->page_start=1;
-    a->candidates[0]=(atok_text){word,1};
+    UTFCHAR *candidate_copy=malloc(sizeof(*candidate_copy));assert(candidate_copy);
+    *candidate_copy=word[0];a->candidates[0]=(atok_text){candidate_copy,1};
     a->homonym_count=1;a->homonym_words[0]=(atok_text){word,1};
     a->homonym_notes[0]=(atok_text){note,5};
     peer=1;request_id=33;
@@ -40,6 +41,21 @@ int main(void)
     assert(wire_u32(captured+12)==1 && captured[17]=='w');
     assert(wire_u32(captured+18)==0 && wire_u32(captured+22)==5);
     assert(captured[27]=='<' && captured[35]=='e');
+    /* A page replacement keeps the visible homonym cache available for an
+     * exact matching word when paging back; unrelated words still export none. */
+    UTFCHAR other_page_word[]={'q'};
+    IMText page_strings[19]={{0}};
+    page_strings[0]=(IMText){.encoding=UTF16_CODESET,.text.utf_chars=other_page_word,.char_length=1};
+    int page_values[43]={43,19,(int)0x81101003u,0,2,2,1,1};
+    IMAuxDrawCallbackStruct page={"jp.co.justsystem.atokx3.BasicAux",1,43,page_values,19,page_strings};
+    assert(atok_adapter_instruction(a,IMM_AUX_DRAW_2,&page)==1);
+    assert(a->homonym_visible && a->homonym_count==1);
+    expect_none(&s);
+    page_strings[0]=(IMText){.encoding=UTF16_CODESET,.text.utf_chars=word,.char_length=1};
+    page_values[4]=1;page_values[5]=1;page_values[7]=1;
+    assert(atok_adapter_instruction(a,IMM_AUX_DRAW_2,&page)==1);
+    assert(detail_reply(&s)==0 && wire_u32(captured+4)==1 && wire_u32(captured+8)==1);
+    a->total=2;a->ordinal=2;a->page_ordinal=1;a->page_count=1;a->page_start=1;
     a->focused=0;expect_none(&s);a->focused=1;
     a->visible=0;expect_none(&s);a->visible=1;
     a->homonym_visible=0;expect_none(&s);a->homonym_visible=1;
@@ -49,7 +65,15 @@ int main(void)
     a->homonym_words[0]=(atok_text){word,1};
     a->homonym_notes[0]=(atok_text){NULL,0};expect_none(&s);
     // Do not turn ordinary page comments into a homonym explanation.
+    free(a->comments[0].data);
     a->comments[0]=(atok_text){note,5};expect_none(&s);
     puts("PASS readonly selected homonym detail export");
+    /* Fixture words/notes are stack-backed; detach them before owned cleanup. */
+    for(int i=0;i<9;i++) {
+        a->homonym_words[i]=(atok_text){0};
+        a->homonym_notes[i]=(atok_text){0};
+    }
+    a->comments[0]=(atok_text){0};
+    atok_adapter_destroy(a);
     return 0;
 }

@@ -67,6 +67,37 @@ int main(void)
     hstrings[2].char_length=32769;
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==-1);
     assert(atok_adapter_comment(&a,0)->data[0]=='m'); /* Failed updates are atomic. */
+    /* Page changes do not end the composition or imply new homonym data. */
+    UTFCHAR pageword[]={'q'};
+    IMText page_strings[19]={{0}};
+    page_strings[0]=text(pageword,1);
+    int page_values[]={43,19,(int)0x81101003u,0,2,2,1,1};
+    IMAuxDrawCallbackStruct page={"jp.co.justsystem.atokx3.BasicAux",1,43,page_values,19,page_strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
+    assert(a.homonym_visible && a.homonym_count==1);
+    assert(atok_adapter_comment(&a,0)->length==0); /* nonmatching page word */
+    page_values[4]=1; page_values[5]=1; page_values[7]=1;
+    page_strings[0]=text(hword,2);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
+    assert(atok_adapter_comment(&a,0)->data[0]=='m'); /* matching word restored */
+    /* Explicit close clears retained cache, so next composition cannot inherit. */
+    page_values[4]=2; page_values[5]=2; page_values[7]=1;
+    page_strings[0]=text(pageword,1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
+    int hide[]={4,0,(int)0x81101002u,0};
+    IMAuxDrawCallbackStruct hide_draw={"jp.co.justsystem.atokx3.BasicAux",1,4,hide,0,NULL};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hide_draw)==1);
+    assert(!a.homonym_visible && !a.homonym_count);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
+    assert(!a.homonym_count && atok_adapter_comment(&a,0)->length==0);
+    UTFCHAR original_candidate[]={0x6f22,0x5b57};
+    UTFCHAR original_comment[]={'n','o','t','e'};
+    strings[0]=text(original_candidate,2);
+    strings[9]=text(original_comment,4);
+    v[4]=1;v[5]=1;v[6]=1;v[7]=1;
+    draw=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,43,v,19,strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&draw)==1);
+    draw=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,4,show,0,NULL};
     hs[2]=(int)0x88100002u;
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
     assert(atok_adapter_comment(&a,0)->data[0]=='n');
@@ -74,7 +105,7 @@ int main(void)
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
     atok_adapter_focus(&a, 0);
     assert(!a.visible && a.candidates[0].data[0] == 0x6f22);
-    assert(!a.homonym_visible && atok_adapter_comment(&a,0)->data[0]=='n');
+    assert(!a.homonym_visible && !a.homonym_count && atok_adapter_comment(&a,0)->data[0]=='n');
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == 1 && !a.visible);
     atok_adapter_focus(&a, 1);
     assert(!a.visible); /* Refocus needs a fresh show. */
@@ -114,6 +145,13 @@ int main(void)
     IMKeyEventStruct key = {0};
     assert(atok_adapter_instruction(&a, IMM_KEYPRESS, &key) == 1 && sa.keys == 1 && sb.keys == 0);
     assert(atok_adapter_instruction(&a, IMM_PREEDIT_DONE, NULL) == 1 && !a.preedit.length);
+    IMText boundary_strings[]={text(hword,2),text(meaning,1),text(example,1)};
+    int boundary_values[]={9,3,(int)0x88100003u,0,1,2,2,2,0x19a0001};
+    IMAuxDrawCallbackStruct boundary={"jp.co.justsystem.atokx3.BasicAux",1,9,boundary_values,3,boundary_strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&boundary)==1 && a.homonym_count==1);
+    assert(atok_adapter_instruction(&a,IMM_COMMIT,&replace)==1 && !a.homonym_count);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&boundary)==1 && a.homonym_count==1);
+    assert(atok_adapter_instruction(&a,IMM_PREEDIT_DONE,NULL)==1 && !a.homonym_count);
     atok_adapter_identity(&request);
     assert(request.aux.aux_index == 0 && request.values[4] == 1 && request.values[0] == 5);
     atok_adapter_destroy(&a); atok_adapter_destroy(&b);

@@ -1,5 +1,38 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 横配置の実機結果とページ切替の不具合（調査中）
+
+- 利用者が候補窓横への表示、右端で左へ切替／下端補正、確定／取消し／別アプリ移動時の終了と入力継続をOKと報告。
+  同一ページ内の用例保持は動くが、候補ページを切り替えると最後の用例で更新が止まり、
+  Fcitx候補側の用例も消え、Endでも再表示しないと報告。全体受入完了ではない。入力先frontendは未確認。
+- `atok_adapter.c` はページ更新で `clear_homonyms()` を呼び、本文とhomonym_visibleを両方消している。
+  共通の用例状態に関係する可能性があるが、製品の通知順序をまだ観測できておらず原因未確定。
+  古い本文を別候補へ誤対応させるようなcache保持修正は行っていない。
+- 親が `tests/probe/check_installed_detail.py` にPageDown→PageUp→既知の用例あり候補への復帰検査を追加。
+  実行証跡 `/var/tmp/atok-detail-pagination-parent-red-20261021-01/`。ホスト `/tmp` が100%で、
+  Docker execがrunc一時ファイル作成時に `no space left on device` となり、入力試験前に中断。
+  これは不具合のRED再現ではなく環境障害。試験用コンテナは終了済み。既存一時ファイルの削除はしていない。
+- 次は `/tmp` の空きを利用者が確保した後、fresh store／network none／製品read-onlyの同じ隔離試験を
+  新しい証跡directoryで再実行し、ページ切替時のsnapshot／用例応答を確認する。
+  実装修正は原因を契約化したREDを作ってcoderへ委譲。横配置やfocus終了条件は変更しない。
+- 利用者がページ送りは **Space連打** と補足。親の再現試験もSpaceを1回ずつ送り、
+  選択変化を待ちながら次ページへ進むよう修正した。PageDown／Lookup経路の再現とは区別する。
+  補足後もホスト `/tmp` は100%であり、再実行は保留中。
+- 続報: 利用者が完了・main統合済み開発データの削除または `/var/tmp` 利用を許可。
+  親は削除せず、古い検証2directoryを `/var/tmp/atok-tmp-archive-20261021-01/` へ退避。
+  全通常ファイルのSHA256とsymlink先を前後照合し、元パスにはsymlinkを残した。稼働containerのmountと非重複。
+  約578MiBの空きができ、再現試験を `/var/tmp/atok-detail-pagination-parent-red-20261021-02/` で再実行。
+  Spaceで次ページ→PageUp→ordinal1へ戻ってもDetailReplyがkind1へ復帰せず、真のREDを確認した。
+  実装はcoderへ委譲中。先の「環境障害で未再現」は01実行時の経緯として残す。
+- 修正と親独立検証が完了。ページ更新では用例cacheを保持し、現候補との完全一致でのみ読取り。
+  明示hide／commit／preedit完了／focus喪失／破棄では消す。Engine・viewer・横配置・IPCは変更していない。
+  親fresh workerによる実LE→Fcitx→Qt(X11)試験で、Space改ページ往復、既知用例への復帰、
+  End2回切替後のfresh replyと本文画像一致、確定／取消し／focus喪失終了、隔離store保持がPASS。
+  native C回帰とASan/UBSan（worker fixtureはdetect_leaks=1）、CTest43/43、Python212件（2skip）もPASS。
+- 実KWinの追試は未実施。今回はworkerの修正で、viewer設定のOFF／ONだけでは新workerに切り替わらない。
+  利用者が新bundleを再build／導入し、通常ログアウト／ログイン後にSpace改ページ往復とEndを確認する。
+  手動 `fcitx5 -r` は使わない。追試手順は `docs/detail-window-adjacent-trial.md` 末尾。
+
 ## 2026-10-20 単一画面での候補窓横配置の試験実装
 
 - 実機報告 `4a72bdf` を取り込んだ。同じwindowId=2のx往復と、End後の79x274→459x304、

@@ -84,7 +84,7 @@ void atok_adapter_destroy(atok_adapter *a)
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->visible = 0; a->homonym_visible=0; } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; clear_homonyms(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -133,6 +133,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         if (command==0x88100003u) return homonyms(a,d);
         if (v[0]!=4 || v[1]!=0) return -1;
         a->homonym_visible=command==0x88100001u;
+        if (!a->homonym_visible) clear_homonyms(a);
         return 1;
     }
     if (command < 0x81101001u || command > 0x81101004u) return 0;
@@ -140,7 +141,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     if (command == 0x81101001u || command == 0x81101002u) {
         if (v[0] != 4 || v[1] != 0) return -1;
         a->visible = command == 0x81101001u && a->focused;
-        if (!a->visible) a->homonym_visible=0;
+        if (!a->visible) clear_homonyms(a);
         return 1;
     }
     if (command == 0x81101004u) {
@@ -169,7 +170,10 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     }
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
-    clear_homonyms(a); /* A new page must not reuse an earlier explanation. */
+    /* Page replacement is not a composition boundary. ATOK may not resend
+     * the homonym payload when a previous page is revisited. Keep this owned
+     * cache; consumers still require an exact match against the current word.
+     * Explicit hide, commit, focus loss and session teardown clear it. */
     return 1; /* Page data alone never opens the UI. */
 }
 int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
@@ -179,11 +183,13 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     case IMM_AUX_DRAW_2: return aux_draw(a, operand);
     case IMM_PREEDIT_DRAW: return preedit(a, operand);
     case IMM_PREEDIT_DONE:
-        clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0; return 1;
+        clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
+        clear_homonyms(a); return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
         if (copy_text(&check, operand) < 0) return -1;
         clear(&check);
+        clear_homonyms(a);
         if (a->output) a->output(a->user, ATOK_COMMIT, operand);
         return 1; /* Never derive a commit from the candidate cache. */
     }
