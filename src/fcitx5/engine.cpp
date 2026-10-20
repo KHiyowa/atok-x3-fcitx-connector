@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "keymap.h"
 #include "kana_save_policy.h"
+#include "trace_flags.h"
 #include <fcitx/inputpanel.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx-utils/log.h>
@@ -182,11 +183,15 @@ Engine::Engine(fcitx::Instance *instance)
         [this](const Request &q, const Reply &r) { reply(q, r); },
         [this](const std::string &reason) { failure(reason); }) {
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
-    traceLifecycle_ = trace && std::string_view(trace) == "1";
-    // Separate, default-off diagnostics for the optional detail window.  The
-    // generic IPC/lifecycle traces remain independent.  No payload is logged.
-    const char *detailTrace = std::getenv("ATOK_FCITX_TRACE_DETAIL");
-    traceDetail_ = detailTrace && std::string_view(detailTrace) == "1";
+    // Detail diagnostics are the broader bundle: whenever they are enabled by
+    // the explicit environment opt-in or by the compiled default-on bundle,
+    // include the surrounding InputContext lifecycle metadata.  A normal build
+    // keeps ATOK_FCITX_TRACE_LIFECYCLE=1 as an independent opt-in, and all
+    // traces stay off unless one of these opt-ins is present.  No payload is
+    // logged.
+    const auto traces = diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"), trace);
+    traceLifecycle_ = traces.lifecycle;
+    traceDetail_ = traces.detail;
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // The environment override is the existing isolated-test opt-in.  It
         // is intentionally independent of the persisted addon option.
@@ -403,7 +408,11 @@ void Engine::reloadConfig() {
 }
 void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::EventType type) {
     if (!traceLifecycle_ || !ic) return;
-    FCITX_INFO() << "ATOK lifecycle " << name << " event=" << static_cast<uint32_t>(type)
+    // Same grep-able prefix as the detail lifetime trace.  Every field is
+    // metadata: no preedit/commit body, key value, window title, path or user
+    // setting is included.
+    FCITX_INFO() << "ATOK detail component=lifecycle name=" << name
+                 << " event=" << static_cast<uint32_t>(type)
                  << " session=" << session_ << " tracked=" << (context_.get()==ic)
                  << " focus=" << ic->hasFocus() << " active=" << active_
                  << " busy=" << client_.busy() << " frontend=" << ic->frontendName()

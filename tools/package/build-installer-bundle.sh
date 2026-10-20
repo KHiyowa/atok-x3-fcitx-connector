@@ -2,6 +2,7 @@
 # Build the host Fcitx addon and native i386 worker in pinned, offline Docker images.
 # ATOK_BUNDLE_BUILD_DIR may point outside the repository to avoid implicit writes
 # to build/. ATOK_BUILD_DETAIL_VIEWER=1 also builds the opt-in Qt6 detail viewer.
+# ATOK_BUILD_TRACE_DETAIL=1 makes metadata-only detail-window/lifecycle diagnostics default-on.
 set -eu
 [ "$#" -le 2 ] || { echo 'Usage: sh tools/package/build-installer-bundle.sh [ATOKX3_DIR [ATOKX3UP2_DIR]]' >&2; exit 2; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -34,12 +35,16 @@ viewer_enabled=0
 # Pin the option explicitly so a reused build directory cannot silently keep
 # an older -DATOK_BUILD_DETAIL_VIEWER=ON cache when the viewer was not requested.
 viewer_flag='-DATOK_BUILD_DETAIL_VIEWER=OFF'
+trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=OFF'
 build_image=$fcitx_image
 if [ "${ATOK_BUILD_DETAIL_VIEWER:-0}" = 1 ]; then
     docker image inspect "$detail_image" >/dev/null
     viewer_enabled=1
     viewer_flag='-DATOK_BUILD_DETAIL_VIEWER=ON'
     build_image=$detail_image
+fi
+if [ "${ATOK_BUILD_TRACE_DETAIL:-0}" = 1 ]; then
+    trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=ON'
 fi
 docker image inspect "$test_image" >/dev/null
 docker image inspect "$build_image" >/dev/null
@@ -70,7 +75,7 @@ docker_run() {
 docker_run "$test_image" 384m 'python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_PROPERTYAUX_BUILD_DIR=/work/build/installer-propertyaux sh tools/build_propertyaux.sh' --env PYTHONDONTWRITEBYTECODE=1
 
 configure='cmake -S /work -B /work/build/fcitx5 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DFCITX_INSTALL_USE_FCITX_SYS_PATHS=ON -DBUILD_TESTING=OFF'
-configure="$configure $viewer_flag"
+configure="$configure $viewer_flag $trace_detail_flag"
 docker_run "$build_image" 512m "$configure"
 docker_run "$build_image" 512m 'cmake --build /work/build/fcitx5 -j2'
 

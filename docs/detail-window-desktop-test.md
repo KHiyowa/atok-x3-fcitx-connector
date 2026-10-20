@@ -111,14 +111,25 @@ native WaylandかXWaylandか、表示した語、実際の確定文字、focus�
 
 ## 修正後も消える場合だけ採る診断
 
-`ATOK_FCITX_TRACE_DETAIL=1` で用例窓専用の診断を有効化できる。既定は無効。
+通常ビルドでは `ATOK_FCITX_TRACE_DETAIL=1` で用例窓専用の診断を有効化できる（既定は無効）。
+診断用bundleはビルド時に `ATOK_BUILD_TRACE_DETAIL=1` を指定すると、Fcitxの起動元や環境変数に
+依存せず診断が有効になる。設定はアドオン内の用例窓診断だけに限定し、入力本文等は記録しない。
 表示・保持・非表示・古い応答の破棄の理由と、要求／session／世代／候補番号等を記録し、
 見出し・本文・入力文字・キー列はこの診断に記録しない。
 `component=engine` は表示寿命、`component=bridge` はhelperの起動・切断・送信失敗等を示す。
+用例窓診断が有効な間は `component=lifecycle` のactivate／deactivate／reset／destroy行も同じ
+`ATOK detail` prefixで出る。`deactivate` 直前のfocus・active・busy・resetPending等を確認できるが、
+入力本文・キー値・ウィンドウタイトル・パス・利用者設定は記録しない。
+通常ビルドでlifecycleだけを有効にしたい場合は `ATOK_FCITX_TRACE_LIFECYCLE=1` を使う。
 `event=hide` のreasonと、`event=stop reason=hup` 等を区別して確認できる。
 
-以下は**必要になった場合に利用者が実行する**手順。エージェントは実機のFcitxを再起動しない。
-未確定入力を終え、対象アプリ／入力経路を記録してから、一時的に診断付きでFcitxを起動する。
+以下は通常ビルドを一時的に診断する場合に利用者が実行する手順。既定ON診断bundleでは再起動元への
+環境変数追加は不要。エージェントは実機のFcitxを再起動しない。
+KWinの仮想キーボードとして起動している場合、手動でFcitxを置き換えると入力不能になることがある。
+その場合は以下の一時起動を使わず、診断既定ON bundleを導入し、未確定入力を終えてから
+`fcitx5-remote -e`、ログアウト・ログインでKWinから再起動する。診断はjournalの
+`ATOK detail` 行で確認する。これはVMで確認した経路で、全デスクトップ共通の保証ではない。
+手動起動が可能な構成だけ、対象アプリ／入力経路を記録して以下を実行する。
 
 ```sh
 LOG="$HOME/atok-detail-$(date +%Y%m%d-%H%M%S).log"

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE 1
 #include "detail_bridge.h"
+#include "trace_flags.h"
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
@@ -24,8 +25,7 @@ constexpr size_t MaxQueued = 512 * 1024;
 // engine's display/reason trace and never includes frame JSON, title, body,
 // paths or queued payload.
 bool detailTraceEnabled() {
-    const char *value=std::getenv("ATOK_FCITX_TRACE_DETAIL");
-    return value && std::strcmp(value,"1")==0;
+    return diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"), nullptr).detail;
 }
 void traceBridge(const char *event, const char *reason, int error=0, int flags=0) {
     if (!detailTraceEnabled()) return;
