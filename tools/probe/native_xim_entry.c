@@ -7,6 +7,7 @@
  */
 #include <gtk/gtk.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *output_path;
@@ -42,21 +43,33 @@ static void on_changed(GtkEditable *editable, gpointer data)
     write_text(gtk_entry_get_text(GTK_ENTRY(editable)));
 }
 
+/* Optional distinct title/position let the runner drive more than one ordinary
+ * client (the original and a second application) in the same isolated session
+ * without overlapping windows or ambiguous window-name lookup. */
 int main(int argc, char **argv)
 {
+    const char *title = "ATOK native entry";
+    int x = 40, y = 420;
     if (argc < 2) {
-        fprintf(stderr, "usage: %s OUTPUT_JSON\n", argv[0]);
+        fprintf(stderr, "usage: %s OUTPUT_JSON [TITLE [X Y]]\n", argv[0]);
         return 2;
     }
     output_path = argv[1];
+    if (argc >= 3 && argv[2][0]) {
+        title = argv[2];
+    }
+    if (argc >= 5) {
+        x = atoi(argv[3]);
+        y = atoi(argv[4]);
+    }
     if (!gtk_init_check(&argc, &argv)) {
         fprintf(stderr, "gtk_init_check failed\n");
         return 3;
     }
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(window), "ATOK native entry");
+    gtk_window_set_title(GTK_WINDOW(window), title);
     gtk_window_set_default_size(GTK_WINDOW(window), 520, 120);
-    gtk_window_move(GTK_WINDOW(window), 40, 420);
+    gtk_window_move(GTK_WINDOW(window), x, y);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     GtkWidget *box = gtk_vbox_new(FALSE, 0);
     gtk_container_add(GTK_CONTAINER(window), box);

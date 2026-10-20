@@ -122,7 +122,11 @@ class InstalledDicutHelpers(unittest.TestCase):
         self.assertIn('worker-generation', script)
         self.assertIn('worker-frames-$n.json', script)
         self.assertIn('/probe/native_worker_proxy.py', script)
-        self.assertIn('worker-real-$n.sock', script)
+        # The proxy's upstream socket is derived from the Engine-provided
+        # per-generation socket argv, never a fixed runtime-root path: that path
+        # is what the native supervisor owns and cleans up per generation.
+        self.assertIn('dirname "$2"', script)
+        self.assertNotIn('/run/atok/atokx3/worker-real', script)
         # The Engine argv (including --native-store/--native-gui/--native-dicut)
         # is forwarded untouched to the real worker.
         self.assertIn('-- "$@"', script)

@@ -3869,3 +3869,836 @@ normal／ASan CTest各15/15、Python unit123/123、標準IPC suite（external bi
 XWayland上の実アプリ経路、既存の実home／辞書、全設定項目、長期安定性。
 本作業はhost install・host設定変更・commit/pushを行っていない。
 `tools/audit_repository.py --working-tree` は既存の保持指定 `docs/.gui-trial.md.swp` だけでFAILのまま。
+
+## 2026-10-19 利用者の再起動完了回答後の再インストール
+
+利用者の「fcitx再起動してから再インストール」依頼に対し、実セッション再起動の手動実行を案内し、
+利用者から「OK」の回答後に実施。開始HEADは `d51be5e`、作業ツリーはクリーン。
+bundleは `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh tools/package/build-installer-bundle.sh`
+で再ビルドPASS。既存i386 runtimeを使用し、apt変更なし。
+`install_system.py --assets-root /home/khiyowa --with-gtk2 --propertyaux-bridge
+build/installer-propertyaux` のdry-runが71ファイルで成功、sudo付き `--apply` が
+`PASS installed 71 files under /`。uninstall dry-runは71ファイル不変性確認PASS（削除なし）。
+検証出力は `/tmp/opencode/reinstall-20261019-verify.txt`。
+
+注意: 観測したFcitx5は引き続きPID2924、workerなし。09:16:04生成の
+`/run/user/1000/atokx3/worker.sock` が残り、そのlistenerはない（aux.sockのみFcitxがlisten）。
+利用者回答だけで再起動成功やruntime清掃を実測したとは扱わない。既存socketは本作業では削除せず、
+Fcitx再起動・GUI操作・入力確認も行っていない。同HEADの再導入であり、報告済みGUI終了／残留socket
+不具合の追加修正は含まれない。per-user store・profileは保持、commit/pushなし。
+
+## 2026-10-19 開発側修正（d51be5e）後のVM再インストール（利用者指示）
+
+利用者の「インストーラ更新しました。再インストールして」の指示により、開発側修正
+`d51be5e`（`fix: preserve idle worker sessions and integrate installed DicUT`）を
+既存の明示承認（2026-10-18の本VM検証）と同一のVM環境で再インストールした。
+開始時 `git status --short` は空、HEADは `d51be5e`（`origin/investigation/installer-staging` と一致）。
+`a9845f1`（報告）と `b706e55`（固定probe修正）が `d51be5e` の祖先であることを
+`git merge-base --is-ancestor` で確認（開発側が取り込み済み）。
+
+実施:
+
+1. bundle再ビルド: `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh tools/package/build-installer-bundle.sh`
+   → EXIT0 `PASS built addon and native worker`。network無効・read-only・UID1000、イメージtagのみ
+   `26.04`（repo既定の `resolute` は本VMに無い）。ホストへの開発パッケージ追加なし。
+2. dry-run（書込みなし）: `python3 tools/package/install_system.py --assets-root /home/khiyowa
+   --with-gtk2 --propertyaux-bridge build/installer-propertyaux` → EXIT0、`files=71`、既存パス衝突0、
+   計画に `/opt/atokx3/lib/client/xaux/DicUTAux` を含む。出力は
+   `/tmp/opencode/install-dryrun-20261019.txt`（一時領域、repo非収録）。
+3. apply: 同コマンドに `--apply` と sudo → `PASS installed 71 files under /`、EXIT0。
+4. 検証: `python3 tools/package/install_system.py --uninstall`（dry-run）→
+   `verified 71 unchanged installed files`、削除なし。manifestは `/var/lib/atokx3-fcitx/manifest.json`。
+   配置binaryはbuild成果物とSHA256一致:
+   worker `d456f659d56386d44042348d7aa26a505ec0d483392dc037ecb5f9ec4eb78f64`、
+   addon `eaabdb396a9eb5a53aae61bb8b2370e943df4ea3c2b6edc8d3331a10e1f1c274`。
+   旧インストール時とはhashが変化（新source反映）。
+5. 非rootの動的リンカ検査（製品コード実行なし）: 64bit addon、32bit worker、32bit LEはいずれも
+   `not found` なし。32bit GTK2ツールは `libpangox-1.0.so.0` を
+   `/legacy/usr/lib/i386-linux-gnu` 経由で解決（PropertyAux・DicUTAuxとも）。
+   i386 GTK2ランタイムと `/legacy` は利用者の判断で保持済みのものを再利用し、今回apt変更なし。
+
+host状態の区別: 本作業はVM root（`/`）への再インストールと配置検証まで。Fcitx5の再起動、IM選択、
+環境変数、自動起動は変更していない（実行中Fcitx5 PID18392は削除済み旧addonをマップしたままで、
+新addonのloadには再起動が必要）。native Wayland/KWin・XWayland上の実GUI入力、純正tray右クリック、
+辞書ウインドウの実操作、登録語の永続保持、別件Fcitx本体SIGSEGVは未確認。コンテナ内の隔離検証成功を
+実デスクトップ成功とは扱わない。rollbackは従来どおり
+`sudo python3 tools/package/install_system.py --uninstall --apply`（per-userデータ・profile保持）。
+
+## 2026-10-19 DicUTを閉じた後の設定起動拒否・入力不能のVM調査
+
+利用者の再現報告により `d51be5e` のVMログとprocess/socket/lock、sourceを調査。
+詳細は `docs/vm-feedback-20261019.md`。既存の本REPORT変更を保持して追記した。
+
+- 09:16:19 DicUTAux起動、09:16:34/47・09:17:14の設定起動は
+  `another ATOK settings GUI is already active` で拒否。共通GUI lockがその時点では保持中。
+  ウインドウ終了後の純正GUI／launcher残存が疑われるが、当時の保持者PIDと待ちstackは未取得。
+- 09:17:36/40にcontext handoff保留を確認。フラグ詳細がないため該当条件未特定。
+- 09:17:42のworker切断はKDEログアウトのSIGTERM(15)後。最初の不具合の原因とは断定しない。
+- 再ログイン後はFcitx5 PID2924生存／worker不在、listenerのない旧worker.sock（09:16:04生成）が
+  残り、NativeWorker::startの既存path拒否で入力を再開できないことを確認。
+  現在GUI lockの保持者なし。新coreもなし。既存socketの削除や安全検査緩和はしていない。
+- build/配置hash一致。新しいソース修正・再install・GUI操作・設定変更・Fcitx再起動なし。
+  新規証跡は `/tmp/opencode/dicut-close-20261019-a7vp_ubv/` に保存し、報告書には
+  lock／handoff／再起動後stale socketを分け、次回のGUI手動確認と採取点を記載。
+- 利用者追加回答: 辞書の閉じ方は「タイトルバーの×だったと思う」。記憶ベースの情報として
+  詳細報告へ追記し、実操作ログによる確認とは区別した。
+
+## 2026-10-19 VM更新証跡の開発環境への転記と残留socket修正
+
+開発環境でHEAD／作業ツリーを確認後にfetchし、`origin/report/vm-feedback-20261018` の
+`0e17e23` までfast-forwardした。`docs/vm-feedback-20261019.md` とREPORT追記をそのまま
+取り込んだ。VM一時領域の `timeline.txt`／`sockets.txt`／`locks.txt`／`new-cores.txt` 自体は
+Git未収録のため、この環境には未転記。取り込んだのはGit収録の証跡要約であり、生ログを
+転送・再解析したとは扱わない。既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持した。
+
+親のRED `test_native_worker_generation.py` は、旧固定 `worker.sock` がstale／liveの両場合に
+起動拒否することをDocker内の模擬workerで確認した。修正は安全検査の解除や旧socketのunlinkではなく、
+private runtime下に毎回新規の予測不能な0700 `generation-XXXXXX` を作り、その中のsocketを
+workerへ渡す設計とした。旧固定socket・無関係ファイル・native storeの単一writer lockは維持する。
+
+最初の実装にはstop時の再pinで別socketを自分のものと誤認する不足があり、親の追加REDが
+`cleanup removed an unknown replacement, mode=0` を検出。別coderがsocketの最初のinode pinを
+不変とし、runtime／generationのdirfdとdev/inodeを固定した。ready時の差替えは拒否し、cleanupは
+世代directoryとsocket双方の同一性を確認してからanchored unlinkat／空directory削除を行う。
+差替えsocket、rename後の差替えdirectory、未観測socket、無関係ファイルは削除しない。
+bookwormにはUID1000のNSS entryがないため、追加REDの初回はアカウント解決で停止した。
+これはcleanup検査の結果とせず、probeなしvmtester passwd fixtureをro mountして実際のREDを再確認した。
+
+handoffは原因条件がVM証跡で未確定なので、barrierを緩めず診断のみ追加。
+既定の保留ログにhandoffReady／created／busy／resetChecking／compositionActive／deferredKeys／
+modeQueryPending／auxSavePendingの実値を、取消処理による変更前のsnapshotとして記録する。
+入力textやraw keyは出力しない。これ自体をGUI入力不能の根本修正とは主張しない。
+
+親の独立Docker再実行（`atok-x3-fcitx5:resolute`、repo ro／network none／UID1000／exec tmpfs）は
+generation・port・handoff診断・既存非同期終了診断unitの計6/6 PASS。
+ログ: `/tmp/opencode/vm-close-parent-review-20261019-01/native-unit.log`。
+この時点ではWMタイトルバー×→PropertyAux→元／別アプリ入力の総合受入は実施中で、未達。
+host/VM install・実GUI操作・システム設定変更・commit/pushは行っていない。
+
+### 親の新supervisor独立build／実LE確認
+
+`/tmp/opencode/vm-close-parent-review-20261019-01/{normal,asan}` にfresh out-of-tree buildし、
+親のCTest normal／ASan各15/15 PASS。repo ro・network none・UID1000・exec tmpfs・host homeなし。
+`CMAKE_INSTALL_PREFIX=/usr`／distro標準pathを指定し、ASanは
+`detect_leaks=0:abort_on_error=1`／UBSan `halt_on_error=1`。
+ログは同directoryの `normal-{configure,build,ctest}.log`／`asan-{configure,build,ctest}.log`。
+
+さらに親は `tests/package/test_native_worker.cpp` と最新 `native_worker.cpp` をDocker内で
+64bit supervisorへビルドし、`tests/package/check_native_worker.py` で実32bit LEを起動した。
+`atok-installed-gtk2:resolute`、製品／repo ro、network none、UID1000 vmtester（probeなし）、
+fresh scratch storeでCREATE／FOCUS／KEYによる変換・確定／STOPをPASS。
+実行workerは既存の `/tmp/opencode/review-scratch-20261019-01/worker/atok-worker` をro参照
+（今回worker/main.cに変更なし）。ログ `native-real.log`。
+模擬workerだけでなく新世代socketを渡す実supervisor経由の入力成立を確認したが、
+タイトルバー×後のGUI lock解放や実KWinの不具合解消へはまだ流用しない。
+
+## 2026-10-19 実WMタイトルバー×の隔離再現：DicUTのhideとGUI lock保持
+
+最終supervisor／診断sourceを含む公式bundleで、担当が
+`tests/probe/check_installed_dicut_close.py` を実行した。
+`/tmp/opencode/titlebar-final-20261019-02/` はEXIT1・phase=blocked。
+私有Xvfb／openboxの装飾ボタンを実XTestでクリックし、`_NET_FRAME_EXTENTS` とgeometryから
+座標を決定した（client0x80001e、668x602+307+297、extents0,4,24,0、click965,285）。
+実KWinの操作再現ではなく、標準WM_DELETE_WINDOW経路の別WMでの検証である。
+
+クリック後、clientはIsUnMappedだが純正DicUTAux PID131は生存し、poll待ち・2thread。
+実installed launcher PID129も生存してnanosleep待ち、fd3で共通installed-gui.lockを保持していた。
+試験wrapper PID128は子待ち。`/proc/locks` にPID129のFLOCK WRITEが実在した。
+snapshotはteardown前の `close-lingering-snapshot.txt` と `dicuit-window-after-close.txt` に保存。
+
+その状態で実登録PropertyAux actionを公開activate APIから呼ぶと、本当に別launcherが起動し、
+実flock拒否とholder metadataに基づき `pid=129 tool=DicUTAux owner_pid=27` を表示して拒否した。
+つまり、VMで疑われていた「窓は閉じたように見えるが先行GUIがlockを持ち続ける」経路を
+この隔離条件で直接観測できた。lockの強制解除や隠れたprocessのkillでは回避していない。
+teardown後にだけlauncherのexit1が記録されたため、それを×による自然終了とは扱わない。
+
+### 先行close試験の意味の訂正
+
+対照の `/tmp/opencode/close-windowclose-diag-20261019-01/` は
+`xdotool windowclose` により `GdkWindow ... unexpectedly destroyed`／BadDrawableを記録した。
+従来のexit1はsignal終了ではないが、これだけで製品の正常な×／終了ボタン経路を示すものでもない。
+以前の受入の「GUI close成功」は、このX drawable強制破棄経路の終了として読み替える。
+本REPORTの先行記録は保存し、この訂正と後続の実WM×試験を優先する。
+
+別対照 `/tmp/opencode/propertyaux-titlebar-diag-20261019-01/` では、上記の不適切なDicUT終了を
+使って設定画面まで到達した後、PropertyAux自体の実WM×はexit0で終了し残存しなかった。
+これはPropertyAux終了経路の対照観測に限り、DicUT→PropertyAux連続起動の受入成功ではない。
+この対照では元アプリの最初の入力計測が未達（別アプリ入力と後続の元アプリ変換は成功）で、
+focus／計測条件も引き続き切り分ける。handoff barrierの緩和はしていない。
+
+親は追加のpublic GTK2 fixture `test_dicut_close_lifecycle.c` を作り、DicUT型の
+delete-event→hide(TRUE)を模擬した。既存shimをpreloadし、明示的なDicUT close opt-inを与えても
+main破棄が起きず、Docker内で実exit7のREDを確認した。modal close／startup hide／PropertyAux／
+opt-outではmainを終了しない条件も用意し、GTKの通常destroy経路を通す限定的修正へ委譲した。
+製品バイナリの変更・強制kill／XDestroyWindowによる成功偽装・lockの強制解除は認めない。
+
+launcherの新holder metadata書込みについては、親の追加REDでhardlink先の私有ファイルを
+誤ってtruncateし得る不足も検出した。書込み前にlink数を検査し、無関係ファイルを保存して拒否することを要求した。
+上記の生存・窓・lock観測はいずれも外部プロセス観測と公開GTK APIによるもので、
+libxdoへの補助的なstrings調査には依存しない。追加のバイナリ解析は行わない。
+
+### public GTK終了bridgeの実装と検証中の環境障害
+
+`src/propertyaux/shim.c` にDicUT／明示opt-in限定のpublic GTK2 bridgeを追加した。
+gtk_main開始時に、visible・non-transientのprimaryが一つだけの場合に監視を開始する。
+複数候補なら推測せず拒否する。primaryのdelete-event後のidleで、製品handlerがhide済みかつ
+他のvisible toplevelがない場合だけgtk_widget_destroyを呼ぶ。destroy signalで監視pointerを
+無効化し、製品自身のdestroy処理とmain復帰へ進める。toplevel GListは全経路で解放する。
+PropertyAux／opt-outには適用せず、modalのclose・startup hideもmain終了の契機にしない。
+launcherはinstalled DicUTを明示選択した場合だけopt-inを設定し、継承値は他toolから除去する。
+lock metadataのhardlink拒否も実装済み。
+
+5mode GTK fixtureは最終bridge `b86f199ea06929652c5efae00a7f3a29fb92be16b707423433174c8c852f21b9`
+で全PASS。`/tmp/opencode/dicut-close-accept-20261019-02` は総合PASSだったが、
+GList／primary選択の追加レビュー前bridge `6975f692…` を使っているため最終版の証明とはしない。
+元アプリへの実commitはあったが累積mirrorと最終commitの全体比較が誤っていた点を訂正し、
+同じPID/windowを保持したbefore/afterの追記部分と実KEY／COMMITを比較するようにした。
+
+最終版の担当run03、および親の再実行01／02は `/tmp` の7.7GiB tmpfs枯渇（errno28、
+stdout flush失敗によるexit120）で完了しなかった。空のlogや初期summaryを成功証跡にはしない。
+親は今回のnormal／ASan buildの再生成可能な `.o` だけを除去したが、まだ容量が足りなかったため、
+自身のbuildと今回委譲のphase1 buildを以下へ退避し、元pathにsymlinkを残して証跡を保持した。
+`/home/khiyowa/ATOK for Linux X3/investigation/vm-close-build-archive-20261019-01/`。
+過去の製品stage・user data・失敗証跡は削除していない。
+
+親run03は空白を含む外部output pathでrunnerのprobe compile shell quoting不足により停止。
+親run04は再びhardcoded scratch `/tmp/opencode` のstageでENOSPCとなった。
+これらをGUI終了の回帰とは扱わない。CLIに私有scratch rootを明示できる回帰REDを追加し、
+既定path・隔離条件は維持しつつ、容量のあるディスクで再実行できるよう委譲した。
+その際、再起動後の2回目のDicUT終了もtitlebar指定時は実WM×を使うことを要求した。
+
+親のPython全unit再実行も記録: Fcitx-only imageでは32bit libc header不足、GTK imageの初回は
+並行編集中の一時的なunused-variable compile error。source freeze後は145件中1ERRORで、
+親が厳格化したclose checkerの追加条件をpositive fixtureが未設定なことによるKeyErrorだった。
+実装を緩めずfixtureを更新して再実行する。未達のまま「全unit PASS」とは記録しない。
+
+### 終了順序の追加RED（先行functional PASSの制限）
+
+親がrun02のprimary実WM× `private/gui-product-1.log` を追加確認すると、
+`dicut_close_bridge_destroy_primary` の直後から多数の `invalid unclassed pointer`／
+`Gtk-CRITICAL ... gtk_object_set_data` があった。primaryでBadDrawableがなくても、
+product自身のpost-main cleanupより先にwidget treeをdestroyしている可能性があり、
+lock解放とexit1だけで「正常終了」とは呼べない。post-restartの旧closeにも
+`unexpectedly destroyed` が残っていたため、2回目も実WM×を使う必要がある。
+
+親はpublic GTK fixtureを強化し、main loopから戻るまでwidget treeが未破棄で、その後に
+application自身が破棄する順序を要求した。bridge b86f…はmain rc10でREDとなった。
+対応はhidden primaryへのgtk_widget_destroyではなく、outer gtk_main（level1）からの
+public gtk_main_quitで製品自身のpost-main終了処理へ戻す方式を検証する。
+nested modal／複数primaryは推測せず拒否し、close要求なしのhideでは発動しない。
+strict checkerには全製品logのGTK破棄異常を拒否する条件も追加するよう委譲した。
+run02は機能回復の観測としてのみ保持し、警告なしの最終終了受入を示すものではない。
+
+親がfreeze済みnative部分を再確認し、Makefileの `make nativeunit`（port2＋generation3）5/5、
+handoff／終了診断unit2/2をDocker内で再PASS。ログは退避先の `nativeunit-final.log`。
+新generation回帰は既定のnativeunitから実行され、handoff診断回帰も既定testへ登録した。
+
+scratch root指定と厳格なproduct log検査をrunnerへ追加後、親もGTK2 image／repo ro／
+外部IIIMF source ro／network none／UID1000／buildとtmpのexec tmpfsでPython全unitを独立再実行し、
+148/148 PASS（16.477s）。証跡は退避先 `python-unit-final-148.log`。
+同一元PID/window・別PID/window・handoff-back・PropertyAux非残存のnegative case、
+未収録log／GTK破棄異常の拒否、再起動後も実WM×を使うguardを含む。
+これはCLI／unitの結果で、main終了順序修正版の実製品総合受入とは分ける。
+
+### 終了順序修正版のbridgeとscratch境界
+
+main loop level1でのみgtk_main_quitへ戻す修正を実装し、GList解放symbolも必須とした。
+親の独立fixture5modeは全PASS（`parent-gtk-cleanup-order-green.log`）。
+source `shim.c` SHA256 `6dfbb60b73b4217d0b3c6d00de68b892aad3acb273d1fdeda2f727640c009c91`、
+最終installer bridge `a621d8551bdf29aa909f7c06ffcfb3307e5d88d099e4cd3f1958ce71816c3668`。
+監視のためにwidgetを先にdestroyせず、製品自身のpost-main cleanupを維持する。
+
+親run05は `/var/tmp` のscratchを指定してstageを作れたが、installerが
+`alternate installation roots are only allowed below /tmp/opencode` で正しく拒否した。
+scratch-root追加だけではこの安全境界を越えられない。installer検査は緩めず、CLIの
+validatorも同じ境界で早期拒否する方針に修正した。ドキュメントの `/var/tmp` scratch推奨も訂正。
+最終run06は既定scratchへ戻し、outputのみ `/var/tmp/atok-x3-vm-close-parent-20261019-06/` を使用。
+親自身の失敗run03／04のstage（`installed-dicut-ay9sc75d`／`installed-dicut-0s2jgn5k`）だけを
+退避先へ移し元pathにsymlinkを残して容量を確保した。元の製品・過去の証跡は変更していない。
+
+## 2026-10-19 親独立最終受入：実WM×→設定GUI→元／別アプリ入力 PASS
+
+最終bridge a621d855…で以下を親が独立実行し、strict checker EXIT0。
+
+```sh
+ATOK_EXTERNAL_DIR='/home/khiyowa/ATOK for Linux X3/investigation' \
+  python3 tests/probe/check_installed_dicut_close.py \
+  --output-dir /var/tmp/atok-x3-vm-close-parent-20261019-06 \
+  --fixture /tmp/opencode/dicut-registration-target-20261015-01.json \
+  --bridge build/installer-propertyaux
+```
+
+`summary.json`: phase=`installed_dicut_pass`、unfulfilled=[]。
+標準の本物DicUT入力・登録・一覧・変換・fresh store・readonly製品・network none・
+private home・native role/capability分離の全条件に加え、以下を確認した。
+
+- 実openbox装飾×のXTest click → DicUT実exit1、純正product／launcher残存なし、実flock再取得成功。
+- 続く登録済みPropertyAux actionで本物設定GUIを開き、実WM×でexit0、残存なし。
+- 元アプリはPID54／window6291459を維持し入力成功。別アプリPID1132／window8388611でも入力成功。
+  元アプリへforegroundを戻した後も再入力成功。mirrorの追記部分と実KEY／LE COMMITが一致した。
+- context破棄後11.500454961秒idle → 再作成／入力成功。
+- 明示的Fcitx再起動でworker PID115→1880、旧／新worker exit0。同じprivate storeの新workerから
+  登録語一覧を実読戻し成功。2回目のDicUTも実WM×でexit1（post_restart_close_methodもwm_titlebar_button）。
+- uninstall成功、private store保持。
+- すべてのlauncherに対応する製品logが存在し、`BadDrawable`／`unexpectedly destroyed`／
+  `invalid unclassed pointer`／`Gtk-CRITICAL`／`GLib-GObject-CRITICAL`を検査して全て不在。
+  単にwindowが消えた、exit1だったという理由だけで正常終了とは判定していない。
+
+実行log: 退避先 `parent-close-chain-06.log`。証跡本体は上記 `/var/tmp/...-06/` に保存。
+fixture文字列・製品asset・実storeはrepoへコピーしない。途中失敗・古いbridgeの機能PASS・
+ENOSPC・GTK警告・scratch境界拒否は前節のまま保存し、本結果と混同しない。
+
+検証範囲はDocker内の実LE／Fcitx／Xvfb／openbox。menu起動は試験専用addonの公開activate APIであり、
+物理tray操作ではない。実Wayland/KWin／XWaylandデスクトップ、既存home辞書、全設定、
+長期安定性、別件Fcitx SIGSEGVの解消は未確認。VMへの追加install／設定変更は行っていない。
+
+scratch-rootのinstaller境界を早期拒否する回帰追加後、親の最終Python全unit再実行は
+149/149 PASS（16.851s）。`python-unit-final-boundary.log` に保存。
+`git diff --check` はPASS。working-tree auditは保存した既存 `docs/.gui-trial.md.swp` の
+3指摘のみでFAIL（未承認拡張子／binary／非UTF8）。当該user作業を消してauditを通してはいない。
+task source／文書はworking treeに保持し、commit／pushは行っていない。
+
+
+## 2026-10-19 利用者指示による撤去・手動再起動・`7f16a76`再インストール
+
+利用者の「pull忘れてた。一回撤去して、その後マシン再起動して確実にsock葬ってから再インストール」
+指示により実施した。再起動は利用者が手動で行った（エージェントは実行していない）。
+
+- 撤去: 現行 `d51be5e` 版を `sudo python3 tools/package/install_system.py --uninstall --apply` →
+  `PASS uninstalled 71 files; per-user data and Fcitx profiles retained`。
+  `/opt/atokx3`、`/usr/lib/x86_64-linux-gnu/atokx3`、`/usr/lib/.../fcitx5/atokx3.so`、
+  `/usr/lib/iiim/le/atokx3/atokx3.so`、manifestの消滅を確認。
+- 再起動: 利用者操作。`uptime -s` = `2026-10-19 10:58:54`、再ログイン後の確認時刻 11:05。
+  `/run/user/1000/atokx3` ディレクトリ自体が消え、09:16:04生成の旧 `worker.sock` も消滅。
+  新Fcitx5 PID1942が稼働、worker不在。旧socketは削除せず再起動で解消した。
+- リモート反映: HEAD `7f16a76`（`fix: finish DicUT titlebar closes and isolate worker socket
+  generations`、`origin/investigation/installer-staging` と一致）。本修正は
+  (a) installed DicUT限定のGTK終了処理によりタイトルバー×後のGUIロック解放、
+  (b) worker起動ごとの私有 `generation-XXXXXX/worker.sock` 分離（旧固定socketは削除・再利用しない）、
+  (c) context handoff保留時のgateフラグ診断、を含む。installer本体は `d51be5e` との差分なし。
+- bundle再ビルド: `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh tools/package/build-installer-bundle.sh`
+  → EXIT0。addon SHA256 `16071f65ab7150b370b9bb9cc610de12efd285998c2752a97ed91bf6b145b3d4`
+  （`d51be5e` 版から更新）、worker `d456f659…`（不変）。network無効・read-only・UID1000、apt変更なし。
+- dry-run: `files=71`、衝突0、計画に `DicUTAux` を含む（`/tmp/opencode/install-dryrun-20261019-b.txt`）。
+  apply → `PASS installed 71 files under /`。uninstall dry-run → `verified 71 unchanged installed files`
+  （`/tmp/opencode/uninstall-verify-20261019-b.txt`）。
+- 配置binaryはbuild成果物とSHA256一致。非rootの動的リンカ検査で64bit addon／32bit worker／
+  32bit DicUTAuxはいずれも `not found` なし。`libpangox-1.0.so.0` は `/legacy` から解決。
+- 未実施: Fcitx5再起動、IM選択、実GUI入力、辞書の実操作。装着時点のFcitx5 PID1942は
+  本addon未loadのため、実GUI確認前にFcitx再起動が必要。per-user store・profileは保持、commit/pushなし。
+
+## 2026-10-19 `7f16a76` 実デスクトップ再現: DicUT終了ブリッジがarmされずロック残留
+
+利用者がログインし直して新addonをロード後、実KWin/Waylandセッションで再現した。
+「設定GUIの再表示はできる。辞書ユーティリティを一度開くと、辞書の再表示も設定オープンもできない」。
+
+観測（JST、新Fcitx5 PID5841は11:17:56起動）:
+
+- 11:18:22 worker PID6311が `generation-7tXryA/worker.sock` で起動（世代socket分離は機能、旧固定socket不使用）。
+- 11:18:38 辞書ユーティリティ起動: launcher `atokx3-tool.py --tool dicut` PID6331（親はsystemd、fd3で
+  `/run/user/1000/atokx3/installed-gui.lock` をflock保持）→ 製品 `DicUTAux` PID6333。
+- 利用者がタイトルバー×で閉じた後も **launcher 6331とDicUTAux 6333が生存**。`lslocks` の
+  `installed-gui.lock` 保持者は6331のまま。lockファイル内容は
+  `pid=6331 tool=DicUTAux owner_pid=5841 started=2026-10-19T11:18:39+0900`。
+  主ウィンドウ XID `0x1c0001e`（"ATOK 辞書ユーティリティ" 632x628）は `Map State: IsUnMapped`。
+- 辞書の再表示／設定起動は 11:18:43 に
+  `atokx3-tool.py: another ATOK settings GUI is already active: pid=6331 tool=DicUTAux ...` で拒否。
+  以降も同じ拒否が続き、ユーザー可視症状と一致する。
+- 新coreなし（`coredumpctl list --since '11:10'` は空）。入力用worker 6311は稼働のまま。
+
+### 終了ブリッジが動いていないことの直接証拠（gdb、read-only検査）
+
+DicUTAux 6333へattachして確認（表示・kill・設定変更はしていない）。
+
+1. スタック: `main()` → `CDialog::DoModal()` → `gtk_main`（`/usr/lib/.../gtk2/libiiimcf.so.3` の
+   ブリッジ）→ `gtk_main`（libgtk-x11-2.0）→ `g_main_loop_run` → `ppoll`。
+   LD_PRELOADによる `gtk_main` 横取り自体は**実セッションでも効いている**。
+2. ブリッジ内部状態: `lc_ready=1` / `lc_armed=0` / `lc_destroyed=0` / `lc_idle_source=0` /
+   `lc_main_window=NULL`。`lc_install()` は成功（hook設置済み）だが、**`lc_arm()` がいちども
+   主ウィンドウを確定していない**。`lc_arm()` は
+   (a) 可視かつ非transientな `GTK_WINDOW_TOPLEVEL` がちょうど1つ、でなければ
+   (b) 複数候補は "ambiguous" としてfail-closed、候補ゼロもそのまま何もしない（無言）。
+   armされないと `delete-event` hookは何もせず、`gtk_main_quit()` は呼ばれない。よって
+   製品は `DoModal()` のループから戻らず生存し、flockを保持し続ける。
+3. `gtk_window_list_toplevels()` 実測: 種別0（TOPLEVEL）が2件 —
+   無題 `0x8650df0`（X `0x1c00003` 200x200, `_NET_WM_WINDOW_TYPE_NORMAL`, 実現済）と
+   `0x865f280`（X `0x1c0001e`, 辞書ウィンドウ）。他に種別1（POPUP）が10件。
+   現在は全て `visible=0/mapped=0`。
+4. ブリッジの `PAUX_BRIDGE event=dicut_close_bridge_*`（ready/armed/ambiguous/…) は、
+   **readyが成功しているにもかかわらずjournalに1件も出ていない**。
+   一方、製品自身の `DicUTAux[6333]: ... Started` は出ており、gdbから
+   `write(2,...)` と `fprintf(stderr,...)` を実行すると双方ともjournalに出た。
+   つまり実セッションではブリッジの診断だけが可視化されず、arm失敗が無言で起きていた。
+
+### 追試（利用者承認のうえgdb配下で辞書を再起動して確定）
+
+残留launcher PID6331をSIGTERMで終了（childも終了しflock解放、`installed-gui.lock`保持者なしを確認）し、
+`atokx3-tool.py --tool dicut --dry-run` が返す正規のargv/envで `propertyaux-launcher`+`DicUTAux` を
+gdbから起動して `lc_arm` 突入時に停止、GTK状態を実測した（`/tmp/opencode/arm-dump2-20261019.txt`）。
+
+- `lc_arm` 突入時: `lc_ready=1` だが種別0（TOPLEVEL）の2件は**どちらも `visible=0`** —
+  無題ウィンドウと `ATOK 辞書ユーティリティ`。種別1（POPUP）は14件、すべて `visible=0`。
+  → `lc_arm()` は候補ゼロで無言return、`lc_armed=0` のまま（ambiguousではなく候補ゼロ）。
+- `gtk_main()` から戻った直後も `lc_armed=0`。以降の `gtk_widget_show` を追跡すると、
+  **最初のshowが辞書ウィンドウ自身 (arg0=辞書widget, is_dic=1)** で、その直後に
+  `dic_visible=1` になる。つまり製品は `gtk_main()` に入った**後**に主ウィンドウをshowする。
+- 併せて `ATOK_IPC_DIAG=1` を付けた実行で、ブリッジ診断
+  `PAUX_BRIDGE event=dicut_close_bridge_ready` は出るが `armed` は出ないことを確認。
+  ただし診断は `shim.c` の `#define fprintf(stream,...) do{ if(diagnostics_enabled()) fprintf(...);}while(0)`
+  により `ATOK_IPC_DIAG=1` のときだけ出力される設計で、通常のインストール起動では無言になる。
+  そのため実セッションでのarm失敗は観測不能だった（診断欠落ではなくopt-in設計）。
+
+### 結論（VM側で確定）
+
+- `7f16a76` の世代socket分離は機能（workerは `generation-7tXryA/worker.sock`、旧固定socket不使用）。
+- 一方 **installed DicUTの×終了処理は実セッションでは発動しない**。直接原因は、
+  `lc_arm()` が `gtk_main()` 突入時に「可視な非transientトップレベルが1つ」を要求するのに、
+  この製品は `CDialog::DoModal()` が呼ぶ `gtk_main()` に入った**後**に辞書ウィンドウを
+  `gtk_widget_show()` するため、突入時点では候補が0でarmできないこと。
+  armされないと `delete-event` hookは常に素通りし `gtk_main_quit()` が呼ばれず、製品は生存して
+  launcherが `installed-gui.lock` を保持し続ける → 以降の辞書再表示・設定起動が
+  `another ATOK settings GUI is already active` で拒否される。
+  隔離Xvfb受入では（show順が異なるため）armできており、実KWin/Wayland/XIM環境との差が出た。
+- 実装提案: `gtk_main()` 突入時に主ウィンドウを事前確定する方式をやめ、`delete-event`
+  emission hookが受け取る `params[0]` のウィンドウ自体を対象にする。その窓が隠れ、他に可視
+  トップレベルが無くなった時点で `gtk_main_quit()` すれば、show順序に依存しない。
+  併せて実セッションでarm状態を確認できるよう、診断既定値を検討する
+  （`ATOK_IPC_DIAG=1` 前提のままだと今回の無言失敗が再発しうる）。
+- 追試は追跡終了時にgdbがinferiorをkillしており、残留DicUTAux/launcherは残っていない。
+  `installed-gui.lock` の保持者なし、Fcitx5 PID5841とworker PID6311は稼働のまま。
+  設定変更・再インストール・commit/pushは行っていない。
+
+## 2026-10-19 開発側修正: delete-event対象ベース終了ブリッジ（隔離14/14、実GUI未確認）
+
+利用者転記VM報告（上の「`7f16a76` 実デスクトップ再現」）を受け、実KWin/Waylandで発動しなかった
+installed DicUT終了ブリッジを再設計した。利用者が転記したREPORTの指摘を開発環境で確認・修正したもので、
+バイナリ逆解析は行っていない。
+
+原因（VM報告のgdb観測）: 先行実装は interposed `gtk_main()` 突入時に
+`gtk_window_list_toplevels()` を走査し、可視・非transientな `GTK_WINDOW_TOPLEVEL` が1つだけなら
+armする方式だった。しかし製品は `CDialog::DoModal()` が呼ぶ `gtk_main()` に入った後に辞書窓を
+`gtk_widget_show()` するため、突入時点で候補ゼロとなり一度もarmされない。armされないと
+`delete-event` hookは素通りし `gtk_main_quit()` が呼ばれず、DicUTAux/launcherが生存して
+`installed-gui.lock` を保持し続け、以降の辞書再表示・設定起動が拒否される。
+
+修正（`src/propertyaux/shim.c`、公開GTK2/GLibのみ）:
+- `gtk_main()` 突入時の可視走査をやめ、`delete-event` の emission hookが受け取る `params[0]`
+  （emission hookでは先頭がinstance）のウィンドウ自体を対象にする。対象は可視・非transientの
+  `GTK_WINDOW_TOPLEVEL` に限定。公開signal hookなので `n_param_values>=1` を検査する。
+- 入れ子 `gtk_main`（`gtk_main_level()!=1`）はhook時点で `blocked_nested_main` として拒否し、
+  さらにidle側でもlevelを再検査する。入れ子modalを終わらせてもprocessは終わらず、また製品が
+  idle前にnested loopから戻るとidleが最外levelを見て誤って終了しうるため。
+- 対象の `destroy` を監視してstale pointerを避ける。destroy watcherは同時に1本だけ保持し、
+  対象が切り替わったら直前のwatcherを `g_signal_handler_disconnect` で外す（対象ごとに
+  接続を積み上げない）。idleでは対象が隠れ、他に可視トップレベルが無い場合のみ最外
+  `gtk_main` の終了を要求する。widget破棄／kill／X resource破棄／flock解放／exit status捏造はしない。
+- interposed `gtk_main()` 各呼び出しにmonotonic counterから別IDを払い出し、最内で実行中のIDを
+  `lc_active_loop` に保持して呼び出しの前後でsave/restoreする。観測は捕捉時のactive IDを記録し、
+  そのinvocationが返った時に保留観測（idle sourceと対象）を `g_source_remove` でcancelする。
+  counterとactive IDを分離してreturn時に復元しないと、nested loopのIDが残り、その後の外側
+  deleteが誤ったgenerationを記録してcancelが効かず、次のloopを終了してしまう（下記-03の失敗）。
+- lifecycle診断 `PAUX_BRIDGE event=dicut_close_bridge_*`（ready／blocked_target_visible／
+  blocked_other_visible／blocked_nested_main level=／unavailable／quit_main）は `ATOK_IPC_DIAG`
+  未設定でも既定出力する。既存の `#define fprintf` gatingはそのままなので、他のIPC traceは
+  既定で有効化されない。製品text／ユーザー入力は出力しない。
+
+RED→GREEN（親が拡張した公開GTK2 fixture、`tests/probe/test_dicut_close_lifecycle.c` 14モード）:
+- 初回実装（idle時のlevelのみ検査）は親の追加REDで2件失敗した。`nested-unwind` は製品自身が
+  delete handlerからnested loopを `gtk_main_quit()` で抜け、外側loopでidleがlevel1を見て
+  rc12。`reenter` は製品自身が先行外側loopを抜け、hidden窓のまま2度目の `gtk_main()` に入ると
+  残ったidleが新loopを終了しrc12。親snapshot `review-bridge` の再現ログは
+  `/tmp/opencode/vm-delayed-close-parent-20261019-01/lifecycle-nested-review-red.log`
+  および `lifecycle-loop-scope-review-red.log`（初回REDは `lifecycle-expanded-red.log`、
+  late-main rc7／既定診断欠落）。
+- loop-scope修正（本節最終形）でも、親の追加RED `nested-then-reenter` が `-03` artifactで
+  rc12＋誤 `quit_main` だった。原因は `lc_loop_generation` を払出しcounterと実行中IDの両方に
+  使い、nested loopのreturn時に外側IDへ戻していなかったこと（nested loop2 return後も
+  generation=2が残り、後続の外側deleteがgeneration2を記録→外側returnのcancel比較が不一致→
+  次のloopを終了）。親ログは
+  `/tmp/opencode/vm-delayed-close-parent-20261019-01/lifecycle-nested-generation-red.log`
+  （他13モードPASS）。修正はcounterとactive IDを分離し、呼び出しごとにsave/restoreする方式。
+- 上記修正後、fresh bridgeで14/14 PASS。実行:
+  `python3 tools/probe/check_dicut_close_lifecycle.py --bridge /tmp/opencode/dicut-close-fix-20261019-04/bridge`
+  （image `atok-installed-gtk2:resolute`、repo ro、`--tmpfs=/tmp`、network none、UID1000）。
+  main／late-mainは既定で `quit_main` 診断を出力。nested系は `blocked_nested_main level=2`、
+  other-visibleは `blocked_other_visible`、refuse-closeは `blocked_target_visible`。
+  `reenter`／`nested-then-reenter` は `ready` のみで `quit_main` を出さない（返ったloopの
+  保留観測がcancelされ、後のloopを終わらせない）。
+- bridge build: `tools/build_propertyaux.sh` を `atok-x3-test:bookworm`（repo ro、
+  `/iiimf` ro headers、network none、UID1000）で実行。最終artifactはrepo外
+  `/tmp/opencode/dicut-close-fix-20261019-04/bridge`（`libiiimcf.so.3` 71776 bytes、
+  SHA256 `7aebf1f2a84777bd5bee2a0a493d129cd9bc9fa84cfefbe09e03a82767a3188e`）。
+  対象ウィンドウ判定は `g_type_check_instance_is_a` でGtkWindow型を確認してから
+  `gtk_window_get_window_type` を呼び、GtkWidget信号を誤ってGtkWindowへcastしない。
+  先行の `/tmp/opencode/dicut-close-fix-20261019-02/bridge`（型検査追加前）と
+  `/tmp/opencode/dicut-close-fix-20261019-03/bridge`（generation bug残）は比較用に保持。
+- shim mock契約（`atok-x3-test:bookworm`、`/tmp/opencode` tmpfs）:
+  test_style_queries、test_shim_contract（通常／badid／dicut-start）、test_shim_kana（4モード）
+  すべて rc=0。test_shim_kanaは `/tmp/opencode` と `./libiiimcf.so.3` を要求するため、
+  環境によりrc2となる（コード回帰ではない）。
+
+未確認・限界: 上記は隔離Docker内の公開GTK2 fixtureとmock契約まで。実KWin/Wayland/XWaylandでの
+手動確認、実製品GUIのタイトルバー×、実home／既存辞書、host installは行っていない。隔離Xvfbの
+成功を実GUI成功とは扱わない。親のfinal real product strict acceptanceとPython全unitは別途。
+commit／push／host設定変更はしない。既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持。
+`origin/report/vm-feedback-20261018`（`b05a468`）のREPORT追記はmerge/cherry-pickせずpatchで
+append-only取込し、両系統の追記を保持した。
+
+## 2026-10-19 親の独立最終検証と実製品strict受入PASS（隔離、docs確定）
+
+親が開発側 `-04` artifactと現作業ツリーを独立検証し、実製品の隔離strict受入までPASSした。
+本節はその結果の転記で、追加の実装・試験は行っていない（docsのみ）。
+
+- source凍結: `src/propertyaux/shim.c` SHA256
+  `2f86d8b3d59d2d0ce8c8aebf3090aff532e40d25ffcb7df00b6aa304bf01c5fd`。
+- bridge独立再ビルド: 親が `tools/build_propertyaux.sh` を bookwormで実行し
+  `/tmp/opencode/vm-delayed-close-parent-20261019-01/final-bridge/libiiimcf.so.3` を生成。
+  SHA256 `7aebf1f2a84777bd5bee2a0a493d129cd9bc9fa84cfefbe09e03a82767a3188e` は開発側
+  `/tmp/opencode/dicut-close-fix-20261019-04/bridge/libiiimcf.so.3` と一致
+  （build log `final-bridge-build.log`）。
+- 公開GTK2 fixture: `lifecycle-final.log` は14/14 PASS（既定診断含む）。
+- Python unit: `python-unit-final.log` は149/149 PASS（16.303s）。条件は
+  `atok-installed-gtk2:resolute`、ro source/header、tmpfs `/work/build`、synthetic `/etc/passwd`。
+- core CTest: `ctest-normal.log` は15/15、`ctest-asan.log` は15/15
+  （`ASAN_OPTIONS=detect_leaks=0`）。
+- 実製品strict受入: 出力dir `/var/tmp/atok-x3-delayed-close-parent-20261019-02/`
+  （`summary.json`、ログ `strict-product-final-02.log` は親の
+  `/tmp/opencode/vm-delayed-close-parent-20261019-01/` 側）はEXIT0、
+  `PASS installed DicUT WM titlebar close -> settings -> original/second-client input`。
+  `summary.json` は phase=`installed_dicut_pass`、unfulfilled=`[]`、close_method=
+  `wm_titlebar_button`、DicUT `gui_exit_status=1`・`gui_product_lingering_after_close=false`、
+  実共有flockの再取得 `gui_lock_reacquired_after_dicut=true`、PropertyAux
+  `propertyaux_exit_status=0`・`propertyaux_lingering_after_close=false`、元clientはPID54／
+  window6291459を保持（`original_client_pid_reused`／`window_reused`=true）、別clientはPID1130／
+  window8388611、`original_client_after_settings`／`second_client_after_settings`／
+  `original_client_handoff_back`=true、`idle_seconds_after_context_destroy`=11.50011414900655、
+  workerは `restart_old_worker_pid=114`→`restart_new_worker_pid=1880`（generation 1→2、
+  old worker exit0）、`dictionary_survives_worker_restart`／`real_le_list_after_restart_matches`=
+  true、2回目のDicUTも `post_restart_close_method=wm_titlebar_button` で exit1。製品logはstrict
+  checkerを通過（BadDrawable／unexpectedly destroyed／invalid unclassed pointer／Gtk-CRITICAL／
+  GLib-GObject-CRITICALなし）。
+- 条件: network none／product ro／fresh store／private Docker Xvfb+openbox／test public action。
+  物理trayや実KWin/Wayland/XWaylandでの入力は未確認で、隔離成功を実GUI成功とは扱わない。
+
+失敗した中間試行（GUI失敗ではない）:
+- `/var/tmp/atok-x3-delayed-close-parent-20261019-01/`（`strict-product-final.log`）は
+  controllerのinstallが **ENOSPC**（`[Errno 28] No space left on device`）で失敗し、
+  GUIに到達する前の停止。GUI失敗でも成功でもない。
+- 容量回復のため、失敗中のcurrent workroot `/tmp/opencode/installed-dicut-qkssnf60` と、
+  既知完了済みの先行親strict workroot `/tmp/opencode/installed-dicut-kjold4de`
+  （`/var/tmp/atok-x3-vm-close-parent-20261019-06` summary由来）を
+  `/var/tmp/atok-x3-delayed-close-archive-20261019-01/` へ各basenameを保ってarchiveし、
+  元pathはevidence参照用にsymlink化した。両dirを参照する稼働Docker mountがないことを確認済み。
+  他の旧ファイルは削除していない。最終 `-02` の新workroot
+  `/tmp/opencode/installed-dicut-49rmzm46` は許可boundary下の実pathのまま。
+  scratch検証は緩和していない。archiveは保存専用で、supported scratchrootではない。
+
+unit setupの前提・中間失敗（正式受入とは区別）:
+- `python-unit.log`: bookwormでNSS/headersなし・`/usr/bin/python3`不在。
+- `python-unit-configured.log`: `/usr/bin/python3` のみ不在。
+- `python-unit-resolute.log`: resoluteで32bit dev headers不在。
+- `python-unit-review.log`: 編集中の未使用関数を対象にした試行で失敗し、最終stable149とは別。
+- これらは前提不足／中間試行で、真正GUIの失敗ではない。採用するのは
+  `python-unit-final.log` の149/149のみ。
+
+その他:
+- repository working-tree auditは既存 `docs/.gui-trial.md.swp` のみでFAIL
+  （`audit-working-tree.log`、Unapproved file type／Binary-archive／Not UTF8）。
+  同swpと `D AGENTS.md` は保存。`git diff --check` はPASS。
+- host install／設定変更／VM操作／commit／pushは行っていない。
+
+再現command（隔離Docker。実asset・worker・addonを別途用意する前提）:
+- fixture:
+  `python3 tools/probe/check_dicut_close_lifecycle.py --bridge /tmp/opencode/vm-delayed-close-parent-20261019-01/final-bridge`
+  （開発側latestは `/tmp/opencode/dicut-close-fix-20261019-04/bridge`）。
+- 実製品strict受入:
+  `python3 tests/probe/check_installed_dicut_close.py --output-dir <空dir> --fixture <fixture>
+  --bridge <bridge>`（親は `/var/tmp/atok-x3-delayed-close-parent-20261019-02` を使用。
+  scratch rootは `/tmp/opencode` 配下に限る）。
+
+## 2026-10-19 利用者指示による撤去と `6e1710a` 再インストール（VM）
+
+利用者から「修正したので撤去して再インストール」と依頼を受け、`6e1710a`
+（`fix: handle delayed DicUT display and scope close requests to GTK loops`）で実施。
+開始時点のHEADは `6e1710a`、作業ツリーはクリーン。前回装着（`7f16a76`）を先に撤去した。
+
+- 撤去: `sudo python3 tools/package/install_system.py --uninstall` のdry-runが
+  `verified 71 unchanged installed files; no files removed`、`--apply` が
+  `PASS uninstalled 71 files; per-user data and Fcitx profiles retained`。
+  `/opt/atokx3`・`/usr/lib/x86_64-linux-gnu/atokx3`・`.../fcitx5/atokx3.so`・
+  `/var/lib/atokx3-fcitx/manifest.json` の消滅を確認。per-user store
+  `/home/khiyowa/.local/share/atokx3/le-store` は保持。
+- bundle再ビルド: `ATOK_FCITX_TEST_IMAGE=atok-x3-fcitx5:26.04 sh
+  tools/package/build-installer-bundle.sh` がEXIT0（host apt変更なし）。
+- 装着: dry-runが `destination root=/; files=71`、conflict 0。`--apply` が
+  `PASS installed 71 files under /`。直後のuninstall dry-runも
+  `verified 71 unchanged installed files` で整合。
+- 一致確認: addonは `16071f65ab7150b370b9bb9cc610de12efd285998c2752a97ed91bf6b145b3d4`
+  （前回と同一 = `src/fcitx5`系は未変更）、workerは
+  `d456f659d56386c44042348d7aa26a505ec0d483392dc037ecb5f9ec4eb78f64`（同一）。
+  今回の機能差は `src/propertyaux/shim.c` のブリッジのみで、装着物
+  `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` は
+  `7aebf1f2a84777bd5bee2a0a493d129cd9bc9fa84cfefbe09e03a82767a3188e`（開発側の凍結
+  source `2f86d8b3…` からの独立再ビルド報告と一致）。`installed_gui.py` の差はコメントのみ。
+- manifest SHA256 `c1c432474447800f2b9fe31d4c04b0841d8586e1bf86386c528539cc3907e521`。
+- ローダ確認（非root、`--list`）: 64bit addon、32bit worker、32bit `DicUTAux`／`PropertyAux`
+  いずれも `not found` なし。
+- 未実施: Fcitx5再起動、実GUIでの辞書×→設定起動／入力確認、設定変更、commit/push。
+  addon／workerは前回と同一ハッシュのため、ブリッジ修正は次回の辞書起動で読み込まれる
+  （Fcitx再起動は必須ではない）。
+- 証跡: `/tmp/opencode/uninstall-dryrun-20261019-c.txt`、
+  `/tmp/opencode/uninstall-apply-20261019-c.txt`、`/tmp/opencode/build-20261019-c.txt`、
+  `/tmp/opencode/install-dryrun-20261019-c.txt`、`/tmp/opencode/install-apply-20261019-c.txt`。
+
+## 2026-10-19 「再表示できない」原因特定: 辞書ウィンドウ内「終了」ボタンは delete-event を出さない（VM実機）
+
+利用者から `6e1710a` 再装着後に「やはり再表示しない」との報告。再起動・Fcitx再起動・
+kill は行わずに採取したところ、`6e1710a` の delete-event 方式では拾えない閉じ経路が
+あることを実機で特定した。ブリッジ実装の欠陥ではなく、製品側のもう一つの閉じ経路。
+
+利用者症状の実測（12:40:10 起動の辞書ユーティリティ、PID 12832/12834）:
+- 起動時に `PAUX_BRIDGE event=dicut_close_bridge_ready` は出る（新ブリッジが
+  `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` で読み込まれている）。
+- 12:41 時点で辞書ウィンドウ `0x1c0001e` は `IsUnMapped`、DicUTAux 12834 は生存、
+  launcher 12832 が `installed-gui.lock` を保持。以降の辞書再表示・設定起動は
+  `another ATOK settings GUI is already active` で拒否（12:39:19 / 12:40:14 に記録）。
+- ブリッジ診断は `ready` のみで `quit_main` も `blocked_*` も出ていない。gdb 実測でも
+  `lc_ready=1 lc_target=NULL lc_target_generation=0 lc_target_watched=NULL`
+  → delete-event emission hook は**一度も発火していない**（`lc_target` が消費された
+  のではなく hook 自体が呼ばれていない）。
+
+対照: タイトルバー×に相当する経路は正常（この装着で確認）:
+- KWin スクリプトの `window.closeWindow()`（タイトルバー×と同じ `Client::closeWindow()`）
+  → `ready` → `quit_main`、DicUTAux 終了、window消滅、lock解放。
+- X から合成した素の `WM_DELETE_WINDOW` ClientMessage でも同じく `quit_main` → 終了。
+- なお `_NET_CLOSE_WINDOW` を root へ送る版は KWin に無視され不成立（窓は開いたまま）。
+- フォーカス喪失（別窓アクティブ化）でも、Escape でも隠れない。
+
+原因（製品の「終了」ボタン経路）:
+- 画面上の辞書ウィンドウ（632x628、`ATOK 辞書ユーティリティ`）を取得・確認したところ、
+  下部に製品の「終了」ボタンがある（window-relative 約 497,606 付近、ラベル `終了`）。
+- このボタンを XTest でクリックすると、ウィンドウは `IsUnMapped` になり、DicUTAux は
+  生存したまま、lock も保持され、ブリッジは `ready` のみ（`quit_main` なし）。
+  利用者症状を完全に再現できる。
+- 同プロセスを gdb で覗くと、辞書toplevel `ATOK 辞書ユーティリティ` の widget は破棄
+  されず `visible=0`（隠しただけ）で生存。プロセスは15秒以上そのまま。
+- `gtk_widget_hide` にブレークポイントを置いて「終了」を押すと、製品自身のコードから
+  呼ばれている。バックトレース（製品バイナリはシンボルあり）:
+  `CAtdicutDlg::XWindowProc` / `CAtdicutDlg::XVWindowProc` →
+  `CAtdicutDlg::OnAAPSaveUIInfo(CAuxData*)` → `CAtdicutDlg::SendAAPClose()` →
+  `CWnd::ShowWindow(int)` → `ShowWindow(_GtkWidget*, int)` → `gtk_widget_hide()`。
+- つまり「終了」は delete-event を媒介せず、製品が直接 `gtk_widget_hide()` で窓を隠す。
+  旧ATOK補助ツールは常駐前提のため、窓を隠してもプロセスは終了しない。connector の
+  launcher は子プロセス終了まで共有 lock を保持するので、結果的に再表示・設定起動が
+  すべて拒否される。
+
+対策の方向（開発側判断用。当VMではコード変更・再装着はしていない）:
+- shim（`src/propertyaux/shim.c`）で `gtk_widget_hide` を interpose し、対象が
+  「可視の非transient GTK_WINDOW_TOPLEVEL」「外側 gtk_main level==1」「他に可視toplevel
+  なし」の条件で `gtk_main_quit` する（delete-event 側の `lc_qualify`／`lc_idle_check`
+  と同じ判定を再利用できる）。注目点: hide は emission hook ではないので
+  `gtk_widget_hide` の interpose か、対象toplevelの可視性変化（`notify::visible`／
+  unmap）の監視が必要。
+- あるいは製品が「終了」時に送る AAP close 通知（`SendAAPClose`）を addon／launcher 側で
+  捕まえ、GUIプロセスを正常終了させる（製品はAAPへcloseを通知している）。
+
+補足・後始末:
+- 採取中に残っていた阻害プロセス（launcher＋DicUTAux）は `SIGTERM` で正常終了させ、
+  lock 解放・残留なしを確認（`pgrep -x DicUTAux` なし、`installed-gui.lock` 解放）。
+  設定変更・Fcitx再起動・入力メソッド変更は行っていない。
+- ブリッジ診断は stderr 出力のため、addon 起動時は journal（`kwin_wayland_wrapper[PID]`）、
+  手動起動時は launcher の stderr に出る。
+- 証跡: `/tmp/opencode/evidence-hide-trace-20261019.txt`（gdb `gtk_widget_hide`
+  ブレークポイントのバックトレース）、
+  `/tmp/opencode/evidence-dicut-終了-button-20261019.png`（辞書ウィンドウの取得画像）、
+  `/tmp/opencode/dicut-launch-20261019-{c,d,e,f}.txt`（合成×／KWin close／
+  フォーカス・Escape／「終了」ボタン各試行のブリッジ診断）、
+  再現用補助: `/tmp/opencode/send_wm_delete.py`、`/tmp/opencode/send_net_close_window.py`、
+  `/tmp/opencode/click_at.py`、`/tmp/opencode/send_key.py`、`/tmp/opencode/grab_window.py`。
+
+## 2026-10-19 `d46009d` VM報告の取込と「終了」ボタンの親RED
+
+開発側HEAD `6e1710a` で `git fetch origin` を実行し、報告ブランチの更新
+`b05a468..d46009d` を取得した。上の再インストール・終了ボタン調査の2節は、既存の
+REPORTを上書きせず、報告側の追加本文をそのまま末尾へ取り込んだ。取込後にGit本文との完全一致と
+ローカルHEADのREPORT全体がprefixとして残ることを確認した。VM一時ファイルの生ログ／画像は
+未転送で、Gitの報告本文を根拠とする。開発側からhost/VMへ再インストール・設定操作はしていない。
+
+親が公開GTK2 fixtureへ `button-*` ケースを追加した。実 `GtkButton::clicked` のhandlerから
+直接 `gtk_widget_hide()` を呼び、`delete-event` が一度も発火しないことも検査する。
+既存の `6e1710a` bridge（`7aebf1f2…`）に対し、元の14ケースとbuttonの除外条件は通るが、
+`button-main`／`button-late-main` はrc7（timerまでmainが返らず、既定quit診断も無し）でRED。
+続けて非同期返信後のhideを模した `button-async-*` を追加した。これらは公開GTKだけの
+合成回帰で、純正製品の受入とは区別する。保存先は
+`/tmp/opencode/dicut-button-close-20261019-parent/{lifecycle-red.log,lifecycle-async-red.log}`。
+起動時のprogrammatic hide/showを終了と誤認しない既存 `startup` 回帰も維持する。
+
+検証開始時 `/tmp` の空きが約146MiBだったため、完了済みscratch 6件を削除せず
+`/var/tmp/atok-x3-button-close-archive-20261019-01/` へ移し、元pathにsymlinkを保存した。
+対象は `installed-dicut-{49rmzm46,42a3vws4,7c7embq8,u7qaguad,cncpo0ea,bz630auh}`。
+実行中Dockerのbind mountがどの対象にも該当しないことを移動前に確認した。
+archiveは保全用で、新しいrunner scratchとしては使用しない。新規scratchがresolve後も
+`/tmp/opencode` 配下でなければならない安全検査は変更していない。
+
+## 2026-10-19 開発側: DicUT「終了」ボタン（直接 hide）の終了認可 — 明示AAP Close SET観測
+
+VM報告（`d46009d`）で、辞書窓下部の製品「終了」ボタンは `delete-event` を出さず、製品自身が
+`CAtdicutDlg::OnAAPSaveUIInfo` → `gtk_widget_hide()` を直接呼ぶことを確認した（hideの後に
+`SendAAPClose`＝index5 AUX_SETVALUES `[4,0,0xff000000,0]`）。この経路では従来のdelete-event方式の
+bridgeが発動せず、DicUTAux/launcher が生存して `installed-gui.lock` を保持し続けた。
+親のRED（`tests/probe/test_dicut_close_lifecycle.c`＋`tests/probe/dicut_close_mock.h`、39モード）に
+対し、`src/propertyaux/shim.c` の DicUT限定opt-inブリッジを拡張した。既存のdelete-event方式
+（タイトルバー×）は独立・単回の認可として維持する。
+
+設計（公開GTK2/GLibと公開IIIMCFのみ、明示opt-in限定。任意のhide終了や時間窓は使わない）:
+- `gtk_widget_hide` を interpose。opt-in（`ATOK_DICUT_EXIT_ON_CLOSE=1`＋`ATOK_AUX_TOOL=DicUTAux`）時のみ、
+  可視・非transientの `GTK_WINDOW_TOPLEVEL` のhideを「終了候補」として、**実hideの前**に
+  destroy watch付きで記録する。hide handlerがwidgetを破棄・finalizeしても、借用pointerは
+  destroy signalで無効化され、以降そのpointerへ触れない。
+- 終了の認可は、製品自身の **index5（class 5）のAAP Close SET** `[4,0,0xff000000,0]`（ns=0、
+  DicUTAux名）が **公開AUX APIで実dispatchされworker応答が成功**したときだけ与える。
+  create単独（未forward）・別command・`iv[3]!=0`・string付き・dispatch拒否は認可しない。
+  ブリッジ自身が通知を捏造することはない。
+- 認可後も、対象toplevelが隠れ・他に可視toplevelが無く・`gtk_main_level()==1`（最外loop）の
+  ときだけ、製品自身のpost-main cleanupへ戻すため `gtk_main_quit()` を要求する。widget破棄・
+  kill・XDestroyWindow・flock解放・exit status捏造はしない。
+- delete-event由来の認可は単回（旧実装と同じ）：拒否されたdeleteの後に来る無関係なprogrammatic
+  hideでは終了しない。起動時hide/show、単なるhide、marker先行、入れ子`gtk_main`、
+  modal/popup/other-visible、reenter／nested-then-reenter、その後に関連loopが返った場合の
+  持ち越しは、既存のloop generation機構で取消す。
+
+検証（すべて隔離Docker。repo/製品/外部IIIMF ro、network none、UID1000、fresh store）:
+- 公開GTK2 fixture **39/39 PASS**。`button-*` は `dicut_close_mock.h` のmock worker peer（実private
+  Unix socket・実framing）で、製品のindex5 Close SETを公開IIIMCF API経由でforwardする。
+  create-only／rejected／wrong-close／wrong-token（iv[3]=1）／with-string（ns=1）／unnotified／
+  destroy-in-hide／refuse-then-hide／other-visible-then-hide の負例を含む。mockのackはlifecycle
+  scopeの検査であり、真正製品の成功を意味しない。
+- shim mock契約: `style_queries`、`test_shim_contract`（通常／badid／dicut-start）、`test_shim_kana`
+  4モード = 7/7 PASS。
+- 実製品strict受入（**Exitボタン経路**、runnerは `--close-method exit-button`）: 私有Xvfb/openboxで
+  実辞書窓の「終了」を実XTestでクリック → 製品/launcherがexit1・非残存・実flock再取得 →
+  以降の設定GUI（実WM×）→元client（同一PID/window）／別client入力・handoff復帰 → context破棄
+  11.5s後の再作成入力 → worker再起動（新世代socket）後の登録語保持 → **2回目もExitボタン**で
+  exit1。製品logはstrict checker通過。`summary.json` は `phase=installed_dicut_pass`、
+  `unfulfilled=[]`、`close_method=dicuit_exit_button`（`post_restart_close_method` も同じ）、
+  `gui_exit_status=1`／`post_restart_gui_exit_status=1`、`gui_product_lingering_after_close=false`、
+  `gui_lock_reacquired_after_dicut=true`、`propertyaux_exit_status=0`、
+  `original_client_pid/window_reused=true`、`second_client_pid_reused=true`、
+  `original_client_handoff_back=true`、`idle_seconds_after_context_destroy=11.500108969048597`、
+  `worker_pid_changed_on_restart=true`、`real_le_list_after_restart_matches=true`、
+  `uninstall_completed=true`。窓相対 `exit_button_close_point=[520,577]` をroot(827,874)へ1回
+  clickして製品が終了した（2回目も同一）。
+  証跡: `/var/tmp/atok-x3-exit-button-dev-02/`（ログ `exit-button-acceptance-dev-02.log`、最終行
+  `PASS installed DicUT exit-button close -> settings -> original/second-client input`）。
+- タイトルバー経路は `--close-method titlebar`（既定）。同一runner/checkerで
+  `/var/tmp/atok-x3-titlebar-dev-01/` も `phase=installed_dicut_pass`、`unfulfilled=[]`、
+  `close_method` と `post_restart_close_method` は `wm_titlebar_button`、`gui_exit_status=1`、
+  `gui_lock_reacquired_after_dicut=true`、`propertyaux_exit_status=0`、`real_le=true`、
+  `uninstall_completed=true`、最終行
+  `PASS installed DicUT titlebar close -> settings -> original/second-client input` PASS。
+  両runの `private/gui-product-*.log` はいずれも禁止GTK/X痕跡なし。
+
+実装・runner変更（RED fixtureは親所有・無改変。`src/propertyaux/shim.c` のみ実装変更）:
+- `src/propertyaux/shim.c`: `gtk_widget_hide` interpose、AAP Close SET認可、hide候補の実hide前記録、
+  delete単回消費、destroyed targetの拒否、`lc_resolve_widget_hide` のRTLD_NEXT解決＋
+  no-load handle fallback＋明示診断（RTLD_DEFAULTは再帰するため使わない）。
+- `tools/probe/run_installed_dicut.py`: `exit-button`（`dicuit_exit_button`）close method、窓相対の
+  `exit_button` クリック、post-restartも同経路、`_close_and_confirm` への `clicks` 受渡し、
+  `_finalize` の検証close methodを実経路2種（`wm_titlebar_button`／`dicuit_exit_button`）に限定
+  （診断専用のlegacy `xdotool_windowclose` はverifyモードでfail-closedに除外）、早期raceする
+  `real_le` の全フレーム再評価。未使用の `attempts_key`／`point_key` 引数を削除（`_click_exit_button`
+  はattempts/pointを戻り値で返すため後方互換に影響なし）。
+- `tests/probe/check_installed_dicut_close.py`: `--close-method {titlebar,exit-button}` と
+  `post_restart_close_method` 整合検査。
+
+artifact／hash（開発側凍結source）:
+- source `src/propertyaux/shim.c` SHA256
+  `ae2d13cd48dcd552ed4a02f5601c4d0b8e580c1efd432252551f1d97149a321e`。
+- runner `tools/probe/run_installed_dicut.py` SHA256
+  `da1e500face56bc6eba903fe9228b49e293f7d2d60a3a0a330760e3de484cba6`。
+- checker `tests/probe/check_installed_dicut_close.py` SHA256
+  `cb9f30c69538c2e89de9acdadfba50e8656aa2902a210cbe2cf7ed0ac480c703`。
+- bridge `libiiimcf.so.3` SHA256
+  `d8faf479555aef9ef8edf762e35ed456b2c6cde284e31ddcf7d42505592be8e2`
+  （`/var/tmp/atok-x3-button-close-dev-01/bridge/`、親の独立再ビルドと一致）。
+- lifecycle 39/39ログ: `/var/tmp/atok-x3-button-close-dev-01/lifecycle-39-green.log`。
+  shim mock契約は同bridgeで7/7。
+
+再現command（隔離Docker。実assetは別途用意する前提）:
+- lifecycle:
+  `python3 tools/probe/check_dicut_close_lifecycle.py --bridge <bridge>`
+- build:
+  `IIIMF_SOURCE_DIR=<ext>/source/trunk ATOK_PROPERTYAUX_BUILD_DIR=<out>/bridge sh tools/build_propertyaux.sh`
+  （`atok-x3-test:bookworm`）
+- 実製品 Exitボタン:
+  `ATOK_EXTERNAL_DIR=<ext> python3 tests/probe/check_installed_dicut_close.py --output-dir <空dir> --fixture <fixture> --bridge <bridge> --close-method exit-button`
+  （titlebar経路は `--close-method titlebar`。scratch rootは `/tmp/opencode` 配下に限る）
+
+未確認・限界: 実KWin/Wayland・XWaylandの手動確認、実home／既存辞書、host installは未実施。
+隔離Xvfb/openboxの成功を実GUI成功とは扱わない。物理tray操作ではなく試験専用addonの公開activate APIで
+起動している。worker側のAAP Close SET応答に依存する認可であり、応答失敗時はfail-closedで
+従来どおり生存する（exit statusの捏造はしない）。commit／push／host設定変更は行っていない。
+
+### 親の独立最終検証：Exit／タイトルバー×の両strict受入PASS
+
+親はsource `ae2d13cd48dcd552ed4a02f5601c4d0b8e580c1efd432252551f1d97149a321e` を
+hashで固定し、bookwormで独立再ビルドした。bridgeは `d8faf479555aef9ef8edf762e35ed456b2c6cde284e31ddcf7d42505592be8e2`
+で開発側と一致。source／fixture／mock header／fixture runnerはbuild前後と最終受入後にも一致を
+確認した。証跡rootは `/var/tmp/atok-x3-button-close-parent-20261019-01/`。
+
+- `bridge-build.log` と `source-hashes.json`: repo／外部header ro、network none、UID1000、
+  `atok-x3-test:bookworm` でbuild成功。成果は同rootの `bridge/`。
+- `lifecycle-independent.log`: 公開GTK2＋明示mock transportの回帰 **39/39 PASS**。
+  初期のclicked-only試験は、その後、既存の専任解析結果
+  `/tmp/opencode/dicut-launch-noshow-20261015-1700/FINDINGS.md` の既知Close SET契約に合わせて
+  mock peerと公開APIを経由する試験へ精密化した。peerは実際に受信したSET件数も検査する。
+- 親は途中の実装に対し `refuse-then-hide` と `button-destroy-in-hide-main` がrc12となる
+  誤終了を独立再現した。前者はdelete拒否後の無関係なhide、後者はhide callbackによる対象破棄を
+  誤認する回帰で、単回認可消費・hide前のdestroy監視・NULL/dead target拒否で解消した。
+  保存先 `/tmp/opencode/dicut-button-close-20261019-parent/lifecycle-parent-review-intermediate.log`。
+  後続の `other-visible-then-hide` も含めた39ケースで最終GREENを確認した。
+- runnerのverified-close gateが一時的に診断専用 `xdotool_windowclose` まで許可していた点は、
+  親RED `test_verified_close_does_not_accept_the_legacy_destroy_path` で修正した。
+  Exitクリックの座標・実XTestコマンド・記録値のbehavior testも親が追加した。
+  `runner-legacy-gate-red.log` にREDを保存。最終runnerは実2経路だけを許可する
+  `da1e500face56bc6eba903fe9228b49e293f7d2d60a3a0a330760e3de484cba6`。
+- `python-unit-final.log`: 全Python単体 **151/151 PASS（17.093s）**。
+  `atok-installed-gtk2:resolute`、ro repo/header、tmpfs `/work/build`、synthetic `/etc/passwd`。
+  開発側の全unit試行では `test_propertyaux_build` がro build領域への書込みで失敗したが、親は
+  従来どおりbuildだけprivate tmpfsにして全件を独立実行した。失敗試行を全件成功とは数えない。
+- 最終runnerを使った実製品strictを両方とも独立再実行した（repo／製品ro、network none、
+  fresh private store、private Docker Xvfb/openbox、実XTest、公開action API、受動readback）。
+
+| 経路 | 最終証跡 | 元client → 別client | worker明示再起動 | idle |
+|---|---|---|---|---|
+| 終了ボタン | `/var/tmp/atok-x3-exit-button-parent-20261019-02/` | PID55/window6291459 → PID1118/window8388611 | 115→1865 | 11.500108246982563s |
+| タイトルバー× | `/var/tmp/atok-x3-titlebar-parent-20261019-03/` | PID54/window6291459 → PID1130/window8388611 | 115→1877 | 11.500107815023512s |
+
+両方でphase=`installed_dicut_pass`、unfulfilled=`[]`、初回と再起動後のDicUT exit1、
+製品／launcher非残存、**実flock再取得**、PropertyAux起動と実WM×（exit0・非残存）、元clientの
+PID/window保持・別client入力・元clientへのhandoff復帰、worker exit0、再起動後の登録語読戻し、
+uninstall後store保持を確認。Exit側は初回・2回目ともroot座標(827,874)へ1回ずつ実クリックし、
+`close_method`／`post_restart_close_method` は `dicuit_exit_button`。タイトルバー側は両方とも
+`wm_titlebar_button`。両runの全 `private/gui-product-*.log` はstrict checkerの禁止GTK/X痕跡検査を
+通過した。logは親rootの `strict-exit-button-final.log`／`strict-titlebar-final-03.log`。
+
+途中のタイトルバー `/var/tmp/atok-x3-titlebar-parent-20261019-02/` は、isolated install時の
+`ERROR: [Errno 28] No space left on device` でGUI起動前に失敗した（`strict-titlebar-final.log`）。
+GUI失敗や受入成功とは扱わない。容量確保のため、完了済み3件と当該失敗scratchを、実行中Docker
+mountに使用されていないことを確認して `/var/tmp/atok-x3-button-close-archive-20261019-02/` へ
+保全し、元pathにsymlinkを残した。対象は `installed-dicut-{dvq41ewp,pzs9f3wj,6_jq_xc_,xfl44a47}`。
+新しいタイトルバー `-03` はresolve後も `/tmp/opencode` 配下の新規scratchを使用した。
+
+記述上の訂正: 上の開発側記録のshim mock「7/7」は、列挙したstyle query 1件＋contract 3件＋
+kana 4件と数が一致しないため、合計件数の根拠には使わない。個別契約のPASS記録として読む。
+また「marker先行」はそれだけでは終了せず、同じ有効loopでqualified hideが揃うまで待つ。
+loop復帰後のmarkerが前loopのhideを利用できないことは `button-unnotified-reenter` で検査した。
+
+working-tree監査（`audit-working-tree.log`）は保持中の既存 `docs/.gui-trial.md.swp` だけを
+Unapproved file type／Binary/archive／Not UTF8として拒否した。swapと既存の `D AGENTS.md` は保存。
+`git diff --check` はPASS。実KWin/Wayland・XWaylandや既存home/辞書は今回も未確認で、host/VM
+install・入力設定変更・commit・pushは行っていない。別件Fcitx5 SIGSEGVの解消とも扱わない。
+
+再現（各outputは未作成の空きpathを指定。fixtureはrepo外の利用者指定入力を保持）:
+`ATOK_EXTERNAL_DIR=<ext> python3 tests/probe/check_installed_dicut_close.py --output-dir <new-output> --fixture <fixture> --bridge /var/tmp/atok-x3-button-close-parent-20261019-01/bridge --close-method exit-button`
+（タイトルバーは `--close-method titlebar`）。実デスクトップでの確認は利用者が手動で行う。

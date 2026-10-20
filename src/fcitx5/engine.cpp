@@ -449,13 +449,33 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ ||
             (auxService_ && auxService_->savePending())) {
             if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
+            // Snapshot every gate before any cancellation is queued, so the
+            // refusal names the state that actually blocked the handoff rather
+            // than the post-transition value. Only booleans and a pending-key
+            // count are emitted: no payload, preedit or committed text.
+            const int gateHandoffReady=handoffReady_ ? 1 : 0;
+            const int gateCreated=created_ ? 1 : 0;
+            const int gateBusy=client_.busy() ? 1 : 0;
+            const int gateResetChecking=resetChecking_ ? 1 : 0;
+            const int gateCompositionActive=compositionActive_ ? 1 : 0;
+            const std::size_t gateDeferredKeys=deferredKeys_.size();
+            const int gateModeQueryPending=modeQueryPending_ ? 1 : 0;
+            const int gateAuxSavePending=(auxService_ && auxService_->savePending()) ? 1 : 0;
             if (compositionActive_ && !resetChecking_ && client_.alive()) {
                 handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
                 resetCancel_=false; resetSawState_=false;
                 client_.enqueue({Focus,session_,integers({1}),0,true});
                 client_.enqueue({State,session_,{},0,true});
             }
-            FCITX_INFO() << "ATOK context handoff deferred until previous frontend is safely idle";
+            FCITX_INFO() << "ATOK context handoff deferred until previous frontend is safely idle"
+                         << " handoffReady=" << gateHandoffReady
+                         << " created=" << gateCreated
+                         << " busy=" << gateBusy
+                         << " resetChecking=" << gateResetChecking
+                         << " compositionActive=" << gateCompositionActive
+                         << " deferredKeys=" << gateDeferredKeys
+                         << " modeQueryPending=" << gateModeQueryPending
+                         << " auxSavePending=" << gateAuxSavePending;
             return;
         }
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;

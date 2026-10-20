@@ -123,6 +123,19 @@ read errno、peer／store close、socket unlink、終了statusをpayloadや入�
 再接続／自動再起動による入力を失わないsupervisionは未実装。
 同UIDのpeerを信頼するローカル試作であり、攻撃者対応のsandboxではない。
 
+2026-10-19 VM再ログイン対策: native supervisorは検証済みprivate runtimeの下に
+spawnごとに0700 `generation-XXXXXX` を作り、内部の `worker.sock` をargvで渡す。
+旧固定socketはlive／staleとも変更せず、native storeの単一writer lockも維持する。
+supervisorのcleanupは子のreap後にだけ行い、作成directoryのdev/inodeと最初に観測した
+socketのdev/inodeを固定して、同一物だけをanchored unlinkatで削除する。
+別socket／directoryへの差替えや未観測socketは保存するため、異常終了時に私有世代directoryが
+残ることはあるが、次回spawnは別世代を使い、既存socketの削除で起動を回避しない。
+
+context handoff保留の既定ログは、取消処理で状態が変わる前の
+`handoffReady`／`created`／`busy`／`resetChecking`／`compositionActive`／`deferredKeys`／
+`modeQueryPending`／`auxSavePending` を出力する（フラグまたは件数のみ、入力textなし）。
+診断追加によってhandoff barrierや未完了入力の扱いは変更しない。
+
 LEセッション破棄→desktop→IFを明示的に閉じ、`_Exit`する。
 ELF/C++ destructorを回避する従来試験方式の継続で、終了問題の修正ではない。
 切断後のcleanup callbackはwireへ送らない。切断時の学習保存の完全性も未保証。
@@ -281,3 +294,30 @@ AuxServiceのendpoint（private runtime配下の`aux.sock`）へ接続し、priv
 GUI終了後もFcitx生存・uninstall後のprivate store保持まで確認済みです（手順は
 `docs/vm-install-test.md`）。ただし全設定項目、native Wayland/KWin・実デスクトップ、既存の実home、
 LE再起動後の永続化はこの文書では保証しません。
+
+## installed DicUTのタイトルバー×終了ブリッジ（2026-10-19、GTK側・wire変更なし）
+
+同日続報（`d46009d`）: 画面内「終了」ボタンは `delete-event` を出さないため、直接hideの
+観測と、製品自身が正常dispatchしたindex5の名前付きAUX_SETVALUES
+`[4,0,0xff000000,0]`（文字列なし）を同じ `gtk_main` invocation内で確認する経路を追加した。
+hide前にdestroy監視を接続し、破棄済み窓は拒否する。単なるhide・通知の生成だけ・別command／
+不正shape・worker拒否は終了認可にならない。対象が隠れ、他に可視toplevelがなく、最外loopである
+条件は維持する。タイトルバーdeleteは単回認可とし、拒否されたdeleteが後の無関係なhideへ
+持ち越されないようにする。通知の正常応答に失敗した場合は終了を強制しない。
+wire typeやcapabilityの変更はなく、既存installed DicUT opt-in限定である。
+最終確認はGTK2回帰39/39・Python単体151/151・隔離実製品の「終了」／タイトルバー×の両strict
+受入まで。実KWin/Wayland・XWaylandの手動確認や実home接続を保証しない。
+以下はタイトルバー方式を導入した時点の記録。
+
+`ATOK_DICUT_EXIT_ON_CLOSE=1` と `ATOK_AUX_TOOL=DicUTAux` の両方が揃ったinstalled DicUTだけで、
+preload shimが公開 `delete-event` のemission hookにより、可視・非transientの
+`GTK_WINDOW_TOPLEVEL` が隠され、他に可視トップレベルが無くなった時点で最外 `gtk_main` の終了を
+要求します。IPC typeやwireは変更しません。入れ子 `gtk_main`（level≠1）はhook時点で対象外とし、
+返った `gtk_main` invocationに属する保留観測はloop scopeでcancelするため、後の無関係なloopを
+終わらせません。kill／XDestroyWindow／flock強制解除／exit status捏造は行いません。
+lifecycle診断（`PAUX_BRIDGE event=dicut_close_bridge_*`）は `ATOK_IPC_DIAG` 未設定でも既定で
+出力し、他のIPC traceは既定で有効化しません。検証は隔離GTK2 fixture 14/14、shim mock契約、
+親の独立最終検証（bookwormでの独立再ビルド `libiiimcf.so.3` が `7aebf1f2…` で一致、Python unit
+149/149、core CTest normal/ASan各15/15、実製品strict受入は `phase=installed_dicut_pass`・
+`unfulfilled=[]`）まで。条件はnetwork none／製品ro／fresh store／private Docker Xvfb+openbox／
+test public actionで、物理tray・実KWin/Wayland/XWaylandの手動確認は未実施です。

@@ -1,5 +1,124 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-19 DicUT「終了」ボタン（直接hide）対応：明示AAP Close SETによる終了認可
+
+VM報告（`d46009d`）で、辞書窓下部の製品「終了」ボタンは `delete-event` を出さず製品自身が
+`gtk_widget_hide()` を直接呼び、DicUTAux/launcherが `installed-gui.lock` を保持し続けることを確認した。
+`src/propertyaux/shim.c` の DicUT限定opt-inブリッジに、`gtk_widget_hide` interposeを追加した。
+可視・非transient `GTK_WINDOW_TOPLEVEL` のhideを実hide前にdestroy watch付きで候補記録し、製品自身の
+**index5（class 5）AAP Close SET** `[4,0,0xff000000,0]`（ns=0・DicUTAux名）が公開AUX APIで
+正常dispatchされたときだけ、最外 `gtk_main`（level1）・他に可視toplevel無し・対象が隠れた条件で
+`gtk_main_quit()` を要求する。任意のhide終了・時間窓・widget破棄・kill・XDestroyWindow・flock解放・
+status捏造はしない。delete-event（タイトルバー×）は独立・単回の認可として維持し、destroyed targetは
+認可しない。create単独／別command／`iv[3]!=0`／string付き／dispatch拒否／起動時hide／入れ子loop／
+reenterは終了しない。
+
+公開GTK2 fixtureは **39/39 PASS**（`tests/probe/dicut_close_mock.h` のmock worker peerで公開IIIMCF
+API経由にClose SETをforward。mockのackはlifecycle scopeの検査で、真正製品の成功とは区別）。shim mock契約も
+PASS。実製品では **Exitボタン経路** のstrict受入を追加（実XTestで辞書窓の「終了」をクリック→
+製品/launcher exit1・非残存・実flock再取得→設定GUI→元/別client入力・handoff→idle再作成→worker再起動
+保持→2回目もExit）。runner `check_installed_dicut_close.py` は `--close-method {titlebar,exit-button}` で、
+タイトルバー経路も同一runner/checkerでstrict受入PASS。verify設定モードの `_finalize` は検証close methodを
+実経路2種（`wm_titlebar_button`／`dicuit_exit_button`）に限定し、診断専用legacy `xdotool_windowclose` は
+fail-closedで除外する。凍結source `shim.c` SHA256 `ae2d13cd…`、bridge
+`libiiimcf.so.3` SHA256 `d8faf479…`。証跡・再現command・
+限界は `docs/evidence/REPORT.md` の同節。実KWin/Wayland手動確認、実home/既存辞書、host installは未実施で、
+隔離成功を実GUI成功とは扱わない。commit／pushなし。
+
+親の独立最終検証: source `ae2d13cd…` のbookworm再ビルドはbridge `d8faf479…` と一致。
+GTK2回帰39/39、全Python単体 **151/151 PASS**。最終runner（`da1e500f…`）で実製品strictを
+両経路とも再実行しPASS: Exitは `/var/tmp/atok-x3-exit-button-parent-20261019-02/`、
+タイトルバー×は `/var/tmp/atok-x3-titlebar-parent-20261019-03/`。各phase=`installed_dicut_pass`、
+unfulfilled=`[]`、DicUT exit1・実flock解放・設定GUI exit0・元/別client入力・handoff復帰・
+11.5秒idle・明示worker再起動後の登録語保持・2回目close・uninstall store保持を確認。
+途中のタイトルバー `-02` はinstall時ENOSPCでGUI起動前に失敗した記録として保存した。
+working-tree監査は既存の `docs/.gui-trial.md.swp` のみを拒否し、同ファイルと `D AGENTS.md` は保持。
+今回もcommit/push・host/VM install・入力設定変更なし。詳細と再現commandはREPORT末尾。
+
+## 2026-10-19 `7f16a76` VM再現の修正：delete-event対象ベースの終了ブリッジ
+
+実KWin/Waylandセッションで、先行のinstalled DicUT終了ブリッジがarmされず、タイトルバー×後も
+DicUTAux/launcherが生存して `installed-gui.lock` を保持し続けることをVM報告で確定した
+（`docs/evidence/REPORT.md` の「`7f16a76` 実デスクトップ再現」）。原因は起動時に可視
+非transientトップレベルを走査してarmする方式で、製品が `gtk_main()` 突入後に辞書窓を
+`gtk_widget_show()` するため候補ゼロのまま一度もarmされないこと。
+
+`src/propertyaux/shim.c` のブリッジを、`delete-event` emission hookが受ける対象ウィンドウを
+記録する方式へ変更した。可視・非transientの `GTK_WINDOW_TOPLEVEL` だけを対象とし、入れ子
+`gtk_main`（level≠1）はhook時点で拒否、対象の `destroy` を監視（同時1本、切替時にdisconnect）して
+stale pointerを避け、他に可視トップレベルが無い場合だけ最外 `gtk_main` の終了を要求する。
+各 `gtk_main` invocationのIDはmonotonic counterと別に保持し、呼び出し前後でactive IDを
+save/restoreする。返ったinvocationに属する保留観測はloop scopeでcancelするため、後の無関係な
+loopを終わらせない（`reenter`／`nested-then-reenter`）。
+kill／XDestroyWindow／lock強制解除／status捏造はしない。lifecycle診断（ready／blocked_*／
+quit_main）は `ATOK_IPC_DIAG` 未設定でも既定で出力し、他のIPC traceは既定で有効化しない。
+
+検証（すべて隔離Docker内、repo ro・network none）: `tools/probe/check_dicut_close_lifecycle.py`
+の公開GTK2 fixture **14/14 PASS**（main／late-main／late-modal／other-visible／nested／
+nested-unwind／reenter／nested-then-reenter／refuse-close／popup／modal／startup／propertyaux／
+optout）。
+buildは `tools/build_propertyaux.sh` を `atok-x3-test:bookworm` で実行し、bridgeはrepo外
+`/tmp/opencode/dicut-close-fix-20261019-04/bridge`（`libiiimcf.so.3` SHA256
+`7aebf1f2…`）。shim mock契約（style_queries／
+test_shim_contract×3／test_shim_kana×4）もPASS。途中、先行実装（idle時のlevelのみ検査）では
+nested-unwindとreenterがrc12、次の版では `nested-then-reenter` がrc12（generation未復元）で
+失敗し、いずれも親snapshotで再現された（REPORTに追記）。
+
+親の独立最終検証はPASS。source `src/propertyaux/shim.c` は SHA256
+`2f86d8b3d59d2d0ce8c8aebf3090aff532e40d25ffcb7df00b6aa304bf01c5fd` で凍結し、bookwormで
+独立再ビルドした `libiiimcf.so.3` は `7aebf1f2…`（開発側 `-04` と一致）。公開GTK2 fixture
+14/14、Python unit 149/149（`atok-installed-gtk2:resolute`、ro source/header、tmpfs
+`/work/build`、synthetic `/etc/passwd`）、core CTest normal／ASan 各15/15
+（`detect_leaks=0`）PASS。実製品の隔離strict受入は
+`/var/tmp/atok-x3-delayed-close-parent-20261019-02/` でEXIT0、phase=`installed_dicut_pass`、
+unfulfilled=`[]`（close_method=`wm_titlebar_button`、DicUT exit1・非残存・実共有flock再取得、
+PropertyAux exit0・非残存、元PID54／window6291459保持、別PID1130／window8388611入力、
+idle約11.5秒、worker114→1880の明示再起動と登録語保持、2回目の実WM×もexit1、製品logはstrict
+checker通過）。ただし同一のnetwork none／製品ro／fresh store／private Docker Xvfb+openbox／
+test public action条件で、物理tray・実KWin/Wayland/XWaylandの手動確認は未実施；隔離成功を
+実GUI成功とは扱わない。host install／設定変更／VM操作／commit／pushは行っていない。
+報告ブランチの `b05a468`（`origin/report/vm-feedback-20261018`）のREPORT追記は
+mergeやcherry-pickではなくpatchで追記取込し、両系統の追記を保持した。最終検証と再現commandの
+詳細は `docs/evidence/REPORT.md` の「親の独立最終検証と実製品strict受入PASS」を参照。
+
+## 2026-10-19 追加VM報告の取込・タイトルバー×修正（隔離総合受入PASS）
+
+親独立の最終厳格試験 `/var/tmp/atok-x3-vm-close-parent-20261019-06/` はEXIT0、
+phase=installed_dicut_pass、unfulfilled=[]。最終bridge a621d855…。
+実WM×でDicUT exit1・非残存・実flock解放→PropertyAux起動／実WM× exit0→元PID54／window6291459
+を維持した入力と別PID1132／window8388611の入力・元アプリへの再引き継ぎをPASS。
+GTK破棄異常は全製品logで不在。11.5秒idle、worker115→1880の明示再起動後の登録語読戻し、
+2回目の実WM×、uninstall store保持もPASS。Python全unitは親独立149/149PASS（scratch境界回帰追加後）。
+途中の不足・訂正・証跡はREPORT末尾。実Wayland/KWin／XWaylandは別途利用者の手動確認が必要。
+
+`origin/report/vm-feedback-20261018` の `0e17e23` までfast-forward済み。
+[`vm-feedback-20261019.md`](vm-feedback-20261019.md) とREPORTのGit収録証跡要約を転記した。
+VM一時領域の生ログ4ファイルはGit未収録で未転記。VMへの追加操作は行っていない。
+
+実openboxタイトルバー×はDicUT窓だけをhideし、純正processとlauncherが生存して
+共通GUI lockを保持することを隔離再現した。従来の `xdotool windowclose` のexit1は
+BadDrawableを伴う強制X drawable破棄で、正常なWM×終了を示さない。後述の先行受入の
+「close成功」はこの制限付きの過去記録として読むこと。訂正と失敗証跡はREPORT末尾に保存した。
+
+実装済み:
+- native workerは0700 `generation-XXXXXX/worker.sock` をspawnごとに生成し、旧固定socketを
+  live／staleとも削除しない。作成directoryと最初に観測したsocketのdev/inodeを固定し、
+  reap後の同一物だけcleanupする。差替え・無関係ファイルを保存する親の追加REDもGREEN。
+- handoff保留ログに8つの実条件を取消処理前のsnapshotで出力。入力textなし、barrierは変更なし。
+- installed DicUTだけ `ATOK_DICUT_EXIT_ON_CLOSE=1` とし、public GTK delete-event後のhideから
+  製品自身のmain終了処理へ戻す。先行gtk_widget_destroy案は製品cleanup順序のGTK警告を
+  親が検出したため、outer gtk_main_quit方式へ訂正し隔離受入PASS。kill／XDestroyWindow／lock強制解除は使わない。
+  modal／起動時hide／PropertyAux／opt-outは通常どおり。親のpublic GTK fixtureも5mode PASS。
+  ただしこの方式は起動時に可視トップレベルを走査してarmするため、実KWin/Waylandセッションでは
+  成立しなかった（上の「`7f16a76` VM再現の修正」とREPORTを参照。以下の受入は隔離Xvfb/openboxの結果）。
+- 実flock拒否時にlauncher/toolのholder metadataを表示。書込み前にhardlinkを拒否する。
+
+親独立のnormal／ASan CTest各15/15（ASan leak検査なし）、新supervisor＋実LEの
+CREATE／FOCUS／KEY／STOPはPASS。証跡 `/tmp/opencode/vm-close-parent-review-20261019-01/`。
+元アプリPID/windowを保持したWM×→設定GUI→元／別アプリ入力・登録語再起動保持の
+最終結果は、REPORTの後続記録を参照すること。実Wayland/KWinとXWaylandは利用者の手動確認待ち。
+既存 `D AGENTS.md`／`docs/.gui-trial.md.swp` は保存し、task変更と混ぜない。
+
 最新VMフィードバック（2026-10-18再インストール後）:
 [`vm-feedback-20261018.md`](vm-feedback-20261018.md)。23:38:09のworker切断は新coreなし、
 無通信10秒EXIT10経路を隔離再現（GUI原因は未確定）。DicUTはmain未取込ではなくinstalled/native未統合。

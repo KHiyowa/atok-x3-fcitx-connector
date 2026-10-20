@@ -85,8 +85,20 @@ int main() {
             subprocess.run([str(binary)], env=env, timeout=15, check=True)
             import json
             argv = json.loads(record.read_text())
-            self.assertEqual(argv, [str(le), str(runtime / 'atokx3/worker.sock'),
-                                    '--native-store', str(data / 'atokx3/le-store')])
+            self.assertEqual(argv[:1], [str(le)])
+            # Each spawn must use a private per-generation socket directory
+            # beneath the validated private runtime root, never the fixed
+            # legacy path a stale worker could have left behind.
+            socket_path = Path(argv[1])
+            self.assertNotEqual(str(socket_path), str(runtime / 'atokx3/worker.sock'))
+            self.assertEqual(socket_path.name, 'worker.sock')
+            generation = socket_path.parent
+            self.assertEqual(generation.parent, runtime / 'atokx3')
+            self.assertTrue(generation.name.startswith('generation-'))
+            root = (runtime / 'atokx3').lstat()
+            self.assertEqual(root.st_uid, os.geteuid())
+            self.assertEqual(root.st_mode & 0o077, 0)
+            self.assertEqual(argv[2:], ['--native-store', str(data / 'atokx3/le-store')])
 
 
 if __name__ == '__main__':
