@@ -5880,3 +5880,35 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   複数inputMethod窓のログには窓ごとのIDがないため一意対応できない制約も明記した。
 - 実KWinへのload／操作は未実施。ATOK再インストールやFcitx再起動は不要。
   コード本体／installer／runtime設定／製品資産は変更しない。mainの先端も `9ab46e5` のまま。
+
+## 2026-10-20 KWin実機: 用例表示に対応したinputMethod window geometry変化を観測
+
+- 利用者が `feature/homonym-detail-window` の一時script `tools/probe/kwin_candidate_geometry.js` を
+  KWinへload/runし、`journalctl --user -b -f -o short-precise` で `ATOK kwin-probe` を採取した。
+  起動は22:07:32.189、startupは `windowList=ok`／windowAdded・Removed接続済／`inputMethod=available`／
+  `timer=armed`、初期7窓中candidates=0。本文・タイトル・アプリ識別情報は記録されていない。
+- 操作は「taishou入力→変換→候補窓表示→1ページ目の9番目まで移動→2番目へ戻る→Endで用例窓表示→Enterで確定」。
+  利用者は、用例窓を出したのが22:07:45ごろ、Enter確定が22:07:46ごろとの時刻対応を確認した。
+- 実ログの主要系列（JST、同じ行に複数eventが出る場合あり）:
+
+```text
+22:07:37.146810 window-added seq=1; geometry x=820 y=449 48x34; visible
+22:07:37.737223 geometry 0x0; hidden=true; window-removed seq=6
+22:07:39.957080 window-added seq=7; geometry x=846 y=449 79x274; visible
+22:07:39.965473 geometry x=820 then x=846, same y/size
+22:07:41.587860–22:07:44.037868 repeated x=820 ↔ 846; y=449, size=79x274
+22:07:45.094080 geometry x=846 y=449 459x304
+22:07:45.096977 geometry x=820 then x=846, size=459x304
+22:07:45.840302 geometry x=820 then x=846, size=459x304
+22:07:46.539474 geometry 0x0; hidden=true; window-removed seq=51
+```
+
+- よってEndで用例窓を出す操作と `79x274`→`459x304` のgeometry変化、Enter確定とhidden／removedの時刻が
+  利用者操作と対応することを確認した。KWinが公開する `inputMethod=true` windowのgeometryを、用例表示に
+  同期して観測できた。候補窓横配置の調査を進めるための有用な座標候補となる。
+- ただし `inputMethod=true` はATOK候補窓の十分条件ではなく、probeは窓ごとの識別子を出力しない。
+  `window-added` 後に別のadd/removeを挟まず矩形が変化しているが、459x304のwindowが候補窓か用例窓か、
+  また2つのx座標を交互に報告する理由は未特定。geometryはKWinの論理frame座標で、Fcitx内部anchorや
+  本文領域そのものではない。座標を使った配置実装・focus操作・KWin設定変更は今回行っていない。
+- 実ログは上記の時刻・矩形・状態eventのみをGitへ要約収録。実機scriptは一時load/runであり、常設登録していない。
+  利用者向け手順に従って最終的にunloadする（unload済みかはこの報告時点で未確認）。
