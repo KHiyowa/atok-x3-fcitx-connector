@@ -5958,3 +5958,39 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   同じwindowIdの矩形変化と別IDの混在を区別するが、ATOK候補の同定や各中間矩形の実描画は断定しない。
 - 新版の実機loadは未実施。配置実装・viewer・Engine・installer・常設設定は変更していない。
   ホストのパッケージ導入・KWin／Fcitxの再起動・GUI操作も行っていない。
+
+## 2026-10-20 KWin実機: probe v2で候補移動・用例表示のgeometry系列を識別
+
+- 利用者がprobe v2を取得して再実行。ログprefix `ATOK kwin-probe`、schema 2。
+  `windowId` はprobe実行内だけの匿名連番で、KWin内部IDや他のログとの恒久識別子ではない。
+  `elapsedMs` とjournal時刻の両方を記録し、window lifecycleとgeometryを同じ追跡対象に対応付けられる。
+- 操作は先の確認と同じ「taishou→変換→候補窓表示→1ページ目の9番目まで進む→2番目へ戻る→End→用例表示→Enter確定」。
+  以前の22:07実測について、利用者はEndが22:07:45ごろ、Enterが22:07:46ごろとの対応を確認済み。
+  今回の22:36ログも同じ順序で実施した測定として受領した。
+- 今回のログ（JST）:
+
+```text
+22:36:08.689 windowId=1 added; geometry x=820 y=545 48x34; visible
+22:36:08.813 windowId=1 geometry 0x0; hidden=true; removed
+22:36:10.625 windowId=2 added; geometry x=846 y=545 79x274; visible
+22:36:10.629–22:36:14.588 windowId=2 repeatedly alternates x=820 ↔ 846; y=545, size=79x274
+22:36:15.568 windowId=2 geometry x=846 y=545 459x304
+22:36:15.574 / 22:36:16.840 windowId=2 x alternates 820 ↔ 846; y=545, size=459x304
+22:36:17.563 windowId=2 geometry 0x0; hidden=true; removed
+22:36:23.662 windowId=3 added; geometry x=846 y=545 30x34; visible
+22:36:24.834 windowId=3 geometry 0x0; hidden=true; removed
+```
+
+- 1ページ目の9番目まで移動し2番目へ戻した操作中、**同じ `windowId=2` が**幅79・高さ274、y=545を保ち、
+  x=820と846を反復して報告した。利用者の操作順との対応から、このxの往復は候補移動によるgeometry更新と
+  見るのが自然であり、前節に記した「原因未特定」から判断を更新する。ただし、各矢印入力と各x値の厳密な
+  一対一対応、またKWinの内部でどの座標規則により二位置を選ぶかまではログだけでは確定しない。
+- End操作に対応する時刻に、追跡中の同一 `windowId=2` が79x274から459x304へ拡大した。Enter確定後に
+  0x0／hidden／removedとなった。この相関は、End後に同じ `inputMethod=true` と判定されたKWin windowの
+  frameGeometryが変化し、Enterで消えることを示す。**これは対象アプリ上での操作との時刻相関であり、
+  windowの役割や内部実装を単独で証明するものではない**。
+- `windowId=1` の48x34、および操作後の `windowId=3` の30x34は別々の追跡lifecycle。現時点で役割は未同定。
+  画面上のATOK候補窓／用例窓への対応づけは利用者操作の時刻を根拠にした暫定分類に留める。
+- 調査上の更新: KWinが公開する同一windowの論理frame座標に、候補移動に伴うとみられるx切替と、End後の
+  大きなgeometry変化が観測された。横配置の座標追従を実装する材料として有用だが、実装・配置制御・
+  viewerへの座標受け渡しは未実施。複数monitor／scale、画面端、Wayland/XWayland別の確認もまだ必要。
