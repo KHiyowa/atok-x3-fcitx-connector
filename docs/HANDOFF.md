@@ -1,6 +1,20 @@
 # 新環境・新セッションへの引き継ぎ
 
-## 2026-10-20 KWin候補窓座標の一時probe追加（隔離試験PASS・実機未確認）
+## 2026-10-20 KWin実機報告の取込とprobe v2
+
+- `origin/report/kwin-candidate-geometry-20261020` の `36ec2ac` をfast-forwardで取り込んだ。
+  実機でEndによる用例表示と79x274→459x304、Enter確定とhidden／removedが時刻対応した。
+  inputMethod窓の座標取得は観測できたが、候補／用例の窓構成とx=820↔846の理由は未確定。
+- 追加probeは実行内だけの窓連番 `windowId` と開始からの `elapsedMs` を導入したschema 2。
+  IDはATOKの識別情報ではなく、複数窓の混在と同一窓の矩形変化を区別するためのもの。
+  揺れは補正しない。横配置・コメント抑制・実GUI操作は今回の実装範囲外。
+- 親独立検証でsyntax check／Node mock／専用12件PASS。既存Pythonは209件成功（Nodeなしで1件skip、
+  そのmockは専用imageで別途PASS）、layer版の新規buildとCTest 40/40 PASS。新版の実KWin試験は未実施。
+  経過時間は壁時計の差分を非負・非減少に補正した値で、厳密な単調時計の計測値ではない。
+- 次の実機確認は旧scriptをunload後に新版をloadし、schema 2であることを確認して採取する。
+  `docs/kwin-candidate-geometry-probe.md` を参照。実機操作は引き続き利用者手動。
+
+## 2026-10-20 KWin候補窓座標の一時probe初版追加時の記録
 
 - 利用者から、KWin実機で座標取得を試すためのprobe追加とcommitを依頼された。
   現在の作業ブランチは `feature/homonym-detail-window`。mainの不具合修正とは分離する。
@@ -13,7 +27,7 @@
   自動停止120秒・512イベント上限・32窓上限、信号切断、既存窓／新規窓／破棄の監視と重複抑制を実装。
   手順は `docs/kwin-candidate-geometry-probe.md`。再インストール／Fcitx再起動は不要、最後にscriptをunloadする。
   窓ごとの識別番号はなく、複数の入力メソッド窓が同時に存在する場合はログの対応に限界がある。
-  実機操作は利用者手動。実KWinで座標が取れるかは未確認で、mockのPASSと区別する。
+  初版追加時点では実KWinで座標が取れるか未確認だった。その後の実機報告と追加probeは上記を参照。
 
 ## 2026-10-20 layer版の実機表示報告・候補窓横配置の調査
 

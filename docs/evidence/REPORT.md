@@ -5912,3 +5912,49 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   本文領域そのものではない。座標を使った配置実装・focus操作・KWin設定変更は今回行っていない。
 - 実ログは上記の時刻・矩形・状態eventのみをGitへ要約収録。実機scriptは一時load/runであり、常設登録していない。
   利用者向け手順に従って最終的にunloadする（unload済みかはこの報告時点で未確認）。
+
+## 2026-10-20 KWin実機報告の取込とprobe v2のRED
+
+- 利用者の依頼で `origin/report/kwin-candidate-geometry-20261020` の `36ec2ac` を
+  `feature/homonym-detail-window` へfast-forward。上の報告全文を保持し、mainには変更を加えない。
+  既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持した。
+- 実機の矩形変化は確認できたが、候補／用例の窓構成とx座標交互変化の原因は不明。
+  追加probeでは実行内だけの窓連番 `windowId` と全イベントの経過時間 `elapsedMs` を導入し、
+  同一窓の移動と複数窓の混在、破棄と再作成を切り分ける。座標を補正・平滑化せず、そのまま記録する。
+- 親がJS mockへschema 2、初期窓2個の別ID、重複addの抑制、同じIDでの820→846→820の保持、
+  state／remove／invalid geometryのID対応、削除後IDの非再利用、再実行時IDリセット、
+  全イベントの有限・非負・非減少の経過時間を検証するREDを追加。
+  network無効・repo read-only・UID1000の `atok-kwin-probe-test:bookworm` で
+  旧schema 1のためFAILを確認。`/var/tmp/atok-kwin-probe-v2-parent-20261020-01/red.log`。
+  実装はcoderへ委譲し、ホストKWin／Fcitxの操作・設定変更は行わない。
+- この追記前REPORT先頭559116 bytesのSHA256:
+  `8c4fc847d95fb4576397b0860aad33881e27d12f30b2765ac4bb91988a7d3163`。
+
+- 既存Python回帰を、従来の `atok-installed-gtk2:resolute`、外部IIIMF source読取専用、
+  fresh tmpfs・network無効・UID1000で実行し209件成功（Nodeなしによるmockの1件skip）。
+  `/var/tmp/atok-kwin-probe-v2-parent-20261020-01/python.log`。
+  この環境ではJS mockは走らないので、専用Node imageで別途検証する。
+- layer版の既存回帰も親が独立実行。`atok-x3-fcitx5:detail-layer-qt6` のnetwork無効・
+  repo read-only環境でviewer ON／layer-shell ONの新規buildとCTest 40/40 PASS。
+  `layer-build-test.log`／`ctest.log` を同じ親証跡dirへ保存した。
+  このbuild／単体試験は実KWinへのprobe loadや実GUIでの入力成功を示すものではない。
+
+### probe v2実装と親独立検証
+
+- coderが `tools/probe/kwin_candidate_geometry.js` をschema 2へ更新。
+  初期窓を含む各追跡recordに実行内だけの正整数 `windowId` を一度割り当て、
+  geometry／geometry-invalid／state／window-added／window-removedに付ける。
+  重複addでは再採番・再出力せず、削除済み番号は再利用しない。KWinの内部ID等は読まない。
+- 全イベント（startup／stopped含む）に `elapsedMs` を付ける。
+  Date.now差分を有限・非負整数・非減少に補正し、時計の不正値・例外・後退では直前値を維持。
+  壁時計の差分なので厳密な単調時計ではない。起動時に時計が取得できなければ経過値は0のままとする。
+  座標値には平滑化やdebounceを行わず、既存の同値抑制・120秒・512event・32窓上限と監視解除を保持。
+- 親が差分review後、network無効・read-only・UID1000・fresh tmpfsの専用Node imageで
+  syntax check、補強済み実JS mock、probe／監査の12件を独立実行してすべてPASS。
+  `/var/tmp/atok-kwin-probe-v2-parent-20261020-01/probe-green-01.log`。
+  時計のNaN／Infinity／例外・後退、複数窓・初期窓・削除・再追加・event-limitのmetadataも検証した。
+- 手順書を更新し、旧probeを先にunload、新版startupのschema 2を確認し、操作間に数秒おいて
+  候補移動・End・Return・独立変換のEsc・画面端・入力経路別に試す手順を追加。
+  同じwindowIdの矩形変化と別IDの混在を区別するが、ATOK候補の同定や各中間矩形の実描画は断定しない。
+- 新版の実機loadは未実施。配置実装・viewer・Engine・installer・常設設定は変更していない。
+  ホストのパッケージ導入・KWin／Fcitxの再起動・GUI操作も行っていない。

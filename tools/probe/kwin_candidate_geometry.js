@@ -10,6 +10,7 @@ var TIMEOUT_MS = 120000;
 var MAX_EVENTS = 512;
 var MAX_WINDOWS = 32;
 var MAX_ABS = 1000000000;
+var MAX_ELAPSED_MS = 9007199254740991;
 
 var ws = null;
 var wsConnections = [];
@@ -17,6 +18,46 @@ var records = [];
 var eventCount = 0;
 var stopped = false;
 var timer = null;
+var nextWindowId = 1;
+var startedAt = null;
+var lastElapsedMs = 0;
+
+function readClock() {
+    try {
+        if (typeof Date !== 'undefined' && Date && typeof Date.now === 'function') {
+            var value = Date.now();
+            if (typeof value === 'number' && isFinite(value)) {
+                return value;
+            }
+        }
+    } catch (e) {
+        // Fall through to the fixed fail-safe elapsed value.
+    }
+    return null;
+}
+
+function nextElapsedMs() {
+    var now = readClock();
+    var elapsed = lastElapsedMs;
+    if (startedAt !== null && now !== null) {
+        var delta = now - startedAt;
+        if (isFinite(delta) && delta > elapsed) {
+            elapsed = delta;
+        }
+    }
+    if (!isFinite(elapsed) || elapsed < 0) {
+        elapsed = lastElapsedMs;
+    }
+    if (elapsed > MAX_ELAPSED_MS) {
+        elapsed = MAX_ELAPSED_MS;
+    }
+    elapsed = Math.floor(elapsed);
+    if (elapsed < lastElapsedMs) {
+        elapsed = lastElapsedMs;
+    }
+    lastElapsedMs = elapsed;
+    return elapsed;
+}
 
 function warnLine(payload) {
     var line = PREFIX + JSON.stringify(payload);
@@ -38,6 +79,7 @@ function emit(payload) {
         stop('event-limit');
         return false;
     }
+    payload.elapsedMs = nextElapsedMs();
     payload.seq = eventCount;
     eventCount += 1;
     warnLine(payload);
@@ -82,6 +124,7 @@ function stop(reason) {
     }
     records = [];
     var payload = {event: 'stopped', reason: reason};
+    payload.elapsedMs = nextElapsedMs();
     if (eventCount < MAX_EVENTS) {
         payload.seq = eventCount;
         eventCount += 1;
@@ -162,11 +205,16 @@ function logGeometry(rec) {
     }
     rec.lastGeometryKey = key;
     if (!geometry) {
-        emit({event: 'geometry-invalid', reason: 'invalid-geometry'});
+        emit({
+            event: 'geometry-invalid',
+            windowId: rec.windowId,
+            reason: 'invalid-geometry'
+        });
         return;
     }
     emit({
         event: 'geometry',
+        windowId: rec.windowId,
         x: geometry.x,
         y: geometry.y,
         width: geometry.width,
@@ -184,7 +232,7 @@ function logState(rec) {
         return;
     }
     rec.lastStateKey = key;
-    var payload = {event: 'state', available: state.available};
+    var payload = {event: 'state', windowId: rec.windowId, available: state.available};
     for (var name in state.values) {
         if (Object.prototype.hasOwnProperty.call(state.values, name)) {
             payload[name] = state.values[name];
@@ -227,12 +275,14 @@ function trackWindow(w, isNew) {
     }
     var rec = {
         window: w,
+        windowId: nextWindowId,
         connections: [],
         lastGeometryKey: null,
         lastStateKey: null
     };
+    nextWindowId += 1;
     records.push(rec);
-    if (isNew && !emit({event: 'window-added'})) {
+    if (isNew && !emit({event: 'window-added', windowId: rec.windowId})) {
         return;
     }
     if (stopped) {
@@ -299,10 +349,12 @@ function handleRemoved(w) {
     var rec = records[index];
     detach(rec);
     records.splice(index, 1);
-    emit({event: 'window-removed'});
+    emit({event: 'window-removed', windowId: rec.windowId});
 }
 
 function main() {
+    startedAt = readClock();
+    lastElapsedMs = 0;
     if (typeof workspace !== 'undefined' && workspace) {
         ws = workspace;
     }
@@ -334,7 +386,7 @@ function main() {
     if (!timer) {
         emit({
             event: 'startup',
-            schema: 1,
+            schema: 2,
             timeoutMs: TIMEOUT_MS,
             maxEvents: MAX_EVENTS,
             maxWindows: MAX_WINDOWS,
@@ -410,7 +462,7 @@ function main() {
 
     emit({
         event: 'startup',
-        schema: 1,
+        schema: 2,
         timeoutMs: TIMEOUT_MS,
         maxEvents: MAX_EVENTS,
         maxWindows: MAX_WINDOWS,

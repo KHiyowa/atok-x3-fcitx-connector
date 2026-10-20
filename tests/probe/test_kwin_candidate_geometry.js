@@ -20,7 +20,7 @@ function window(inputMethod, rect = {x:100, y:200, width:160, height:240}) {
     }
     return w;
 }
-function run(initial) {
+function run(initial, clock) {
     const lines = [], timers = [];
     const workspace = {windowList() { return initial; }, windowAdded:signal(), windowRemoved:signal()};
     const context = {workspace, console:{warn(line) { lines.push(String(line)); }, log(line) { lines.push(String(line)); }},
@@ -28,6 +28,7 @@ function run(initial) {
             this.timeout=signal(); this.start=function() {}; this.stop=function() {};
             timers.push(this);
         }};
+    if (clock) context.Date = {now: clock};
     vm.runInNewContext(source,context,{timeout:2000});
     return {lines, workspace, timers};
 }
@@ -71,4 +72,90 @@ for(let i=0;i<700;i++) {
 }
 assert(bounded.lines.length<=520,'geometry logging must be bounded');
 assert.equal(busy.frameGeometryChanged.count(),0,'event limit must disconnect observation');
-console.log('PASS read-only KWin probe lifecycle, geometry, deduplication, privacy and auto-expiry');
+
+// Schema 2 correlates multiple input-method windows without exposing KWin ids.
+function events(result) {
+    return result.lines.map(line => {
+        assert(line.startsWith('ATOK kwin-probe '));
+        return JSON.parse(line.slice('ATOK kwin-probe '.length));
+    });
+}
+let now = 10000;
+const first = window(true), second = window(true);
+const correlated = run([first, second], () => now);
+assert.equal(events(correlated)[0].schema, 2, 'new correlation schema advertised');
+const initialGeometry = events(correlated).filter(e => e.event === 'geometry');
+assert.equal(initialGeometry.length, 2);
+const firstId = initialGeometry[0].windowId, secondId = initialGeometry[1].windowId;
+assert(Number.isSafeInteger(firstId) && firstId > 0, 'probe-local positive window id');
+assert(Number.isSafeInteger(secondId) && secondId > firstId, 'distinct increasing window ids');
+const offset = correlated.lines.length;
+correlated.workspace.windowAdded.emit(first);
+assert.equal(correlated.lines.length, offset, 'duplicate add does not allocate another identity');
+for (const [time, x] of [[10005, 820], [10006, 846], [10007, 820]]) {
+    now = time;
+    first.frameGeometry = {x, y:449, width:79, height:274};
+    first.frameGeometryChanged.emit();
+}
+const jitter = events(correlated).slice(offset);
+assert.deepEqual(jitter.map(e => e.x), [820,846,820], 'do not debounce or smooth real geometry jitter');
+assert(jitter.every(e => e.windowId === firstId), 'same window keeps id across geometry updates');
+assert.deepEqual(jitter.map(e => e.elapsedMs), [5,6,7], 'timing preserves successive updates');
+second.hidden = true;
+second.hiddenChanged.emit();
+assert.equal(events(correlated).at(-1).windowId, secondId, 'state identifies its window');
+correlated.workspace.windowRemoved.emit(first);
+assert.equal(events(correlated).at(-1).windowId, firstId, 'removal identifies its window');
+const third = window(true);
+correlated.workspace.windowAdded.emit(third);
+const thirdId = events(correlated).find(e => e.event === 'window-added').windowId;
+assert(thirdId > secondId, 'removed ids must not be reused');
+const laterOffset = correlated.lines.length;
+third.frameGeometry = {x:NaN,y:0,width:1,height:1};
+third.frameGeometryChanged.emit();
+assert.equal(events(correlated).at(-1).event, 'geometry-invalid');
+assert.equal(events(correlated).at(-1).windowId, thirdId, 'invalid geometry identifies its window');
+now = 9990; // Wall-clock adjustments must not produce negative/decreasing elapsedMs.
+correlated.timers.forEach(t => t.timeout.emit());
+const correlatedEvents = events(correlated);
+assert(correlatedEvents.length > laterOffset);
+for (let i=0; i<correlatedEvents.length; i++) {
+    const e = correlatedEvents[i];
+    assert(Number.isSafeInteger(e.elapsedMs) && e.elapsedMs >= 0, 'finite elapsed time on every event including stop');
+    if (i) assert(e.elapsedMs >= correlatedEvents[i-1].elapsedMs, 'nondecreasing elapsed time');
+    if (['geometry','geometry-invalid','state','window-added','window-removed'].includes(e.event)) {
+        assert(Number.isSafeInteger(e.windowId) && e.windowId > 0);
+    }
+}
+assert.equal(correlatedEvents.at(-1).event, 'stopped');
+assert(!('windowId' in correlatedEvents[0]), 'startup has no synthetic window identity');
+const restarted = events(run([window(true)]));
+assert.equal(restarted.find(e => e.event === 'geometry').windowId, firstId, 'identity resets per probe run');
+for (const result of [r, empty, invalidRun, bounded]) {
+    const parsed = events(result);
+    parsed.forEach((e, i) => {
+        assert(Number.isSafeInteger(e.elapsedMs) && e.elapsedMs >= 0, 'elapsed time on empty/invalid/event-limit paths');
+        if (i) assert(e.elapsedMs >= parsed[i-1].elapsedMs);
+        if (['geometry','geometry-invalid','state','window-added','window-removed'].includes(e.event)) {
+            assert(Number.isSafeInteger(e.windowId) && e.windowId > 0, 'identity on every window event');
+        }
+    });
+}
+let brokenClock = 2000;
+const clockWindow = window(true);
+const clockResult = run([clockWindow], () => {
+    if (brokenClock === null) throw Error('private clock failure');
+    return brokenClock;
+});
+for (const [index, value] of [NaN, Infinity, null, 2003, 1999].entries()) {
+    brokenClock = value;
+    clockWindow.frameGeometry = {x:index, y:0, width:1, height:1};
+    clockWindow.frameGeometryChanged.emit();
+}
+const clockEvents = events(clockResult);
+clockEvents.forEach((e, i) => {
+    assert(Number.isSafeInteger(e.elapsedMs) && e.elapsedMs >= 0, 'bad clock cannot leak invalid timestamps');
+    if (i) assert(e.elapsedMs >= clockEvents[i-1].elapsedMs);
+});
+assert(!clockResult.lines.some(l => /private clock failure|NaN|Infinity/.test(l)), 'clock errors stay private');
+console.log('PASS read-only KWin probe lifecycle, geometry, deduplication, privacy, auto-expiry, window correlation and timing');
