@@ -20,6 +20,46 @@ RUN set -eux; \
     fc-list :lang=ja | grep -q .
 WORKDIR /work
 
+# Optional, experimental native-Wayland layer-shell runtime. This is not the
+# default target and is not required by the ordinary viewer or the Fcitx
+# addon. Build explicitly:
+#   docker build -f tools/docker/Dockerfile.detail --target passive-runtime \
+#     -t atok-installed-detail:layer-qt6 tools/docker
+FROM installed-runtime AS passive-runtime
+USER root
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      liblayershellqtinterface6 qt6-wayland; \
+    rm -rf /var/lib/apt/lists/*
+# The shared library and the Wayland QPA plugin are runtime requirements for
+# the opt-in viewer built with ATOK_DETAIL_LAYER_SHELL=ON.
+RUN set -eux; \
+    test -n "$(find /usr/lib -name 'libLayerShellQtInterface.so.6' -print -quit)"; \
+    test -n "$(find /usr/lib -path '*/qt6/plugins/platforms/libqwayland.so' -print -quit)"
+WORKDIR /work
+
+# Optional, experimental development image for building and testing the
+# layer-shell viewer. It includes a private headless compositor (sway) so the
+# layer role can be observed without connecting to the host's Wayland/KWin.
+# Build explicitly:
+#   docker build -f tools/docker/Dockerfile.detail --target passive-development \
+#     -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
+FROM atok-x3-fcitx5:resolute AS passive-development
+USER root
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      qt6-base-dev qt6-wayland liblayershellqtinterface-dev libwayland-dev \
+      fonts-noto-cjk sway wayland-utils; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    test -f /usr/include/LayerShellQt/window.h; \
+    test -n "$(find /usr/lib -name 'libLayerShellQtInterface.so.6' -print -quit)"; \
+    test -n "$(find /usr/lib -path '*/qt6/plugins/platforms/libqwayland.so' -print -quit)"; \
+    command -v sway >/dev/null; command -v swaymsg >/dev/null; command -v wayland-info >/dev/null
+WORKDIR /work
+
 # Development stage and default build target: Qt6 headers/tools for compiling
 # the helper and its tests. Keeping this stage last preserves the existing
 # plain `docker build -f tools/docker/Dockerfile.detail` behaviour.

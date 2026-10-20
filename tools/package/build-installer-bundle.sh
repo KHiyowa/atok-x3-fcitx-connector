@@ -2,6 +2,8 @@
 # Build the host Fcitx addon and native i386 worker in pinned, offline Docker images.
 # ATOK_BUNDLE_BUILD_DIR may point outside the repository to avoid implicit writes
 # to build/. ATOK_BUILD_DETAIL_VIEWER=1 also builds the opt-in Qt6 detail viewer.
+# ATOK_BUILD_DETAIL_LAYER_SHELL=1 (experimental, viewer required) additionally
+# links the viewer to LayerShellQt and uses ATOK_DETAIL_LAYER_IMAGE.
 # ATOK_BUILD_TRACE_DETAIL=1 makes metadata-only detail-window/lifecycle diagnostics default-on.
 set -eu
 [ "$#" -le 2 ] || { echo 'Usage: sh tools/package/build-installer-bundle.sh [ATOKX3_DIR [ATOKX3UP2_DIR]]' >&2; exit 2; }
@@ -31,17 +33,26 @@ fi
 test_image=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}
 fcitx_image=${ATOK_FCITX_TEST_IMAGE:-atok-x3-fcitx5:resolute}
 detail_image=${ATOK_DETAIL_VIEWER_IMAGE:-atok-x3-fcitx5:detail-qt6-cjk}
+layer_image=${ATOK_DETAIL_LAYER_IMAGE:-atok-x3-fcitx5:detail-layer-qt6}
 viewer_enabled=0
 # Pin the option explicitly so a reused build directory cannot silently keep
 # an older -DATOK_BUILD_DETAIL_VIEWER=ON cache when the viewer was not requested.
 viewer_flag='-DATOK_BUILD_DETAIL_VIEWER=OFF'
+layer_flag='-DATOK_DETAIL_LAYER_SHELL=OFF'
 trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=OFF'
 build_image=$fcitx_image
 if [ "${ATOK_BUILD_DETAIL_VIEWER:-0}" = 1 ]; then
-    docker image inspect "$detail_image" >/dev/null
     viewer_enabled=1
     viewer_flag='-DATOK_BUILD_DETAIL_VIEWER=ON'
     build_image=$detail_image
+fi
+if [ "${ATOK_BUILD_DETAIL_LAYER_SHELL:-0}" = 1 ]; then
+    [ "$viewer_enabled" = 1 ] || {
+        echo 'ATOK_BUILD_DETAIL_LAYER_SHELL=1 requires ATOK_BUILD_DETAIL_VIEWER=1' >&2
+        exit 2
+    }
+    layer_flag='-DATOK_DETAIL_LAYER_SHELL=ON'
+    build_image=$layer_image
 fi
 if [ "${ATOK_BUILD_TRACE_DETAIL:-0}" = 1 ]; then
     trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=ON'
@@ -75,12 +86,15 @@ docker_run() {
 docker_run "$test_image" 384m 'python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_PROPERTYAUX_BUILD_DIR=/work/build/installer-propertyaux sh tools/build_propertyaux.sh' --env PYTHONDONTWRITEBYTECODE=1
 
 configure='cmake -S /work -B /work/build/fcitx5 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DFCITX_INSTALL_USE_FCITX_SYS_PATHS=ON -DBUILD_TESTING=OFF'
-configure="$configure $viewer_flag $trace_detail_flag"
+configure="$configure $viewer_flag $layer_flag $trace_detail_flag"
 docker_run "$build_image" 512m "$configure"
 docker_run "$build_image" 512m 'cmake --build /work/build/fcitx5 -j2'
 
 if [ "$viewer_enabled" = 1 ]; then
-    printf 'PASS built addon, native worker and Qt6 detail viewer (%s) in %s (no host packages or settings changed).\n' "$detail_image" "$build"
+    printf 'PASS built addon, native worker and Qt6 detail viewer (%s) in %s (no host packages or settings changed).\n' "$build_image" "$build"
+    if [ "${ATOK_BUILD_DETAIL_LAYER_SHELL:-0}" = 1 ]; then
+        printf 'NOTE: the experimental viewer links LayerShellQt and requires the target runtime library and a compositor advertising zwlr_layer_shell_v1; without the protocol it shows no window instead of falling back to an xdg-toplevel.\n'
+    fi
     printf 'NOTE: a 64-bit x86-64 Qt6 Widgets runtime alone does not guarantee the Wayland platform plugin or Japanese fonts; verify those separately on the target desktop.\n'
 else
     printf 'PASS built addon and native worker in %s (no host packages or settings changed).\n' "$build"

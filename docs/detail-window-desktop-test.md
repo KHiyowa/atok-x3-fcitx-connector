@@ -1,5 +1,9 @@
 # 同音語用例ウインドウの実機確認
 
+KWin／Waylandで表示直後にfocusを失うVM報告への修正候補は
+[非フォーカスlayer surfaceの試験手順](detail-window-wayland-trial.md) を参照。
+通常のQtツール窓と実験用LayerShellQtビルドは区別して検証する。
+
 ## 対象と境界
 
 今回の対象は **同音語用例を手動操作から別窓で読む機能**。電子辞典の切り替え、候補hover、

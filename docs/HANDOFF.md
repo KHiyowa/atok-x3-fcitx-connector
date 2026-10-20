@@ -1,5 +1,40 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 用例窓の非フォーカス化修正試行（隔離検証PASS・実KWin未確認）
+
+- VM実測の「display直後のWayland deactivateで窓が消える」に対し、表示中の無条件
+  `show(); raise();` を除去（初回／close後の再表示のみ `show()`）し、実験option
+  `ATOK_DETAIL_LAYER_SHELL=ON` のviewerだけnative Waylandでlayer-shell
+  （LayerTop／KeyboardInteractivityNone／activateOnShow=false／exclusiveZone 0）を使う実装した。
+  compositorが `zwlr_layer_shell_v1` をadvertiseしない場合は窓を出さないfail-closed。
+  既定ビルド・X11・Engine／worker／IPCの挙動仕様は不変。deactivate無視の隠蔽はしていない。
+- viewerにも `component=viewer` のmetadata-only診断を追加（backend分類、display／show／hide、
+  activation／focus系、identity数値のみ。既定OFF、診断ビルドで既定ON）。
+- 親独立検証: CTest 通常39/39・layer ON 40/40・layer ON／診断既定ON 40/40、Python 202件、
+  実LE→Fcitx→Qt(X11)受入PASS（`/var/tmp/atok-detail-wayland-passive-parent-gui-20261020-01/`）。
+  headless swayでlayer role・keyboard_interactivity=0をプロトコルレベルで確認（KWinではない）。
+- 実機手順と制約は `docs/detail-window-wayland-trial.md`。実KWin／native Waylandでのfocus保持は
+  未確認で、利用者の手動確認が必要。layer版のruntimeには `liblayershellqtinterface6` が要るため
+  導入は利用者承認事項。ホスト未導入・未push。
+
+## 2026-10-20 VM診断既定ON bundle・focus喪失の実測
+
+- VMのFcitxはKWin配下から起動され、手動起動したFcitxではATOKが有効化できなかったとの報告。
+  よって環境変数による一時起動ではなく、診断用addonをビルド時既定ONにした。
+- `ATOK_BUILD_TRACE_DETAIL=1` がbundle buildで `ATOK_FCITX_TRACE_DETAIL_DEFAULT=ON` を指定する。
+  通常のCMake／bundle buildは既定OFFのまま。診断対象は用例窓のengine／bridge metadataで、本文・入力文字・
+  キー列・パスは記録しない。Fcitx全体のdebug loggingをONにするものではない。
+- 用例窓診断を有効にすると、同じ `ATOK detail` prefixで `component=lifecycle` の
+  activate／deactivate／reset／destroyとInputContext状態も記録する。通常ビルドでは
+  `ATOK_FCITX_TRACE_DETAIL=1` が両方を有効化し、`ATOK_FCITX_TRACE_LIFECYCLE=1` は
+  lifecycleだけの独立opt-inとして残す。どちらも無指定なら通常ビルドは全trace OFF。
+- Docker通常／診断buildの独立CTestは各34/34 PASS。Qt込みRelease bundleもbuild済み。
+  利用者承認で72ファイルを撤去・再導入し、利用者の再ログイン後にlifecycle診断を確認した。
+  addon SHA256 `6c766381b46ef62ee2f385b19226bcc28047d3634f13a7461d68c8a85f7c4e6d`。
+- 11:53:53.291のdisplay直後、同53.306にWaylandのdeactivate（focus=0、busy=0）を受けhide。
+  後続destroyはtracked=0で、追跡中contextの破棄・再作成とは断定しない。入力モード値は未採取。
+  詳細はREPORT末尾。KWin起動方式・自動起動・Fcitx profileは変更していない。
+
 ## 2026-10-20 VM報告に基づく用例窓の表示寿命修正（隔離GUI受入PASS・未commit）
 
 - `origin/report/vm-feedback-20261018` をfetchし、`c535056` のEnd後に別窓が一瞬で消える実機報告を確認。
