@@ -5764,3 +5764,59 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   show/activation/focus診断を追加して対応付ける。viewerだけXWaylandにする比較も未実施の候補。
 - 入力文字種の実値はこのtraceにないため、全角英数への変化や設定OKとの関係は未確定。
   deactivate時hideを抑える修正は行っていない。実GUIでの改善・修正完了は主張しない。
+
+## 2026-10-20 KWin／Waylandの用例窓focus喪失・非フォーカスsurfaceの修正試行
+
+### 方針とRED
+
+- 作業開始HEAD `62c5268`。利用者から修正試行と、必要な実機確認の手順提示を依頼された。
+  既存 `D AGENTS.md`／swapは保持し、ホストのWayland／KWin／Fcitx起動設定を変更しない。
+  Engineの正当なdeactivateを無視して表示だけ残す修正は行わない。
+- 通常のxdg-toplevelとコンポジターのfocus方針が調査候補。Qt6.10.2の公開実装では
+  `requestActivateOnShow()` がWindowDoesNotAcceptFocus等を検査する一方、アプリの非focus希望を
+  コンポジターの新規toplevel focus方針へ一般に強制できるとは限らない。
+  `raise()` もshell integrationによってno-op等になり得るため、単独で実機消失の原因と断定しない。
+- 任意ビルドの修正候補として、native Waylandの用例viewerだけLayerShellQtを使い、
+  `KeyboardInteractivityNone`／`activateOnShow=false` をsurfaceへ指定する方針をcoderへ委譲。
+  通常Qt-onlyビルドは互換維持。XWaylandへの強制切替や、KWin window ruleの自動追加は行わない。
+  LayerShellQtの公開Window APIとプロトコル実装はMCPで確認した。コンポジター側のkeyboard focusを
+  受け取らない意図を明示できるが、今回の実KWinで解消したかは手動確認が必要。
+- 親RED `tests/unit/test_detail_viewer_window.cpp` は、表示中の本文更新がZOrderChangeを発生させないことを検査。
+  旧版は `show(); raise()` により `stacking.changes==0` のassertでFAILを確認した。
+- 親のactual helper診断REDは、旧Release helperに `ATOK_FCITX_TRACE_DETAIL=1` を渡しても
+  `component=viewer` がなく `missing metadata-only viewer diagnostics` でFAIL。
+  `/var/tmp/atok-detail-wayland-passive-parent-20261020-01/` にchecker／失敗logを保存した。
+  新診断も本文・見出し・キー値・token文字列・パスを出さず、既定OFFとする。
+- Web検索・取得は利用者の指示以後、MCP `web-and-file` に限定した。
+  参考: `https://github.com/KDE/layer-shell-qt`、
+  `https://github.com/KDE/layer-shell-qt/blob/master/src/interfaces/window.h`、
+  `https://github.com/KDE/layer-shell-qt/blob/master/src/qwaylandlayersurface.cpp`。
+  製品バイナリの解析・製品資産のgit収録は行わない。
+
+追記前のREPORT先頭545780 bytes、SHA256
+`9621ea4b69a93fdd2b5da26dde64405c7a0a500cccfdfa6699fa15585d2570de` は保全する。
+
+### coder実装と親独立検証（同一セッション）
+
+- coderが `src/detail/viewer.cpp`／CMake／Dockerfile.detail／bundle builder／新規testを実装。
+  Engine・worker・IPC・親REDは未変更を確認した。表示中の無条件 `show(); raise();` を除去し、
+  初回／close後の再表示だけ `show()`。`ATOK_DETAIL_LAYER_SHELL=ON` のviewerだけnative Waylandで
+  `zwlr_layer_shell_v1` advertiseをpublic Qt native interfaceで検査し、LayerTop／
+  KeyboardInteractivityNone／activateOnShow=false／AnchorTop|Right／margin 12px／exclusiveZone 0を設定。
+  protocol不在時はxdg-toplevelへfallbackせず窓を出さないfail-closed。通常ビルドはbackend=qt-toplevel従来。
+- 親が独立再検証（`--network=none --read-only`、repo read-only mount、
+  `/var/tmp/atok-detail-wayland-passive-parent-verify-20261020-01/`）:
+  Qt ON／layer OFF CTest 39/39 PASS、Qt ON／layer ON 40/40 PASS（新規detail_viewer_layer_shell含む）、
+  layer ON／診断既定ON 40/40 PASS。親trace checkerは旧baselineでRED→新viewerでGREEN
+  （`parent-trace-green.log`。本文／見出し／token／environment漏洩なし、既定OFF／診断既定ON両方針PASS）。
+  headless sway layer check PASS（`get_layer_surface(..., 2, "atok-detail-viewer")`、`set_keyboard_interactivity(0)`、
+  sway treeにxdg-toplevelなし。host KWinではない）。
+- Python単体 202/202 OK（`IIIMF_SOURCE_DIR` mount付き）。bundle builderはlayer指定+viewerなしでexit 2。
+  workerは前回検証とバイト一致（SHA256 `5768b3db…`）、addon `95fce5bb…`、viewer通常 `e284145f…`／
+  layer版 `1bf6c0cf…`。
+- 実LE→installed Fcitx→実Qt(X11 Xvfb/openbox)受入 `check_installed_detail.py` が新default bundleでPASS
+  （`/var/tmp/atok-detail-wayland-passive-parent-gui-20261020-01/`）。End後の0.7秒可視継続、focus非奪取、
+  「対象」更新、「大正」保持、「対称」差替、確定／取消し／focus喪失でhide、uninstallでfresh store保持。
+  native layer pathはこのX11受入の対象外で、native Wayland上のKWin確認は未実施（利用者手動）。
+- `raise()`除去だけを実機消失の因果と断定はしない。layer対応compositorでのfocus保持もheadless swayの
+  protocol観測までで、KWinのfocus policyの証明にはならない。

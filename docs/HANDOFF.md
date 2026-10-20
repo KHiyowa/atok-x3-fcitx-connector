@@ -1,5 +1,22 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 用例窓の非フォーカス化修正試行（隔離検証PASS・実KWin未確認）
+
+- VM実測の「display直後のWayland deactivateで窓が消える」に対し、表示中の無条件
+  `show(); raise();` を除去（初回／close後の再表示のみ `show()`）し、実験option
+  `ATOK_DETAIL_LAYER_SHELL=ON` のviewerだけnative Waylandでlayer-shell
+  （LayerTop／KeyboardInteractivityNone／activateOnShow=false／exclusiveZone 0）を使う実装した。
+  compositorが `zwlr_layer_shell_v1` をadvertiseしない場合は窓を出さないfail-closed。
+  既定ビルド・X11・Engine／worker／IPCの挙動仕様は不変。deactivate無視の隠蔽はしていない。
+- viewerにも `component=viewer` のmetadata-only診断を追加（backend分類、display／show／hide、
+  activation／focus系、identity数値のみ。既定OFF、診断ビルドで既定ON）。
+- 親独立検証: CTest 通常39/39・layer ON 40/40・layer ON／診断既定ON 40/40、Python 202件、
+  実LE→Fcitx→Qt(X11)受入PASS（`/var/tmp/atok-detail-wayland-passive-parent-gui-20261020-01/`）。
+  headless swayでlayer role・keyboard_interactivity=0をプロトコルレベルで確認（KWinではない）。
+- 実機手順と制約は `docs/detail-window-wayland-trial.md`。実KWin／native Waylandでのfocus保持は
+  未確認で、利用者の手動確認が必要。layer版のruntimeには `liblayershellqtinterface6` が要るため
+  導入は利用者承認事項。ホスト未導入・未push。
+
 ## 2026-10-20 VM診断既定ON bundle・focus喪失の実測
 
 - VMのFcitxはKWin配下から起動され、手動起動したFcitxではATOKが有効化できなかったとの報告。

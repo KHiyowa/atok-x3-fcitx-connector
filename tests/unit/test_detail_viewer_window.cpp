@@ -5,6 +5,15 @@
 #undef main
 #include <cassert>
 
+class StackingObserver final : public QObject {
+public:
+    int changes=0;
+    bool eventFilter(QObject *,QEvent *event) override {
+        if(event->type()==QEvent::ZOrderChange) ++changes;
+        return false;
+    }
+};
+
 static QJsonObject display(int generation, bool twoDictionaries=false)
 {
     QJsonArray dictionaries{QJsonObject{{"id","homonym"},{"name","用例"},{"body","本文"}}};
@@ -32,8 +41,11 @@ int main(int argc,char **argv)
     viewer.message(display(1)); assert(viewer.isVisible());
     assert(!combo->isVisible()); // one dictionary: no selection needed
     const auto shownSize=viewer.size();
+    StackingObserver stacking;
+    viewer.installEventFilter(&stacking);
     viewer.message(display(2,true)); // two dictionaries keep the existing schema working
     assert(viewer.isVisible() && combo->isVisible() && combo->count()==2);
+    assert(stacking.changes==0); // updating a passive viewer must not request raising it
 
     // A window-manager close hides the window but must not end the helper.
     viewer.close();
