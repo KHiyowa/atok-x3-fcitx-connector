@@ -5820,3 +5820,18 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   native layer pathはこのX11受入の対象外で、native Wayland上のKWin確認は未実施（利用者手動）。
 - `raise()`除去だけを実機消失の因果と断定はしない。layer対応compositorでのfocus保持もheadless swayの
   protocol観測までで、KWinのfocus policyの証明にはならない。
+
+## 2026-10-20 利用者によるlayer版表示確認・KWin横配置連携調査
+
+- 利用者は通常版について「やっぱり消えてしまう」、layer版について「2はちゃんと出た」と報告。
+  layer方式の採用方向を確認した。ただし全入力経路・取消し後の文字種・倍率等の全受入完了とは扱わない。
+  候補窓横への配置、最低限カーソルを避ける配置、および既存Fcitx候補コメントとの二重表示解消を希望。
+- 利用者の依頼に従いMCP web-and-fileでFcitxとKWinの公開ソースを調査。
+  KWin Plasma/6.5／6.6で入力メソッド窓の `inputMethod`、`frameGeometry` propertyを確認。
+  Plasma/6.6ではinput-panel窓の登録とスクリプト側 `workspace.windowList()`、windowAdded／Removed、
+  callDBusまでの経路を確認。KWin任意スクリプトで補正後の候補窓矩形をviewerへ伝える案には実現可能性がある。
+  一般Wayland APIで他プロセスの窓座標を直接読めるという意味ではない。
+- 詳細と参照先、実機probe条件は `docs/detail-window-kwin-placement.md`。
+  ソース調査のみで、実機の候補窓識別・座標採取・横配置は未実施。ホスト設定変更・スクリプト導入は行っていない。
+  inputMethodは仮想キーボード等も含むので単独の識別根拠には不十分。曖昧・未対応ならfallbackが必要。
+  候補コメント抑制も今回の調査では未実装。
