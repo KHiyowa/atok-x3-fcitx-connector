@@ -15,6 +15,6 @@ for name in SunIMSubr SunIMSubr2 IMUtil; do
 done
 gcc -m32 -std=c11 -Wall -Wextra -Werror -g -rdynamic -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" src/host/atok_adapter.c src/host/le_host.c \
-    src/host/local_fop.c src/ipc/wire.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/worker/main.c \
+    src/host/local_fop.c src/host/native_store.c src/ipc/wire.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/worker/main.c \
     "$WORKER_BUILD/SunIMSubr.o" "$WORKER_BUILD/SunIMSubr2.o" "$WORKER_BUILD/IMUtil.o" \
     -ldl -pthread -o "$WORKER_BUILD/atok-worker"

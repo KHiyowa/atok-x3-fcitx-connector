@@ -16,7 +16,7 @@ public:
     using Allocate=std::function<uint32_t()>;
     using CancelQueued=std::function<bool(uint64_t)>;
     using SaveCallback=std::function<void(bool)>;
-     AuxService(fcitx::EventLoop &, Enqueue, BindingGetter, Allocate, CancelQueued={}, bool allowKanaSave=false, SaveCallback={}, bool allowNativeSave=false, bool allowDicutInitialView=false);
+     AuxService(fcitx::EventLoop &, Enqueue, BindingGetter, Allocate, CancelQueued={}, bool allowKanaSave=false, SaveCallback={}, bool allowNativeSave=false, bool allowDicutInitialView=false, bool installed=false);
     ~AuxService();
     bool start(const std::string &path);
     void close();
@@ -43,7 +43,7 @@ private:
     BindingGetter bindingGetter_;
     Allocate allocate_;
     CancelQueued cancelQueued_;
-      bool allowKanaSave_=false, allowNativeSave_=false, allowDicutInitialView_=false, dicutRole_=false;
+      bool allowKanaSave_=false, allowNativeSave_=false, allowDicutInitialView_=false, dicutRole_=false, installed_=false;
     SaveCallback saveCallback_;
      bool savePending_=false;
      bool nativeSavePending_=false;

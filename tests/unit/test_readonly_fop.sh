@@ -4,17 +4,23 @@ set -eu
 mkdir -p build/unit
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
-    src/host/local_fop.c tests/unit/test_readonly_fop.c \
+    src/host/local_fop.c src/host/native_store.c tests/unit/test_readonly_fop.c \
     -o build/unit/test_readonly_fop
 build/unit/test_readonly_fop
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
-    src/host/local_fop.c tests/unit/test_readonly_guard_failures.c \
+    src/host/local_fop.c src/host/native_store.c tests/unit/test_readonly_guard_failures.c \
     -o build/unit/test_readonly_guard_failures
 build/unit/test_readonly_guard_failures
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_readonly_worker_scope.c src/host/local_fop.c \
+    tests/unit/test_readonly_worker_scope.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_readonly_worker_scope
 build/unit/test_readonly_worker_scope
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_native_gui_scope.c src/host/local_fop.c src/host/native_store.c \
+    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    -o build/unit/test_native_gui_scope
+build/unit/test_native_gui_scope

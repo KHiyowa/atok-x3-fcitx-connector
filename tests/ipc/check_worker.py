@@ -36,7 +36,7 @@ def passed(message):
 
 @contextlib.contextmanager
 def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_binary=None, allow_native_save=False,
-           allow_dicut_initial_view=False):
+           allow_dicut_initial_view=False, native_gui=False, native_store=False):
     if os.getuid() != 1000:
         raise RuntimeError("Current isolated test setup requires host UID 1000")
     external = assets()
@@ -45,6 +45,8 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
     out = ROOT / "build/ipc"
     out.mkdir(parents=True, exist_ok=True)
     pathlib.Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
+    if (native_gui or native_store) and store is None:
+        raise RuntimeError("native store mode requires an explicit store directory")
     with tempfile.TemporaryDirectory(prefix="atok-ipc-", dir="/tmp/opencode") as tmp:
         path = pathlib.Path(tmp) / "worker.sock"
         command = [
@@ -61,13 +63,20 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
             command += ["--env=ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1"]
         if allow_dicut_initial_view:
             command += ["--env=ATOK_DICUT_ALLOW_INITIAL_VIEW=1"]
+        native_args = []
         if store is None:
             command += ["--tmpfs=/var/lib/iiim/le/atokx3:rw,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700"]
         else:
             from external_paths import outside
             store = outside(store)
             store.mkdir(parents=True, exist_ok=True)
-            command += ["--mount", f"type=bind,source={store},target=/var/lib/iiim/le/atokx3"]
+            if native_gui or native_store:
+                command += ["--mount", f"type=bind,source={store},target=/native-store"]
+                native_args = ["--native-store", "/native-store"]
+                if native_gui:
+                    native_args += ["--native-gui"]
+            else:
+                command += ["--mount", f"type=bind,source={store},target=/var/lib/iiim/le/atokx3"]
         for source, target in [
             (ROOT, "/work"), (external / "root", "/product"),
             (external / "root/opt/atokx3", "/opt/atokx3"),
@@ -81,7 +90,7 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
                     "--entrypoint=/lib32/ld-linux.so.2", test_image(),
                     "--library-path", "/lib32:/usr/lib32:/opt/atokx3/lib/server",
                     binary_path,
-                     "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"]
+                     "/product/usr/lib/iiim/le/atokx3/atokx3.so", "/ipc/worker.sock"] + native_args
         with (out / f"{label}.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             try:

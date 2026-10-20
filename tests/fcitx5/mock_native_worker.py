@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Delayed native-startup peer; no product assets or real user data."""
+import pathlib
+import socket
+import struct
+import time
+import sys
+
+CREATE, FOCUS, KEY, AUX_GET, STATE = 1, 2, 3, 8, 6
+AUX_REPLY, DONE, SNAPSHOT, COMMIT = 106, 105, 101, 102
+
+
+def integers(*values):
+    return b"".join(struct.pack("!I", value) for value in values)
+
+
+def receive(sock, count):
+    result = bytearray()
+    while len(result) < count:
+        part = sock.recv(count - len(result))
+        if not part:
+            raise EOFError
+        result.extend(part)
+    return bytes(result)
+
+
+def text(value):
+    data = value.encode("utf-16-be")
+    return integers(len(data) // 2) + data
+
+
+def aux_mode_reply():
+    data = integers(4, 7, 3, 7, 3, 0x04300003, 1, 1, 0, 1)
+    return data + text("入力・変換") + text("漢字入力モード") + text("Ｒ漢")
+
+
+path = pathlib.Path(sys.argv[2])
+time.sleep(0.15)  # Exercise bounded startup buffering before the socket exists.
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+listener.bind(str(path))
+path.chmod(0o600)
+listener.listen(1)
+peer, _ = listener.accept()
+try:
+    while True:
+        try:
+            length, version, kind, request, session = struct.unpack("!5I", receive(peer, 20))
+        except EOFError:
+            break
+        payload = receive(peer, length - 16)
+        def send(reply_kind, data):
+            peer.sendall(integers(16 + len(data), version, reply_kind, request, session) + data)
+        if kind == AUX_GET:
+            # Native mode query: current AUX_REPLY shape, no removed settings protocol.
+            send(AUX_REPLY, aux_mode_reply())
+        elif kind == KEY:
+            code, char, modifiers = struct.unpack("!3I", payload)
+            assert modifiers == 0
+            with path.with_suffix(".keys").open("a") as stream:
+                stream.write(chr(char))
+            send(COMMIT, text(chr(char)))
+        elif kind not in (CREATE, FOCUS, STATE):
+            raise ValueError("unexpected current worker request type %d" % kind)
+        send(DONE, integers(0))
+finally:
+    peer.close()
+    listener.close()
+    path.unlink(missing_ok=True)

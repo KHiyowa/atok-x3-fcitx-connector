@@ -80,5 +80,27 @@ int main(void)
     assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
     assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
     free(payload);
+    /* A legacy tmpfs attestation cannot authorize a different native store. */
+    char native[]="/tmp/atok-native-role-XXXXXX";
+    assert(mkdtemp(native));
+    assert(host_native_store(native)==0);
+    allow_native_save=1; allow_dicut_initial_view=1; fresh_store_attested=1;
+    for (unsigned kind=0;kind<2;++kind) {
+        sent_count=0;
+        wire_message create={kind ? W_CREATE_DICUT : W_CREATE_GUI,10,2,0,NULL};
+        assert(dispatch(&create)==0);
+        assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
+        assert(sent_codes[0]==E_STATE && sent_codes[1]==E_STATE);
+    }
+    /* Installed settings has an explicit, separate native-store capability.
+     * Legacy fresh flags above must never authorize this role. */
+    wire_message installed={W_CREATE_NATIVE_GUI,11,2,0,NULL};
+    sent_count=0; native_gui_enabled=0;
+    assert(dispatch(&installed)==0);
+    assert(sent_codes[0]==E_STATE && sent_codes[1]==E_STATE);
+    sent_count=0; native_gui_enabled=1;
+    assert(dispatch(&installed)==0);
+    /* Mock host_create returns -1: E_ENGINE proves we passed only this gate. */
+    assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
     return 0;
 }

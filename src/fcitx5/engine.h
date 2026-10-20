@@ -4,6 +4,7 @@
 #include "aux_service.h"
 #include "kana_layout.h"
 #include "connector_config.h"
+#include "native_worker.h"
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -19,6 +20,14 @@ public:
     void reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &) override;
     void keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &) override;
     bool busy() const { return client_.busy(); }
+    // True whenever the Engine must read the LE input mode back: the explicit
+    // kana/native-save trials and the installed settings GUI (which owns the
+    // real save role without any environment opt-in).  This is the Engine-side
+    // readback permission and is deliberately separate from the service-only
+    // native-save payload permission passed to startAuxService().
+    bool modeReadbackEnabled() const {
+        return propertyModeOptIn_ || propertyNativeSaveOptIn_ || installedGui_;
+    }
     const fcitx::Configuration *getConfig() const override { return &config_; }
     void setConfig(const fcitx::RawConfig &) override;
     void reloadConfig() override;
@@ -38,15 +47,24 @@ private:
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
     void openDicUT();
+    bool startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
+                         bool allowDicut, bool installed);
     struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
+    std::unique_ptr<NativeWorker> nativeWorker_;
+    std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
+    uint64_t workerReadyDeadline_=0;
+    bool workerStarting_=false;
+    std::deque<DeferredKey> startupKeys_;
     std::unique_ptr<AuxService> auxService_;
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;
     std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
     std::string dicutLauncher_, dicutSession_, dicutPython_, dicutDisplay_, dicutXauthority_;
+    bool installedGui_=false, nativeRequested_=false;
+    std::string guiLauncher_, guiPython_, installedSocketPath_;
     bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();

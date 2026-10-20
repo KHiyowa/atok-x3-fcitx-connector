@@ -2,6 +2,9 @@
 
 ファイル名は旧版から維持。v2はpreedit decoration、v3は候補コメントを追加した非互換変更。
 workerとクライアントを同時に再ビルドし、新規trialを使用する。旧版への自動fallbackはない。
+2026-10-16にインストール済み設定role用のtype 15 `CREATE_NATIVE_GUI` を追加した。
+version fieldは3のままで、旧typeの意味は変更しない追加だが、worker／クライアントの
+同時再ビルドと新しいrole対応が前提になる。
 
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
@@ -41,6 +44,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 12 | CREATE_DICUT | 空。専用opt-in・fresh tmpfs attestation付きDicUT roleを作成 |
 | 13 | DICUT_INITIAL | DicUT roleのindex 5 AUX GetValues中継。名称に反して読み取り専用の保証ではない |
 | 14 | DICUT_SET | DicUT roleのindex 5 AUX SetValues中継 |
+| 15 | CREATE_NATIVE_GUI | インストール済みnative store設定roleを作成。worker起動時の専用argv指定が必要（下記） |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -196,3 +200,44 @@ type 13は実LEのGet返信をAUX_REPLY 106で返し、その後DONE。
 type 14のDONEは要求処理の完了であり、辞書編集の効果や後続非同期通知の処理を保証しません。
 現在確認できた範囲は真正DicUTAuxのNegotiateおよび初期取得と、隔離Xvfbでの初期表示です。
 辞書編集・登録・削除・取込み・合併・検索threadの完走は別途検証が必要です。
+
+## インストール済みnative store設定role（2026-10-16）
+
+type 15 `CREATE_NATIVE_GUI` は、インストール済みのFcitxアドオンが純正GTK2設定GUI用に
+native store上のPropertyAux設定contextを作るroleです。通常CREATE／CREATE_GUI／CREATE_DICUT
+とは別role（worker内 `ROLE_NATIVE_PROPERTYAUX`）で、session IDから権限を推定しません。
+このroleは通常の入力操作・kana Save alias・DicUTを流用できず、AUX_GET(8)／
+NATIVE_SAVE(11)／DESTROY以外をE_STATEで拒否します。
+
+この能力は環境変数では有効化できません。worker起動引数が
+`LE.so sock --native-store /private/store --native-gui` の6引数形式のときだけ有効になります。
+`--native-gui`を欠く従来5引数 `--native-store /private/store` は従来どおりGUI roleも
+native Saveも拒否し、fresh tmpfs attestation付きの通常3引数workerはfresh GUI roleのままです。
+type 15は`--native-gui`のcapabilityとpinned native storeの両方がそろう場合のみ受理し、
+どちらか欠けるとE_STATEで拒否します。
+
+type 11 `NATIVE_SAVE`のgateはroleごとに分かれます。native GUI roleでは別opt-in
+`ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`とpinned native storeだけで足り、fresh tmpfs
+attestationは要求しません。このnative経路はfresh一時storeのattestationを一切再利用せず、
+それに依存しません。従来のCREATE_GUI roleのgate（native store時は拒否、
+`ATOK_PROPERTYAUX_ALLOW_KANA_SAVE=1`／別opt-inとfresh attestationが必要）と、
+通常3引数workerのfresh gateは変更していません。
+
+Profile Get（`0x04200003`）の辞書セット補完は、native GUI roleではpinned native store rootの
+dup fd（`host_native_store_dup()`）を使い、実LEが書くprivate storeの
+`users/probe/atokx3.aen`を読みます。fresh一時storeのパスは経由しません。owner／modeの
+再確認、O_NOFOLLOWでの階層open、読み取り前後のrace再確認は維持します。native store上の
+DicUT roleは未対応で、type 12/13/14は従来のfresh一時store経路のままです。
+
+インストール済みアドオンは、`ATOK_FCITX_ENABLE_NATIVE`未設定時に既定pathの現行workerとLEを安全検査
+（絶対path・最終symlinkなし・rootまたは本人所有・group/other書込みなし・workerは実行可、LEは読取可）
+のうえで検出すればnative起動を自動選択します。明示`=1`は要求、明示`=0`は無効化です。
+`ATOK_FCITX_ALLOW_ISOLATED=1`と`ATOK_FCITX_SOCKET`の隔離socketが指定されていれば
+そちらを優先します。自動選択はlauncherとinterpreterの安全検査がそろう場合にだけinstalled設定roleを
+登録し、launcher単独では登録しません。インストール済み設定GUIのlauncherはアドオンが起動した
+AuxServiceのendpoint（private runtime配下の`aux.sock`）へ接続し、private homeとno-session-busで
+純正GTK2ツールを起動します。設定保存の成否はこのroleのnative Save replyと実LE DONEに
+依存します。使い捨てDockerコンテナ内の隔離検証では、GUIの設定変更・保存・readback・通常入力・
+GUI終了後もFcitx生存・uninstall後のprivate store保持まで確認済みです（手順は
+`docs/vm-install-test.md`）。ただし全設定項目、native Wayland/KWin・実デスクトップ、既存の実home、
+LE再起動後の永続化はこの文書では保証しません。

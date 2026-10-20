@@ -1,15 +1,71 @@
 # ATOK X3 Fcitx Connector
 
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスで利用するための試作。
-現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオンの最小試作** まで。
-単一contextのheadless入力検証済み。実GUIの全経路互換・インストーラーは未完成で、
-実ユーザーデータには未接続です。
+現在は **32bit C LE worker＋非同期IPC＋64bit Fcitx5アドオン＋インストール済みGTK2設定GUI** まで。
+単一contextのheadless入力検証済み。インストール済みGTK2設定GUIは、使い捨てDockerコンテナ内でのみ
+（純正GTK2 PropertyAuxをXTestで操作する）設定変更・保存・通常入力・GUI終了後もFcitx生存・
+uninstall保持まで検証済みです。ただしnative Wayland/KWin・実デスクトップ・既存の実home・
+永続辞書／LE再起動後の保持・全設定項目は未確認で、実ユーザーデータには未接続、VM/hostへの
+実installは未承認です。
 
 **新環境・新セッションで再開する場合は [docs/HANDOFF.md](docs/HANDOFF.md) を先に読んでください。**
 IPC追加分と引き継ぎ文書を含む最新コミットを移動してください。
 初期コミット `2242ef8` だけにはworker／IPC試作が含まれていません。
 
 ## 構成
+
+2026-10-15（historical。当時の記録であり、その後の変更は下の2026-10-16更新を参照）:
+現行mainを土台にinstaller stagingとisolated-root installer toolingを移植しました。
+Qt settings/brokerは含めず、stageは製品server/share/config/LEとupdater core/de overlay、
+current addon metadataおよびworker artifactを対象にします。Docker内で配布・撤去、multiarch配置、
+実製品asset staging、native workerの実LE起動・変換・確定・終了を確認しました。
+Fcitx Engineのnative起動はmockで検証し、通常／ASan CTest各11件PASSです。
+native起動は当時`ATOK_FCITX_ENABLE_NATIVE=1`の明示指定時のみで、既存の隔離socket接続を優先しました。
+GTK2 PropertyAux/DicUTは当時fresh-trial限定で、installer同梱物ではありませんでした。
+host install・VM操作・導入後GUIは未検証です。常用可能という意味ではありません。
+Docker bundle buildは既定`atok-x3-fcitx5:resolute`を使い、
+`ATOK_FCITX_TEST_IMAGE`（およびworker用`ATOK_TEST_IMAGE`）で差替え可能です。
+詳細・後続接続点は[installer移植記録](docs/installer-staging-investigation.md)と
+[引き継ぎ](docs/HANDOFF.md)を参照。
+
+2026-10-16更新（インストール済みGTK2設定GUIの隔離コンテナ検証まで完了）:
+インストール済みGTK2設定GUIまでの新実装をworking treeへ反映済みです。
+`stage_runtime.py --with-gtk2 --propertyaux-bridge DIR` が純正`lib/client`（`PropertyAux`）と
+bridge 3成果物（`propertyaux-launcher`, `libiiimcf.so.3`, `libiiimp.so.1`）、`installed-gui.json`、
+standalone launcher `atokx3-tool.py` をstageし、`install_system.py`のsystem assemblyでも
+`--with-gtk2 --propertyaux-bridge`が必須になります。これは2026-10-15時点の「GTK2は
+installer同梱物ではない」という記述を置き換えるもので、DicUT clientは引き続きfresh-trial限定で
+packageには含めません。IPCは新type 15 `CREATE_NATIVE_GUI`（worker専用argv
+`--native-store /private/store --native-gui`、`ROLE_NATIVE_PROPERTYAUX`）を追加し、GUI Saveの
+type 11はこのroleの別opt-in `ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE=1`とpinned native storeを
+要求します。従来5引数のnative worker・通常role・fresh GUI roleのgateは変更していません。
+インストール済みアドオンは`ATOK_FCITX_ENABLE_NATIVE`未設定でも既定pathの現行workerとLEを安全検査
+（絶対path・最終symlinkなし・rootまたは本人所有・group/other書込みなし・workerは実行可、LEは読取可）
+のうえで検出すればnative起動を自動選択します（明示`=1`は要求、`=0`は無効化、隔離socketがあれば優先）。
+設定GUIの登録にはさらに安全なlauncherとinterpreterが必要で、三つがそろう場合だけ自動です。
+GTK2依存preflightはパッケージ導入も`ldd`もしない検査で、legacy `libpangox-1.0.so.0`は同梱・
+再配布せず、承認済みruntimeをprivate pathで解決させる必要があります。host/VM installは未承認で、
+許可済みなのはcontainer内の使い捨てDocker imageへ`/`を対象にした実インストール検証のみです。
+synthetic install CLIとunitは親の追加実測で `python3 -m unittest discover -s tests/unit -p
+'test_installed_gtk2*.py'` 3/3PASS、`python3 tests/package/check_install.py` PASSです。親の初回
+fresh normal CMake 13CTestで3件FAILが出ましたが、`fcitx_ipc`と`fcitx_installed_gui`は親scratchの
+`/tmp`がnoexecでmock workerを起動できなかった環境要因、`fcitx_installed_menu`は`/usr/bin/python3`
+（`python3.14`へのsymlink）をinterpreter安全検査が誤って拒否していた実bugで、いずれも「並行編集
+途中のsource」が原因ではありません。interpreter検査はstatベースに修正済みです。`exec`付きtmpfsで
+再実測したfresh normal/ASanの14CTest（新`fcitx_installed_scope`を含む）は各14/14PASSで、
+`ATOK_FCITX_ENABLE_NATIVE`未設定でも安全に検出した既定pathの現行workerとLEでinstalled設定roleが
+登録されることを確認しました。インストール済みGTK2設定GUIの統合試験は
+`/tmp/opencode/installed-gtk2-real-20261016-11`（担当）と
+`/tmp/opencode/installed-gtk2-real-20261016-12`（親の独立再実行、正式bundle bridge
+`build/installer-propertyaux`）でEXIT0「PASS installed GTK2 settings: genuine GUI Save/readback,
+input, close, uninstall」となり、設定GUIの保存・readback・通常入力・GUI終了後もFcitx生存・
+uninstall後のstore保持を確認しました。純正メニュー起動は利用者環境での実tray右クリックではなく、
+試験専用Fcitx addonが登録済みの実action（`atokx3-propertyaux`）を公開API `activate` で呼んだものです。
+host install・VM操作・native Wayland/KWin・実デスクトップ・既存の実home・永続辞書／LE再起動後の
+保持・全設定項目は未確認で、host/VM installは引き続き未承認です。native store上のDicUTは未対応、
+fresh DicUT経路は不変です。再現command・依存（legacy PangoXのfail-closed）・uninstallが
+user dataを保持する手順は[docs/vm-install-test.md](docs/vm-install-test.md)、
+[引き継ぎ](docs/HANDOFF.md)、[IPC仕様](docs/ipc-v1.md)を参照。
 
 - `src/host/`: 実環境向け実装の基礎となるCアダプター。
 - `src/worker/`, `src/ipc/`: 診断用介入を含まないworkerとIPC framing。
