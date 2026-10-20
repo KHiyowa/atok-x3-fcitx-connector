@@ -62,11 +62,14 @@ int main(void)
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1);
     meaning[0]='x';
     const atok_text *note=atok_adapter_comment(&a,0);
-    assert(note->length==3 && note->data[0]=='m' && note->data[1]=='\n' && note->data[2]=='e');
+    assert(note==&a.comments[0] && note->length==4 && note->data[0]=='n');
+    assert(a.homonym_notes[0].length==3 && a.homonym_notes[0].data[0]=='m' &&
+           a.homonym_notes[0].data[1]=='\n' && a.homonym_notes[0].data[2]=='e');
     assert(atok_adapter_comment(&b,0)->data[0]=='n'); /* Session isolation. */
     hstrings[2].char_length=32769;
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==-1);
-    assert(atok_adapter_comment(&a,0)->data[0]=='m'); /* Failed updates are atomic. */
+    assert(atok_adapter_comment(&a,0)->data[0]=='n'); /* Annotation is never replaced by detail. */
+    assert(a.homonym_notes[0].data[0]=='m'); /* Failed updates are atomic. */
     /* Page changes do not end the composition or imply new homonym data. */
     UTFCHAR pageword[]={'q'};
     IMText page_strings[19]={{0}};
@@ -79,7 +82,8 @@ int main(void)
     page_values[4]=1; page_values[5]=1; page_values[7]=1;
     page_strings[0]=text(hword,2);
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
-    assert(atok_adapter_comment(&a,0)->data[0]=='m'); /* matching word restored */
+    assert(atok_adapter_comment(&a,0)->length==0); /* Detail never leaks into empty annotations. */
+    assert(a.homonym_visible && a.homonym_notes[0].data[0]=='m'); /* Detail survives paging. */
     /* Explicit close clears retained cache, so next composition cannot inherit. */
     page_values[4]=2; page_values[5]=2; page_values[7]=1;
     page_strings[0]=text(pageword,1);

@@ -144,10 +144,22 @@ def main():
         def capture(label):
             call('sh','-c',f'xwd -silent -id {detail} | xwdtopnm 2>/dev/null | pnmtopng > /evidence/{label}.png')
             return (out/(label+'.png')).read_bytes()
+        def detail_is_separate():
+            replies=[f for f in r._frames(private)
+                     if f['direction']=='worker_to_client' and f['type']==107]
+            payload=bytes.fromhex(replies[-1]['payload_hex'])
+            assert struct.unpack_from('!3I',payload)[1]==1,'positive detail control required'
+            offset=12
+            for _ in range(3):
+                body,offset=ipc_client.text(payload,offset)
+            assert body and offset==len(payload)
+            assert all(body not in comment for comment in snapshot()['comments']),\
+                'homonym explanation duplicated into Fcitx candidate annotations'
         stable_window('End display must persist after key release')
         call('xdotool','key','Up')
         r.wait_for(lambda:latest_detail()==(1,1,1),10,'positive-control 対象 detail')
         stable_window('candidate with detail keeps window open')
+        detail_is_separate()
         target=capture('detail-target')
         assert target!=(out/'detail-window.png').read_bytes(),'対象 did not replace 対照 body'
         call('xdotool','key','Down')
@@ -161,6 +173,7 @@ def main():
         call('xdotool','key','Down')
         r.wait_for(lambda:latest_detail()==(1,1,4),10,'new detail 対称')
         stable_window('new valid detail updates in same window')
+        detail_is_separate()
         assert retained!=capture('detail-replacement'),'new valid detail did not replace retained body'
         # A real LE page round-trip must not permanently disable homonyms.
         # Return to a known detailed candidate, rather than assuming that the
@@ -201,6 +214,7 @@ def main():
             stable_window('End toggle retains the passive viewer while candidates remain open')
         r.wait_for(lambda:latest_detail()==(1,1,1),10,'End off/on restores known explanation after pagination')
         assert target==capture('detail-after-end-toggle'),'End toggle changed or lost the restored explanation'
+        detail_is_separate()
         call('xdotool','key','Return')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on commit')
         r.wait_for(lambda:bool(entry_text()),10,'real entry commit')

@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 用例を別窓へ一本化（候補注釈を保持）
+
+- 利用者が改ページ修正 `522e9b7` の実環境での解消を確認。
+  続いて「別窓へ一本化→候補選択1秒後に自動表示→電子辞典接続」の順序を指定し、今回は一本化だけを依頼した。
+  候補注釈もEndを押すまで見えず、有無を事前に分からないという使い勝手の問題は別途対応する。
+- `atok_adapter_comment()` の同音語による上書きだけを削除し、本来のpage候補注釈を常に返す。
+  用例cache／GET_DETAIL／別窓／End開始／ページ移動中の保持／終了境界は変更していない。
+  別窓OFF・未build・起動失敗時も用例を候補コメントへ戻さない。本来の候補注釈は維持する。
+- 親がadapterの新契約REDと実LEの重複表示検査REDを確認し、coder実装後に独立GREENを確認。
+  adapter通常・ASan/UBSan、readonly C suite、横配置feature CTest43/43、Python212件（2skip）がPASS。
+  private実LE→Fcitx→Qt(X11)も、候補コメントに用例が混ざらないこと、別窓の本文更新、
+  Space改ページ往復、End切替、確定／取消し／focus喪失がPASS。
+- 証跡 `/var/tmp/atok-detail-unify-parent-20261021-01/` と
+  `/var/tmp/atok-detail-unify-parent-{red,green}-20261021-01/`。
+  未commit・未push・ホスト未導入。実KWinでの一本化後の追試は未実施。
+  新bundle導入後は通常ログアウト／ログインでworker更新（設定OFF／ONだけでは不可、`fcitx5 -r` 不使用）。
+  具体的な追試は `docs/detail-window-adjacent-trial.md` 冒頭。
+
 ## 2026-10-21 横配置の実機結果とページ切替の不具合（調査中）
 
 - 利用者が候補窓横への表示、右端で左へ切替／下端補正、確定／取消し／別アプリ移動時の終了と入力継続をOKと報告。

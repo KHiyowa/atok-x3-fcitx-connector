@@ -104,9 +104,11 @@ commentsは候補と同順のtext。現BasicAux形式のstring_values[9+i]を対
 空コメントは表示しない。末尾string_values[18]、RGB属性／annotation、status、
 conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以内。
 同音語用例のBasicAux `0x88100003`（8+n整数、3*n文字列、現在1〜9件対応）も保持する。
-各組は単語・意味・用例で、`0x88100001/2`のshow/hideに従い、表示中のみ
-候補本文と完全一致する組の意味＋改行＋用例をcommentsに載せる（pageコメントより優先）。
-新pageでは用例cacheを破棄し、lookup hide／focus離脱でも非表示にする。
+各組は単語・意味・用例で、`0x88100001/2`のshow/hideに従う。
+同音語の意味＋改行＋用例はGET_DETAIL／別窓専用であり、commentsには載せない。
+本来のpage候補注釈は用例の表示状態・別窓の有効無効に関係なく保持し、空注釈を用例で補完しない。
+ページ移動中は用例cacheを保持し、GET_DETAILで選択候補との完全一致を検査する。
+明示hide、commit、preedit完了、focus離脱、session破棄で用例cacheを破棄する。
 現形式の「taishou」で実証した対応で、任意辞典popup／全AUXの互換ではない。
 合計SNAPSHOTがframe上限を超える場合はworkerをfail-closedし、bufferへ書き込まない。
 

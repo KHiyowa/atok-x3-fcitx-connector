@@ -34,8 +34,10 @@ ON／OFF保持、保存済み設定から新workerで開く場合の保持まで
 ## 現行実装と製品の動作の違い
 
 `src/host/atok_adapter.c` はBasicAuxの `0x88100003` を同音語用例として保持し、
-候補本文と一致する組の意味・用例を連結してコメントへ載せる。
-`src/fcitx5/engine.cpp` の `LookupWord` はそれを `CandidateWord::setComment()` で表示する。
+候補本文と一致する組の意味・用例をGET_DETAIL経由で別窓へ送る。
+2026-10-21の一本化で用例の候補コメントへの上書きを廃止し、
+`src/fcitx5/engine.cpp` の `LookupWord`／`CandidateWord::setComment()` は本来の候補注釈だけを表示する。
+別窓が使えない場合も用例を候補コメントへ戻さない。表示開始はEndのままで、1秒自動表示は未実装。
 未知のAUXはコメントとして出力しない。電子辞典まで同じデータ形式と仮定してはいけない。
 
 製品ヘルプ（リポジトリ管理外の `doc/help`、CP932）では次を確認した。

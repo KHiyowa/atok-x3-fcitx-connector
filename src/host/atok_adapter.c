@@ -27,13 +27,6 @@ static void clear_homonyms(atok_adapter *a)
 const atok_text *atok_adapter_comment(const atok_adapter *a, int index)
 {
     if (index<0 || index>=a->page_count) return NULL;
-    const atok_text *word=&a->candidates[index];
-    if (a->focused && a->visible && a->homonym_visible) {
-        for (int i=0;i<a->homonym_count;++i)
-            if (word->length && word->length==a->homonym_words[i].length &&
-                !memcmp(word->data,a->homonym_words[i].data,word->length*sizeof(UTFCHAR)))
-                return &a->homonym_notes[i];
-    }
     return &a->comments[index];
 }
 static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)

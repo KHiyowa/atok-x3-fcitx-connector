@@ -6184,3 +6184,31 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   新bundle導入後はworkerを切り替える必要があり、viewer設定OFF／ONだけでは不十分。
   利用者による通常ログアウト／ログイン後のSpace改ページ往復・End・終了操作を手順へ追記した。
   手動 `fcitx5 -r` は使わない。ホスト導入・commit・pushは本修正の検証中には行っていない。
+
+### 2026-10-21 用例別窓への一本化・候補注釈の保持
+
+- 利用者が `522e9b7` の実環境での解消を確認。その後、用例一本化／1秒自動表示／電子辞典接続の順を指定し、
+  今回は一本化のみを依頼した。候補注釈の有無が候補窓から分からずEndが必要という問題も報告されたが、
+  その取得・表示タイミング改善は今回に混ぜない。
+- 親がadapter synthetic testを更新し、意味・用例表示中でも元の候補注釈が返る契約をRED確認。
+  `/var/tmp/atok-detail-unify-parent-20261021-01/adapter-red.log`。旧実装は候補注釈を用例で上書きして失敗。
+  cache保持・payload所有・invalid更新のatomicityの既存検査は直接homonym cacheへ移して維持した。
+- 実装はcoderへ委譲。`src/host/atok_adapter.c` の `atok_adapter_comment()` からhomonym上書き7行のみ除去。
+  BasicAux pageの注釈はそのまま返す。空注釈の用例による補完もしない。
+  用例cache／語の完全一致検査／GET_DETAIL／別窓／End／focus・終了境界には変更なし。
+  別窓OFF・未build・失敗時も用例を標準コメントへ戻さず、表示経路を一本にする。
+- 親が実LE probeへ、kind1本文がSNAPSHOT候補commentsへ混入しない検査を追加。
+  旧worker（`522e9b7`）では `/var/tmp/atok-detail-unify-parent-red-20261021-01/` で
+  `homonym explanation duplicated into Fcitx candidate annotations` の **RED** を確認した。
+  sourceからDocker内で独立buildした新workerで同一probeを実行し、
+  `/var/tmp/atok-detail-unify-parent-green-20261021-01/` が **PASS**。
+  用例本文は別窓へ届き、候補commentsには混ざらない。本文更新／用例なし保持／Space改ページ往復／
+  End2回／focus非奪取／確定・取消し・focus喪失終了／隔離store保持の既存受入も成功した。
+- 独立回帰は `/var/tmp/atok-detail-unify-parent-20261021-01/`:
+  `native-build.log` のadapter通常／ASan・UBSan、readonly C suite（detail worker／dispatchを含む）がPASS。
+  `feature-ctest.log` は横配置feature **43/43**、`python.log` は **212件成功（2skip）**。
+  全build／単体はDocker、実LEはprivate Xvfb/openbox・network none・製品read-only・fresh store。
+  製品本文・画像・payloadをrepoへコピーせず、ホストGUIや設定も操作していない。
+- README／IPC仕様／設計書を新しい分離仕様へ更新し、実機追試手順も追加。
+  候補注釈保持はsyntheticで確認済みだが、実KWin上の既知の注釈付き語は利用者による追試が必要。
+  **1秒自動表示・注釈の事前表示・電子辞典の本番接続は未実装**。未commit・未push・ホスト未導入。
