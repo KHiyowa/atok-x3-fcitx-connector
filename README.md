@@ -6,7 +6,7 @@ viewerを含む配布物では、FcitxのATOK設定「同音語用例を別ウ�
 一度表示した用例は候補移動中も維持し、用例なしの候補では直前の本文を残します。
 候補窓終了・確定／取消し・フォーカス喪失で閉じます。
 電子辞典のATOK書式変換・描画は単体の試作までで、本番の辞典切り替え／本文転送、1秒自動取得、
-native Waylandでの横配置・実環境のfocus保持は未完了です。
+native Waylandでの横配置・実環境のfocus保持の受入は未完了です。
 設計と対応範囲は `docs/electronic-dictionary-popup-design.md`、通信は `docs/detail-viewer-protocol.md` を参照。
 実機の有効化・経路別確認・無効化は [用例窓の実機確認](docs/detail-window-desktop-test.md) を参照。
 表示中の無条件な最前面化（raise）は全ビルドで廃止しました。KWin／Waylandの表示直後のfocus喪失に対しては、
@@ -14,6 +14,10 @@ native Waylandでの横配置・実環境のfocus保持は未完了です。
 実機での解消確認は別途必要があります。
 候補窓との横配置に向けた座標取得の確認には、
 [KWin一時probeの手順](docs/kwin-candidate-geometry-probe.md)を使用します。窓移動・設定変更は行いません。
+単一画面のKWinで候補窓に追従させる任意ビルドの試験は、
+[横配置の試験手順](docs/detail-window-adjacent-trial.md)を参照してください。
+複数画面を検出した場合、対象が曖昧な場合、座標情報が期限切れになった場合は従来の固定配置に戻します。
+実機受入は別途必要です。
 
 2026-10-20 電子辞典設定の再表示修正: 保存済みの辞典一覧が空で読み戻され、OKで消える問題を、
 認可済みGUI向けのlive profile読戻しで補正しました。日本語・英語各30枠の既知形式に限定し、

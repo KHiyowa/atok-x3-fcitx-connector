@@ -1,5 +1,28 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 単一画面での候補窓横配置の試験実装
+
+- 実機報告 `4a72bdf` を取り込んだ。同じwindowId=2のx往復と、End後の79x274→459x304、
+  Enter後のhidden／removedを確認。窓の役割の断定や各中間矩形の実描画の証明ではない。
+- 利用者は任意有効化の横配置実装を了承。VMでは複数モニターを確認できないとの制約あり。
+  初版は単一画面に限定し、複数画面は固定配置へ戻す。複数画面対応の実装・実機受入は別課題。
+- 方針: 明示ビルドoption＋一時KWin script。geometryだけをsession busへ渡し、
+  viewer側でKWinのbus owner／UIDを確認し、受信側の単調時計で1500msのleaseを管理する。
+  右隣→左隣、上下は画面内へ補正、曖昧・無効・期限切れ・収まらない場合は従来の右上固定へ戻す。
+  座標受信は表示／非表示や本文・世代を操作しない。focus方針と確定／取消し／focus喪失の終了条件も不変。
+- 親がpolicy／source／実Wayland wireのREDを作成し、実装をcoderへ委譲。
+  実機操作・設定変更・パッケージ導入は利用者手動。コンテナのprivate swayとprivate D-Busでの成功を
+  実KWin／実GUI入力の成功と扱わない。候補コメントの二重表示解消も今回の範囲外。
+- 実装と親独立検証が完了。通常Qt CTest39/39、layer40/40、横配置43/43、Python212件成功
+  （Nodeなしで2件skip、両Node mockは専用imageで別途成功）。private bus＋swayの実wire試験、
+  Release／診断既定ONのbuild・wire・trace privacyも成功。実KWinの横配置はまだ未確認。
+- 壁時計の後退・凍結で監視が延長しないよう120秒の独立QTimer deadlineを使用。
+  診断は匿名window_id、候補矩形、work area、viewer寸法、marginを記録し、本文は出さない。
+- 次は利用者が `docs/detail-window-adjacent-trial.md` に沿って新版bundleを導入し、
+  用例別窓設定をOFF適用→数秒待つ→ON適用して新viewerへ切替、一時scriptをloadして単一画面で確認する。
+  入力先アプリのnative Wayland／XWaylandは別々に確認し、終了後にscriptをunloadする。
+  `fcitx5 -r` は使わない。ホストへの導入・設定変更は本作業では行っていない。
+
 ## 2026-10-20 KWin実機報告の取込とprobe v2
 
 - `origin/report/kwin-candidate-geometry-20261020` の `36ec2ac` をfast-forwardで取り込んだ。

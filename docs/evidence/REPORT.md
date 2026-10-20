@@ -5994,3 +5994,101 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 調査上の更新: KWinが公開する同一windowの論理frame座標に、候補移動に伴うとみられるx切替と、End後の
   大きなgeometry変化が観測された。横配置の座標追従を実装する材料として有用だが、実装・配置制御・
   viewerへの座標受け渡しは未実施。複数monitor／scale、画面端、Wayland/XWayland別の確認もまだ必要。
+
+## 2026-10-20 任意の横配置試験・単一画面制限とRED
+
+- 作業開始HEAD `2a1d31c`、ブランチ `feature/homonym-detail-window`。
+  実機報告 `origin/report/kwin-candidate-geometry-20261020` の `4a72bdf` をfast-forwardで取り込んだ。
+  既存 `D AGENTS.md`／`docs/.gui-trial.md.swp` は保持し、mainは変更しない。
+- 利用者は、任意有効化・右隣優先／左隣fallback・曖昧時固定配置・focus非操作という試験実装を了承。
+  複数モニターはVMでは確認できないため、初版は単一画面限定とし、複数画面は固定へ戻す。
+  複数モニター対応を実装済み・実機確認済みとは扱わない。
+- 親が `tests/unit/test_detail_placement.cpp`、`test_detail_placement_contract.py` を追加。
+  論理座標の右／左／上下補正・負原点・小数・不正値と、strictなgeometry JSONの1500ms leaseを契約化。
+  missing header／実装ファイルでのREDをDockerで確認した。
+- `tests/probe/test_kwin_detail_placement.js` は実sourceをprivate VMで実行し、
+  単一visible対象、heartbeat、geometry burstの集約、複数窓の曖昧性、不明visibility、ゼロサイズ、
+  削除時解放、ID非再利用、120秒停止、対象上限、他アプリ情報非参照と送信payload限定を検査するRED。
+- `tests/integration/detail_placement_driver.cpp` と `check_detail_adjacent.py` を追加。
+  private D-Busでfake KWin ownerと同UIDの非ownerを作り、private headless swayの実viewerで
+  layer-shell margin更新を観測する試験。旧layer binaryでは受信口がないためREDを確認した。
+  右隣／左隣／下端補正・非ownerがleaseを消せない・期限切れ固定・hide後の復活なし・surface再mapなし・
+  keyboard interactivity=0・本文の非出力を検証する。実KWinを偽装してホストへ接続するものではない。
+- 証跡 `/var/tmp/atok-detail-adjacent-parent-20261020-01/`:
+  `red-python.log`／`red-policy.log`／`red-source.log`／`red-wire.log`。
+  driver初回compileはコンテナの一時領域がread-onlyで失敗したため、そのログを保持し、
+  fresh tmpfs追加後にcompile成功した。ホストへの依存導入はしていない。
+- 実装はcoderへ委譲。viewer's backend以外の入力処理・本文IPC・候補寿命・候補コメントは変更しない方針。
+  ソース確認ではKWinのcallDBusが文字列をasync method callへ渡せることと、開発コンテナの
+  LayerShellQt public headerにanchors／margins setterがあることを確認した。
+  KWin公開source取得はMCP web-and-fileを使用。製品資産の解析・コピーは行っていない。
+- この追記前REPORT先頭566395 bytesのSHA256:
+  `b3f8a434b2c638467e65b66d05e6006ae000b140ad27addbdd3101f92b54a6bc`。
+
+- LayerShellQt公開sourceをMCP web-and-fileで追加確認。
+  `src/interfaces/window.cpp` のsetterは同値なら何もせず、変更時にsignalを出す。
+  Plasma/6.6の `src/qwaylandlayersurface.cpp` ではanchors／margins変更をWayland要求へ渡すが、
+  そのsetter自身にはwl_surface.commitがない。
+  親wire試験はmarginの要求だけでなく、同じsurfaceの後続commitまで確認する契約にした。
+  位置更新のためにshow／raise／surface再作成を使う回避はしない。
+  参照: https://github.com/KDE/layer-shell-qt/blob/master/src/interfaces/window.cpp 、
+  https://github.com/KDE/layer-shell-qt/blob/Plasma/6.6/src/qwaylandlayersurface.cpp 。
+
+- KWin Plasma/6.6の `src/dbusinterface.cpp` は `QDBusConnection::sessionBus()` 上で
+  `org.kde.KWin` を登録する。前記 `Script::callDBus()` も同じsessionBusから送信するため、
+  新受信口が要求する「KWinの現在のbus ownerから来た通知」という条件には公開source上の根拠がある。
+  取得はMCP web-and-file。実機でこの経路が動くことの確認とは区別する。
+  参照: https://github.com/KDE/kwin/blob/Plasma/6.6/src/dbusinterface.cpp 。
+
+### 初回実装レビューと追加RED
+
+- 初回coderはfeature CTest 43/43、通常Qt 39/39、layer 40/40、専用Python15件、private wire、
+  feature bundle Release build成功を報告。証跡 `/var/tmp/atok-detail-adjacent-coder-20261020-01/`。
+  これはcoderの検証報告であり、親独立検証や実KWinでの受入とは区別する。
+- 親reviewで、一時sourceの120秒停止がDate.nowの進行だけに依存している点を発見。
+  壁時計が凍結・後退してheartbeatや送信上限も進まない場合に、監視が期限を越えて続く。
+  Node fixtureへ壁時計凍結・後退を追加し、`red-source-clock.log` でFAILを確認した。
+  geometry field getterの例外をinactiveにする検査も追加し、生例外文字列を出さないことを要求した。
+- viewer診断の定数 `source=1` は匿名windowIdと紛らわしく、受信windowIdも破棄されていた。
+  有効leaseと同じ寿命の匿名ID getterをpolicy契約へ追加し、`red-source-id.log` でcompile FAILを確認。
+  callback／診断にもIDと候補矩形・work bounds・配置marginを通すこととした。KWin内部IDではない。
+- 現在のKWin ownerの確認をcached watcherだけに依存しないよう、500ms上限のdaemonへの照会で
+  通知時のowner一致も検査する補強を依頼した。同UIDでも非ownerのclear／refreshは引き続き拒否する。
+  これらの実装修正は別coderへ追加REDを渡して委譲。親自身では実装しない。
+- 親wire fixtureも補強。非ownerの不正JSONがleaseを消せないこと、trusted不正JSONが固定へ戻るが
+  本文寿命は変えないこと、非ownerのvalid JSONが期限を延長できないことを観測し、
+  不正packetに含むsentinel文字列もviewer診断へ出ないことを確認する契約とした。
+
+### フォローアップ実装と親独立最終検証
+
+- 追加REDを受けたcoderが停止期限・property例外・匿名ID診断・owner再確認を修正。
+  単発QTimerの120秒deadlineとsample tick上限、全timer停止と信号切断を実装した。
+  壁時計凍結／後退でも観測は終わり、不正geometry getterはinactiveへ戻る。
+  診断のwindow_idはscript実行内の匿名連番であり、KWin内部IDやアプリ識別子ではない。
+  証跡 `/var/tmp/atok-detail-adjacent-followup-coder-20261020-01/`。
+- 親が最終sourceからDocker内で新規buildし、独立で以下を確認した。
+  - Qt通常版 CTest **39/39**、layer版 **40/40**、横配置版 **43/43**。
+  - Python全体 **212件成功、2件skip**。Nodeがないimageで両mockがskipになるため、
+    専用Node imageでplacement／従来probe／audit契約 **10件成功**、両実source mockもPASS。
+  - private D-Bus＋headless swayの実viewerで **wire試験PASS**。
+    右→左／下端補正のset_marginと同一surfaceのcommit、非ownerのclear／refresh拒否、
+    trusted不正JSONで固定への復帰、期限切れ復帰、hide後の非復活、surface作成1回、
+    keyboard interactivity=0、秘密sentinel非出力を確認した。
+  - 横配置Release／診断既定ONを `BUILD_TESTING=OFF` で別途新規buildし、同じwire試験PASS。
+    trace privacyはDebug既定OFF／Release既定ONの双方でenv未指定・0・1の3条件がPASS。
+  - coderのRelease＋test有効時は既存test_detail_model.cppのNDEBUG下unused変数で失敗したため、
+    単体試験はassertが有効なDebugで実行した。Release製品targetのbuild成功とは区別する。
+- 親証跡 `/var/tmp/atok-detail-adjacent-parent-20261020-01/`:
+  `normal-build-test.log`、`layer-build-test.log`、`feature-build-test-wire.log`、`green-wire/`、
+  `release-build-wire.log`、`release-wire/`、`python-regression-final.log`、`node-audit-03.log`。
+  Node試験初回はmodule名の誤指定、次回はtmpfs不足で失敗したログも保持し、修正した試験環境で再実行した。
+- working-tree全体のauditは既存の `docs/.gui-trial.md.swp` のbinary判定で失敗する。
+  利用者のswapを削除せず、taskの変更／新規source・文書だけをprivateコンテナの一時Git indexへ
+  コピーして同じauditを実行し成功（`task-source-audit.log`）。元のGit indexは変更していない。
+  `git diff --check` と追記前REPORTの566395 bytesのSHA256不変も確認した。
+- 新手順 `docs/detail-window-adjacent-trial.md` に、明示build flags、旧viewerからの切替、
+  個別script runとunload、単一画面での通常／右端／下端・候補移動・End・確定／取消し／focus喪失、
+  prefix限定journal採取、復旧を記載した。入力先のWayland／XWaylandとviewer backendは区別する。
+- **実KWinでの横配置・focus保持の受入は未実施**。複数モニターの隣接配置は未実装・未検証で、
+  runtimeの複数画面検出時は従来の右上固定。VMで複数モニター試験を要求しない。
+  候補コメントの二重表示抑制も別作業のまま。ホストへの導入・設定操作・手動Fcitx再起動は行っていない。

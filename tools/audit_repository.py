@@ -21,6 +21,8 @@ special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "to
              "tools/docker/installed-gtk2/Dockerfile", "tools/docker/Dockerfile.kwin-probe",
              "tools/probe/kwin_candidate_geometry.js",
              "tests/probe/test_kwin_candidate_geometry.js",
+             "tools/probe/kwin_detail_placement.js",
+             "tests/probe/test_kwin_detail_placement.js",
             "data/atokx3-addon.conf", "data/atokx3-inputmethod.conf", "data/kana-custom.xkb",
             "data/kana-us-mac.xkb"}
 errors = []

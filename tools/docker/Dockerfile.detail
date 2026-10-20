@@ -36,6 +36,7 @@ RUN set -eux; \
 # the opt-in viewer built with ATOK_DETAIL_LAYER_SHELL=ON.
 RUN set -eux; \
     test -n "$(find /usr/lib -name 'libLayerShellQtInterface.so.6' -print -quit)"; \
+    test -n "$(find /usr/lib -name 'libQt6DBus.so.6' -print -quit)"; \
     test -n "$(find /usr/lib -path '*/qt6/plugins/platforms/libqwayland.so' -print -quit)"
 WORKDIR /work
 

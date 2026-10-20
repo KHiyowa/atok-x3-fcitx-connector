@@ -11,10 +11,15 @@
 #include <QLabel>
 #include <QSocketNotifier>
 #include <QTextBrowser>
+#include <QMetaObject>
+#include <QResizeEvent>
+#include <QScopedValueRollback>
+#include <QScreen>
 #include <QTextDocument>
 #include <QUrl>
 #include <QVariant>
 #include <QVBoxLayout>
+#include <QVector>
 #include <QWidget>
 #include <algorithm>
 #include <cerrno>
@@ -34,6 +39,11 @@
 #include <qguiapplication_platform.h>
 #include <cstring>
 #include <wayland-client.h>
+#endif
+
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+#include "placement_bus.h"
+#include <memory>
 #endif
 
 class SafeBrowser final : public QTextBrowser {
@@ -111,6 +121,36 @@ void applyDetailLayerShellSettings(LayerShellQt::Window *window)
     window->setScope(QStringLiteral("atok-detail-viewer"));
 }
 
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+// Change only the anchored edge and margins. Layer, keyboard interactivity and
+// focus policy stay untouched so a placement update cannot remap or activate
+// an existing layer surface.
+void applyDetailLayerPlacementSettings(LayerShellQt::Window *window,bool placed,const QPointF &local)
+{
+    if (!window) return;
+    if (!placed) {
+        window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
+            | LayerShellQt::Window::AnchorRight);
+        window->setMargins(QMargins(0,12,12,0));
+        return;
+    }
+    window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
+        | LayerShellQt::Window::AnchorLeft);
+    window->setMargins(QMargins(static_cast<int>(std::lround(local.x())),
+                                static_cast<int>(std::lround(local.y())),0,0));
+}
+
+// Convert a logical desktop position into margins for a top/left anchored
+// layer surface on the same output. DPR is deliberately not involved.
+std::optional<QPointF> detailLocalPlacement(const QRectF &candidate,const QRectF &bounds,
+                                            const QSizeF &viewerSize,const QPointF &screenOrigin)
+{
+    const auto desktop=atok::detail::adjacentPlacement(candidate,bounds,viewerSize);
+    if (!desktop) return std::nullopt;
+    return QPointF(desktop->x()-screenOrigin.x(),desktop->y()-screenOrigin.y());
+}
+#endif
+
 struct LayerShellGlobalProbe {
     bool layerShell=false;
 };
@@ -168,6 +208,18 @@ public:
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) text_->setHtml(contents_[static_cast<std::size_t>(index)]);
         });
         configureBackend();
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenAdded,this,[this](QScreen *){
+            attachScreenSignals();
+            updateAdjacentPlacement();
+        }));
+        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenRemoved,this,[this](QScreen *){
+            attachScreenSignals();
+            updateAdjacentPlacement();
+        }));
+        attachScreenSignals();
+        updateAdjacentPlacement();
+#endif
         hide();
     }
 
@@ -256,10 +308,115 @@ public:
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the
         // only path that maps the window.
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        if(!wasVisible) updateAdjacentPlacement();
+#endif
         if(!wasVisible) show();
         traceIdentity("display","displayable",session,context,generation,ordinal,wasVisible?1:0,wasVisible?0:1);
         return true;
     }
+private:
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+    void startPlacementReceiver() {
+        auto bus=std::make_unique<atok::detail::PlacementBus>(this);
+        bus->setChangeHandler([this]{ updateAdjacentPlacement(); });
+        QString error;
+        if (!bus->start(&error)) {
+            tracePlacement("fixed","bus-unavailable",false,QPointF(12,12),0,nullptr,nullptr,
+                           QSizeF(width(),height()));
+            return;
+        }
+        placementBus_=std::move(bus);
+    }
+    void attachScreenSignals() {
+        for (const auto &connection : screenConnections_) disconnect(connection);
+        screenConnections_.clear();
+        for (QScreen *screen : QGuiApplication::screens()) {
+            if (!screen) continue;
+            screenConnections_.append(connect(screen,&QScreen::geometryChanged,this,
+                [this]{ updateAdjacentPlacement(); }));
+            screenConnections_.append(connect(screen,&QScreen::availableGeometryChanged,this,
+                [this]{ updateAdjacentPlacement(); }));
+        }
+    }
+    void updateAdjacentPlacement() {
+        if (!layerShell_ || backend_!=Backend::Layer || placementUpdating_) return;
+        // Applying margins can cause a configure/resize; do not recurse.
+        QScopedValueRollback<bool> guard(placementUpdating_, true);
+        auto *shell=LayerShellQt::Window::get(windowHandle());
+        if (!shell) return;
+        bool placed=false;
+        QPointF local(12,12);
+        const char *reason="no-lease";
+        const auto candidate=placementBus_ ? placementBus_->current() : std::nullopt;
+        const std::uint32_t windowId=candidate && placementBus_
+            ? placementBus_->currentWindowId().value_or(0) : 0;
+        const auto screens=QGuiApplication::screens();
+        QRectF workArea;
+        bool haveWorkArea=false;
+        if (screens.size()==1 && screens.first()) {
+            workArea=screens.first()->availableGeometry();
+            haveWorkArea=true;
+        }
+        if (candidate && screens.size()!=1) {
+            // Multiple outputs are not implemented or verified: stay at the
+            // conservative fixed position rather than guessing an output.
+            reason="multiple-screens";
+        } else if (candidate && haveWorkArea) {
+            const QRectF bounds=workArea;
+            const auto target=detailLocalPlacement(*candidate,bounds,
+                QSizeF(width(),height()),screens.first()->geometry().topLeft());
+            if (target) {
+                placed=true;
+                local=*target;
+                reason="lease";
+            } else {
+                reason="no-fit";
+            }
+        }
+        // Apply and request a normal Qt repaint/commit only when the effective
+        // placement changes. Heartbeats with the same geometry do nothing.
+        if (placed!=placementApplied_ || (placed && local!=placementLocal_)) {
+            applyDetailLayerPlacementSettings(shell,placed,local);
+            if (auto *handle=windowHandle()) handle->requestUpdate();
+            placementApplied_=placed;
+            if (placed) placementLocal_=local;
+        }
+        tracePlacement(placed?"adjacent":"fixed",reason,placed,local,windowId,
+                       candidate ? &*candidate : nullptr,
+                       haveWorkArea ? &workArea : nullptr,QSizeF(width(),height()));
+    }
+    // Metadata-only trace: fixed classifications plus bounded numeric geometry.
+    // It never records content, titles, classes, PIDs, bus names, environment
+    // values, exception text or raw JSON. Identical snapshots are suppressed,
+    // while a changed anonymous id or source rectangle is still recorded even
+    // when the resulting margin is unchanged.
+    void tracePlacement(const char *status,const char *reason,bool placed,const QPointF &local,
+                        std::uint32_t windowId,const QRectF *candidate,
+                        const QRectF *workArea,const QSizeF &viewerSize) {
+        if (!traceEnabled_) return;
+        auto finite=[](double value) { return std::isfinite(value) ? value : 0.0; };
+        const double marginX=finite(placed?local.x():12.0);
+        const double marginY=finite(placed?local.y():12.0);
+        char line[1024];
+        std::snprintf(line,sizeof line,
+            "ATOK detail component=viewer event=placement status=%s reason=%s backend=%s source=kwin "
+            "window_id=%u candidate_x=%.2f candidate_y=%.2f candidate_width=%.2f candidate_height=%.2f "
+            "work_x=%.2f work_y=%.2f work_width=%.2f work_height=%.2f "
+            "viewer_width=%.2f viewer_height=%.2f margin_x=%.2f margin_y=%.2f\n",
+            status,reason,backendName(),static_cast<unsigned>(windowId),
+            candidate?finite(candidate->x()):0.0,candidate?finite(candidate->y()):0.0,
+            candidate?finite(candidate->width()):0.0,candidate?finite(candidate->height()):0.0,
+            workArea?finite(workArea->x()):0.0,workArea?finite(workArea->y()):0.0,
+            workArea?finite(workArea->width()):0.0,workArea?finite(workArea->height()):0.0,
+            finite(viewerSize.width()),finite(viewerSize.height()),marginX,marginY);
+        const QString key=QString::fromLatin1(line);
+        if (lastPlacementTrace_==key) return;
+        lastPlacementTrace_=key;
+        std::fputs(line,stderr);
+        std::fflush(stderr);
+    }
+#endif
 protected:
     bool event(QEvent *event) override {
         // Only activation/focus metadata is recorded, and only when the detail
@@ -285,6 +442,15 @@ protected:
             }
         }
         return QWidget::event(event);
+    }
+    // A size change changes which side fits; recompute from the current lease
+    // without mapping, raising or activating the surface. The update has its
+    // own reentrancy guard.
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        updateAdjacentPlacement();
+#endif
     }
     // The helper is driven by stdin and must survive a user closing the window
     // (for example with the window manager's close button). Keep the process
@@ -331,6 +497,11 @@ private:
         } else {
             backend_=Backend::QtToplevel;
         }
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        // Only the native-Wayland layer backend has a geometry receiver. X11,
+        // offscreen and ordinary Qt toplevels keep their fixed placement.
+        if (backend_==Backend::Layer) startPlacementReceiver();
+#endif
         traceStartup();
     }
     void traceStartup() const {
@@ -362,6 +533,15 @@ private:
     bool traceEnabled_=false;
     bool layerProtocol_=false;
     bool layerShell_=false;
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+    std::unique_ptr<atok::detail::PlacementBus> placementBus_;
+    QVector<QMetaObject::Connection> screenConnections_;
+    QVector<QMetaObject::Connection> screenWatchConnections_;
+    bool placementApplied_=false;
+    bool placementUpdating_=false;
+    QPointF placementLocal_{12,12};
+    QString lastPlacementTrace_;
+#endif
     Backend backend_=Backend::QtToplevel;
 };
 
