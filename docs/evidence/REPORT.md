@@ -5713,3 +5713,54 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
    用例なし候補への移動、候補窓close/確定/取消しを分けたnative WaylandとXWaylandの受入を追加。
 
 本記録は利用者の実機報告とコード上の経路分析であり、特定hideの直接因果確定や修正済みの証明ではない。
+
+## 2026-10-20 VM: 診断既定ON版で用例別窓のdisplay直後のfocus喪失を確認
+
+### 導入と診断コード
+
+- 土台は `investigation/installer-staging` の `433da6d`。表示寿命修正後も利用者が「対象」のEnd表示で
+  窓が一瞬で消えると報告。消失後にひらがなから全角英数へ変わり、設定画面のOKで復旧するとの報告もある。
+- KWin配下の仮想キーボードとしてFcitxを起動しているVM。診断環境変数を付けた手動起動では
+  IM選択後も有効化できず、利用者が再ログインして復旧した。通常起動方式を維持するため、
+  `ATOK_BUILD_TRACE_DETAIL=1` → CMake `ATOK_FCITX_TRACE_DETAIL_DEFAULT=ON` を追加。
+- 通常buildの既定はOFF。診断buildでは環境変数なしで用例窓とlifecycle traceをONにする。
+  `ATOK_FCITX_TRACE_DETAIL=1` でも両方ON、`ATOK_FCITX_TRACE_LIFECYCLE=1` は独立opt-inとして残す。
+  lifecycleはactivate/deactivate/reset/destroyのevent type・session・tracked・focus・active・busy・frontend・
+  epoch・resetPending・保留件数・clientUnfocusCommit・preeditのbyte数のみ。本文・キー値・窓タイトルは記録しない。
+- coderへ実装を委譲し、親もDocker（network none、製品を使わないCTest）で通常／診断buildを独立検証。
+  両方 **34/34 PASS**。初回は親が作ったscratchのgroup-write権限をhelper安全検査が拒否し11件FAIL。
+  そのscratchだけ0700に直して再試験成功。安全検査は緩和していない。
+- Release bundle: `/var/tmp/atok-detail-lifecycle-diagnostic-20261020-01/bundle/`。
+  addon SHA256 `6c766381b46ef62ee2f385b19226bcc28047d3634f13a7461d68c8a85f7c4e6d`、
+  viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`、
+  worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`。
+- 利用者の明示承認でVMの72ファイルを撤去・再導入。導入後のuninstall dry-runで72ファイル整合、
+  addonの実配置hash一致を確認。ユーザーデータ・Fcitx profile保持、host packageやKWin設定変更なし。
+  エージェントは今回の導入時にFcitxを停止せず、利用者が終了・再ログインして新addonをロードした。
+
+### 実journalの抜粋（2026-10-20 JST、Fcitx PID 36536）
+
+```text
+11:53:53.291511 component=engine event=detail_reply reason=reply_received kind=1 request=16 session=1 generation=13 ordinal=1 ticket=13
+11:53:53.291511 component=engine event=display reason=displayable kind=1 request=16 session=1 generation=13 ordinal=1 ticket=13 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 displayed=1
+11:53:53.306924 component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 frontend=wayland epoch=1 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=6
+11:53:53.307913 component=engine event=hide reason=deactivate session=1 generation=14 ordinal=1 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 displayed=1
+11:53:53.315111 component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 frontend=wayland epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+11:53:53.315901 component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 frontend=wayland epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+```
+
+上記は主要fieldの抜粋で、lifecycle時刻は埋込みFcitx時刻、他はjournal時刻。
+原本はVMの `journalctl --user -b`／system journalにあり、Gitにはこの抜粋のみ収録。
+先行の用例窓のみ診断版でも11:35:12.455398のdisplayから同12.472307のdeactivate hideを観測した。
+
+### 判断と次の確認候補
+
+- 今回の直接のhide契機はdeactivateで、その入口で追跡中Wayland InputContextのfocus=0。
+  helper HUP／送信異常やkind=0による表示破棄を示す系列ではない。
+- **後続destroyはtracked=0**。追跡中contextそのものの破棄・再作成とは断定できない。
+  前の対話で「入力contextが破棄・再作成された」と説明した点は、この限定を付けて訂正した。
+- 表示から約16msでfocusが失われるためviewerの表示時activation／KWinとのfocus連携が調査候補。
+  因果は未確定。viewerの非focus・非activation指定を確認し、必要なら匿名context IDとviewerの
+  show/activation/focus診断を追加して対応付ける。viewerだけXWaylandにする比較も未実施の候補。
+- 入力文字種の実値はこのtraceにないため、全角英数への変化や設定OKとの関係は未確定。
+  deactivate時hideを抑える修正は行っていない。実GUIでの改善・修正完了は主張しない。
