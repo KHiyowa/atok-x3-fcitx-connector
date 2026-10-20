@@ -1,5 +1,36 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 VM報告に基づく用例窓の表示寿命修正（隔離GUI受入PASS・未commit）
+
+- `origin/report/vm-feedback-20261018` をfetchし、`c535056` のEnd後に別窓が一瞬で消える実機報告を確認。
+  reportブランチのmerge／checkoutはしていない。作業HEADは `bfe1035`。
+- 利用者は表示寿命の修正と、再現時に理由を追える診断追加を承認。
+  一度出した本文は候補移動中も維持し、有効な新用例だけに差し替える。用例なしは直前の本文を保持する。
+  候補窓終了・確定／取消し・focus喪失・reset等で閉じる。古いreplyの破棄・安全検査は維持する。
+- 親が `test_detail_engine --lifetime` を追加し、kind0で既存本文を消すREDを確認、coderへ実装修正を委譲した。
+  実LE／実Qtのprobeも「対象」→「対照」→「大正」（用例なし）→「対称」の本文更新／保持を検査するよう拡張。
+  旧Release bundleで `candidate without detail must retain previous window` のREDを独立確認した。
+  旧版での失敗記録: `/var/tmp/atok-detail-lifetime-parent-red-gui-20261020-01/`。
+- ホスト導入・実GUI操作・既存設定変更は行わない。実KWin／native Wayland／XWaylandの再確認は利用者が行う。
+  既存の `D AGENTS.md`／swapは引き続き保持。今回の修正は未commit。
+- 最終実装は取得無効化 `clearDetailFetch()` と終了境界 `hideDetail(reason)` を分離。
+  visible=falseだけでなく空の候補一覧もcloseとし、GetDetail内の自session snapshotも終了判定する。
+  旧返信・他session snapshotから復活させない。helper／protocol異常は従来どおり機能だけfail-closed。
+- `ATOK_FCITX_TRACE_DETAIL=1` の時だけEngineのdisplay／retain／hide／stale理由と、BridgeのHUP／送信失敗等を記録。
+  本文・見出し・入力文字・キー列・パスは出さない。既定OFF。手動手順は `docs/detail-window-desktop-test.md`。
+- 親の最終独立full CTest **37/37 PASS（39.47s）**、Python **202/202**、readonly C suite PASS。
+  最終lifetime／同期化staleも各5回PASS、helper crashのbridge HUP診断と既定OFFを確認。
+  担当のQt OFF **32/32**、ASan／UBSan detail **14/14**（leak検査無効）、反復70/70PASS。
+  親logは `/var/tmp/atok-detail-lifetime-parent-final-20261020-01/`。
+- 最終Release配布物 **`/var/tmp/atok-detail-lifetime-parent-bundle-20261020-02/`**、addon SHA256
+  `1e0ff816c38f17a2ef7667928c822b6d3c67e70d3a1777478f7c9c61de27bf97`。
+  viewer／workerは前版と同じhash。最終の実GUI受入は `/var/tmp/atok-detail-lifetime-parent-gui-20261020-02/` に保存。
+  初回kind0で非表示、対象／対照の更新、大正kind0で対照の実画像同一保持、対称への更新、focus保持、
+  commit／cancel／focus lossで非表示、uninstall後store保持をすべてPASSした。
+  表示経路はprivate Xvfb/openbox＋GTK2 XIM。実VMでEnd直後に消えた全因果の特定やWayland成功とは扱わない。
+- 中間のfull37件中2件FAILと旧stale fixtureのタイミング依存もREPORTへ記録して保存済み。
+  stale fixtureはpipe同期へ変更し、新入力の受理後にだけ旧replyを返す。旧bfeソースでも10/10PASSを確認した。
+
 ## 2026-10-20 用例窓の配布・Fcitx設定接続（隔離GUI受入PASS・未commit）
 
 - 利用者の依頼は「まず用例ウインドウを実機で動かせるところまで」。同音語・手動Endを対象に限定し、

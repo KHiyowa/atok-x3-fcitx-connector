@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -19,6 +20,20 @@ extern char **environ;
 namespace atok {
 namespace {
 constexpr size_t MaxQueued = 512 * 1024;
+// Opt-in, metadata-only transport diagnostics.  This is independent of the
+// engine's display/reason trace and never includes frame JSON, title, body,
+// paths or queued payload.
+bool detailTraceEnabled() {
+    const char *value=std::getenv("ATOK_FCITX_TRACE_DETAIL");
+    return value && std::strcmp(value,"1")==0;
+}
+void traceBridge(const char *event, const char *reason, int error=0, int flags=0) {
+    if (!detailTraceEnabled()) return;
+    std::fprintf(stderr,
+        "ATOK detail component=bridge event=%s reason=%s errno=%d flags=%d\n",
+        event,reason,error,flags);
+    std::fflush(stderr);
+}
 void reapLater(pid_t pid) {
     if (pid<=0) return;
     // The waiter is detached from Fcitx's event thread. It polls with WNOHANG
@@ -83,8 +98,10 @@ struct DetailBridge::Impl {
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
     bool start(const std::string &path) {
-        if (!safeExecutable(path)) return false;
-        int pair[2]; if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) return false;
+        if (!safeExecutable(path)) { traceBridge("launch","unsafe"); return false; }
+        int pair[2]; if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) {
+            traceBridge("launch","socket_failed",errno); return false;
+        }
         posix_spawn_file_actions_t actions; posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_adddup2(&actions,pair[1],STDIN_FILENO);
         posix_spawn_file_actions_addclose(&actions,pair[0]);
@@ -93,16 +110,26 @@ struct DetailBridge::Impl {
         char *argv[]={const_cast<char *>(path.c_str()),nullptr}; pid_t child=-1;
         int rc=posix_spawn(&child,path.c_str(),&actions,nullptr,argv,environ);
         posix_spawn_file_actions_destroy(&actions); close(pair[1]);
-        if (rc || child<=0) { close(pair[0]); return false; }
+        if (rc || child<=0) {
+            traceBridge("launch","spawn_failed",rc);
+            close(pair[0]); return false;
+        }
         int flags=fcntl(pair[0],F_GETFL); if (flags<0 || fcntl(pair[0],F_SETFL,flags|O_NONBLOCK)<0) {
-            close(pair[0]); pid=child; disable(); return false;
+            traceBridge("launch","nonblock_failed",errno);
+            close(pair[0]); pid=child; disable("nonblock_failed",errno); return false;
         }
         fd=pair[0]; pid=child;
         io=loop.addIOEvent(fd,{fcitx::IOEventFlag::Out,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err},
             [this](fcitx::EventSourceIO *,int,fcitx::IOEventFlags flags) {
-                if (flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err})) { disable(); return true; }
+                const bool hup=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::Hup});
+                const bool err=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::Err});
+                if (hup || err) {
+                    disable(err ? "err" : "hup",0,(hup ? 1 : 0)|(err ? 2 : 0));
+                    return true;
+                }
                 flush(); return true;
             });
+        traceBridge("launch","started");
         return true;
     }
     void refresh() {
@@ -113,7 +140,11 @@ struct DetailBridge::Impl {
     }
     void send(std::string value) {
         if (fd<0 || value.empty()) return;
-        if (pending.size()-sent+value.size()>MaxQueued) { disable(); return; }
+        if (pending.size()-sent+value.size()>MaxQueued) {
+            traceBridge("send","queue_overflow",0,int(pending.size()-sent+value.size()));
+            disable("queue_overflow");
+            return;
+        }
         if (sent) { pending.erase(0,sent); sent=0; }
         pending+=value; refresh(); flush();
     }
@@ -123,34 +154,43 @@ struct DetailBridge::Impl {
             auto n=::send(fd,pending.data()+sent,std::min(budget,pending.size()-sent),MSG_NOSIGNAL);
             if (n<0 && errno==EINTR) continue;
             if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
-            if (n<=0) { disable(); return; }
+            if (n<=0) {
+                traceBridge("send","send_failed",n<0 ? errno : 0,0);
+                disable("send_failed");
+                return;
+            }
             sent+=size_t(n); budget-=size_t(n);
         }
         if (sent==pending.size()) { pending.clear(); sent=0; }
         refresh();
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,const std::string &body) {
-        auto t=jsonString(title), b=jsonString(body); if (t.empty()||b.empty()) { disable(); return; }
+        auto t=jsonString(title), b=jsonString(body);
+        if (t.empty()||b.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
         std::string json="{\"version\":1,\"action\":\"display\",\"token\":\""+std::to_string(gen)+"\",\"identity\":{\"session\":"+
             std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+
             std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":\"homonym\"},\"format\":\"plain\",\"kind\":\"同音語用例\""+
             ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語用例\",\"body\":"+b+"}]}";
-        send(frame(json));
+        auto framed=frame(json);
+        if (framed.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
+        send(std::move(framed));
     }
     void hide(uint32_t session,uint64_t cg,uint64_t gen) {
-        send(frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
+        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
-            ",\"ordinal\":0,\"dictionaryId\":\"homonym\"}}"));
+            ",\"ordinal\":0,\"dictionaryId\":\"homonym\"}}");
+        if (framed.empty()) { traceBridge("frame","invalid"); return; }
+        send(std::move(framed));
     }
-    void disable() {
+    void disable(const char *reason, int error=0, int flags=0) {
+        traceBridge("stop",reason,error,flags);
         if (io) io->setEnabled(false);
         if (fd>=0) close(fd);
         fd=-1; pending.clear(); sent=0;
         if (pid>0) { auto child=pid; pid=-1; reapLater(child); }
     }
     ~Impl() {
-        if (fd>=0) close(fd);
-        if (pid>0) { auto child=pid; pid=-1; reapLater(child); }
+        if (fd>=0 || pid>0) disable("destructor");
     }
 };
 DetailBridge::DetailBridge(fcitx::EventLoop &loop):impl_(std::make_unique<Impl>(loop)){}
@@ -159,5 +199,5 @@ bool DetailBridge::start(const std::string &path) { return impl_->start(path); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g) { impl_->hide(s,c,g); }
-void DetailBridge::disable() { impl_->disable(); }
+void DetailBridge::disable() { impl_->disable("requested"); }
 }

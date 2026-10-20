@@ -177,9 +177,28 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_configured_off COMMAND test_detail_engine --configured-off)
     add_test(NAME detail_engine_release COMMAND test_detail_engine --release)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
+    add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
     set_tests_properties(detail_engine detail_engine_unsupported detail_engine_crash detail_engine_stale
         detail_engine_configured detail_engine_configured_off
-        detail_engine_release detail_engine_release_fast PROPERTIES TIMEOUT 15)
+        detail_engine_release detail_engine_release_fast detail_engine_lifetime PROPERTIES TIMEOUT 15)
+    add_executable(test_detail_lifetime_engine tests/fcitx5/test_detail_lifetime_engine.cpp
+        src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp
+        src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    target_link_libraries(test_detail_lifetime_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
+    target_compile_options(test_detail_lifetime_engine PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(test_detail_lifetime_engine PRIVATE
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_lifetime_engine>"
+        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    add_test(NAME detail_lifetime_lookup COMMAND test_detail_lifetime_engine --lookup)
+    add_test(NAME detail_lifetime_close COMMAND test_detail_lifetime_engine --close)
+    add_test(NAME detail_lifetime_focus COMMAND test_detail_lifetime_engine --focus)
+    add_test(NAME detail_lifetime_race COMMAND test_detail_lifetime_engine --race)
+    add_test(NAME detail_lifetime_empty COMMAND test_detail_lifetime_engine --empty)
+    set_tests_properties(detail_lifetime_lookup detail_lifetime_close detail_lifetime_focus
+        detail_lifetime_race detail_lifetime_empty PROPERTIES TIMEOUT 15)
     add_executable(test_dicut_relay tests/fcitx5/test_dicut_relay.cpp)
     target_link_libraries(test_dicut_relay PRIVATE atok_ipc)
     target_compile_options(test_dicut_relay PRIVATE -Wall -Wextra -Werror)
@@ -192,7 +211,7 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_loader COMMAND test_fcitx_loader)
     set_tests_properties(fcitx_loader PROPERTIES TIMEOUT 10)
     if(ATOK_SANITIZE)
-        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_detail_engine test_fcitx_loader)
+        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_detail_engine test_detail_lifetime_engine test_fcitx_loader)
             target_compile_options(${target} PRIVATE -fno-pie)
             target_link_options(${target} PRIVATE -no-pie)
         endforeach()

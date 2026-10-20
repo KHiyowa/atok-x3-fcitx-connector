@@ -5528,3 +5528,103 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
   既存の候補コメントは残す。電子辞典・自動取得・省入力修正は引き続き対象外。
 - source/test/docsは未commit／未push、ホスト未導入。既存repo build/、`D AGENTS.md`、swap、
   製品原本・実ユーザーデータ・入力設定・永続環境変数を変更しない。working-tree監査は既存swapのみ拒否した。
+
+## 2026-10-20 VM報告後: 用例窓の表示寿命の修正
+
+### 実機報告と独立したRED
+
+- 作業開始HEAD `bfe1035`。`origin/report/vm-feedback-20261018` をfetchし、最新 `c535056` の
+  「End後に別窓が一瞬で消える」報告を確認した。報告branchはcheckout／mergeしていない。
+  利用者は先に表示寿命を修正し、理由を追える診断ログを添える方針を承認した。
+- 仕様は、一度表示した窓を候補窓終了まで維持し、用例あり候補で更新、用例なし候補で直前本文を保持すること。
+  表示中の本文の寿命と、候補操作に伴う取得要求の世代無効化を分離する。
+  close／確定／取消し／focus喪失等では閉じ、旧応答による上書きや再表示は引き続き拒否する。
+- 親RED `test_detail_engine --lifetime`: 有効本文→空のkind0→遅延kind1の置換→確定の順に送り、
+  空応答ではframeを追加せず、候補移動中もhideしないことを検査。
+  旧ソースで `empty detail must not replace or hide retained body` の失敗をDocker内で確認し、coderへ委譲した。
+- `tests/probe/check_installed_detail.py` も拡張。実LE／installed Fcitx／実Qt窓で、End後の0.7秒連続可視性、
+  「対象」／「対照」の更新、「大正」の空応答でも直前本文を実画像の同一性で維持、「対称」への更新を検査する。
+  ネットワーク遮断・製品read-only・fresh store・private Xvfbを維持し、traceは隔離コンテナだけで有効にする。
+  旧Release配布物を使った独立REDは `candidate without detail must retain previous window`。
+  `/var/tmp/atok-detail-lifetime-parent-red-gui-20261020-01/` にwire・失敗画面・resultを保存した。
+- これは候補移動時の実装上の表示寿命違反の再現であり、VMでEnd直後に消えた全原因の特定ではない。
+  実VM固有のfocus等の順序は未採取のため、修正後も再現した場合には理由付き診断で切り分ける。
+
+今回の追記前のREPORT先頭523304 bytes、SHA256
+`cbbd5c3f118171c3a6a751ab679619912b16698d4c1ad3254ec9732aa4c6daf0` は保持する。
+
+- 親の診断用REDも旧版で `no dedicated detail lifecycle trace found` を確認した。
+  `/var/tmp/atok-detail-lifetime-parent-final-20261020-01/trace-baseline-red.log`。
+  同dirの `check-trace.py` は専用ログにdisplay／retain／hideが含まれることと、試験本文・commentが
+  漏れていないことを検査する。通常のFcitx／他アドオンの全ログが匿名であると主張する検査ではない。
+
+- 親は旧binaryの既存variantsも再実行した。`/baseline` mountではconfigured fixtureのビルド時固定パス
+  `/out/fcitx5/test_detail_engine` が存在せずhelperを拒否したため、同じ私有出力を `/out` にro mountして再実行した。
+  このとき既存 `--stale` が1回 `stale detail reached helper` で失敗したが、単独の連続5回はPASSした。
+  新修正で発生した問題とは扱わず、最終版でも遅延応答の回帰を繰り返して確認する。
+  `old-variants-baseline*.log`／`stale-baseline-repeat.log` は今回の親final dirに保持した。
+
+- 追加の旧版 `--stale` 20回は19PASS／1FAILだった。固定150ms待ちとtimerの50msだけでは、event loopが遅れた場合、
+  新しい入力を注入する前に正当な旧本文が表示され得る。そこで親がfixtureをready／gateの2pipeへ変更した。
+  mockは初回GetDetail受信を通知して待機し、親が新しいキーをEngineへ受理させた後だけ旧replyを解放する。
+  旧replyが本当にobsoleteである順序を、実時間の推定ではなく同期で確定する。release系の遅延試験は変更しない。
+  DockerのC++20 `-Wall -Wextra -Werror -fsyntax-only` で新fixtureの構文を検証した。
+
+- 親は `git archive HEAD` の `bfe1035` ソースを新しい外部scratchに展開し、親の最新版fixtureだけをro bindして
+  旧Engineでビルドした。同期化した `--stale` は10/10PASS、`--lifetime` は同じ空本文保持assertでREDだった。
+  fixture改善が製品実装の修正ではないこと、元の表示寿命違反を依然検出することを独立確認した。
+  `/var/tmp/atok-detail-lifetime-baseline-fixture-20261020-01/`（source／build／両log）。
+  現在の作業ツリーや既存の変更をcheckout／復元したものではない。
+
+### 親の中間検証
+
+- 新規独立Debug buildの初回full CTestは37件中35PASS。親のlifetime／同期化staleはPASS。
+  新規customのlookupはmock alarm後にtimeout、emptyは完了stage不一致でFAILした。
+  `build-and-ctest-first.log`／`ctest-first.log` を保持し、担当へ原因調査と修正を戻した。
+- 同buildの親 `--lifetime` 10回／同期化 `--stale` 10回はすべてPASS。
+  `repeat-and-trace-first.log`、`trace-lifetime.log` の専用診断にdisplay／retain／hideを確認し、
+  試験本文・commentの非漏洩、traceの既定無効を検査した。
+- 中間Release bundle `/var/tmp/atok-detail-lifetime-parent-bundle-20261020-01/` で、
+  実LE→installed Fcitx→実Qtの拡張GUI受入はPASS。
+  `/var/tmp/atok-detail-lifetime-parent-gui-20261020-01/` にresult・wire・画面を保存した。
+  初回kind0では窓を出さず、End後は継続表示、対象／対照の用例を更新、大正kind0では対照の本文／見出しを
+  実PNGの同一性で保持、対称の本文へ更新した。表示／全候補移動後のfocus保持、Return／Escape／実X focus喪失での
+  非表示、uninstall後のfresh store保持もPASS。親が保持／置換の実画像を目視確認した。
+- 実GUI専用trace66行に入力語・見出しの「対象」「対照」「対称」「大正」「taishou」が含まれないことも検査した。
+  原本ログはFcitx／他アドオンの出力も含むため、全文の匿名性を保証するものではない。
+- reviewでbridgeのHUP／send失敗等が無言だった診断上の不足を確認。Engine側にhideがないままhelperが消える場合を
+  区別できるよう、同じopt-inでbridgeの固定reason／errno等だけを記録する最小追加も担当へ依頼した。
+
+### 最終ソースの独立検証とRelease再受入
+
+- 最終版で親のfull CTest **37/37 PASS（39.47s）**。
+  `ctest-final.log`／`build-and-ctest-final.log` は中間logと別に保存した。
+  新規lookup／close／reset／race／visible=true空候補の全customも通過し、単に失敗caseを外したものではない。
+- 同じ最終buildのlifetime／同期化staleを各5回反復してPASS。専用traceにdisplay／retain／hideを確認、
+  本文／commentの非漏洩、既定OFF、helper crash時の `component=bridge event=stop reason=hup` も検証した。
+  `trace-lifetime-final.log`／`trace-disabled-final.log`／`trace-crash-final.log` を別名で保持。
+- Bridgeへopt-inの固定metadata診断を追加。launch／socket／spawn／nonblock／HUP／ERR／send／queue／frame異常を区別し、
+  本文・見出し・JSON・パスを出さない。reap方式・実行file／親dirの安全検査・上限を緩めない。
+  全体frameの上限超過も無言で落とさず、optional featureをfail-closedにする。
+- 診断fieldも整合させた。lookup actionを実request IDとして記録せず、hide送信成否をdetail kindとして偽装しない。
+  詳細reply以外のkindは未該当値を用いる。理由は固定enum名、通常kind0のretainと異常時の終了を区別する。
+- 親Pythonは **202/202 PASS（17.116s）**、readonly C suiteもPASS。
+  担当の最終Qt OFFは32/32、ASan／UBSan detail14/14（`detect_leaks=0`）、lifetime／stale／新5modeの各10回、
+  計70/70PASS。担当のlogは `/var/tmp/atok-detail-lifetime-coder-20261020-01/` にあり、親検証とは区別する。
+- 全修正後に親が新規Release bundleを作り直した。最終配布物は
+  **`/var/tmp/atok-detail-lifetime-parent-bundle-20261020-02/`**。
+  - addon SHA256 `1e0ff816c38f17a2ef7667928c822b6d3c67e70d3a1777478f7c9c61de27bf97`
+  - viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`
+  - worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`
+- この最終Release配布物を使い、拡張した実GUI受入をもう一度PASS。
+  **`/var/tmp/atok-detail-lifetime-parent-gui-20261020-02/`**（result／inspect／wire／画面／Fcitx log）。
+  対象／対照の正の対照、大正への移動時の実画像保持、対称への置換、表示と全移動後のfocus保持、
+  commitは選択語「対称」だけ1回、Escape／実X focus lossでhide、private storeを保ったuninstallを検査した。
+  初回kind0では窓を開かず、End後のキー解放でも表示を維持。GetDetail要求にCOMMIT／FORWARDはなく、設定Saveも送らない。
+  最終専用trace68行にはEngine／Bridgeの両方があり、対象語・見出し・ローマ字列の非漏洩も再確認した。
+- 仕様上の表示寿命を満たす修正と、再現時の切り分けに必要な診断を揃えた。
+  VMのEnd直後の消失について、特定hideの実因果を採取して確定したという意味ではない。
+  実KWin／native Wayland／XWayland／実ホームは未確認で、ホスト未導入・未commit／未push。
+  利用者の再確認でまだ消える場合だけ、`docs/detail-window-desktop-test.md` の診断手順を使う。
+- 最終 `git diff --check` はPASS。追記前REPORT先頭523304 bytesのSHA256も一致し、append-onlyを確認した。
+  working-tree監査は既存の `docs/.gui-trial.md.swp` のみ拒否。swap／既存 `D AGENTS.md` は変更せず保持した。

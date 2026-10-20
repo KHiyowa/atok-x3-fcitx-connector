@@ -45,8 +45,15 @@ int main(int argc, char **argv)
     const bool configured = configuredOff || (argc > 1 && std::string(argv[1]) == "--configured");
     const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
+    const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     try {
-        Mock mock([unsupported,stale,configuredOff,releaseTest](int fd) {
+        int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
+        if(stale) {
+            check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
+            check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
+        }
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,
+                   readyWrite=readyPipe[1],gateRead=gatePipe[0]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
             for (;;) {
@@ -67,15 +74,22 @@ int main(int argc, char **argv)
                 }
                 if (type == GetDetail) {
                     check(!configuredOff,"disabled installed detail feature must not query worker");
-                    if ((stale || releaseTest) && inputCount==1) usleep(150000);
+                    if(stale && inputCount==1) {
+                        char signal='1';
+                        check(write(readyWrite,&signal,1)==1,"signal pending old detail");
+                        check(read(gateRead,&signal,1)==1,"wait for superseding input");
+                    } else if(releaseTest && inputCount==1) usleep(150000);
                     if (unsupported) {
                         writeBytes(fd, response(q, Error, integers({1})));
                         writeBytes(fd, response(q, Done, integers({1})));
                         continue;
                     }
-                    auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u});
-                    asciiText(b, shown ? "a" : ""); asciiText(b, "");
-                    asciiText(b, shown ? (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>") : "");
+                    bool available=shown && !(lifetime && inputCount==2);
+                    if(lifetime && inputCount==3) usleep(100000);
+                    auto b = integers({1, available ? 1u : 0u, available ? 1u : 0u});
+                    asciiText(b, available ? "a" : ""); asciiText(b, "");
+                    asciiText(b, available ? (lifetime && inputCount==3 ? "detail-replacement" :
+                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "");
                     writeBytes(fd, response(q, DetailReply, b), true);
                     // Successful worker transactions include snapshots for every
                     // live session, not only the requesting ordinary context.
@@ -126,13 +140,16 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
+            std::string retainedFrames;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
-                    if(stale && stage==1 && !injected && now-ready>50000) {
+                    char signal;
+                    if(stale && stage==1 && !injected && read(readyPipe[0],&signal,1)==1) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
                         engine.keyEvent(entry,key);check(key.accepted(),"input while detail pending");
                         injected=true;
+                        check(write(gatePipe[1],&signal,1)==1,"release obsolete detail after new input");
                     }
                     if(releaseTest && !releaseFast && stage==1 && !injected && now-ready>50000) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a),true,321);
@@ -140,6 +157,24 @@ int main(int argc, char **argv)
                         injected=true;
                     }
                     if (!engine.busy()) {
+                        if(lifetime && (stage==3 || stage==4)) {
+                            std::ifstream input(capture,std::ios::binary);
+                            std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                            if(now-ready<250000) {
+                                check(bytes.find("hide",retainedFrames.size())==std::string::npos,
+                                    "candidate navigation/empty detail must preserve displayed window");
+                            } else if(stage==3) {
+                                check(bytes==retainedFrames,"empty detail must not replace or hide retained body");
+                                fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_c));
+                                engine.keyEvent(entry,next);check(next.accepted(),"candidate with new detail accepted");
+                                stage=4;ready=now;
+                            } else {
+                                check(bytes.find("detail-replacement")!=std::string::npos,"valid detail must update retained body");
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);stage=2;
+                            }
+                            event->setTime(now+10000);event->setOneShot();return true;
+                        }
                         if (!stage) {
                             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
                             engine.keyEvent(entry,key); check(key.accepted(),"initial key");
@@ -158,8 +193,15 @@ int main(int argc, char **argv)
                             } else if (now-ready>100000) {
                                 check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
-                                check(ic.inputPanel().candidateList()->candidate(0).comment().toString()=="ordinary-short-comment",
-                                      "existing candidate comment preserved");
+                                 check(ic.inputPanel().candidateList()->candidate(0).comment().toString()=="ordinary-short-comment",
+                                       "existing candidate comment preserved");
+                                 if(lifetime) {
+                                     retainedFrames=bytes;
+                                     fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                     engine.keyEvent(entry,next);check(next.accepted(),"candidate without detail accepted");
+                                     stage=3;ready=now;
+                                     event->setTime(now+10000);event->setOneShot();return true;
+                                 }
                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                 engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");
                                 stage=2;
@@ -194,6 +236,7 @@ int main(int argc, char **argv)
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait(); unlink(capture.c_str());
+        if(stale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;
     } catch(const std::exception &e) {

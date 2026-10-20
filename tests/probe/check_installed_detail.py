@@ -6,12 +6,16 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
+import time
 import uuid
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/probe'))
 import run_installed_gtk2 as r
+sys.path.insert(0,str(ROOT/'tools'))
+import ipc_client
 
 
 def main():
@@ -67,7 +71,8 @@ def main():
     command=['docker','run','--rm','--init','--pull=never','--name',name,'--network=none','--read-only',
         '--user=1000:1000','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--memory=1g',
         '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=256m,uid=1000,gid=1000',
-        '--tmpfs=/run:rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=700','--env=LANG=C.UTF-8']
+        '--tmpfs=/run:rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=700','--env=LANG=C.UTF-8',
+        '--env=ATOK_FCITX_TRACE_DETAIL=1']
     for relative,target in [(addon_dir+'/atokx3.so',addon_dir+'/atokx3.so'),
         (data+'/addon/atokx3.conf',data+'/addon/atokx3.conf'),
         (data+'/inputmethod/atokx3.conf',data+'/inputmethod/atokx3.conf'),(lib+'/atokx3',lib+'/atokx3'),
@@ -107,7 +112,11 @@ def main():
         r.wait_for(lambda:r.normal_session_ready(r._frames(private)),25,'real native worker')
         focus=call('xdotool','getwindowfocus').stdout.strip()
         call('xdotool','type','--clearmodifiers','--delay','80','taishou')
-        call('xdotool','key','space','space','End')
+        call('xdotool','key','space','space')
+        r.wait_for(lambda:any(f['type']==107 and struct.unpack_from('!3I',bytes.fromhex(f['payload_hex']))==(1,0,0)
+            for f in r._frames(private)),10,'initial empty detail')
+        assert not windows('ATOK.*用例'),'initial empty detail must not open a window'
+        call('xdotool','key','End')
         r.wait_for(lambda:windows('ATOK.*用例'),15,'real Qt detail window')
         detail=windows('ATOK.*用例')[0]
         assert call('xdotool','getwindowfocus').stdout.strip()==focus,'show stole input focus'
@@ -119,6 +128,40 @@ def main():
         call('xdotool','mousemove','--window',detail,'200','150','click','4')
         assert call('xdotool','getwindowfocus').stdout.strip()==focus,'scroll stole input focus'
         assert entry_text()=='','description leaked into entry'
+        def latest_detail():
+            replies=[f for f in r._frames(private) if f['direction']=='worker_to_client' and f['type']==107]
+            return struct.unpack_from('!3I',bytes.fromhex(replies[-1]['payload_hex'])) if replies else None
+        def snapshot():
+            replies=[f for f in r._frames(private) if f['direction']=='worker_to_client' and f['type']==101]
+            return ipc_client.snapshot(bytes.fromhex(replies[-1]['payload_hex'])) if replies else None
+        def stable_window(label):
+            # Observe real visibility over time, not just the first map event.
+            end=time.monotonic()+0.7
+            while time.monotonic()<end:
+                assert detail in windows('ATOK.*用例'),label
+                assert call('xdotool','getwindowfocus').stdout.strip()==focus,label+' focus'
+                time.sleep(0.03)
+        def capture(label):
+            call('sh','-c',f'xwd -silent -id {detail} | xwdtopnm 2>/dev/null | pnmtopng > /evidence/{label}.png')
+            return (out/(label+'.png')).read_bytes()
+        stable_window('End display must persist after key release')
+        call('xdotool','key','Up')
+        r.wait_for(lambda:latest_detail()==(1,1,1),10,'positive-control 対象 detail')
+        stable_window('candidate with detail keeps window open')
+        target=capture('detail-target')
+        assert target!=(out/'detail-window.png').read_bytes(),'対象 did not replace 対照 body'
+        call('xdotool','key','Down')
+        r.wait_for(lambda:latest_detail()==(1,1,2),10,'return to 対照')
+        stable_window('return to previous detailed candidate')
+        retained=capture('detail-before-empty')
+        call('xdotool','key','Down')
+        r.wait_for(lambda:snapshot() and snapshot()['ordinal']==3 and latest_detail()==(1,0,0),10,'no-detail 大正')
+        stable_window('candidate without detail must retain previous window')
+        assert retained==capture('detail-after-empty'),'no-detail candidate changed retained body'
+        call('xdotool','key','Down')
+        r.wait_for(lambda:latest_detail()==(1,1,4),10,'new detail 対称')
+        stable_window('new valid detail updates in same window')
+        assert retained!=capture('detail-replacement'),'new valid detail did not replace retained body'
         call('xdotool','key','Return')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on commit')
         r.wait_for(lambda:bool(entry_text()),10,'real entry commit')
@@ -133,7 +176,14 @@ def main():
         call('xdotool','key','Escape')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on cancel')
         assert len([f for f in r._frames(private) if f['type']==102])==1
+        call('xdotool','type','--clearmodifiers','--delay','80','taishou')
+        call('xdotool','key','space','space','End')
+        r.wait_for(lambda:windows('ATOK.*用例'),10,'detail before focus loss')
+        call('xdotool','windowfocus','0')
+        r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on real X focus loss')
         result.update({'gui_pass':True,'commit':commits[0],'focus_preserved_on_show_and_scroll':True,
+            'lifetime_retention_and_replacement':True,'positive_control':'対象','empty_candidate':'大正',
+            'focus_loss_hides':True,
             'detail_requests':len(detail_requests),'entry_frontend':'GTK2 XIM','display_backend':'X11 Xvfb/openbox',
             'native_wayland_verified':False})
     except BaseException as error:

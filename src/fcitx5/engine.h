@@ -39,6 +39,23 @@ private:
         std::array<uint32_t, 3> wire;
         bool forwarded=false;
     };
+    // Stable reasons for the opt-in detail diagnostics.  They are emitted as
+    // short names so a field report can distinguish a normal empty lookup from
+    // a stale reply or a fail-closed protocol fault without logging any body,
+    // heading, key text, path or user data.
+    enum class DetailReason {
+        HelperStarted, HelperUnavailable, FeatureOff,
+        KeyPress, Lookup,
+        SnapshotHidden, SnapshotUnfocused, Commit, Reset, Deactivate, Destroy, ContextChange,
+        WorkerFailure,
+        FetchInvalidated, QueryIssued, QueryQueueFailed, ReplyReceived,
+        Displayable, KindEmpty, InvalidOrdinal, SnapshotNotCurrent, NoReply,
+        StaleTicket, StaleEpoch,
+        DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply
+    };
+    static const char *detailReasonName(DetailReason);
+    void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
+                     uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
     void reply(const Request &, const Reply &);
     void failure(const std::string &);
     void observeNativeWorkerExit(const char *);
@@ -46,7 +63,12 @@ private:
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
-    void invalidateDetail(bool hide);
+    // Fetch invalidation only abandons the pending GetDetail request.  The
+    // already displayed body belongs to a separate lifetime and survives
+    // candidate movement; hideDetail() is reserved for real close boundaries.
+    void clearDetailFetch();
+    void hideDetail(DetailReason);
+    void failDetailClosed(DetailReason);
     void maybeQueryDetail(const Request &);
     void scheduleDetailRetry();
     void issueDetailQuery();
@@ -92,6 +114,7 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> pendingHandoffTarget_;
     bool handoffCancel_=false;
     bool traceLifecycle_=false;
+    bool traceDetail_=false;
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;
     uint64_t epoch_=1;
@@ -100,6 +123,11 @@ private:
     uint32_t detailExpectedOrdinal_=0;
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
+    // The body currently shown by the helper is retained independently of the
+    // in-flight request.  An empty/invalid reply never tears it down.
+    bool detailDisplayed_=false;
+    uint64_t detailDisplayGeneration_=0;
+    uint32_t detailDisplayOrdinal_=0;
     // A completed press may still have local pass-through work (its key
     // release) queued.  Defer one query until that work has drained instead
     // of losing the description or refreshing an older snapshot.

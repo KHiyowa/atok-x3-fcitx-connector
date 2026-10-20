@@ -77,3 +77,14 @@ plain text after input completes. It does not inject End, implement pointer hove
 request electronic-dictionary bodies, or wire the standalone one-second controller
 into live retrieval. Existing candidate comments are retained. Offscreen/headless
 tests do not establish native Wayland placement or real-desktop focus preservation.
+
+## Visible-window lifetime
+
+Request invalidation is distinct from closing the displayed window. Once a valid
+detail has been displayed, candidate movement cancels obsolete fetches but retains
+the visible heading/body until a valid replacement arrives. An empty (`kind=0`)
+result does not hide or overwrite that content. Before the first successful detail,
+an empty result never opens a window. Candidate closure, commit/cancellation,
+focus loss and context/reset/feature shutdown end this lifetime. Stale replies
+cannot overwrite the retained body or reopen a closed window; the generation and
+tombstone rules remain unchanged. Protocol/helper failures still fail closed.

@@ -143,18 +143,60 @@ private:
     std::vector<std::unique_ptr<LookupWord>> words_;
 };
 }
+const char *Engine::detailReasonName(DetailReason reason) {
+    switch (reason) {
+    case DetailReason::HelperStarted: return "helper_started";
+    case DetailReason::HelperUnavailable: return "helper_unavailable";
+    case DetailReason::FeatureOff: return "feature_off";
+    case DetailReason::KeyPress: return "key_press";
+    case DetailReason::Lookup: return "lookup";
+    case DetailReason::SnapshotHidden: return "snapshot_hidden";
+    case DetailReason::SnapshotUnfocused: return "snapshot_unfocused";
+    case DetailReason::Commit: return "commit";
+    case DetailReason::Reset: return "reset";
+    case DetailReason::Deactivate: return "deactivate";
+    case DetailReason::Destroy: return "destroy";
+    case DetailReason::ContextChange: return "context_change";
+    case DetailReason::WorkerFailure: return "worker_failure";
+    case DetailReason::FetchInvalidated: return "fetch_invalidated";
+    case DetailReason::QueryIssued: return "query_issued";
+    case DetailReason::QueryQueueFailed: return "query_queue_failed";
+    case DetailReason::ReplyReceived: return "reply_received";
+    case DetailReason::Displayable: return "displayable";
+    case DetailReason::KindEmpty: return "kind_empty";
+    case DetailReason::InvalidOrdinal: return "invalid_ordinal";
+    case DetailReason::SnapshotNotCurrent: return "snapshot_not_current";
+    case DetailReason::NoReply: return "no_reply";
+    case DetailReason::StaleTicket: return "stale_ticket";
+    case DetailReason::StaleEpoch: return "stale_epoch";
+    case DetailReason::DuplicateReply: return "duplicate_reply";
+    case DetailReason::ReplySessionMismatch: return "reply_session_mismatch";
+    case DetailReason::ReplySideEffect: return "reply_side_effect";
+    case DetailReason::WorkerError: return "worker_error";
+    case DetailReason::UnexpectedReply: return "unexpected_reply";
+    }
+    return "unknown";
+}
 Engine::Engine(fcitx::Instance *instance)
     : instance_(instance), client_(instance->eventLoop(),
         [this](const Request &q, const Reply &r) { reply(q, r); },
         [this](const std::string &reason) { failure(reason); }) {
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
+    // Separate, default-off diagnostics for the optional detail window.  The
+    // generic IPC/lifecycle traces remain independent.  No payload is logged.
+    const char *detailTrace = std::getenv("ATOK_FCITX_TRACE_DETAIL");
+    traceDetail_ = detailTrace && std::string_view(detailTrace) == "1";
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // The environment override is the existing isolated-test opt-in.  It
         // is intentionally independent of the persisted addon option.
         detailEnvExplicit_=true;
         detailBridge_=std::make_unique<DetailBridge>(instance_->eventLoop());
-        if (!detailBridge_->start(helper)) { detailBridge_.reset(); FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled"; }
+        if (!detailBridge_->start(helper)) {
+            detailBridge_.reset();
+            traceDetail("helper",DetailReason::HelperUnavailable);
+            FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled";
+        } else traceDetail("helper",DetailReason::HelperStarted);
     }
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
@@ -328,7 +370,7 @@ void Engine::openDicUT() {
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { invalidateDetail(false); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
+Engine::~Engine() { clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -377,13 +419,51 @@ void Engine::clearPanel() {
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 }
-void Engine::invalidateDetail(bool hide) {
-    ++compositionGeneration_; detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+void Engine::clearDetailFetch() {
+    detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
     latestSnapshotValid_=false;
     detailQueryPending_=false; detailQueryRetries_=0;
     if (detailQueryTimer_) detailQueryTimer_->setEnabled(false);
-    if (hide && detailBridge_ && detailBridge_->enabled())
-        detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
+}
+void Engine::hideDetail(DetailReason reason) {
+    // A real close boundary advances the helper generation even when nothing
+    // was displayed, so a late display from the previous lifetime can never
+    // resurrect the window.  No frame is sent unless a body is visible.
+    const bool sent=detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
+    ++compositionGeneration_;
+    if (sent) detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
+    traceDetail("hide",reason,-1,0,detailDisplayOrdinal_,compositionGeneration_,0);
+    clearDetailFetch();
+    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
+}
+void Engine::failDetailClosed(DetailReason reason) {
+    traceDetail("fail_closed",reason);
+    if (detailBridge_) {
+        if (detailDisplayed_ && detailBridge_->enabled()) {
+            ++compositionGeneration_;
+            detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
+        }
+        // Protocol/side-effect faults keep the existing fail-closed policy:
+        // stop the optional helper and continue normal input without detail.
+        detailBridge_->disable();
+    }
+    clearDetailFetch();
+    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
+}
+void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
+                         uint32_t ordinal, uint64_t generation, uint64_t ticket) {
+    if (!traceDetail_) return;
+    // Fixed metadata only: no body, heading, keys, paths or user data.
+    std::fprintf(stderr,
+        "ATOK detail component=engine event=%s reason=%s kind=%d request=%u session=%u "
+        "generation=%llu ordinal=%u ticket=%llu snapshot_valid=%d snapshot_visible=%d "
+        "snapshot_focused=%d context_generation=%llu displayed=%d\n",
+        event,detailReasonName(reason),kind,request,session_,(unsigned long long)generation,
+        ordinal,(unsigned long long)ticket,latestSnapshotValid_ ? 1 : 0,
+        latestSnapshotValid_ && latestSnapshot_.visible ? 1 : 0,
+        latestSnapshotValid_ && latestSnapshot_.focused ? 1 : 0,
+        (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0);
+    std::fflush(stderr);
 }
 void Engine::syncDetailFeature() {
     // The explicit environment helper owns the lifecycle in isolated trials.
@@ -393,7 +473,7 @@ void Engine::syncDetailFeature() {
             // Send the last hide before closing the helper's stdin.  The
             // bridge performs a non-blocking fd close and a bounded detached
             // reap, so disabling the option never blocks the Fcitx loop.
-            invalidateDetail(true);
+            hideDetail(DetailReason::FeatureOff);
             detailBridge_.reset();
         }
         return;
@@ -404,10 +484,12 @@ void Engine::syncDetailFeature() {
     if (!bridge->start(ATOK_DEFAULT_DETAIL_VIEWER)) {
         // A missing, unsafe or otherwise unstartable helper disables only the
         // optional detail window; normal input remains untouched.
+        traceDetail("helper",DetailReason::HelperUnavailable);
         FCITX_WARN() << "ATOK installed detail viewer unavailable or unsafe; detail view disabled";
         return;
     }
     detailBridge_=std::move(bridge);
+    traceDetail("helper",DetailReason::HelperStarted);
 }
 void Engine::scheduleDetailRetry() {
     if (detailQueryPending_) return;
@@ -455,7 +537,12 @@ void Engine::issueDetailQuery() {
     const auto ticket=++compositionGeneration_;
     detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_; detailReplySeen_=false; pendingDetail_=DetailData{};
     Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
-    if (!client_.enqueue(std::move(detail))) detailTicket_=0;
+    if (!client_.enqueue(std::move(detail))) {
+        detailTicket_=0;
+        traceDetail("query",DetailReason::QueryQueueFailed,-1,0,detailExpectedOrdinal_,ticket,0);
+        return;
+    }
+    traceDetail("query",DetailReason::QueryIssued,-1,0,detailExpectedOrdinal_,ticket,ticket);
 }
 void Engine::maybeQueryDetail(const Request &q) {
     if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
@@ -492,7 +579,11 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
         !active_ || resetChecking_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
-    invalidateDetail(true);
+    // Candidate movement abandons only the pending fetch.  The already shown
+    // body stays until a newer valid reply or a real close boundary.
+    traceDetail("fetch_invalidated",DetailReason::Lookup,-1,0,detailExpectedOrdinal_,
+                detailTicket_,detailTicket_);
+    clearDetailFetch();
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
 void Engine::observeNativeWorkerExit(const char *context) {
@@ -523,7 +614,8 @@ void Engine::failure(const std::string &reason) {
     // supervised worker's exit code or terminating signal here.
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
-    invalidateDetail(true); resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
+    hideDetail(DetailReason::WorkerFailure);
+    resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); ++epoch_;
@@ -587,6 +679,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                          << " auxSavePending=" << gateAuxSavePending;
             return;
         }
+        hideDetail(DetailReason::ContextChange);
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
         context_.unwatch(); context_=ic->watch(); handoffReady_=false;
         keys_.clear();
@@ -683,7 +776,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
-    invalidateDetail(true); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
     handoffReady_=false;
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
@@ -700,7 +793,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
-    invalidateDetail(true); ++epoch_; deferredKeys_.clear(); clearPanel();
+    hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
@@ -715,7 +808,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    invalidateDetail(true); ++detailContextGeneration_;
+    hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
@@ -753,7 +846,12 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     // A real key release is pass-through only.  It must not discard a
     // description that is already being fetched for the press's snapshot;
     // presses, lookups, focus loss and resets still invalidate normally.
-    if (!event.isRelease()) invalidateDetail(true);
+    if (!event.isRelease()) {
+        if (detailTicket_ || detailQueryPending_)
+            traceDetail("fetch_invalidated",DetailReason::KeyPress,-1,0,detailExpectedOrdinal_,
+                        detailTicket_,detailTicket_);
+        clearDetailFetch();
+    }
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
         (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down ||
@@ -800,29 +898,67 @@ void Engine::reply(const Request &q, const Reply &r) {
         // Worker transactions fan out snapshots for all live sessions. Those
         // are unrelated state notifications and must not invalidate the
         // detail-only feature or influence the requesting input context.
-        if (r.type==Snapshot) return;
-        if (r.session!=q.session) { detailBridge_->disable(); detailTicket_=0; return; }
-        if (r.type==Commit || r.type==Forward) { detailBridge_->disable(); detailTicket_=0; return; }
-        if (r.type==Error || (r.type==Done && r.code)) { detailBridge_->disable(); detailTicket_=0; detailReplySeen_=false; return; }
+        // An authoritative snapshot for our own session can still arrive in
+        // the same transaction; treat a closed candidate UI as a boundary and
+        // invalidate this request before its late detail reply is evaluated.
+        if (r.type==Snapshot) {
+            if (r.session==session_ && q.session==session_ && q.epoch==epoch_ && active_ &&
+                !resetChecking_ && q.auxTag==detailTicket_) {
+                if (!r.state.visible || r.state.candidates.empty())
+                    hideDetail(DetailReason::SnapshotHidden);
+                else if (!r.state.focused)
+                    hideDetail(DetailReason::SnapshotUnfocused);
+            }
+            return;
+        }
+        if (r.session!=q.session) { failDetailClosed(DetailReason::ReplySessionMismatch); return; }
+        if (r.type==Commit || r.type==Forward) { failDetailClosed(DetailReason::ReplySideEffect); return; }
+        if (r.type==Error || (r.type==Done && r.code)) { failDetailClosed(DetailReason::WorkerError); return; }
+        const int replyKind=r.type==DetailReply ? int(r.detail.kind) : -1;
+        const uint32_t replyRequest=r.type==DetailReply ? r.request : 0;
+        const uint32_t replyOrdinal=r.type==DetailReply ? r.detail.ordinal : 0;
         if (!q.auxTag || q.auxTag!=detailTicket_ || q.epoch!=epoch_ || q.session!=session_ ||
-            !active_ || resetChecking_ || !context_.get() || !context_.get()->hasFocus()) return;
+            !active_ || resetChecking_ || !context_.get() || !context_.get()->hasFocus()) {
+            // A reply whose request was invalidated (key press, lookup, close
+            // boundary, worker restart) must never display or resurrect a body.
+            const auto reason=q.auxTag!=detailTicket_ ? DetailReason::StaleTicket : DetailReason::StaleEpoch;
+            traceDetail("stale_discard",reason,replyKind,replyRequest,replyOrdinal,q.auxTag,detailTicket_);
+            return;
+        }
         if (r.type==DetailReply) {
-            if (detailReplySeen_ || r.request==0) { detailBridge_->disable(); detailTicket_=0; return; }
-            detailRequestId_=r.request; pendingDetail_=r.detail; detailReplySeen_=true; return;
+            if (detailReplySeen_ || r.request==0) { failDetailClosed(DetailReason::DuplicateReply); return; }
+            detailRequestId_=r.request; pendingDetail_=r.detail; detailReplySeen_=true;
+            traceDetail("detail_reply",DetailReason::ReplyReceived,replyKind,replyRequest,replyOrdinal,
+                        q.auxTag,detailTicket_);
+            return;
         }
         if (r.type==Done) {
             if (detailReplySeen_ && r.request==detailRequestId_ && q.epoch==epoch_ && q.auxTag==detailTicket_) {
+                const bool snapshotCurrent=latestSnapshotValid_ && latestSnapshot_.visible &&
+                    latestSnapshot_.focused && latestSnapshot_.ordinal==detailExpectedOrdinal_;
                 if (pendingDetail_.kind==1 && pendingDetail_.ordinal==detailExpectedOrdinal_ &&
-                    pendingDetail_.ordinal==latestSnapshot_.ordinal && latestSnapshotValid_ &&
-                    latestSnapshot_.visible && latestSnapshot_.focused)
+                    pendingDetail_.ordinal==latestSnapshot_.ordinal && snapshotCurrent) {
                     detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
                                            pendingDetail_.title.utf8,pendingDetail_.body.utf8);
-                else detailBridge_->hide(q.session,detailContextGeneration_,detailTicket_);
+                    detailDisplayed_=true; detailDisplayGeneration_=detailTicket_;
+                    detailDisplayOrdinal_=pendingDetail_.ordinal;
+                    traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
+                                pendingDetail_.ordinal,detailTicket_,detailTicket_);
+                } else {
+                    const auto reason=pendingDetail_.kind!=1 ? DetailReason::KindEmpty :
+                        (pendingDetail_.ordinal!=detailExpectedOrdinal_ ? DetailReason::InvalidOrdinal :
+                         DetailReason::SnapshotNotCurrent);
+                    // No-detail/invalid candidates preserve the retained body.
+                    // Before the first display this emits no frame at all.
+                    traceDetail("retain",reason,pendingDetail_.kind,detailRequestId_,
+                                pendingDetail_.ordinal,detailTicket_,detailTicket_);
+                }
+            } else {
+                traceDetail("retain",DetailReason::NoReply,-1,r.request,0,detailTicket_,detailTicket_);
             }
-            detailTicket_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; return;
+            detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; return;
         }
-        if (r.type==Snapshot) return;
-        detailBridge_->disable(); detailTicket_=0; return;
+        failDetailClosed(DetailReason::UnexpectedReply); return;
     }
     if (auxService_ && auxService_->onReply(q,r)) return;
     if (q.inputModeQuery && r.type==AuxReply) {
@@ -835,6 +971,18 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     if (r.type==Snapshot) compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
     auto *ic=context_.get();
+    if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && active_) {
+        // The latest authoritative snapshot closes the window when the
+        // candidate list is gone or LE focus was lost.  A visible snapshot with
+        // an empty candidate list is the same user-visible closed state as
+        // visible=0 (the protocol permits it), while an ordinary kind=0 detail
+        // reply with a non-empty candidate list keeps the retained body.  This
+        // also invalidates the pending fetch, so an older GetDetail cannot
+        // restore the window.
+        if (!r.state.visible || r.state.candidates.empty())
+            hideDetail(DetailReason::SnapshotHidden);
+        else if (!r.state.focused) hideDetail(DetailReason::SnapshotUnfocused);
+    }
     if (q.internal && q.type==Focus) {
         if (r.type!=Snapshot && r.type!=Done) client_.abort("unexpected output during reset focus barrier");
         return;
@@ -910,6 +1058,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             handoffReady_=true;
             handoffCancel_=false;
             if (auto *target=pendingHandoffTarget_.get(); target && target->hasFocus()) {
+                hideDetail(DetailReason::ContextChange);
                 ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
                 context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
                 handoffReady_=false; keys_.clear(); compositionActive_=false;
@@ -942,7 +1091,12 @@ void Engine::reply(const Request &q, const Reply &r) {
     } else if (r.type==Commit) {
         if (traceLifecycle_ && (q.epoch!=epoch_ || resetChecking_))
             FCITX_INFO() << "ATOK discarded stale COMMIT session=" << q.session << " epoch=" << q.epoch;
-        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->commitString(r.text.utf8);
+        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) {
+            ic->commitString(r.text.utf8);
+            // Commit is a genuine close boundary.  Moving between candidates
+            // never reaches here.
+            hideDetail(DetailReason::Commit);
+        }
     } else if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && ic && active_ && ic->hasFocus() && r.state.focused) {
         if (q.type!=State) { latestSnapshot_=r.state; latestSnapshotValid_=true; }
         fcitx::Text text;
