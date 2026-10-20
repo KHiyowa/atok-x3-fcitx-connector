@@ -12,6 +12,8 @@ native Waylandでの横配置・実環境のfocus保持は未完了です。
 表示中の無条件な最前面化（raise）は全ビルドで廃止しました。KWin／Waylandの表示直後のfocus喪失に対しては、
 任意ビルドの [LayerShellQtによる非フォーカスlayer surfaceの試験](docs/detail-window-wayland-trial.md) を用意しています。
 実機での解消確認は別途必要があります。
+候補窓との横配置に向けた座標取得の確認には、
+[KWin一時probeの手順](docs/kwin-candidate-geometry-probe.md)を使用します。窓移動・設定変更は行いません。
 
 2026-10-20 電子辞典設定の再表示修正: 保存済みの辞典一覧が空で読み戻され、OKで消える問題を、
 認可済みGUI向けのlive profile読戻しで補正しました。日本語・英語各30枠の既知形式に限定し、

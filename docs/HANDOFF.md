@@ -1,5 +1,20 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 KWin候補窓座標の一時probe追加（隔離試験PASS・実機未確認）
+
+- 利用者から、KWin実機で座標取得を試すためのprobe追加とcommitを依頼された。
+  現在の作業ブランチは `feature/homonym-detail-window`。mainの不具合修正とは分離する。
+- 対象はKWin 6の公開スクリプトAPI。inputMethod窓の矩形／表示状態だけを一時観測し、
+  候補本文・アプリタイトル・他アプリの一覧は記録しない。窓移動・focus変更・常設設定変更はしない。
+  inputMethodだけでFcitx候補と断定せず、利用者の操作時刻との対応で識別可否を判断する。
+- 親RED→coder実装→親独立試験で、専用Dockerの12件とNode mockがPASS。
+  既存Python回帰209件成功（Nodeなし環境ではmockの1件skip、専用imageで別途検証済み）、CTest 34/34 PASS。
+- `tools/probe/kwin_candidate_geometry.js` を一時loadして使用する。
+  自動停止120秒・512イベント上限・32窓上限、信号切断、既存窓／新規窓／破棄の監視と重複抑制を実装。
+  手順は `docs/kwin-candidate-geometry-probe.md`。再インストール／Fcitx再起動は不要、最後にscriptをunloadする。
+  窓ごとの識別番号はなく、複数の入力メソッド窓が同時に存在する場合はログの対応に限界がある。
+  実機操作は利用者手動。実KWinで座標が取れるかは未確認で、mockのPASSと区別する。
+
 ## 2026-10-20 layer版の実機表示報告・候補窓横配置の調査
 
 - 利用者は通常版で消失が続く一方、layer版は表示できたと報告。layer方式を採用する方向。

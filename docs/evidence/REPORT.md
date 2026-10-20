@@ -5835,3 +5835,48 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
   ソース調査のみで、実機の候補窓識別・座標採取・横配置は未実施。ホスト設定変更・スクリプト導入は行っていない。
   inputMethodは仮想キーボード等も含むので単独の識別根拠には不十分。曖昧・未対応ならfallbackが必要。
   候補コメント抑制も今回の調査では未実装。
+
+## 2026-10-20 KWin候補窓座標の一時probe・RED
+
+- 作業開始HEAD `5fa6063`、ブランチ `feature/homonym-detail-window`。
+  利用者からKWinで座標取得を試すためのprobe追加とcommitを依頼された。
+  既存 `D AGENTS.md`／swapは保持し、host KWin／Fcitx設定変更・画面操作・パッケージ導入は行わない。
+- 親が `tests/unit/test_kwin_candidate_probe.py` と実JSをmock workspaceで動かす
+  `tests/probe/test_kwin_candidate_geometry.js` を追加。probe不存在で2件FAILのREDを
+  `atok-x3-test:bookworm` のnetwork無効・repository read-only環境で確認した。
+  保存先 `/var/tmp/atok-kwin-probe-parent-20261020-01/red.log`。
+- RED仕様は既存窓／新規窓／破棄、非対象窓の非購読、矩形更新・同値抑制、非公開情報への非アクセス、
+  負の原点・論理座標小数の保持、無効値を出力しないこと、自動停止後の全信号切断とイベント数制限。
+  実装はcoderへ委譲。Nodeの試験依存はDocker内のみとし、hostへ導入しない。
+- KWin Plasma/6.6公開sourceで、QJSEngine console extensionと `/Scripting/Script<id>` の
+  一時script object登録、`loadScript`／`unloadScript` を確認。debugログの全体有効化を要求しない
+  metadata-onlyのprobeとし、常設script install／Fcitx手動再起動／KWin reconfigureは行わない。
+  参考: https://github.com/KDE/kwin/blob/Plasma/6.6/src/scripting/scripting.cpp 、
+  https://github.com/KDE/kwin/blob/Plasma/6.6/src/scripting/scripting.h 。取得はMCP web-and-fileを使用。
+- 追記前REPORT先頭552284 bytesのSHA256:
+  `861487fa6c9bbe2109ab40890e1dc0bef6e823c1727894d25d5f582f03798927`。
+
+- 親が既存入力系の回帰を独立実行。Qt viewer OFF構成をnetwork無効・repo read-only・UID1000の
+  Dockerで新規buildし、CTest 34/34 PASS。
+  `/var/tmp/atok-kwin-probe-parent-20261020-01/cxx-build-test.log`／`ctest.log` に保存。
+  これは入力エンジン等の回帰であり、KWin scriptの実機動作を証明するものではない。
+
+### 一時probe実装と親独立検証
+
+- coder実装 `tools/probe/kwin_candidate_geometry.js` をreview。inputMethod=trueだけの矩形・公開真偽値を
+  console.warnの `ATOK kwin-probe ` prefixで出力。タイトル・class・PID・候補本文は読まず、窓移動やfocus操作なし。
+  初期列挙／追加／削除、同値抑制、invalid geometryの固定理由、自動停止120秒・512イベント・32窓上限を実装。
+  自動停止は観測の停止であり、D-Bus script objectのunloadは利用者の後片付け手順で別途実施する。
+- `tools/docker/Dockerfile.kwin-probe` でNodeを開発コンテナ内だけに導入。
+  監査は今回のJS2ファイルとDockerfileだけを明示許可し、JS全般やbinaryの許可はしていない。
+- 親が `atok-kwin-probe-test:bookworm` のnetwork無効・read-only・UID1000環境でsyntax check、
+  実JSのNode mock、専用probe／監査／既存監査の12件を独立実行してすべてPASS。
+  `/var/tmp/atok-kwin-probe-parent-20261020-01/probe-green.log`。
+- 全Python回帰は従来の `atok-installed-gtk2:resolute`、IIIMF外部source読取専用、fresh tmpfsで
+  209件成功（Nodeなしによるmockの1件skip、そのmockは上記専用imageで別途PASS）。`python.log` に保存。
+  coderのbookworm全回帰で不足していた既存環境依存とは区別して再検証した。
+- 手順書 `docs/kwin-candidate-geometry-probe.md` はload/run/unloadとログ採取、操作と期待結果を記載。
+  親reviewでEndは用例を表示する操作（候補終了ではない）に修正し、画面端試験は入力先・カーソル位置を変えて再変換する手順へ補正。
+  複数inputMethod窓のログには窓ごとのIDがないため一意対応できない制約も明記した。
+- 実KWinへのload／操作は未実施。ATOK再インストールやFcitx再起動は不要。
+  コード本体／installer／runtime設定／製品資産は変更しない。mainの先端も `9ab46e5` のまま。
