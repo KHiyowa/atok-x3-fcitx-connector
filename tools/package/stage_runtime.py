@@ -8,13 +8,33 @@ existing destination.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import shutil
+import stat
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OVERLAY = ("atokx3core.so", "atokx3de.so")
 RUNTIME_DIRS = ("lib/server", "share")
+
+
+def checked_executable_artifact(value, label):
+    """Resolve an optional built helper without accepting symlinked paths."""
+    if value is None:
+        return None
+    requested = value.expanduser()
+    absolute = pathlib.Path(os.path.abspath(requested))
+    for component in (absolute, *absolute.parents):
+        if component.is_symlink():
+            raise ValueError(f"{label} path contains a symlink: {component}")
+    artifact = requested.resolve(strict=True)
+    info = artifact.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} must be a regular file: {artifact}")
+    if not info.st_mode & 0o111:
+        raise ValueError(f"{label} must be executable: {artifact}")
+    return artifact
 
 
 def digest(path):
@@ -55,6 +75,8 @@ def main():
                         help="include the GTK2 PropertyAux GUI and standalone launcher")
     parser.add_argument("--propertyaux-bridge", type=pathlib.Path,
                         help="external directory containing the three built PropertyAux bridge files")
+    parser.add_argument("--detail-viewer", type=pathlib.Path,
+                        help="optional built Qt detail viewer helper installed under LIBDIR/atokx3")
     parser.add_argument("--dry-run", action="store_true", help="validate sources and print planned stage paths only")
     args = parser.parse_args()
     external = args.external.expanduser().resolve(strict=True)
@@ -85,6 +107,7 @@ def main():
     worker = args.worker.expanduser().resolve(strict=True)
     if not worker.is_file():
         raise ValueError(f"native worker must be a regular file: {worker}")
+    detail_viewer = checked_executable_artifact(args.detail_viewer, "detail viewer")
     for value, label in ((args.fcitx_addon_dir, "Fcitx addon directory"),
                          (args.fcitx_data_dir, "Fcitx data directory"),
                          (args.lib_dir, "system library directory"),
@@ -143,6 +166,9 @@ def main():
         print(f"DRY-RUN: install {addon} -> {destination / args.fcitx_addon_dir.lstrip('/') / 'atokx3.so'}")
         print(f"DRY-RUN: install Fcitx metadata under {destination / args.fcitx_data_dir.lstrip('/')}/ and kana XKB under {destination / args.data_dir.lstrip('/')}/atokx3/")
         print(f"DRY-RUN: install {worker} -> {destination / args.lib_dir.lstrip('/') / 'atokx3/atok-worker'}")
+        if detail_viewer is not None:
+            print(f"DRY-RUN: install {detail_viewer} -> "
+                  f"{destination / args.lib_dir.lstrip('/') / 'atokx3/atok-detail-viewer'}")
         if args.with_gtk2:
             print(f"DRY-RUN: copy {client_tree} -> {destination / 'opt/atokx3/lib/client'} (PropertyAux and DicUTAux)")
             print(f"DRY-RUN: install GTK2 PropertyAux/DicUT bridge and standalone launcher under {destination / args.lib_dir.lstrip('/') / 'atokx3'}")
@@ -188,6 +214,12 @@ def main():
         worker_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(worker, worker_target, follow_symlinks=False)
 
+        if detail_viewer is not None:
+            detail_target = destination / args.lib_dir.lstrip("/") / "atokx3/atok-detail-viewer"
+            detail_target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(detail_viewer, detail_target, follow_symlinks=False)
+            detail_target.chmod(0o755)
+
         if args.with_gtk2:
             shutil.copytree(client_tree, staged_opt / "lib/client", symlinks=False)
             installed_lib = destination / args.lib_dir.lstrip("/") / "atokx3"
@@ -215,6 +247,8 @@ def main():
         raise
     print(f"PASS staged isolated runtime: {destination}")
     print("Included: ATOK runtime, Fcitx addon and metadata, worker artifact, kana XKB sample")
+    if detail_viewer is not None:
+        print("Included: optional Qt detail viewer helper")
     print("Qt settings broker/client are not part of this package")
     print("Excluded: IIIMF packages, host package database, /opt/run, system daemon/config registration, PyQt6 dependency installation")
 

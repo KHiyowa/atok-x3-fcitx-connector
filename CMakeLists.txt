@@ -27,10 +27,14 @@ find_program(ATOK_GUI_PYTHON NAMES python3)
 if(NOT ATOK_GUI_PYTHON)
     set(ATOK_GUI_PYTHON "/usr/bin/python3")
 endif()
-set(ATOK_INSTALLED_DEFINITIONS
+set(ATOK_INSTALLED_DEFINITIONS_BASE
     ATOK_DEFAULT_WORKER_PATH="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-worker"
     ATOK_DEFAULT_GUI_LAUNCHER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atokx3-tool.py"
     ATOK_DEFAULT_GUI_PYTHON="${ATOK_GUI_PYTHON}")
+# The detail viewer is staged next to the worker and launcher.  Test-only
+# targets may substitute a self-capturing executable for the default artifact.
+set(ATOK_INSTALLED_DEFINITIONS ${ATOK_INSTALLED_DEFINITIONS_BASE}
+    ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer")
 add_library(atokx3 MODULE src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp src/fcitx5/native_worker.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/factory.cpp)
 set_target_properties(atokx3 PROPERTIES PREFIX "")
 target_link_libraries(atokx3 PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
@@ -49,7 +53,7 @@ if(ATOK_BUILD_DETAIL_VIEWER)
     target_include_directories(atok-detail-viewer PRIVATE src/detail)
     target_link_libraries(atok-detail-viewer PRIVATE Qt6::Widgets)
     target_compile_options(atok-detail-viewer PRIVATE -Wall -Wextra -Werror)
-    install(TARGETS atok-detail-viewer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(TARGETS atok-detail-viewer RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}/atokx3")
 endif()
 include(CTest)
 if(BUILD_TESTING)
@@ -90,6 +94,12 @@ if(BUILD_TESTING)
         target_compile_options(test_detail_viewer_integration PRIVATE -Wall -Wextra -Werror)
         add_test(NAME detail_viewer_integration COMMAND test_detail_viewer_integration)
         set_tests_properties(detail_viewer_integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+        add_executable(test_detail_viewer_window tests/unit/test_detail_viewer_window.cpp src/detail/detail_model.cpp)
+        target_include_directories(test_detail_viewer_window PRIVATE src/detail)
+        target_link_libraries(test_detail_viewer_window PRIVATE Qt6::Widgets)
+        target_compile_options(test_detail_viewer_window PRIVATE -Wall -Wextra -Werror)
+        add_test(NAME detail_viewer_window COMMAND test_detail_viewer_window)
+        set_tests_properties(detail_viewer_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
     endif()
     add_executable(test_native_store_port tests/unit/test_native_store_port.c src/host/native_store.c)
     target_include_directories(test_native_store_port PRIVATE src/host)
@@ -154,7 +164,8 @@ if(BUILD_TESTING)
     target_link_libraries(test_detail_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
     target_compile_options(test_detail_engine PRIVATE -Wall -Wextra -Werror)
     target_compile_definitions(test_detail_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS}
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_engine>"
         ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
@@ -162,7 +173,13 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_unsupported COMMAND test_detail_engine --unsupported)
     add_test(NAME detail_engine_crash COMMAND test_detail_engine --crash)
     add_test(NAME detail_engine_stale COMMAND test_detail_engine --stale)
-    set_tests_properties(detail_engine detail_engine_unsupported detail_engine_crash detail_engine_stale PROPERTIES TIMEOUT 15)
+    add_test(NAME detail_engine_configured COMMAND test_detail_engine --configured)
+    add_test(NAME detail_engine_configured_off COMMAND test_detail_engine --configured-off)
+    add_test(NAME detail_engine_release COMMAND test_detail_engine --release)
+    add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
+    set_tests_properties(detail_engine detail_engine_unsupported detail_engine_crash detail_engine_stale
+        detail_engine_configured detail_engine_configured_off
+        detail_engine_release detail_engine_release_fast PROPERTIES TIMEOUT 15)
     add_executable(test_dicut_relay tests/fcitx5/test_dicut_relay.cpp)
     target_link_libraries(test_dicut_relay PRIVATE atok_ipc)
     target_compile_options(test_dicut_relay PRIVATE -Wall -Wextra -Werror)

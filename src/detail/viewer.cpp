@@ -1,6 +1,7 @@
 #include "detail_model.h"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -83,6 +84,9 @@ std::string plainHtml(const QString &text) {
 class Viewer final : public QWidget {
 public:
     Viewer() {
+        setWindowTitle(QStringLiteral("ATOK 同音語用例"));
+        resize(560,420);
+        setMinimumSize(360,220);
         setWindowFlag(Qt::Tool,true);
         setWindowFlag(Qt::WindowDoesNotAcceptFocus,true);
         setAttribute(Qt::WA_ShowWithoutActivating,true);
@@ -166,9 +170,20 @@ public:
         generation_=generation;
         contents_=std::move(builtContents);
         dictionaries_->clear(); dictionaries_->addItems(names);
+        // A single dictionary needs no selection; keep the combo only when the
+        // schema actually carries a choice.
+        dictionaries_->setVisible(names.size()>1);
         kind_->setText(kind); heading_->setText(heading); text_->setHtml(contents_.front());
         show(); raise();
         return true;
+    }
+protected:
+    // The helper is driven by stdin and must survive a user closing the window
+    // (for example with the window manager's close button). Keep the process
+    // alive so the next valid display can reveal the same window again.
+    void closeEvent(QCloseEvent *event) override {
+        event->accept();
+        hide();
     }
 private:
     QLabel *heading_=nullptr,*kind_=nullptr;
@@ -180,6 +195,9 @@ private:
 
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
+    // Closing the detail window only hides it; stdin EOF remains the single
+    // normal shutdown path for the helper.
+    app.setQuitOnLastWindowClosed(false);
     Viewer viewer;
     const int flags=::fcntl(STDIN_FILENO,F_GETFL,0);
     if (flags<0 || ::fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK)<0) return 2;

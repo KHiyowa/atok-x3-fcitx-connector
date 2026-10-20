@@ -41,8 +41,12 @@ int main(int argc, char **argv)
     const bool unsupported = argc > 1 && std::string(argv[1]) == "--unsupported";
     const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
     const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
+    const bool configuredOff = argc > 1 && std::string(argv[1]) == "--configured-off";
+    const bool configured = configuredOff || (argc > 1 && std::string(argv[1]) == "--configured");
+    const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
+    const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     try {
-        Mock mock([unsupported,stale](int fd) {
+        Mock mock([unsupported,stale,configuredOff,releaseTest](int fd) {
             bool shown = false;
             unsigned inputCount=0;
             for (;;) {
@@ -62,7 +66,8 @@ int main(int argc, char **argv)
                     } else shown = true;
                 }
                 if (type == GetDetail) {
-                    if (stale && inputCount==1) usleep(150000);
+                    check(!configuredOff,"disabled installed detail feature must not query worker");
+                    if ((stale || releaseTest) && inputCount==1) usleep(150000);
                     if (unsupported) {
                         writeBytes(fd, response(q, Error, integers({1})));
                         writeBytes(fd, response(q, Done, integers({1})));
@@ -89,7 +94,11 @@ int main(int argc, char **argv)
         setenv("ATOK_FCITX_SOCKET", mock.path.c_str(), 1);
         setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
         const char *externalHelper=std::getenv("ATOK_TEST_REAL_DETAIL_HELPER");
-        setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable, 1);
+        if(configured) unsetenv("ATOK_FCITX_DETAIL_HELPER");
+        else setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable, 1);
+        std::string configHome=mock.directory+"/config";
+        std::filesystem::create_directory(configHome);
+        setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
         {
@@ -97,7 +106,22 @@ int main(int argc, char **argv)
             char *args[]={arg0,arg1}; optind=0;
             fcitx::Instance instance(2,args); instance.initialize();
             TestContext ic(instance.inputContextManager()); ic.focusIn();
+            auto expectedForwards=[&] {
+                return releaseTest ? ic.forwards.size()==1 && ic.releases.size()==1 && ic.releases[0] &&
+                    ic.forwards[0].sym()==FcitxKey_a : ic.forwards.empty();
+            };
             Engine engine(&instance);
+            if(configured) {
+                fcitx::RawConfig initial;engine.getConfig()->save(initial);
+                auto option=initial.get("ShowExampleWindow");
+                check(bool(option) && option->value()=="False","installed detail option must exist and default off");
+                if(!configuredOff) {
+                    fcitx::RawConfig enable;enable.setValueByPath("ShowExampleWindow","True");
+                    engine.setConfig(enable);engine.reloadConfig();
+                    fcitx::RawConfig saved;engine.getConfig()->save(saved);
+                    check(saved.get("ShowExampleWindow")->value()=="True","detail config persists without environment override");
+                }
+            }
             fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
@@ -110,20 +134,29 @@ int main(int argc, char **argv)
                         engine.keyEvent(entry,key);check(key.accepted(),"input while detail pending");
                         injected=true;
                     }
+                    if(releaseTest && !releaseFast && stage==1 && !injected && now-ready>50000) {
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a),true,321);
+                        engine.keyEvent(entry,key);check(key.accepted(),"release while detail pending");
+                        injected=true;
+                    }
                     if (!engine.busy()) {
                         if (!stage) {
                             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
                             engine.keyEvent(entry,key); check(key.accepted(),"initial key");
+                            if(releaseFast) {
+                                fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_a),true,321);
+                                engine.keyEvent(entry,release);check(release.accepted(),"queued key release accepted");
+                            }
                             stage=1; ready=now;
                         } else if (stage==1) {
                             std::ifstream input(capture,std::ios::binary);
                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                             bool displayed=bytes.find(stale ? "detail-only-new" : "detail-only")!=std::string::npos;
-                            if (!unsupported && !crash && !displayed) {
+                            if (!unsupported && !crash && !configuredOff && !displayed) {
                                 check(now-ready<2500000,"no structured detail delivered to helper");
                             } else if (now-ready>100000) {
-                                check(ic.commits.empty() && ic.forwards.empty(),"description must not commit or forward");
+                                check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
                                 check(ic.inputPanel().candidateList()->candidate(0).comment().toString()=="ordinary-short-comment",
                                       "existing candidate comment preserved");
@@ -133,14 +166,20 @@ int main(int argc, char **argv)
                             }
                         } else if (stage==2 && ic.commits.size()==1) {
                             check(ic.commits[0]=="a","only genuine commit reaches application");
-                            check(ic.forwards.empty(),"no synthetic End/forward");
-                            if(!unsupported && !crash) {
+                            check(expectedForwards(),"only the genuine key release may be forwarded");
+                            if(!unsupported && !crash && !configuredOff) {
                                 std::ifstream input(capture,std::ios::binary);
                                 std::string bytes((std::istreambuf_iterator<char>(input)),{});
                                 if(bytes.rfind("hide")==std::string::npos || bytes.rfind("hide")<=bytes.rfind("detail-only")) {
                                     check(now-ready<3000000,"commit did not hide detail window");
                                     event->setTime(now+10000);event->setOneShot();return true;
                                 }
+                            }
+                            if(configured) {
+                                fcitx::RawConfig disable;disable.setValueByPath("ShowExampleWindow","False");
+                                engine.setConfig(disable);engine.reloadConfig();
+                                fcitx::RawConfig saved;engine.getConfig()->save(saved);
+                                check(saved.get("ShowExampleWindow")->value()=="False","detail can be disabled after input");
                             }
                             instance.eventLoop().exit(); return true;
                         }
@@ -153,6 +192,7 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
+        unsetenv("FCITX_CONFIG_HOME");
         mock.wait(); unlink(capture.c_str());
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;

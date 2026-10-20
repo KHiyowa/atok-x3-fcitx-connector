@@ -1,9 +1,12 @@
 # Detail viewer stdin protocol (schema version 1)
 
 The optional `atok-detail-viewer` is a separate-process helper. The experimental
-Fcitx bridge connects it to the worker's readonly homonym detail export only when
-`ATOK_FCITX_DETAIL_HELPER` names an explicitly selected safe executable. It is
-disabled by default; electronic-dictionary retrieval is not connected yet.
+Fcitx bridge connects it to the worker's readonly homonym detail export when the
+persisted addon option `ShowExampleWindow` is enabled and the installed helper
+passes executable/parent-directory safety checks. This option defaults to false.
+The explicit `ATOK_FCITX_DETAIL_HELPER` override remains an independent development
+opt-in; normal installed use needs no environment edit. Electronic-dictionary
+retrieval is not connected yet.
 Send UTF-8 JSON over stdin in frames consisting of
 an unsigned 32-bit big-endian byte length followed by exactly that many bytes.
 The length must be 1..262144. Frames may be fragmented or coalesced. A malformed,
@@ -62,8 +65,12 @@ Build with `-DATOK_BUILD_DETAIL_VIEWER=ON` (default OFF). Qt6 Widgets is require
 only for this helper and its tests; the Fcitx module itself does not link Qt.
 The helper also builds when `BUILD_TESTING=OFF`. The development Dockerfile is
 `tools/docker/Dockerfile.detail`, with Japanese fonts for isolated rendering tests.
-No installed launcher, persistent environment setting, or package payload has
-been changed to enable the feature.
+`stage_runtime.py --detail-viewer PATH` includes the helper under `${libdir}/atokx3`;
+the system bundle can autodetect it in a selected build tree. Installer ownership,
+hash/inode checks and user-store preservation apply to this file too. Qt runtime
+preflight is a read-only check, not package installation. The native addon option
+enables/disables the feature while input is idle, without persistent environment
+edits. See [desktop checks](detail-window-desktop-test.md) for the manual gate.
 
 The current bridge exports an already available, selected homonym explanation as
 plain text after input completes. It does not inject End, implement pointer hover,

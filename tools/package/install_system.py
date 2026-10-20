@@ -21,6 +21,8 @@ BASE_DEB = pathlib.Path("bin/deb/ATOK/atokx_20.0-3.0.0_i386.deb")
 UPDATE_TAR = pathlib.Path("bin/ATOK/atokxup-20.0-3.0.0.i386.tar.gz")
 UPDATE_NAMES = ("atokx3core.so", "atokx3de.so")
 MANIFEST = pathlib.Path("var/lib/atokx3-fcitx/manifest.json")
+DETAIL_VIEWER_NAME = "atok-detail-viewer"
+DETAIL_RUNTIME = ("libQt6Widgets.so.6", "libQt6Gui.so.6", "libQt6Core.so.6")
 
 
 def digest(path):
@@ -77,11 +79,12 @@ def extract_update(archive_path, output):
                 shutil.copyfileobj(stream, destination)
 
 
-def cmake_paths():
+def cmake_paths(build_dir=None):
     """Read the install directories emitted by the current CMake configure."""
-    path_file = ROOT / "build/fcitx5/atokx3-install-paths.txt"
+    build = ROOT / "build" if build_dir is None else pathlib.Path(build_dir)
+    path_file = build / "fcitx5/atokx3-install-paths.txt"
     if path_file.is_symlink() or not path_file.is_file():
-        raise ValueError("CMake install-path metadata is missing or unsafe; configure the current Fcitx build first")
+        raise ValueError(f"CMake install-path metadata is missing or unsafe ({path_file}); configure the current Fcitx build first")
     result = {}
     for line in path_file.read_text(encoding="utf-8").splitlines():
         key, separator, value = line.partition("=")
@@ -100,11 +103,96 @@ def cmake_paths():
     return result
 
 
-def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False):
+def checked_build_dir(value):
+    """Resolve the build tree that contains fcitx5/ and worker/ outputs."""
+    if value is None:
+        return ROOT / "build"
+    requested = pathlib.Path(value).expanduser()
+    if requested.is_symlink():
+        raise ValueError(f"build directory must not be a symlink: {requested}")
+    build = requested.resolve(strict=True)
+    if not build.is_dir():
+        raise ValueError(f"build directory must be an existing directory: {build}")
+    return build
+
+
+def detail_viewer_from_build(build):
+    """Return the opt-in viewer artifact when the build tree contains one."""
+    candidate = build / "fcitx5" / DETAIL_VIEWER_NAME
+    if candidate.exists() or candidate.is_symlink():
+        return candidate
+    return None
+
+
+def stage_detail_viewers(stage):
+    return [path for path in stage.glob(f"usr/lib/**/atokx3/{DETAIL_VIEWER_NAME}") if path.exists() or path.is_symlink()]
+
+
+def validate_detail_stage(stage):
+    """Require a non-symlink executable helper whenever a stage carries one."""
+    helpers = stage_detail_viewers(stage)
+    if len(helpers) > 1:
+        raise ValueError("stage contains more than one atok-detail-viewer helper")
+    for path in helpers:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o111:
+            raise ValueError(f"staged detail viewer must be a regular executable file: {path}")
+
+
+def _is_x86_64_soname(line, library):
+    """Match exactly one ldconfig SONAME entry for the x86-64 ABI."""
+    tokens = line.split()
+    if len(tokens) < 4 or tokens[0] != library or tokens[2] != "=>":
+        return False
+    architecture = tokens[1]
+    if not (architecture.startswith("(") and architecture.endswith(")")):
+        return False
+    tags = {tag.strip().lower() for tag in architecture[1:-1].split(",")}
+    if "x86-64" not in tags:
+        return False
+    # ldconfig's ABI tag is authoritative, but never accept a path that
+    # unambiguously names the i386/32-bit library tree.
+    path = tokens[3].lower()
+    return not ("i386-linux-gnu" in path or "/lib32/" in path or "/usr/lib32/" in path)
+
+
+def require_detail_runtime(root=pathlib.Path("/")):
+    """Check the 64-bit x86-64 Qt6 runtime without ldd, package installs or code execution."""
+    root = pathlib.Path(root)
+    if root != pathlib.Path("/"):
+        return
+    try:
+        result = subprocess.run(["ldconfig", "-p"], check=False, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise ValueError("Qt6 runtime preflight failed: ldconfig is unavailable; no files were written") from error
+    if result.returncode:
+        raise ValueError("Qt6 runtime preflight failed: ldconfig cache is unavailable; no files were written")
+    lines = result.stdout.splitlines()
+    missing = [library for library in DETAIL_RUNTIME
+               if not any(_is_x86_64_soname(line, library) for line in lines)]
+    if missing:
+        raise ValueError("64-bit x86-64 Qt6 runtime preflight for atok-detail-viewer failed; no files were written:\n  - " +
+                         "\n  - ".join(f"{library} (install the distro's x86-64 Qt6 Widgets runtime; "
+                                      "a 32-bit GTK2/iiim runtime is not sufficient; "
+                                      "this installer never installs packages)" for library in missing))
+
+
+def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False,
+             detail_viewer=None, build_dir=None):
     if not with_gtk2:
         raise ValueError("system assembly requires --with-gtk2")
     if propertyaux_bridge is None:
         raise ValueError("system assembly requires --propertyaux-bridge DIR")
+    build = checked_build_dir(build_dir)
+    addon = build / "fcitx5/atokx3.so"
+    worker = build / "worker/atok-worker"
+    paths = cmake_paths(build)
+    for path in (addon, worker):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"required built executable/module missing: {path}")
+    if detail_viewer is None:
+        detail_viewer = detail_viewer_from_build(build)
     atok = assets_root / "ATOKX3"
     up2 = assets_root / "atokx3up2"
     for item in (atok, up2):
@@ -123,12 +211,6 @@ def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False)
     base.mkdir(parents=True)
     run(["dpkg-deb", "-x", str(deb), str(base)])
     extract_update(updater, update)
-    addon = ROOT / "build/fcitx5/atokx3.so"
-    worker = ROOT / "build/worker/atok-worker"
-    paths = cmake_paths()
-    for path in (addon, worker):
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"required built executable/module missing: {path}")
     stage = destination / "stage"
     command = [sys.executable, str(ROOT / "tools/package/stage_runtime.py"), str(product), str(stage),
          "--addon", str(addon), "--worker", str(worker),
@@ -136,6 +218,8 @@ def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False)
          "--fcitx-data-dir", paths["FCITX_DATA_DIR"],
          "--lib-dir", paths["LIBDIR"], "--data-dir", paths["DATADIR"], "--with-gtk2"]
     command += ["--propertyaux-bridge", str(propertyaux_bridge)]
+    if detail_viewer is not None:
+        command += ["--detail-viewer", str(detail_viewer)]
     run(command)
     return stage, paths
 
@@ -199,6 +283,7 @@ def preflight(root, files):
 
 
 def install(root, stage):
+    validate_detail_stage(stage)
     files = [(path.relative_to(stage), path) for path in stage.rglob("*")
              if path.is_file() and path.name != "STAGING-MANIFEST.txt"]
     files.sort(key=lambda item: str(item[0]))
@@ -367,6 +452,10 @@ def main():
     parser.add_argument("--with-gtk2", action="store_true", help="required GTK2 PropertyAux integration (mandatory for assembly)")
     parser.add_argument("--propertyaux-bridge", type=pathlib.Path,
                         help="external prepared PropertyAux bridge directory (three runtime artifacts)")
+    parser.add_argument("--build-dir", type=pathlib.Path,
+                        help="build tree containing fcitx5/ and worker/ outputs (default: repository build/)")
+    parser.add_argument("--detail-viewer", type=pathlib.Path,
+                        help="optional built Qt detail viewer helper; auto-detected in the build tree when present")
     args = parser.parse_args()
     root_arg = args.root.expanduser()
     if root_arg.is_symlink():
@@ -394,10 +483,13 @@ def main():
             raise ValueError("stage must be a separate external tree and must not overlap install root")
         if not stage.is_dir():
             raise ValueError("stage must be a real directory")
+        validate_detail_stage(stage)
         if install_root == pathlib.Path("/"):
             from dependency_preflight import require_runtime
             require_runtime(install_root)
             validate_gtk2_stage(stage)
+            if stage_detail_viewers(stage):
+                require_detail_runtime(install_root)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not files:
@@ -428,7 +520,12 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="atokx3-fcitx-install-", dir="/tmp") as temporary:
         workspace = pathlib.Path(temporary)
-        stage, paths = assemble(assets_root, workspace, args.propertyaux_bridge, args.with_gtk2)
+        stage, paths = assemble(assets_root, workspace, args.propertyaux_bridge, args.with_gtk2,
+                                detail_viewer=args.detail_viewer, build_dir=args.build_dir)
+        validate_detail_stage(stage)
+        helpers = stage_detail_viewers(stage)
+        if install_root == pathlib.Path("/") and helpers:
+            require_detail_runtime(install_root)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not args.apply:
@@ -436,6 +533,9 @@ def main():
             print("DRY-RUN: no system files, package database, Fcitx profile, or session settings changed")
             print(f"DRY-RUN: source ATOKX3={assets_root / 'ATOKX3'}")
             print(f"DRY-RUN: source atokx3up2={assets_root / 'atokx3up2'} (allowlisted core/de only)")
+            if helpers:
+                print(f"DRY-RUN: Qt detail viewer={helpers[0].relative_to(stage)} "
+                      "(requires the 64-bit Qt6 Widgets runtime; no packages are installed)")
             print(f"DRY-RUN: destination root={install_root}; files={len(files)}")
             print("DRY-RUN: Fcitx input method selection remains per-user")
             for relative in files:

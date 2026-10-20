@@ -20,6 +20,12 @@
 #ifndef ATOK_DEFAULT_GUI_PYTHON
 #define ATOK_DEFAULT_GUI_PYTHON "/usr/bin/python3"
 #endif
+// Installed standalone detail viewer.  The explicit ATOK_FCITX_DETAIL_HELPER
+// override stays available for isolated trials; otherwise the addon option
+// enables this installed artifact through the same safety check.
+#ifndef ATOK_DEFAULT_DETAIL_VIEWER
+#define ATOK_DEFAULT_DETAIL_VIEWER "/usr/lib/atokx3/atok-detail-viewer"
+#endif
 
 namespace atok {
 namespace {
@@ -144,6 +150,9 @@ Engine::Engine(fcitx::Instance *instance)
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     traceLifecycle_ = trace && std::string_view(trace) == "1";
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
+        // The environment override is the existing isolated-test opt-in.  It
+        // is intentionally independent of the persisted addon option.
+        detailEnvExplicit_=true;
         detailBridge_=std::make_unique<DetailBridge>(instance_->eventLoop());
         if (!detailBridge_->start(helper)) { detailBridge_.reset(); FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled"; }
     }
@@ -334,6 +343,7 @@ void Engine::setConfig(const fcitx::RawConfig &raw) {
     }
     config_=next; kanaLayout_=std::move(layout); layoutConfigValid_=true;
     kanaMode_=config_.kanaMode.value();
+    syncDetailFeature();
     FCITX_INFO() << "ATOK connector kana keymap updated; ATOK input mode unchanged";
 }
 void Engine::reloadConfig() {
@@ -347,6 +357,7 @@ void Engine::reloadConfig() {
     kanaMode_=config_.kanaMode.value();
     if (layoutConfigValid_) kanaLayout_=std::move(layout);
     else FCITX_ERROR() << "ATOK connector custom keymap unavailable: " << error;
+    syncDetailFeature();
 }
 void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::EventType type) {
     if (!traceLifecycle_ || !ic) return;
@@ -369,20 +380,95 @@ void Engine::clearPanel() {
 void Engine::invalidateDetail(bool hide) {
     ++compositionGeneration_; detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
     latestSnapshotValid_=false;
+    detailQueryPending_=false; detailQueryRetries_=0;
+    if (detailQueryTimer_) detailQueryTimer_->setEnabled(false);
     if (hide && detailBridge_ && detailBridge_->enabled())
         detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
 }
-void Engine::maybeQueryDetail(const Request &q) {
-    if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
-        q.epoch!=epoch_ || !active_ || resetChecking_ || !created_ || session_!=q.session ||
-        !client_.alive() || client_.busy() || !latestSnapshotValid_ || !latestSnapshot_.focused ||
-        !latestSnapshot_.visible || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>latestSnapshot_.total ||
-        latestSnapshot_.ordinal>65535 || latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
+void Engine::syncDetailFeature() {
+    // The explicit environment helper owns the lifecycle in isolated trials.
+    if (detailEnvExplicit_) return;
+    if (!config_.showExampleWindow.value()) {
+        if (detailBridge_) {
+            // Send the last hide before closing the helper's stdin.  The
+            // bridge performs a non-blocking fd close and a bounded detached
+            // reap, so disabling the option never blocks the Fcitx loop.
+            invalidateDetail(true);
+            detailBridge_.reset();
+        }
+        return;
+    }
+    if (detailBridge_ && detailBridge_->enabled()) return;
+    detailBridge_.reset();
+    auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
+    if (!bridge->start(ATOK_DEFAULT_DETAIL_VIEWER)) {
+        // A missing, unsafe or otherwise unstartable helper disables only the
+        // optional detail window; normal input remains untouched.
+        FCITX_WARN() << "ATOK installed detail viewer unavailable or unsafe; detail view disabled";
+        return;
+    }
+    detailBridge_=std::move(bridge);
+}
+void Engine::scheduleDetailRetry() {
+    if (detailQueryPending_) return;
+    detailQueryPending_=true;
+    detailPendingEpoch_=epoch_;
+    detailPendingSession_=session_;
+    detailPendingOrdinal_=latestSnapshot_.ordinal;
+    detailPendingGeneration_=compositionGeneration_;
+    detailQueryRetries_=0;
+    // Recreate a completed one-shot source instead of relying on re-enabling
+    // it while it is being removed from the event loop.
+    detailQueryTimer_.reset();
+    detailQueryTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+        fcitx::now(CLOCK_MONOTONIC)+1000,0,[this](fcitx::EventSourceTime *event,uint64_t) {
+            if (!detailQueryPending_) return false;
+            if (epoch_!=detailPendingEpoch_ || session_!=detailPendingSession_ ||
+                !detailBridge_ || !detailBridge_->enabled() || !active_ || resetChecking_ || !created_ ||
+                !latestSnapshotValid_ || !latestSnapshot_.focused || !latestSnapshot_.visible ||
+                latestSnapshot_.ordinal!=detailPendingOrdinal_ ||
+                compositionGeneration_!=detailPendingGeneration_ ||
+                !context_.get() || !context_.get()->hasFocus()) {
+                detailQueryPending_=false; detailQueryRetries_=0; return false;
+            }
+            if (client_.busy()) {
+                // Normally this is only the local pass-through callback for
+                // the press's key release.  A heartbeat can race too; retry a
+                // bounded number of times without changing the generation.
+                if (++detailQueryRetries_>32) {
+                    detailQueryPending_=false; detailQueryRetries_=0; return false;
+                }
+                event->setTime(fcitx::now(CLOCK_MONOTONIC)+1000); event->setOneShot(); return true;
+            }
+            detailQueryPending_=false; detailQueryRetries_=0;
+            issueDetailQuery();
+            return false;
+        });
+}
+void Engine::issueDetailQuery() {
+    if (!detailBridge_ || !detailBridge_->enabled() || !client_.alive() || client_.busy() ||
+        !active_ || resetChecking_ || !created_ || !session_ || !latestSnapshotValid_ ||
+        !latestSnapshot_.focused || !latestSnapshot_.visible || !latestSnapshot_.ordinal ||
+        latestSnapshot_.ordinal>latestSnapshot_.total || latestSnapshot_.ordinal>65535 ||
+        latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
         !context_.get() || !context_.get()->hasFocus()) return;
     const auto ticket=++compositionGeneration_;
     detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_; detailReplySeen_=false; pendingDetail_=DetailData{};
     Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
     if (!client_.enqueue(std::move(detail))) detailTicket_=0;
+}
+void Engine::maybeQueryDetail(const Request &q) {
+    if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
+        q.epoch!=epoch_ || !active_ || resetChecking_ || !created_ || session_!=q.session ||
+        !client_.alive() || !latestSnapshotValid_ || !latestSnapshot_.focused ||
+        !latestSnapshot_.visible || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>latestSnapshot_.total ||
+        latestSnapshot_.ordinal>65535 || latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
+        !context_.get() || !context_.get()->hasFocus()) return;
+    // The press transaction's DONE can arrive while its release callback is
+    // still queued as local work.  Waiting for the event loop to drain that
+    // work keeps the query on the same snapshot and avoids pump re-entry.
+    if (client_.busy()) { scheduleDetailRetry(); return; }
+    issueDetailQuery();
 }
 void Engine::showCandidates(const SnapshotData &state) {
     ++candidateGeneration_;
@@ -664,7 +750,10 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
-    invalidateDetail(true);
+    // A real key release is pass-through only.  It must not discard a
+    // description that is already being fetched for the press's snapshot;
+    // presses, lookups, focus loss and resets still invalidate normally.
+    if (!event.isRelease()) invalidateDetail(true);
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
         (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down ||

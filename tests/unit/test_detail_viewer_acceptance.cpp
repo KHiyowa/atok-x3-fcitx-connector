@@ -17,6 +17,8 @@ int main(int argc,char **argv)
     QApplication app(argc,argv);
     Viewer viewer;
     assert(!viewer.isVisible());
+    assert(viewer.windowTitle().contains(QStringLiteral("ATOK")));
+    assert(viewer.minimumWidth()>=320 && viewer.minimumHeight()>=160);
     assert(viewer.testAttribute(Qt::WA_ShowWithoutActivating));
     viewer.message(display(1));
     auto *browser=viewer.findChild<QTextBrowser*>(); assert(browser);

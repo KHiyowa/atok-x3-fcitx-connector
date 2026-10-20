@@ -8,8 +8,9 @@
   同音語本文はplain text、電子辞典本文は明示した `atok` 形式として区別し、通常コメントをHTMLへ読み替えない。
 - workerに任意AUX操作を公開せず、通常role専用の読み取り要求17／応答107で選択中の同音語用例だけを取得する。
   既存IPC v3のsnapshotとcommentsは変更しない。旧workerは要求17を拒否する。
-- Fcitx側の接続は `ATOK_FCITX_DETAIL_HELPER` を明示した試作に限定する。既定無効で、配布payloadへの同梱や
-  ホスト設定変更は行わない。詳細なviewer通信は [detail-viewer-protocol.md](detail-viewer-protocol.md)。
+- Fcitx側の接続は既定無効。viewerを含む配布物では標準アドオン設定 `ShowExampleWindow` から有効化できる。
+  `ATOK_FCITX_DETAIL_HELPER` の明示指定は開発試験向けに残す。ホスト導入・設定変更は行わない。
+  詳細なviewer通信は [detail-viewer-protocol.md](detail-viewer-protocol.md)。
 - 電子辞典の実本文2件は管理外の取得証跡を使って描画を検証する段階。本番workerからの電子辞典本文転送・
   辞典切り替えは未実装。静止判定のモデル試験を、実LEからの1秒自動取得成功と扱わない。
 - native Waylandの候補窓横への配置、hover、実デスクトップのfocus保持は未検証。別窓への移行が実環境で

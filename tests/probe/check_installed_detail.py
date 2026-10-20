@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Real LE -> installed Fcitx -> Qt detail viewer, private Docker Xvfb only."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import uuid
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'tools/probe'))
+import run_installed_gtk2 as r
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('addon','worker','viewer','bridge','external','output-dir'):
+        p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--image',default='atok-installed-detail:resolute')
+    args=p.parse_args()
+    out=args.output_dir.resolve();out.mkdir(parents=True,mode=0o700,exist_ok=False);out.chmod(0o700)
+    private=out/'private';private.mkdir(mode=0o700)
+    probe=private/'probe';probe.mkdir(mode=0o700)
+    work=out/'work';work.mkdir(mode=0o700)
+    stage=work/'stage';install=work/'install-root';install.mkdir(mode=0o755)
+    paths=r.parse_install_paths(args.addon.parent/'atokx3-install-paths.txt')
+    lib=paths['LIBDIR'];data=paths['FCITX_DATA_DIR'];addon_dir=paths['FCITX_ADDON_DIR']
+    mounts=r.controller_mounts([(str(ROOT),True),(str(args.external.resolve()),True),
+        (str(args.addon.resolve().parent),True),(str(args.worker.resolve().parent),True),
+        (str(args.viewer.resolve().parent),True),(str(args.bridge.resolve()),True),(str(out),False)])
+    # Keep the installer's approved /tmp/opencode gate intact while storing
+    # large evidence outside the full host /tmp tmpfs.
+    alias=Path('/tmp/opencode/detail-controller-'+uuid.uuid4().hex[:10])
+    mounts.append((str(work),str(alias),False))
+    controller_stage=alias/'stage';controller_install=alias/'install-root'
+    controller=lambda cmd:r.run_in_controller('atok-x3-test:bookworm',mounts,cmd)
+    stage_cmd=['python3',str(ROOT/'tools/package/stage_runtime.py'),str(args.external.resolve()),str(controller_stage),
+        '--addon',str(args.addon.resolve()),'--worker',str(args.worker.resolve()),
+        '--detail-viewer',str(args.viewer.resolve()),'--lib-dir',lib,'--data-dir',paths['DATADIR'],
+        '--fcitx-addon-dir',addon_dir,'--fcitx-data-dir',data,'--with-gtk2',
+        '--propertyaux-bridge',str(args.bridge.resolve())]
+    (out/'stage.log').write_text(controller(stage_cmd))
+    (out/'install.log').write_text(controller(['python3',str(ROOT/'tools/package/install_system.py'),
+        '--root',str(controller_install),'--stage',str(controller_stage),'--apply']))
+    home=install/'home/probe';home.mkdir(parents=True,mode=0o700)
+    config=home/'.config/fcitx5/conf';config.mkdir(parents=True,mode=0o700)
+    (config/'atokx3.conf').write_text('ShowExampleWindow=True\n')
+    store=home/'.local/share/atokx3/le-store';assert not store.exists()
+    # Test-only observer enrichment: preserve every payload for independent
+    # snapshot/detail diagnosis without changing any relayed byte or production file.
+    proxy_source=(ROOT/'tools/probe/native_worker_proxy.py').read_text()
+    marker="'request': request, 'session': session}"
+    assert proxy_source.count(marker)==1
+    (probe/'native_worker_proxy.py').write_text(proxy_source.replace(marker,
+        "'request': request, 'session': session, 'payload_hex': payload.hex()}"))
+    shutil.copy2(ROOT/'tools/probe/native_xim_entry.c',probe/'native_xim_entry.c')
+    (probe/'native-worker-proxy').write_text(r.proxy_wrapper_script(lib+'/atokx3/atok-worker'))
+    (probe/'native-worker-proxy').chmod(0o755)
+    (probe/'profile').write_text('[Groups/0]\nName=Detail test\nDefault Layout=us\nDefaultIM=atokx3\n'
+        '[Groups/0/Items/0]\nName=keyboard-us\nLayout=\n[Groups/0/Items/1]\nName=atokx3\nLayout=\n'
+        '[GroupOrder]\n0=Detail test\n')
+    (private/'bootstrap.sh').write_text(r.bootstrap_script())
+    (private/'passwd').write_text('root:x:0:0:root:/root:/bin/sh\nprobe:x:1000:1000:probe:/home/probe:/bin/sh\n')
+    name='atok-detail-accept-'+uuid.uuid4().hex[:10]
+    command=['docker','run','--rm','--init','--pull=never','--name',name,'--network=none','--read-only',
+        '--user=1000:1000','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--memory=1g',
+        '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=256m,uid=1000,gid=1000',
+        '--tmpfs=/run:rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=700','--env=LANG=C.UTF-8']
+    for relative,target in [(addon_dir+'/atokx3.so',addon_dir+'/atokx3.so'),
+        (data+'/addon/atokx3.conf',data+'/addon/atokx3.conf'),
+        (data+'/inputmethod/atokx3.conf',data+'/inputmethod/atokx3.conf'),(lib+'/atokx3',lib+'/atokx3'),
+        ('/usr/lib/iiim/le/atokx3','/usr/lib/iiim/le/atokx3'),('/opt/atokx3','/opt/atokx3'),
+        ('/etc/opt/atokx3','/etc/opt/atokx3'),(paths['DATADIR']+'/atokx3',paths['DATADIR']+'/atokx3')]:
+        command+=['--mount',f'type=bind,source={install/relative.lstrip("/")},target={target},readonly']
+    for source,target,ro in [(home,'/home/probe',False),(out,'/evidence',False),(probe,'/probe',True),
+        (private/'passwd','/etc/passwd',True),(private/'bootstrap.sh','/bootstrap/run.sh',True)]:
+        command+=['--mount',f'type=bind,source={source},target={target}'+(',readonly' if ro else '')]
+    command+=['--entrypoint=/bin/sh',args.image,'/bootstrap/run.sh']
+    (out/'command.json').write_text(json.dumps(command,indent=2))
+    result={'pass':False,'host_home_used':False,'host_display_used':False,'fresh_store':True}
+    process=subprocess.Popen(command,stdout=(out/'container.log').open('wb'),stderr=subprocess.STDOUT)
+    try:
+        r.wait_for(lambda:(private/'dbus.address').exists(),30,'private desktop',process=process)
+        inspected=json.loads(subprocess.check_output(['docker','inspect',name],text=True))[0]
+        (out/'inspect.json').write_text(json.dumps(inspected,indent=2))
+        assert inspected['HostConfig']['NetworkMode']=='none' and inspected['HostConfig']['ReadonlyRootfs']
+        assert inspected['Config']['User']=='1000:1000'
+        assert all(not m['RW'] for m in inspected['Mounts'] if m['Destination'] in
+            ('/opt/atokx3','/etc/opt/atokx3','/usr/lib/iiim/le/atokx3',lib+'/atokx3'))
+        env=r.desktop_env(private)
+        def call(*cmd,check=True):return r.docker_exec(name,list(cmd),env=env,check=check)
+        def windows(pattern):return call('xdotool','search','--onlyvisible','--name',pattern,check=False).stdout.split()
+        def entry_text():
+            try:return json.loads((private/'entry.json').read_text())['text']
+            except (OSError,ValueError,KeyError):return None
+        r.wait_for(lambda:'Loaded addon atokx3' in r.read_text(out/'fcitx.log'),30,'installed addon',process=process)
+        call('sh','-c','export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig; '
+            'gcc -m32 /probe/native_xim_entry.c $(pkg-config --cflags --libs gtk+-2.0) -o /run/atok/entry')
+        call('sh','-c','GTK_IM_MODULE=xim XMODIFIERS=@im=fcitx /run/atok/entry /evidence/private/entry.json '
+            '>/evidence/entry.log 2>&1 &')
+        r.wait_for(lambda:windows('^ATOK native entry$'),20,'XIM entry')
+        entry=windows('^ATOK native entry$')[0]
+        call('xdotool','windowactivate','--sync',entry)
+        call('sh','-c','fcitx5-remote -o; fcitx5-remote -s atokx3')
+        r.wait_for(lambda:r.normal_session_ready(r._frames(private)),25,'real native worker')
+        focus=call('xdotool','getwindowfocus').stdout.strip()
+        call('xdotool','type','--clearmodifiers','--delay','80','taishou')
+        call('xdotool','key','space','space','End')
+        r.wait_for(lambda:windows('ATOK.*用例'),15,'real Qt detail window')
+        detail=windows('ATOK.*用例')[0]
+        assert call('xdotool','getwindowfocus').stdout.strip()==focus,'show stole input focus'
+        frames=r._frames(private)
+        assert any(f['type']==107 for f in frames)
+        assert not any(f['type']==102 for f in frames),'display committed preedit'
+        call('sh','-c',f'xwd -silent -id {detail} | xwdtopnm 2>/dev/null | pnmtopng > /evidence/detail-window.png')
+        call('sh','-c','xwd -silent -screen -root | xwdtopnm 2>/dev/null | pnmtopng > /evidence/detail-screen.png')
+        call('xdotool','mousemove','--window',detail,'200','150','click','4')
+        assert call('xdotool','getwindowfocus').stdout.strip()==focus,'scroll stole input focus'
+        assert entry_text()=='','description leaked into entry'
+        call('xdotool','key','Return')
+        r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on commit')
+        r.wait_for(lambda:bool(entry_text()),10,'real entry commit')
+        frames=r._frames(private);commits=[f['text'] for f in frames if f['type']==102]
+        assert not any(f['direction']=='client_to_worker' and f['type']==11 for f in frames),'unexpected settings save'
+        assert len(commits)==1 and commits[0]==entry_text()
+        detail_requests={f['request'] for f in frames if f['direction']=='client_to_worker' and f['type']==17}
+        assert not any(f['request'] in detail_requests and f['type'] in (102,103) for f in frames)
+        call('xdotool','type','--clearmodifiers','--delay','80','taishou')
+        call('xdotool','key','space','space','End')
+        r.wait_for(lambda:windows('ATOK.*用例'),10,'second detail display')
+        call('xdotool','key','Escape')
+        r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on cancel')
+        assert len([f for f in r._frames(private) if f['type']==102])==1
+        result.update({'gui_pass':True,'commit':commits[0],'focus_preserved_on_show_and_scroll':True,
+            'detail_requests':len(detail_requests),'entry_frontend':'GTK2 XIM','display_backend':'X11 Xvfb/openbox',
+            'native_wayland_verified':False})
+    except BaseException as error:
+        result['error']=repr(error)
+        try:
+            r.docker_exec(name,['sh','-c','xwd -silent -screen -root | xwdtopnm 2>/dev/null | pnmtopng > /evidence/failure-screen.png'],
+                env=r.desktop_env(private),check=False)
+        except Exception:pass
+        raise
+    finally:
+        (private/'stop').touch()
+        try:process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            subprocess.run(['docker','stop','--time=2',name],check=False,capture_output=True)
+            process.wait(timeout=15)
+        (out/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+    before={str(f.relative_to(store)):f.read_bytes() for f in store.rglob('*') if f.is_file()}
+    assert before,'real native worker did not leave a populated private store'
+    (out/'uninstall.log').write_text(controller(['python3',str(ROOT/'tools/package/install_system.py'),
+        '--root',str(controller_install),'--uninstall','--apply']))
+    assert before=={str(f.relative_to(store)):f.read_bytes() for f in store.rglob('*') if f.is_file()}
+    assert not (install/lib.lstrip('/')/'atokx3/atok-detail-viewer').exists()
+    result.update({'pass':True,'uninstall_preserves_store':True})
+    (out/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+    print('PASS installed detail window: actual LE, Fcitx, Qt, focus, commit/cancel, uninstall preserves store',out)
+
+
+if __name__=='__main__':main()

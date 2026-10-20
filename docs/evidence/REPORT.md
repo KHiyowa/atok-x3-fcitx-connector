@@ -5437,3 +5437,94 @@ source review＋Docker build＋CLI／純正GUI検証を行った。**他codec-3 
   次に修正へ進むならclient consumer／fallback codecを絞って確認し、独立したREDとGUI受入を作る。
 - 省入力の修正、ユーザー設定の復元・書換え、commit／push／導入は行っていない。
   この追加解析sessionは完了し、現在動作中のbackground解析はない。
+
+## 2026-10-20 用例窓を実機で試すための配布・設定接続
+
+### 対象と追加実装
+
+- 利用者が用例窓を実機で動かせる段階への実装を依頼。まず同音語・手動Endを対象とし、
+  電子辞典の取得／切替、1秒自動取得、hover、省入力修正は今回の対象外とした。
+  ホストへの導入、永続環境変数変更、実デスクトップ入力は実施しない。
+- 親がpackage／configured Engine／実ViewerのREDを追加し、Dockerで失敗確認後coderへ委譲した。
+  packageには任意helper artifactのstage、外部build root、manifest install/uninstall連携を追加。
+  sourceや製品資産をgitへコピーせず、既存GTK2 mandatory／writer gateは維持した。
+- Fcitx標準設定 `ShowExampleWindow`（日本語label、既定false）でinstalled helperを有効化できる。
+  環境変数による試験opt-inは独立して残すが、通常利用では不要。idle時の設定切替と永続化を確認。
+  無効時はhelperもGET_DETAILも使わない。helper不在・停止は入力全体の停止として扱わない。
+- viewerに識別可能なtitle、初期560x420・最小360x220を追加。×でhelperを終了せずhideし、
+  正規displayで再表示する。NoFocus／非active属性、全resource拒否・限定HTML等は維持。
+  同担当のXvfb/openbox実viewer smokeでは、別のxclockのfocus保持、WM close後の再表示、EOF exit0を確認した。
+- `Dockerfile.detail` へ `installed-runtime` stageを追加し、Qt6 Widgets／xcb・Wayland QPA plugin／
+  日本語fontを持つproduct-free `atok-installed-detail:resolute` を作成。開発依存の取得はDocker内のみ。
+  pluginの存在をnative Waylandの実入力成功とは扱わない。
+
+### 配布・単体の確認と実GUIで見つけたRED
+
+- 親Debug full CTestは、この段階で28/28PASS。出力
+  `/var/tmp/atok-detail-installed-parent-build-20261020-01/`。
+  親が実bundle builderも外部出力で実行し、Release addon／viewer／i386 worker／GTK2 bridgeを作成した。
+  `/var/tmp/atok-detail-installed-parent-bundle-20261020-01/build.log`、repo build/は更新しない。
+- Qt runtime preflightの初版はSONAMEのsubstringだけを照合し、i386-onlyやwrong suffixも通る欠陥を親REDで検出。
+  exact SONAMEとx86-64 ABIへ修正し、他arch／lib32偽装／欠落／ldconfig失敗も拒否する回帰を追加した。
+  依存パッケージを導入する検査ではない。親の最終Pythonはこの段階で202/202PASS（17.233s）。
+- bundle builderはviewerを指定しない場合もCMake OFFを明示する。既存出力に残る古いhelperは勝手に削除しないため、
+  検証・配布には新しいbuild rootを使う。system assemblyはそのbuild rootのhelperを検出してstageする。
+- 親の実GUI REDは `tests/probe/check_installed_detail.py`。
+  実assetsのstage→隔離installer→実Fcitx→i386 GTK2 XIM入力→実LE→Qt窓を、private Xvfb/openboxで通す。
+  runtimeへsource repoはmountせず、network none・製品ro・UID1000・fresh HOME/store・private D-Busを維持。
+- -01はinstallerの「alternate rootは/tmp/opencode以下」のguardでGUI起動前に停止した。
+  guardを緩めず、以後はcontroller内の `/tmp/opencode` に親所有の新規scratchをbindし、
+  hostの満杯/tmpを使わずに既存承認のroot制約を維持した。
+- -02／-03では実キー列 `taishou`→Space→Space→Endから用例本文が得られても新窓が出ず、
+  `GET_DETAIL` の受信途中や完了直後に実KeyReleaseがticket／snapshot有効性を破棄する不具合を検出した。
+  もう一方のタイミングでは、KEY DONE時にlocal releaseキューがあり、照会を予約し損ねた。
+  旧headless試験はpressだけだったため見逃したもので、LEやQt runtimeの故障とは扱わない。
+- 親が `--release`（150ms遅延reply中にrelease）／`--release-fast`（press直後にreleaseキュー）のREDを追加し、
+  両方で `no structured detail delivered to helper` を独立確認してEngine担当へ再委譲した。
+  -03は全wire payloadhexと画面を記録。元のbyte-transparent proxyの**試験用コピーの観測だけ**を拡張し、
+  wireの変更・応答捏造・製品patch・Endの自動注入は行わない。
+  証跡: `/var/tmp/atok-detail-installed-parent-gui-20261020-{01,02,03}/`。保存済み失敗記録は削除・上書きしない。
+
+本追記前のREPORT先頭514437 bytes、SHA256
+`98f66ac6636e679d6df3cd313dac3b68cb585dfbf61cf1ce73a0098869c8708c` を保全する。
+
+### 最終: KeyRelease修正後のRelease配布物で実LE／実Fcitx／実Qt受入PASS
+
+- Engineは通常のKeyReleaseだけでは用例の世代を無効化しないよう修正した。押下・LOOKUP・focus喪失・
+  reset／destroy等の無効化は維持。KEY DONE時にlocal release等が残る場合はone-shot timerで再予約し、
+  epoch／session／ordinal／入力世代を照合してから最新状態を一度だけ照会する。
+  retryは上限付き、heartbeatからの照会や世代変更、enqueueLocalからのpump再入は行わない。
+- 親は別の新規Debug buildでfull CTest **31/31 PASS（32.29s）** を独立確認。
+  `/var/tmp/atok-detail-installed-parent-final-20261020-01/ctest-final.log`。
+  release2種・configured ON/OFF・stale・helper crash／旧worker・actual viewer windowを含む。
+  Qt OFF full26/26、detail-engine ASan／UBSan8/8は担当の検証（leak検査無効）。
+  親の最終Pythonも **202/202 PASS**、readonly FOP C suiteは同音語export／role／既存設定回帰を含めPASS。
+- 親が実bundle builderを新規出力へ再実行した。最終Release配布物は
+  **`/var/tmp/atok-detail-installed-parent-bundle-20261020-02/`**。
+  - addon SHA256 `9fdf9dfb9b6de727deeb148d4e5ed6f0a95ddd31a32b7c541ef635126ad4e848`
+  - viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`
+  - worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`
+  Debugのunitだけでなく、このRelease成果物をstage／installして実GUIへ接続した。
+- 実GUIの最終受入は **`/var/tmp/atok-detail-installed-parent-gui-20261020-04/`**、
+  別のfresh HOME/storeでの独立した再実行 **`…-05/`** の両方でPASS。
+  - stageへhelperを含め、installerで私有rootへ導入してから、runtimeへinstalled payloadをro mount。
+  - private Fcitx設定 `ShowExampleWindow=True` を使用。helper pathやnative-enableの手動opt-inは与えず、
+    CMake既定のinstalled helperとinstalled native worker経路を使った（workerのみbyte-transparent観測proxy経由）。
+  - 実GTK2 XIMへXTestで `taishou`、Space、Space、Endを送り、選択中「対照」の意味・用例が実Qt窓へ表示された。
+    親が -04の `detail-window.png`／`detail-screen.png` の実画素・日本語を確認した。
+  - 窓表示／ホイール操作の前後でXのinput focusが元entryのまま。説明表示中はCOMMITなし、entry本文は空。
+    Returnで選択語だけが1回確定し、窓は非表示。再度表示してEscapeで非表示、追加COMMITなし。
+  - GET_DETAILのrequest IDにCOMMIT／FORWARDは結び付かず、純正設定Save type11も送信していない。
+    初回変換ではnoneと本文の2回の詳細照会があり、表示は実kind1の完了後だけ。
+  - runtime終了後のuninstallでhelperが消え、生成済みの私有store全ファイルの内容が保たれた。
+  - `result.json` は `pass=true`、`gui_pass=true`、`commit=対照`、focus保持・store保持がtrue。
+    network none・readonly rootfs・UID1000・製品／helper payload roは `inspect.json` でassertした。
+- これで「実LEの取得」と「mock workerのQt描画」を別々に検証する段階から、
+  **実LE→installed Fcitx→実Qt窓の全経路**を通す段階へ進んだ。
+  ただし入力frontendはGTK2 XIM、表示はX11 Xvfb/openbox。実KWin／native Wayland／XWayland、
+  実ホーム・長期安定性・任意アプリの成功へは一般化しない。
+- 利用者向け手順は `docs/detail-window-desktop-test.md`。Fcitx側のアドオン設定から有効化し、
+  実機のnative WaylandとXWaylandを分けて手動確認する。設定の無効化と中止条件も記載した。
+  既存の候補コメントは残す。電子辞典・自動取得・省入力修正は引き続き対象外。
+- source/test/docsは未commit／未push、ホスト未導入。既存repo build/、`D AGENTS.md`、swap、
+  製品原本・実ユーザーデータ・入力設定・永続環境変数を変更しない。working-tree監査は既存swapのみ拒否した。

@@ -1,5 +1,37 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 用例窓の配布・Fcitx設定接続（隔離GUI受入PASS・未commit）
+
+- 利用者の依頼は「まず用例ウインドウを実機で動かせるところまで」。同音語・手動Endを対象に限定し、
+  電子辞典／省入力修正は触らない。ホスト導入や実デスクトップ操作は行わない。
+- `ShowExampleWindow`（既定false、日本語labelあり）をFcitxの標準アドオン設定へ追加。
+  有効時はCMakeの `${libdir}/atokx3/atok-detail-viewer` を安全検査して起動、idle時の無効化で閉じる。
+  従来の環境変数による開発用明示opt-inは独立して残る。
+- stageへ `--detail-viewer`、installerへ `--build-dir`／helper検出、bundle builderへ
+  `ATOK_BUNDLE_BUILD_DIR`／`ATOK_BUILD_DETAIL_VIEWER=1` を追加。Qtの自動導入はしない。
+  system-root preflightはi386 Qtをx86-64と誤認しないようSONAME／ABIを照合する。
+- viewerのtitle・560x420初期サイズ・最小360x220を追加。WMの×はhideのみとし、次のdisplayで再表示。
+  `Dockerfile.detail --target installed-runtime` から `atok-installed-detail:resolute` を作成済み。
+- 最終の親Debug full CTest **31/31**、親Python **202/202**、readonly C suite PASS。
+  担当のQt OFFは26/26、ASan/UBSanのdetail-engine系8/8（leak検査無効）。
+  実GUI E2Eで見つけたKeyReleaseによるticket破棄とlocal queue待ちで照会を予約し損ねる不具合は修正済み。
+  `--release`／`--release-fast` を追加し、releaseでは世代を変更せず、必要ならone-shot timerで最新状態を再照会する。
+- 最終親Release bundle: **`/var/tmp/atok-detail-installed-parent-bundle-20261020-02/`**。
+  addon SHA256 `9fdf9dfb9b6de727deeb148d4e5ed6f0a95ddd31a32b7c541ef635126ad4e848`、
+  viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`、
+  worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`。
+  親の独立Debug build／試験logは `/var/tmp/atok-detail-installed-parent-final-20261020-01/`。
+  実GUIの失敗証跡は `/var/tmp/atok-detail-installed-parent-gui-20261020-{01,02,03}/`。
+  -01はinstallerのroot制約で起動前停止。gateは緩めず、以後controller内の `/tmp/opencode` aliasへ
+  私有scratchをbindし、host `/tmp` 満杯を回避。-03には全payloadhexとfailure-screenを保存した。
+- **実GUIの最終受入は -04／-05 の2回ともPASS**（同prefixの新規dir）。
+  実bundleの隔離install→実Fcitx→実LE→実Qt窓で「対照」の本文を表示。表示／ホイール時の入力先focus保持、
+  説明表示でcommitなし、Returnは選択語だけ1回、Escapeで非表示、再表示、uninstall後store保持を確認した。
+  -04の `detail-window.png`／`detail-screen.png` は親が実画素と日本語を確認済み。
+- 実LE→installed Fcitx→実Qtの受入testは `tests/probe/check_installed_detail.py`。
+  手動確認は `docs/detail-window-desktop-test.md`。実KWin/native Wayland/XWaylandは利用者の確認領域。
+  source/test/docsは未commit、HEAD `c681480`、既存 `D AGENTS.md`／swapとrepo build/は保持。
+
 ## 2026-10-20 省入力データの取得調査（修正未実装）
 
 - ユーザーの新依頼は2本: 省入力データで「乗換案内 駅名省入力データ」を追加しても再表示で空になる問題の

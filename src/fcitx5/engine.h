@@ -48,6 +48,9 @@ private:
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void invalidateDetail(bool hide);
     void maybeQueryDetail(const Request &);
+    void scheduleDetailRetry();
+    void issueDetailQuery();
+    void syncDetailFeature();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
     void openDicUT();
@@ -59,6 +62,9 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
+    // An explicit ATOK_FCITX_DETAIL_HELPER remains a test/opt-in override, so
+    // the persisted addon option must not silently replace or disable it.
+    bool detailEnvExplicit_=false;
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
     bool workerStarting_=false;
@@ -94,6 +100,16 @@ private:
     uint32_t detailExpectedOrdinal_=0;
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
+    // A completed press may still have local pass-through work (its key
+    // release) queued.  Defer one query until that work has drained instead
+    // of losing the description or refreshing an older snapshot.
+    std::unique_ptr<fcitx::EventSourceTime> detailQueryTimer_;
+    bool detailQueryPending_=false;
+    uint64_t detailPendingEpoch_=0;
+    uint32_t detailPendingSession_=0;
+    uint32_t detailPendingOrdinal_=0;
+    uint64_t detailPendingGeneration_=0;
+    int detailQueryRetries_=0;
     SnapshotData latestSnapshot_;
     bool latestSnapshotValid_=false;
     std::deque<DeferredKey> deferredKeys_;
