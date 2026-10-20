@@ -5678,3 +5678,38 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
    Ctrl付きキーの無条件素通しを修正方針として確定しない。
 
 本追記は利用者報告とソース上の調査候補の記録であり、原因特定・修正・実機成功の証明ではない。
+
+## 2026-10-20 VM実機報告：別窓用例が一瞬表示後に消える／表示寿命の仕様確認
+
+利用者がFcitx設定の「同音語用例を別ウインドウに表示」を有効にし、候補窓でEndを押して実機確認。
+別窓は一瞬表示するが、すぐ消える。対照として、別窓表示を無効にした場合は、通常の候補窓内に
+用例が正しく出る単語「対象」で試しているとのこと。したがって少なくとも今回の再現では、
+「対象」に用例データがないため表示されなかった、という説明では足りない。
+アプリ名、native Wayland／XWaylandの別、End後の候補移動・キー列、画面/log採取は未実施。
+
+報告時のソースは `bfe1035`（`feat: package and configure homonym detail window for desktop trials`）。
+現在のソースを読むと、実測画面ログはないものの、表示が消える経路と、実機で求める表示寿命の差が分かる。
+
+- `src/fcitx5/engine.cpp` の `keyEvent()` は各key pressで `invalidateDetail(true)` を呼び、viewerへhideを送る。
+  その後のKey／Lookup transactionからdetail queryを行い、用例replyが返ればdisplayする。
+- `src/worker/main.c:detail_reply()` は現在選択中候補に一致する用例があれば `kind=1`、なければ
+  `kind=0` を返す。`engine.cpp` のGetDetail `Done` handlerは、対象ordinalの有効なkind=1 reply以外で
+  `detailBridge_->hide(...)` を呼ぶ。
+- よって「対象」は通常UIでは用例ありでも、別窓側のdetail exportが異なる状態／タイミングで
+  kind=0を返す場合、先行display後のhideが送られる実装になっている。全キーpress時の先行hideもあり、
+  実機でどのhideが今回の瞬間表示を消したかは未確定。journalにもdetail show/hide単位の診断は見つからない。
+- 利用者が示した意図する仕様は次のとおり: (1) Endで一度表示した用例窓は候補窓を閉じるまで維持、
+  (2) 用例のある候補へカーソル移動すれば表示内容を更新、(3) 用例のない候補へ移動しても直前の本文を維持。
+  候補窓を閉じる／確定・取消し等のclose境界は開発側と具体化が必要。
+
+開発側の次の調査・修正候補:
+1. `display`／`hide` の送信理由とcomposition generation、候補ordinal、detail kindを個人データなしで
+   診断可能にし、End press/release、Lookup、detail reply、focus/resetの順序を実機ログで確認。
+2. 「表示中」状態をキーイベントごとの一時detail fetch状態から分離する。表示開始前の失敗は窓を出さず、
+   表示後はkind=0や取得失敗で既存本文を消さず、kind=1の有効な新候補だけ内容を差し替える。
+3. hideは候補窓close／確定／取消し／focus喪失など仕様上の終了条件へ限定し、候補変更操作で閉じない。
+   sequence raceで旧detailが新候補を上書きしない世代検査は維持する。
+4. 通常候補窓に用例が出る「対象」を正の対照として、別窓ON/OFF、End表示、用例あり候補間移動、
+   用例なし候補への移動、候補窓close/確定/取消しを分けたnative WaylandとXWaylandの受入を追加。
+
+本記録は利用者の実機報告とコード上の経路分析であり、特定hideの直接因果確定や修正済みの証明ではない。
