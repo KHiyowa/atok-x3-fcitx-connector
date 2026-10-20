@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Delayed native-startup peer; no product assets or real user data."""
+import os
 import pathlib
+import signal
 import socket
 import struct
 import time
@@ -62,6 +64,20 @@ try:
         elif kind not in (CREATE, FOCUS, STATE):
             raise ValueError("unexpected current worker request type %d" % kind)
         send(DONE, integers(0))
+        # Opt-in supervised-exit fixture: let the Engine observe a real EOF
+        # after a completed reply, either as a normal exit code or a signal.
+        action = os.environ.get("ATOK_TEST_MOCK_EXIT")
+        if kind == KEY and action:
+            peer.close()
+            listener.close()
+            path.unlink(missing_ok=True)
+            delay = int(os.environ.get("ATOK_TEST_MOCK_EXIT_DELAY_MS", "0")) / 1000
+            if delay:
+                time.sleep(delay)
+            if action == "signal":
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(1)
+            sys.exit(int(action))
 finally:
     peer.close()
     listener.close()

@@ -1790,6 +1790,67 @@ void installedPropertyMenuTest() {
           "installed GUI endpoint must be a private same-UID socket");
     std::cout << "PASS installed PropertyAux menu and private endpoint\n";
 }
+// The installed dictionary action must activate the standalone launcher with an
+// explicit dictionary tool selection and its own private endpoint; it may not
+// fall back to the fresh-trial argv or borrow the settings save capability.
+void installedDicutMenuActivationTest() {
+    char scratch[]="/tmp/opencode/atok-installed-dicut-XXXXXX";
+    check(mkdtemp(scratch),"installed dicut scratch");
+    const std::string base=scratch, runtime=base+"/runtime", data=base+"/data";
+    check(mkdir(runtime.c_str(),0700)==0 && mkdir(data.c_str(),0700)==0,"installed dicut private dirs");
+    const std::string launcher=base+"/atokx3-tool.py", capture=base+"/argv.txt";
+    const std::string worker=base+"/worker", le=base+"/le";
+    { std::ofstream file(launcher); file << "import sys\nopen('" << capture
+        << "','w').write('\\n'.join(sys.argv[1:])+'\\n')\n"; }
+    { std::ofstream file(worker); file << "#!/bin/sh\nexec /usr/bin/python3 \"" << ATOK_TEST_NATIVE_MOCK << "\" \"$@\"\n"; }
+    { std::ofstream file(le); file << "synthetic LE placeholder"; }
+    check(chmod(launcher.c_str(),0700)==0,"installed dicut launcher mode");
+    check(chmod(worker.c_str(),0700)==0,"installed dicut worker mode");
+    for (const char *key : {"ATOK_FCITX_ALLOW_ISOLATED","ATOK_FCITX_SOCKET","ATOK_AUX_SOCKET",
+                            "ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_PYTHON",
+                            "ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE",
+                            "ATOK_DICUT_LAUNCHER","ATOK_DICUT_SESSION","ATOK_DICUT_PYTHON",
+                            "ATOK_DICUT_ALLOW_INITIAL_VIEW"}) unsetenv(key);
+    setenv("XDG_RUNTIME_DIR",runtime.c_str(),1);
+    setenv("XDG_DATA_HOME",data.c_str(),1);
+    setenv("ATOKX3_NATIVE_WORKER",worker.c_str(),1);
+    setenv("ATOKX3_LE_MODULE",le.c_str(),1);
+    setenv("ATOKX3_GUI_LAUNCHER",launcher.c_str(),1);
+    setenv("ATOK_FCITX_ENABLE_NATIVE","1",1);
+    {
+        char arg0[]="atok-installed-dicut",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance);
+        auto *action=instance.userInterfaceManager().lookupAction("atokx3-dicut");
+        check(action,"installed dictionary menu must not require a fresh trial session");
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        int stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (stage==0) {
+                    auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    const bool attached=std::find(actions.begin(),actions.end(),action)!=actions.end();
+                    if (attached && !engine.busy()) { action->activate(&ic); stage=1; }
+                }
+                if (stage==1 && access(capture.c_str(),F_OK)==0) { instance.eventLoop().exit(); return false; }
+                timer->setNextInterval(1000000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),5000000);
+        std::ifstream input(capture); std::vector<std::string> argv; std::string line;
+        while (std::getline(input,line)) argv.push_back(line);
+        const std::string endpoint=runtime+"/atokx3/aux.sock";
+        check(argv==std::vector<std::string>({"--tool","dicut","--socket",endpoint,
+              "--owner-pid",std::to_string(getpid())}),
+              "installed dictionary action must launch the launcher with --tool dicut and its private endpoint");
+    }
+    unsetenv("ATOK_FCITX_ENABLE_NATIVE"); unsetenv("ATOKX3_NATIVE_WORKER");
+    unsetenv("ATOKX3_LE_MODULE"); unsetenv("ATOKX3_GUI_LAUNCHER");
+    std::filesystem::remove_all(base);
+    std::cout << "PASS installed dictionary action launches the standalone launcher with --tool dicut\n";
+}
 void nativeStartupTimeoutTest() {
     char scratch[]="/tmp/opencode/native-timeout-XXXXXX";
     check(mkdtemp(scratch),"native timeout scratch");
@@ -1850,6 +1911,71 @@ void nativeEngineStartupTest() {
     std::filesystem::remove_all(base);
     std::cout << "PASS actual Engine native startup: CREATE/FOCUS/AUX-capable mock and buffered key\n";
 }
+void nativeWorkerExitDiagnosticTest() {
+    struct Scenario { const char *action; const char *delay; int exitCode; int signal; };
+    for (const auto &scenario : {Scenario{"7",nullptr,7,0},Scenario{"signal",nullptr,-1,15},
+                                 Scenario{"9","250",9,0}}) {
+        const char *action=scenario.action;
+        char scratch[]="/tmp/opencode/native-exit-XXXXXX";
+        check(mkdtemp(scratch),"native exit scratch");
+        const std::string base=scratch, runtime=base+"/runtime", data=base+"/data";
+        check(mkdir(runtime.c_str(),0700)==0 && mkdir(data.c_str(),0700)==0,"native exit private dirs");
+        const std::string wrapper=base+"/worker", le=base+"/le";
+        { std::ofstream file(wrapper); file << "#!/bin/sh\nexec /usr/bin/python3 \"" << ATOK_TEST_NATIVE_MOCK << "\" \"$@\"\n"; }
+        { std::ofstream file(le); file << "synthetic LE placeholder"; }
+        check(chmod(wrapper.c_str(),0700)==0,"native exit mock executable");
+        unsetenv("ATOK_FCITX_ALLOW_ISOLATED"); unsetenv("ATOK_FCITX_SOCKET");
+        unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE"); unsetenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE");
+        setenv("ATOK_FCITX_ENABLE_NATIVE","1",1); setenv("ATOKX3_NATIVE_WORKER",wrapper.c_str(),1);
+        setenv("ATOKX3_LE_MODULE",le.c_str(),1); setenv("XDG_RUNTIME_DIR",runtime.c_str(),1);
+        setenv("XDG_DATA_HOME",data.c_str(),1); setenv("ATOK_IPC_DIAG","1",1);
+        setenv("ATOK_TEST_MOCK_EXIT",action,1);
+        if (scenario.delay) setenv("ATOK_TEST_MOCK_EXIT_DELAY_MS",scenario.delay,1);
+        else unsetenv("ATOK_TEST_MOCK_EXIT_DELAY_MS");
+        FILE *capture=tmpfile(); check(capture,"native exit capture");
+        int saved=dup(STDERR_FILENO); check(saved>=0,"save stderr");
+        check(dup2(fileno(capture),STDERR_FILENO)>=0,"redirect stderr");
+        std::string logs;
+        try {
+            {
+                char arg0[]="atok-native-exit",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+                fcitx::Instance instance(2,args); instance.initialize(); TestContext ic(instance.inputContextManager());
+                ic.focusIn(); Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+                fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+                fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
+                check(key.accepted(),"native exit key must be buffered during startup");
+                auto finish=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000000,0,
+                    [&](fcitx::EventSourceTime *,uint64_t) {
+                        check(!ic.commits.empty(),"native exit fixture must commit before exiting");
+                        instance.eventLoop().exit(); return false;
+                    });
+                run(instance.eventLoop(),2000000);
+            }
+            check(dup2(saved,STDERR_FILENO)>=0,"restore stderr"); close(saved);
+            std::rewind(capture); char buffer[512];
+            while (auto n=std::fread(buffer,1,sizeof(buffer),capture)) logs.append(buffer,n);
+            std::fclose(capture);
+        } catch (...) {
+            unsetenv("ATOK_IPC_DIAG"); unsetenv("ATOK_TEST_MOCK_EXIT");
+            unsetenv("ATOK_TEST_MOCK_EXIT_DELAY_MS");
+            dup2(saved,STDERR_FILENO); close(saved); std::fclose(capture); throw;
+        }
+        unsetenv("ATOK_IPC_DIAG"); unsetenv("ATOK_TEST_MOCK_EXIT");
+        unsetenv("ATOK_TEST_MOCK_EXIT_DELAY_MS");
+        check(logs.find("component=engine event=worker_exit context=failure observed=1")!=std::string::npos,
+              "Engine failure must reap the native worker");
+        if (scenario.signal) {
+            check(logs.find("signaled=1 signal="+std::to_string(scenario.signal))!=std::string::npos,
+                  "Engine failure must report the terminating signal");
+        } else {
+            check(logs.find("exited=1 exit_code="+std::to_string(scenario.exitCode))!=std::string::npos,
+                  "Engine failure must report the worker exit code");
+        }
+        unsetenv("ATOK_FCITX_ENABLE_NATIVE"); unsetenv("ATOKX3_NATIVE_WORKER"); unsetenv("ATOKX3_LE_MODULE");
+        std::filesystem::remove_all(base);
+    }
+    std::cout << "PASS native worker exit/signal diagnostics via actual Engine failure supervision\n";
+}
 int main(int argc, char **argv) {
     // Never read or write the caller's existing Fcitx configuration in tests.
     if (mkdir("/tmp/opencode",0700)<0 && errno!=EEXIST) {
@@ -1861,6 +1987,7 @@ int main(int argc, char **argv) {
     std::cout << std::unitbuf;
     try {
         if (argc==2 && std::string(argv[1])=="--installed-menu") { installedPropertyMenuTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--installed-dicut-menu") { installedDicutMenuActivationTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--native-startup-timeout") { nativeStartupTimeoutTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--check-kana-file") {
             KanaLayout layout; std::string error;
@@ -1890,7 +2017,7 @@ int main(int argc, char **argv) {
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
         propertyAuxMenuTest(); propertyAuxMenuTest(true);
-        nativeEngineStartupTest();
+        nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);

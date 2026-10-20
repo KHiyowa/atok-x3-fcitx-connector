@@ -104,8 +104,9 @@ def main():
     if args.with_gtk2:
         if args.propertyaux_bridge is None:
             raise ValueError("--with-gtk2 requires --propertyaux-bridge DIR")
-        if not client_tree.is_dir() or not (client_tree / "xaux/PropertyAux").is_file():
-            raise ValueError(f"GTK2 product GUI is missing: {client_tree / 'xaux/PropertyAux'}")
+        for name in ("PropertyAux", "DicUTAux"):
+            if not client_tree.is_dir() or not (client_tree / "xaux" / name).is_file():
+                raise ValueError(f"GTK2 product GUI is missing: {client_tree / 'xaux' / name}")
         no_symlinks(client_tree)
         bridge_arg = args.propertyaux_bridge.expanduser()
         for component in (bridge_arg.absolute(), *bridge_arg.absolute().parents):
@@ -143,8 +144,8 @@ def main():
         print(f"DRY-RUN: install Fcitx metadata under {destination / args.fcitx_data_dir.lstrip('/')}/ and kana XKB under {destination / args.data_dir.lstrip('/')}/atokx3/")
         print(f"DRY-RUN: install {worker} -> {destination / args.lib_dir.lstrip('/') / 'atokx3/atok-worker'}")
         if args.with_gtk2:
-            print(f"DRY-RUN: copy {client_tree} -> {destination / 'opt/atokx3/lib/client'}")
-            print(f"DRY-RUN: install GTK2 PropertyAux bridge and standalone launcher under {destination / args.lib_dir.lstrip('/') / 'atokx3'}")
+            print(f"DRY-RUN: copy {client_tree} -> {destination / 'opt/atokx3/lib/client'} (PropertyAux and DicUTAux)")
+            print(f"DRY-RUN: install GTK2 PropertyAux/DicUT bridge and standalone launcher under {destination / args.lib_dir.lstrip('/') / 'atokx3'}")
         print("DRY-RUN: Qt settings broker/client assets are not part of this package")
         print("DRY-RUN: no files written; no host path, package database, or Fcitx configuration accessed")
         return

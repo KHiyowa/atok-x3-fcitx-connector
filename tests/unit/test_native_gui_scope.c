@@ -8,6 +8,7 @@
 #include "../../src/worker/main.c"
 #undef main
 #include <assert.h>
+#include <sys/wait.h>
 #include "iml/iml_fop.h"
 
 static host_session native_session;
@@ -90,6 +91,10 @@ int main(void)
     host_file_function("_fop_basicfopset");
     peer=1; request_id=1; ipc_diag=0;
 
+    /* The new installed-native dictionary type must be named in diagnostics,
+     * not reported as an unknown wire type. */
+    assert(!strcmp(type_name(W_CREATE_NATIVE_DICUT),"CREATE_NATIVE_DICUT"));
+
     /* Normal input, kana Save, and DicUT operations are refused for this role. */
     unsigned char key[12]={0,0,0,65,0,0,0,97,0,0,0,0};
     wire_message k={W_KEY,1,1,12,key};
@@ -157,8 +162,9 @@ int main(void)
     int sfd=host_native_store_dup(); assert(sfd>=0);
     assert(mkdirat(sfd,"users",0700)==0);
     int ufd=openat(sfd,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(ufd>=0);
-    assert(mkdirat(ufd,"probe",0700)==0);
-    int pfd2=openat(ufd,"probe",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(pfd2>=0);
+    const char *user_name=host_account_name(); assert(user_name);
+    assert(mkdirat(ufd,user_name,0700)==0);
+    int pfd2=openat(ufd,user_name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); assert(pfd2>=0);
     int wfd=openat(pfd2,"atokx3.aen",O_WRONLY|O_CREAT|O_EXCL,0600); assert(wfd>=0);
     assert(write(wfd,profile,sizeof(profile)-1)==(ssize_t)(sizeof(profile)-1));
     close(wfd); close(pfd2); close(ufd); close(sfd);
@@ -168,5 +174,44 @@ int main(void)
     assert(dicset_profile_lookup(native_profile,"辞書セット１","辞書セット名称",&value)==0 &&
            value && !strcmp(value,"fixture-set"));
     dicset_profile_free(native_profile);
+    gui_role[0]=ROLE_NATIVE_DICUT;
+    native_dicut_enabled=1;
+    wire_message wrong_dic_index={W_DICUT_SET,1,1,(uint32_t)save_len,save};
+    expect_refused(&wrong_dic_index);
+    /* Index 5 carrying a PropertyAux family command is still a wrong shape for
+     * the native dictionary route: GET and SET both refuse it as E_STATE. */
+    uint32_t prop_family[]={4,0,0x04200003,0};
+    unsigned char wrong_family[64];
+    size_t wrong_family_len=aux_payload(wrong_family,5,prop_family,4,NULL,0);
+    wire_message wrong_family_get={W_DICUT_INITIAL,1,1,(uint32_t)wrong_family_len,wrong_family};
+    expect_refused(&wrong_family_get);
+    wire_message wrong_family_set={W_DICUT_SET,1,1,(uint32_t)wrong_family_len,wrong_family};
+    expect_refused(&wrong_family_set);
+    /* A dictionary context can never originate input output, including the
+     * installed native variant. Do not leak unexpected tool COMMITs to clients. */
+    pid_t child=fork(); assert(child>=0);
+    if (!child) {
+        gui_role[0]=ROLE_NATIVE_DICUT;
+        sent_count=0;
+        IMText empty={0};
+        output(&native_session,ATOK_COMMIT,&empty);
+        _exit(0);
+    }
+    int status=0;
+    assert(waitpid(child,&status,0)==child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status)==9);
+    /* The same fail-fast guard covers forwarded key output, not only a commit:
+     * a dictionary context can never originate client input output. */
+    child=fork(); assert(child>=0);
+    if (!child) {
+        gui_role[0]=ROLE_NATIVE_DICUT;
+        sent_count=0;
+        IMKeyEventStruct forward={.keyCode=65,.keyChar=97,.modifier=0};
+        output(&native_session,ATOK_FORWARD_KEY,&forward);
+        _exit(0);
+    }
+    status=0;
+    assert(waitpid(child,&status,0)==child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status)==9);
     return 0;
 }

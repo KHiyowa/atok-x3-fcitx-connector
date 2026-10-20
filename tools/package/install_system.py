@@ -155,14 +155,15 @@ def validate_gtk2_stage(stage):
     if not stat.S_ISREG(metadata_files[0].lstat().st_mode):
         raise ValueError("installed-gui.json must be a regular non-symlink file")
     installed_lib = metadata_files[0].parent
-    required = [stage / "opt/atokx3/lib/client/xaux/PropertyAux"] + [
+    required = [stage / "opt/atokx3/lib/client/xaux/PropertyAux",
+                stage / "opt/atokx3/lib/client/xaux/DicUTAux"] + [
         installed_lib / relative for relative in (
             "atokx3-tool.py", "gtk2/propertyaux-launcher",
             "gtk2/libiiimcf.so.3", "gtk2/libiiimp.so.1")]
     missing = [str(path.relative_to(stage)) for path in required
                if not path.exists() or not stat.S_ISREG(path.lstat().st_mode)]
     if missing:
-        raise ValueError("system install stage lacks required GTK2 PropertyAux files: " + ", ".join(missing))
+        raise ValueError("system install stage lacks required GTK2 PropertyAux/DicUT files: " + ", ".join(missing))
     layout = json.loads(metadata_files[0].read_text(encoding="utf-8"))
     bridge_dir = layout.get("bridge_dir")
     expected_bridge = "/" + str(installed_lib.relative_to(stage) / "gtk2")

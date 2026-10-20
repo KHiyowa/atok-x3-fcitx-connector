@@ -5,8 +5,9 @@
 The current source has an input-worker port and Fcitx/GTK2/DicUT trial tooling. The GTK2 PropertyAux
 settings GUI can now be selected into the package with `--with-gtk2 --propertyaux-bridge DIR` (see
 "GTK2 PropertyAux package contract" below); this is opt-in staging, not a claim that an installed
-desktop GUI works. The DicUT client is still available only through its explicitly isolated
-fresh-trial path and is not part of the installer package.
+desktop GUI works. As of 2026-10-19 the same package also includes DicUTAux, and the installed
+addon registers a dictionary action using the independent native DicUT role (wire type 16,
+explicit worker `--native-dicut`). The legacy fresh-trial route remains separate.
 Native startup/store integration and CMake install-path metadata generation have passed container
 checks. The native supervisor also passed real-LE CREATE/FOCUS/KEY/STOP in a fresh disposable store.
 Real installed-package GUI integration (installed launcher, native-store settings role, genuine GUI
@@ -14,15 +15,21 @@ Save) now passes inside a disposable container image (see "Reproduction" and the
 real-install section below): the genuine GTK2 PropertyAux settings GUI is driven over a private
 Xvfb by XTest events, saves a mode change, and the persisted mode is read back independently by the
 ordinary input session. That is a container-only check, not native Wayland/KWin, a real desktop, an
-existing user home, persistent dictionaries across an LE restart, or every settings item. The Fcitx
+existing user home, or every settings item. A separate installed-DicUT container check now covers
+registration, listing, conversion and listing again on a genuinely new worker using the same
+private store. The final strict acceptance also returns to the original application without
+recreating its process or window, checks input after context destruction and >10s idle, and
+observes actual product exit status 1 and worker status 0. Earlier runs that recreated the
+ordinary client do not prove that return path. The Fcitx
 Engine native-startup tests use a mock worker. The installed addon now selects native mode
 automatically once it safely detects the installed worker plus LE module (no
 desktop-environment edit is required); an explicit
 `ATOK_FCITX_ENABLE_NATIVE=1` still forces it, `=0` disables it, and an explicit isolated worker
 socket takes priority. Registering the installed settings GUI additionally requires a safely
-detected launcher and interpreter. Therefore there is no approved host or VM system-install
-procedure yet. Do not run the
-installer against a host `/`, a VM root, or a user's system, and do not infer readiness from
+detected launcher and interpreter. The user explicitly authorized the reported VM installation
+on 2026-10-18; see `vm-feedback-20261018.md` and `evidence/REPORT.md`. That authorization is not
+permission for a new installation in this development environment. Do not run the
+installer against a host `/`, a VM root, or a user's system without new explicit approval, and do not infer readiness from
 synthetic tests or old logs. A disposable container image is not a host or VM; the separately
 authorized container real-install check is described in the contract section below.
 
@@ -63,8 +70,8 @@ Before asking for or performing a VM test, all of the following must be demonstr
 5. The proposed check distinguishes the normal input worker from the GTK2 PropertyAux settings GUI
    and from DicUT. The GTK2 PropertyAux GUI is now an installable artifact gated by `--with-gtk2`,
    so it must be staged and exercised through the installed launcher rather than the fresh-trial
-   script. The DicUT client remains fresh-trial-only and cannot be used as evidence that the
-   installer or the normal input path works.
+    script. Installed DicUT must likewise use `atokx3-tool.py --tool dicut` and the explicit
+    native dictionary role; a successful fresh-trial DicUT run is not evidence for this installed path.
 
 ## Rollback requirements for a future approved VM test
 
@@ -113,7 +120,7 @@ the matching installer:
 python3 tools/package/install_system.py --uninstall --apply
 ```
 
-Staging copies the vendor `lib/client` tree (including `PropertyAux`) and installs
+Staging copies the vendor `lib/client` tree (including `PropertyAux` and `DicUTAux`) and installs
 a standalone GTK2 tool (`atokx3-tool.py`) plus `installed-gui.json`, the three
 bridge files under `.../atokx3/gtk2/`, and a private per-user home. The installer
 never installs host packages and never alters Fcitx, Wayland, X11, or user
@@ -187,6 +194,42 @@ manual VM trial, use a disposable snapshot, review the dry-run and dependencies,
 and retain the exact stage/manifest. Roll back only through the matching
 installer's reviewed `--uninstall --apply`; changed files make uninstall refuse
 before removal. User dictionaries, profiles, and unrelated files are retained.
-Native Wayland/KWin and real-desktop GUI success, existing-home behavior,
-persistent dictionaries across an LE restart, every settings item, and complete
+Native Wayland/KWin and real-desktop GUI success, existing-home dictionary behavior,
+every settings item, and complete
 dependency preservation remain unverified.
+
+### Installed DicUT acceptance (2026-10-19)
+
+After the same bundle build, supply a registration fixture **outside** the repository
+(the existing DicUT fixture fields are `word`, `reading`, `romaji`, `dictionary_set`,
+`part_of_speech`, and `expected_segment_count`). Use a new output directory:
+
+```sh
+ATOK_EXTERNAL_DIR=/absolute/external/investigation \
+  python3 tests/probe/check_installed_dicut.py \
+    --output-dir /tmp/opencode/<new-dicut-dir> \
+    --fixture /absolute/external/registration.json \
+    --bridge build/installer-propertyaux
+```
+
+The strict checker covers genuine GUI XTest input and passive GTK readback,
+registration/listing/conversion, return to the **same original application PID and window**,
+context destruction followed by >10s idle and fresh input, a controlled Fcitx/worker restart
+on the same private store, and a real dictionary listing from the new worker. It also checks
+GUI close, Fcitx survival and uninstall retention. GUI input is checked separately from
+literal registration-fixture filling; neither fixture injection nor pasted text proves input.
+
+The test-only menu addon calls the real action's public `activate` API; a test wrapper forwards
+the installed launcher unchanged and records its actual exit status. A passive `GTK_MODULES`
+observer reads widgets but never modifies input or focus. This is not a physical tray-click test.
+The GUI can exit 1 after its window closes; the runner waits for the actual process status,
+not window disappearance. It never expects automatic recovery after a worker crash.
+Only the stale test-proxy socket may be removed between controlled generations, after the
+old worker is confirmed gone; timeout exhaustion fails closed.
+
+The fresh fixture/fonts determine the XTest hit targets. Keep failed evidence, inspect the
+screenshots when adapting the fixture, and never overwrite a previous output directory.
+The final independently repeated evidence is
+`/tmp/opencode/vm-feedback-parent-review-20261019-01/dicut-gui-02-same-client/`.
+Host GUI operation, real-home dictionaries and native Wayland/XWayland desktop routes still
+require separate user-operated validation; this command grants no installation permission.

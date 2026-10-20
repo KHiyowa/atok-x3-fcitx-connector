@@ -16,10 +16,15 @@ public:
     bool ready() const;
     bool exited();
     int exitStatus() const { return exitStatus_; }
+    pid_t pid() const { return pid_; }
     void stop();
     const std::string &socketPath() const { return socketPath_; }
     // Append --native-gui and authorize the installed GUI-local save role.
     void setInstalledGui(bool enabled) { installedGui_ = enabled; }
+    // Append --native-dicut and authorize the installed native-store dictionary
+    // role. Kept separate from setInstalledGui so a settings-only start never
+    // grants (or advertises) the dictionary capability.
+    void setInstalledDicut(bool enabled) { installedDicut_ = enabled; }
     static std::string settingsSocketPath();
     // Private per-user AUX endpoint used by the installed settings GUI.
     static bool installedGuiSocketPath(std::string &path, std::string &error);
@@ -35,6 +40,7 @@ private:
     std::string socketPath_;
     std::string storePath_;
     bool installedGui_ = false;
+    bool installedDicut_ = false;
     pid_t pid_ = -1;
     mutable int exitStatus_ = -1;
 };

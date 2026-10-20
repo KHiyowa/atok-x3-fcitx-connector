@@ -3,6 +3,7 @@
 ファイル名は旧版から維持。v2はpreedit decoration、v3は候補コメントを追加した非互換変更。
 workerとクライアントを同時に再ビルドし、新規trialを使用する。旧版への自動fallbackはない。
 2026-10-16にインストール済み設定role用のtype 15 `CREATE_NATIVE_GUI` を追加した。
+2026-10-19にインストール済み辞書role用のtype 16 `CREATE_NATIVE_DICUT` を追加した。
 version fieldは3のままで、旧typeの意味は変更しない追加だが、worker／クライアントの
 同時再ビルドと新しいrole対応が前提になる。
 
@@ -45,6 +46,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 13 | DICUT_INITIAL | DicUT roleのindex 5 AUX GetValues中継。名称に反して読み取り専用の保証ではない |
 | 14 | DICUT_SET | DicUT roleのindex 5 AUX SetValues中継 |
 | 15 | CREATE_NATIVE_GUI | インストール済みnative store設定roleを作成。worker起動時の専用argv指定が必要（下記） |
+| 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -104,7 +106,7 @@ conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以�
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。
-frame長不正／version不一致／途中EOF／I/O timeoutは切断し、worker exit=10。
+frame長不正／version不一致／途中EOF／frame開始後のI/O timeoutは切断し、worker exit=10。
 adapter/LE callbackの異常はfail-fast（exit=9）。送信失敗もfail-fast（exit=10）。
 部分的に送られたreplyがあれば、DONEなしのtransactionは完了していないと扱う。
 再送で二重commitしないよう、client側で曖昧なtransactionを自動replayしないこと。
@@ -112,8 +114,13 @@ adapter/LE callbackの異常はfail-fast（exit=9）。送信失敗もfail-fast�
 ## ローカル接続・lifecycle
 
 socketの親はworker UID所有かつgroup/other権限なし。socketはumask077で作り、
-既存pathは勝手にunlinkしない。SO_PEERCREDで同UIDを確認。1接続だけをacceptし、
-接続中のread/writeには各I/Oにつき10秒timeout。再接続／supervisionは未実装。
+既存pathは勝手にunlinkしない。SO_PEERCREDで同UIDを確認。1接続だけをacceptする。
+readはframe開始をtimeoutなしで待ち、完全なframe間の無通信をエラーにしない。一度frameが
+始まった後の不完全なheader／payloadはSO_RCVTIMEO（10秒）で打ち切り、writeも各I/O10秒で
+打ち切る。clean EOFはexit 0、途中EOF／timeout／malformed frameはexit 10。
+`ATOK_IPC_DIAG=1`ではmonotonic時刻、最後に受理したrequestのtype／session／時刻、
+read errno、peer／store close、socket unlink、終了statusをpayloadや入力textなしで記録する。
+再接続／自動再起動による入力を失わないsupervisionは未実装。
 同UIDのpeerを信頼するローカル試作であり、攻撃者対応のsandboxではない。
 
 LEセッション破棄→desktop→IFを明示的に閉じ、`_Exit`する。
@@ -210,7 +217,8 @@ native store上のPropertyAux設定contextを作るroleです。通常CREATE／C
 NATIVE_SAVE(11)／DESTROY以外をE_STATEで拒否します。
 
 この能力は環境変数では有効化できません。worker起動引数が
-`LE.so sock --native-store /private/store --native-gui` の6引数形式のときだけ有効になります。
+`LE.so sock --native-store /private/store --native-gui` の6引数形式、または
+`--native-gui` と `--native-dicut` を併記した7引数形式のときだけ有効になります。
 `--native-gui`を欠く従来5引数 `--native-store /private/store` は従来どおりGUI roleも
 native Saveも拒否し、fresh tmpfs attestation付きの通常3引数workerはfresh GUI roleのままです。
 type 15は`--native-gui`のcapabilityとpinned native storeの両方がそろう場合のみ受理し、
@@ -225,9 +233,41 @@ attestationは要求しません。このnative経路はfresh一時storeのattes
 
 Profile Get（`0x04200003`）の辞書セット補完は、native GUI roleではpinned native store rootの
 dup fd（`host_native_store_dup()`）を使い、実LEが書くprivate storeの
-`users/probe/atokx3.aen`を読みます。fresh一時storeのパスは経由しません。owner／modeの
-再確認、O_NOFOLLOWでの階層open、読み取り前後のrace再確認は維持します。native store上の
-DicUT roleは未対応で、type 12/13/14は従来のfresh一時store経路のままです。
+`users/<実効UIDのNSSアカウント名>/atokx3.aen`を読みます。`USER`／`LOGNAME`の値や固定名
+`probe`は使わず、fresh一時storeのパスも経由しません。owner／modeの
+再確認、O_NOFOLLOWでの階層open、読み取り前後のrace再確認は維持します。
+
+## インストール済みnative store辞書role（2026-10-19、PHASE 2 CORE）
+
+type 16 `CREATE_NATIVE_DICUT` は、インストール済みのFcitxアドオンが純正GTK2辞書ユーティリティ
+（DicUT）用にnative store上の辞書contextを作るroleです（worker内 `ROLE_NATIVE_DICUT`）。
+通常CREATE／CREATE_GUI／CREATE_DICUT／CREATE_NATIVE_GUIとは別roleで、session IDから権限を
+推定しません。このroleは通常の入力操作・kana Save alias・PropertyAux Save(11)を流用できず、
+type 13/14（DICUT_INITIAL/SET）とDESTROY以外をE_STATEで拒否します。
+
+この能力は環境変数では有効化できません。worker起動引数が
+`LE.so sock --native-store /private/store --native-dicut` の6引数形式、または
+`--native-gui` と `--native-dicut` を併記した7引数形式（順序不問）のときだけ有効になります。
+`--native-dicut`を欠く従来5引数・6引数は従来どおり辞書roleを拒否し、fresh tmpfs attestation付き
+通常3引数workerのfresh DicUT roleはtype 12のままです。type 16は`--native-dicut`のcapabilityと
+pinned native storeの両方がそろう場合のみ受理し、`ATOK_FCITX_ENABLE_NATIVE=0`または
+isolated socket優先時は`atokx3-dicut` actionごと登録されません。
+
+type 13/14のgateはroleごとに分かれます。native辞書roleでは`--native-dicut` capabilityと
+pinned native storeだけで足り、fresh tmpfs attestationや `ATOK_DICUT_ALLOW_INITIAL_VIEW` は
+要求せず、それらを一切再利用しません。index 5以外・未知shapeはE_STATEとして拒否します。
+従来のCREATE_DICUT（fresh）経路のgate（`ATOK_DICUT_ALLOW_INITIAL_VIEW=1`・fresh attestation
+必須）と、通常3引数workerのfresh gateは変更していません。
+
+インストール済みendpointは`atokx3-propertyaux`と`atokx3-dicut`の両actionを登録し、辞書roleを
+作る際はtype 12ではなくtype 16をworkerへ送ります。辞書actionはstandalone launcherを
+`--tool dicut --socket <private endpoint> --owner-pid <PID>`で起動し、設定GUIのsave capabilityを
+継承しません。openDicUT()のfresh分岐（`--from-menu --owner-pid`）は不変です。
+
+実LEを使った隔離Docker内のIPC受理／拒否、CTest（normal・ASan）に加え、純正DicUTの
+日本語入力・登録・一覧・変換・同じ元アプリへの復帰・新workerでの登録語一覧保持を確認済みです。
+この保持確認は新規private storeでの明示的なFcitx／worker再起動によるもので、実home／既存辞書の
+互換性や長期安定性の保証ではありません。純正tray右クリック・実Wayland/KWinでの操作は未確認です。
 
 インストール済みアドオンは、`ATOK_FCITX_ENABLE_NATIVE`未設定時に既定pathの現行workerとLEを安全検査
 （絶対path・最終symlinkなし・rootまたは本人所有・group/other書込みなし・workerは実行可、LEは読取可）

@@ -36,7 +36,7 @@ def passed(message):
 
 @contextlib.contextmanager
 def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_binary=None, allow_native_save=False,
-           allow_dicut_initial_view=False, native_gui=False, native_store=False):
+           allow_dicut_initial_view=False, native_gui=False, native_store=False, native_dicut=False):
     if os.getuid() != 1000:
         raise RuntimeError("Current isolated test setup requires host UID 1000")
     external = assets()
@@ -45,7 +45,7 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
     out = ROOT / "build/ipc"
     out.mkdir(parents=True, exist_ok=True)
     pathlib.Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
-    if (native_gui or native_store) and store is None:
+    if (native_gui or native_store or native_dicut) and store is None:
         raise RuntimeError("native store mode requires an explicit store directory")
     with tempfile.TemporaryDirectory(prefix="atok-ipc-", dir="/tmp/opencode") as tmp:
         path = pathlib.Path(tmp) / "worker.sock"
@@ -70,11 +70,13 @@ def worker(label, expected_exit=0, store=None, allow_kana_save=False, worker_bin
             from external_paths import outside
             store = outside(store)
             store.mkdir(parents=True, exist_ok=True)
-            if native_gui or native_store:
+            if native_gui or native_store or native_dicut:
                 command += ["--mount", f"type=bind,source={store},target=/native-store"]
                 native_args = ["--native-store", "/native-store"]
                 if native_gui:
                     native_args += ["--native-gui"]
+                if native_dicut:
+                    native_args += ["--native-dicut"]
             else:
                 command += ["--mount", f"type=bind,source={store},target=/var/lib/iiim/le/atokx3"]
         for source, target in [
@@ -210,6 +212,32 @@ def normal():
             c.close()
 
 
+def idle_lifecycle():
+    # The real worker must survive silence between complete frames. It may not
+    # treat the socket receive timeout as a reason to exit while no frame is in
+    # progress, including after a context is destroyed.
+    with worker("idle-lifecycle") as path:
+        c = Client(path)
+        try:
+            c.request(CREATE, 1)
+            c.request(FOCUS, 1, integers(1))
+            time.sleep(11)
+            c.request(STATE, 1)
+            passed("real LE idle 11s between complete frames keeps the worker alive")
+            c.request(DESTROY, 1)
+            time.sleep(11)
+            c.request(CREATE, 1)
+            c.request(FOCUS, 1, integers(1))
+            c.type(1, "a")
+            assert c.states[1]["preedit"] == "あ", c.states[1]
+            c.key(1, 32, 32)
+            passed("real LE CREATE after DESTROY + idle 11s accepts input")
+            c.request(DESTROY, 1)
+            c.request(STOP)
+        finally:
+            c.close()
+
+
 def malformed():
     for label, data in [
         ("oversize", integers(1048577, VERSION, STATE, 1, 1)),
@@ -232,6 +260,7 @@ if __name__ == "__main__":
     assert struct.calcsize("P") == 8, "test client should be 64bit"
     try:
         normal()
+        idle_lifecycle()
         malformed()
     finally:
         out = ROOT / "build/ipc"
