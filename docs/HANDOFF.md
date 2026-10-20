@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-20 省入力データの取得調査（修正未実装）
+
+- ユーザーの新依頼は2本: 省入力データで「乗換案内 駅名省入力データ」を追加しても再表示で空になる問題の
+  Disassembler調査と、並行して用例別窓の実装。省入力のproduction修正はまだ行っていない。
+  初回解析session `ses_eaae0253cffe7ifseykwsuwjJU` の実LE再現は完了し、成果先は
+  `/var/tmp/atok-shonyuryoku-readback-analysis-20261020-01/`（開始時は `/tmp/opencode/` 側を指定）。
+  親も `/var/tmp/atok-shonyuryoku-readback-parent-20261020-01/` で独立確認: factory5行が非空でも
+  Get31キーすべて空、ラベル付き4field Saveは保持、同store新workerでもGet空、空Saveで30行が空になる。
+  **空欄のままOK保存しないこと**。正しいGetの形式やLE内部原因はSave形式だけでは断定できない。
+  初回担当は再委譲の深度制限で内部逆解析を実施していなかったため、Q1/Q2（分岐・formatter・fallback）だけを
+  新しいdisassembler session `ses_eaab10030ffeTvJUCpH2j4opEh` に直接実施として再依頼し、完了した。
+  出力先 `disasm/FINDINGS-q1-q2.md`。専用Ar blockの非NULL空slotがrc=1の空文字を返し、
+  INI fallbackを抑える静的経路を特定。実行時blockのowner／初期化がなぜ空のままかは未特定。
+  **初回FINDINGSの「INIそのままをGetに返す」案は採用しない**。実formatterは
+  `ON/OFF,1,basename,`（末尾comma・表示名なし）で、実測Saveの表示名付き4fieldと異なる。
+  GUI codec4の受理・名称補完は未検証なので、これもGUI受入前に完成した修正形式とは断定しない。
+  Q3〜Q7、純正GUIのこの項目の実クリック、実VM storeは未確認。追加background解析は現在なし。
+
 ## 2026-10-20 電子辞典設定の空リスト再表示を修正（最新）
 
 - 利用者の依頼により、電子辞典を保存したのにGUI再表示で一覧が空になり、OKで保存値まで消える問題を修正。
