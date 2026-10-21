@@ -134,13 +134,13 @@ int main(void) {
         reply_size=0;fixture.ui.ordinal=1;
         assert(dictionary_reply(&fixture,1)<0&&reply_size==0);
     }
-    // A valid second slot must still be emitted when the first name is empty,
-    // even if the LE marked that incomplete slot enabled. The known non-empty
-    // path may be restored; no empty path is ever selected.
+    // A valid second slot must still be emitted when the first name is empty.
+    // Restore the first slot only when it is currently enabled; otherwise
+    // leave the valid second-slot body selected.
     for(int raw=0;raw<=1;raw++) {
         base_reset();logical_empty_name[0]=1;logical_enabled[0]=raw;
         assert(dictionary_reply(&fixture,1)==0);
-        assert(calls==3&&selected==0&&select_calls==2&&empty_select_paths==0&&ensure_calls==1);
+        assert(calls==(raw?3:2)&&selected==(raw?0:1)&&select_calls==(raw?2:1)&&empty_select_paths==0&&ensure_calls==1);
         expect_only_second();
     }
     // Same for a missing path: it is not addressable, so it must not be
@@ -186,6 +186,21 @@ int main(void) {
     expect_diagnostics(0,0,1,"dictionary query result=ok count=2 emitted=2");
     expect_diagnostics(1,0,1,"dictionary query result=ok count=2 emitted=0");
     expect_diagnostics(0,1,1,"dictionary query result=error stage=prepare");
+    /* A previous candidate can leave slot 1 selected. Preparing a no-hit
+       candidate resets selection to slot 0 and disables both dictionaries.
+       Restoring the old, now-disabled slot can crash the real LE. */
+    base_reset();publish();fixture.ui.electronic_selected=1;
+    logical_enabled[0]=logical_enabled[1]=0;
+    assert(dictionary_reply(&fixture,1)==0);
+    assert(select_calls==0&&ensure_calls==1);
+    expect_empty_reply();
+    /* A valid body must not be discarded by an attempt to restore a slot
+       that was enabled for the previous candidate, but is disabled now. */
+    base_reset();publish();
+    logical_enabled[0]=0;
+    assert(dictionary_reply(&fixture,1)==0);
+    assert(select_calls==1&&ensure_calls==1);
+    expect_only_second();
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

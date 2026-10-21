@@ -6492,3 +6492,15 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 途中の `parent-c32-green.log` は、旧 `test_detail_dispatch.c` がGET_DETAIL schema 2をinvalidと期待していたためFAILした。これは意図したnegotiation追加に対する旧テスト側の期待であり、productionの不具合ではない。親がschema 2をvalidとして受理し、schema 3をinvalidとして拒否する検査へ訂正した後、full suiteはPASSした。worker fixtureでselected bufferとcache entryが同じ配列を指していたaliasも、親が独立したunrelated candidate bufferへ訂正済みで、production不具合として扱わない。
 - 語数上限9はadapterのlocal capacityであり製品仕様の上限ではない。groupはLE cache上の全非空項目を対象とし、現在page外も含むが、54候補すべてを取得するものではない。選択候補のidentity guard、schema 1の従来shape、電子辞典のATOK markup・選択candidate・最大11タブ・End循環は変更していない。
 - 未完了は実desktop GUI確認のみ。実KWin／native Wayland／XWaylandで、利用者が同一版のaddon・worker・viewer・CLIをbundleとして導入し、通常logout/login後に手動確認する。設定OFF/ONだけではworkerは更新されず、`fcitx5 -r` は使わない。host install・設定変更は行っておらず、親が最終review後にcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。links／unsupported CONTENTSは今回は変更せず、後続の修正課題として残す。
+
+## 2026-10-22 電子辞典のdisabled-slot restore修正：親独立最終GREEN
+
+利用者報告は電子辞典markerがある候補で本文が見えないというもの。旧workerのfresh-store scanでは齋（ordinal 21、page start 18、flag 2）のQuery19は1本文を返し、齋自体の本文欠落は再現しなかった。別候補ordinal 24/27ではQuery19が有効本文を1件収集後、`stage=restore`でE_ENGINE 5となりreply全体が失われた。no-hit ordinal 6ではworker exit 139も再現した。原因はprepare後にdisabledとなった辞典slotを古いselection情報でrestoreしようとする経路と判断した。marker欠落とは区別する。
+
+`src/worker/main.c`はprepare後metadataのselected index／pathをsnapshotし、raw-enabledが立つ同一path identityだけをrestoreする。無効slotはLEへ選択しない。path identity照合、enabled slotのrestore、候補／入力stale guardsは維持する。`tests/unit/test_electronic_collection.c`は全slot disabled時にselectしないこと、有効本文の収集後にdisabled slotへrestoreせず成功replyを保つことを検証する。raw-disabled slotの旧restore期待を更新し、enabled restore coverageを維持した。
+
+取込来歴: 利用者報告f346f96は親がcommit `ca195a6`へcherry-pick済み。確認時のHEADは`ca195a6015d7d0a6358629811364ddcbdcd9bce7`。親artifact rootは `/tmp/opencode/atok-sai-report-20261022-01/`。独立Docker検証は`parent-c32-first.log`（adapter normal/ASanとfull readonly C32 suite）、`parent-worker-builds-first.log`（normal／diagnostic-default 32-bit worker build）、`parent-asan.log`（10 fixtures、ASan/UBSan・default LSan）、`parent-ctest.log`（50/50・83.98秒）、`parent-python.log`（220 tests・2 skips・20.942秒）すべてPASS。
+
+実LE受入は製品・source read-only、network none、fresh store。normal production workerの`regression-all-green/result.log`は全57候補を走査し、43 marker-positiveすべてに本文、14 marker-negativeにempty query、37 later-page本文（齋本文あり）を確認。`regression-marked-green/result.log`はmarked 43件・全57件走査・later-page 37件をPASS。TEST-ONLYで全dictionary notification nameをblankにする`regression-injected-green/result.log`も全57件同様にPASSし、正式DRT header name fallbackを通した。各試験でquery前後のinput/comments不変、Endなし、worker exit 0。既存`homonym-taishou-green/`（group3＋辞典収集後復元＋候補移動）、`homonym-dai-green/`（group2）、`electronic-tsu-green/`（2辞典query再実行）もPASS。
+
+旧worker比較は`regression-all-red-02/`（no-hit ordinal 6でexit 139）と`regression-marked-red-02/`（本文1件収集後のrestoreでE_ENGINE 5、本文喪失）。suffix 02なしの先行REDは試験fixtureが`connect(args.socket)`を欠いていた接続失敗で、製品回帰とはしない。今回の隔離CLI GREENは利用者の齋報告を文字どおり再現したことや実GUI受入を意味しない。native Wayland／XWayland手動再確認は`docs/detail-window-desktop-test.md`「電子辞典マーカーと本文のページ横断確認」を参照。links／unsupported CONTENTSはdeferredのまま未変更。hostには未導入、設定未変更、未push。親は最終review後に修正をcommit予定。既存`D AGENTS.md`と`docs/.gui-trial.md.swp`は保持。

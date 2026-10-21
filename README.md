@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-22: 電子辞典本文queryでprepare後に無効化されたslotを復元してE_ENGINEとなり、収集済み本文まで失う問題を修正。旧workerの全候補試験ではno-hit候補でworker exit 139も再現した。親独立Docker C32／ASan／CTest 50/50／Python 220件、fresh-store実LE全57候補（normal・全name空注入）のmarker／本文整合・later-page本文・入力／注釈不変を確認。齋本文は旧worker scanでも取得成功しており、利用者報告を実GUIで再現したとはしていない。native Wayland／XWayland GUI確認は未実施。手順は `docs/detail-window-desktop-test.md`、詳細は `docs/HANDOFF.md` とREPORT末尾。
+
 2026-10-22 用例・電子辞典別窓: 選択中の同音語グループ全件を単一の「同音語情報」タブにまとめ、最大10件の電子辞典本文とともに読み取り専用IPCで別プロセスのQt6 viewerへ渡します。グループはLE cache順の非空項目で、ページ外の項目も含みます。語数上限9はadapter配列のlocal capacityであり製品仕様の上限ではなく、54候補すべてを取得するものでもありません。電子辞典タブは設定順を保ち、LE内部の順序変更に影響されません。
 viewerを含む配布物では、FcitxのATOK設定「同音語用例を別ウインドウに表示」から有効化できます。
 別窓は既定無効です。同音語の意味・用例は別窓だけへ送り、Fcitx標準の候補コメントへは載せません。

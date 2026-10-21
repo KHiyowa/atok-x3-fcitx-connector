@@ -597,7 +597,6 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         return -2;
     }
     const uint64_t before=detail_state_hash(a);
-    const int original_selected=a->electronic_selected;
     const atok_text *chosen_title=&a->candidates[a->page_ordinal-1];
     const char *stage="title";
     if(!valid_wire_text(chosen_title)||!chosen_title->length) {
@@ -654,12 +653,13 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
             (void)recover_electronic_title(&names[i],&paths[i]);
     /* Restore only a known, non-empty path. An empty placeholder is not a
        selectable identity and must never be sent back to the LE. */
-    if(original_selected>=0&&original_selected<count&&paths[original_selected].length&&
-       valid_wire_text(&paths[original_selected])) {
-        original_path.length=paths[original_selected].length;
+    int prepared_selected=a->electronic_selected;
+    if(prepared_selected>=0&&prepared_selected<count&&raw_enabled[prepared_selected]&&
+       paths[prepared_selected].length&&valid_wire_text(&paths[prepared_selected])) {
+        original_path.length=paths[prepared_selected].length;
         original_path.data=malloc(original_path.length*sizeof(UTFCHAR));
         if(!original_path.data)goto bad;
-        memcpy(original_path.data,paths[original_selected].data,original_path.length*sizeof(UTFCHAR));
+        memcpy(original_path.data,paths[prepared_selected].data,original_path.length*sizeof(UTFCHAR));
     }
     stage="payload";
     payload=malloc(WIRE_MAX-16); if(!payload)goto bad;
@@ -745,7 +745,6 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
     /* The engine interaction is intentionally ephemeral; the IPC exposes only
        copied title/name/body text and never the raw product path. */
     wire_put(payload+count_offset,emitted);
-    (void)original_selected;
     send_message(W_DICTIONARIES_REPLY,s->id,payload,(uint32_t)n);
     dictionary_diag_ok(a->electronic_count,emitted);
     free(payload);

@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 電子辞典queryの無効slot復元修正（親独立GREEN、実GUI確認待ち）
+
+- 利用者報告は「電子辞典マークは表示されるが本文が出ない」。旧workerのfresh-store走査では、齋はordinal 21／page start 18でavailability flagを持ち、Query19は1本文を返したため、**齋そのものの本文欠落は旧workerで再現していない**。別候補ordinal 24/27では本文を1件収集した後、prepare後に無効になったslotのrestoreでE_ENGINEとなり、有効本文を含むreply全体が失われた。ordinal 6ではworker exit 139も再現した。したがってmarker表示不具合とは区別する。
+- `dictionary_reply()`はprepare後のselectionとmetadata path identityをsnapshotし、そのpathが現在raw-enabledの場合だけ復元する。旧candidateのmetadata indexをprepare後へ流用せず、無効slotをLEへ再selectしない。enabled slotのrestore、path identity、候補／入力状態のstale guardは維持。
+- `tests/unit/test_electronic_collection.c`はprepareで全slotが無効化される場合にselectしないこと、有効本文を収集後に無効slotへrestoreしないことを検証する。disabled空name slotの旧restore期待は更新し、enabled restore coverageを維持。
+- 親独立GREEN（artifact root `/tmp/opencode/atok-sai-report-20261022-01/`）: `parent-c32-first.log` のadapter normal/ASan＋readonly C32 suite、`parent-worker-builds-first.log` のnormal/diagnostic 32-bit worker build、`parent-asan.log` の10 fixtures（ASan/UBSan＋default LSan）、CTest 50/50・83.98s（`parent-ctest.log`）、Python 220 tests・2 skips・20.942s（`parent-python.log`）すべてPASS。
+- 現行normal production workerの `regression-all-green/result.log` は全57候補PASS（43 markedで本文あり、14 unmarkedはempty、37 later-page bodies、齋本文あり）。`regression-marked-green/result.log` はmarked 43件・57候補走査・37 later-page本文をPASS。TEST-ONLY全name空注入workerの `regression-injected-green/result.log` も同じ全候補でDRT正式名fallbackを含めPASS。各試験でquery前後のinput/comments不変、Endなし、worker exit 0。既存 `homonym-taishou-green/`（group3＋辞典収集後復元＋候補移動）、`homonym-dai-green/`（group2）、`electronic-tsu-green/`（2辞典query再実行）もPASS。旧workerの全候補REDは `regression-all-red-02/`（no-hit ordinal 6でexit 139）、marked-only REDは `regression-marked-red-02/`（ordinal 24/27相当のstage=restore、E_ENGINE 5でvalid body喪失）。これ以前の`*-red`起動失敗は試験client fixtureの接続待ち不備で、製品の失敗とは扱わない。
+- `f346f96`由来の利用者変更は親が`ca195a6`へcherry-pick済み。今回のsource hash／import関係と証跡の詳細は `docs/evidence/REPORT.md`末尾。隔離条件は製品read-only／network none／fresh store。実GUIの齋報告を文字どおり再現・受入したとはしない。実Wayland／KWin／XWaylandの手動確認待ち。link／unsupported CONTENTSは変更せずdeferred。host未導入・設定未変更・未push。最終review後に親が修正をcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` を保持。
+
 ## 2026-10-22 同音語グループ一括表示の最終検証（親独立GREEN、実GUIのみ保留）
 
 - 対象はbackend／bridge／engineとviewerの同音語グループ表示。GET_DETAIL schema 2の応答は、従来の選択中title/bodyとidentity guardを保ったまま、adapterが所有する同音語cacheの全非空項目をLE順で同一replyへ含める。schema 1の要求・応答shapeは不変で、旧probe向けの `detail_reply()` も従来どおり。
