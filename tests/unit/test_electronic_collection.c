@@ -1,8 +1,10 @@
 /* Exercise the production collector against synthetic, reordering LE callbacks. */
 #define _GNU_SOURCE
+#define atok_electronic_title_read fixture_electronic_title_read
 #define main electronic_collection_worker_main
 #include "../../src/worker/main.c"
 #undef main
+#undef atok_electronic_title_read
 #include <assert.h>
 
 static host_session fixture;
@@ -11,6 +13,15 @@ static uint32_t reply_size;
 static int fault, selected, calls;
 static int ensure_calls, select_calls, empty_select_paths, last_select_index;
 static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
+static int recover_titles,recovery_reads;
+int fixture_electronic_title_read(const atok_text *path,atok_text *title) {
+    ++recovery_reads;
+    assert(path&&path->length==1&&path->data);
+    assert(path->data[0]=='a'||path->data[0]=='b');
+    if(!recover_titles)return 0;
+    title->data=calloc(2,sizeof(UTFCHAR));assert(title->data);
+    title->data[0]=path->data[0]=='a'?'A':'B';title->length=1;return 1;
+}
 host_session *host_slot(int index) { return index==0?&fixture:NULL; }
 uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
 void wire_put(unsigned char *p,uint32_t n) {p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
@@ -80,6 +91,7 @@ static void base_reset(void) {
     logical_empty_name[0]=logical_empty_name[1]=0;
     logical_empty_path[0]=logical_empty_path[1]=0;
     logical_enabled[0]=logical_enabled[1]=1;
+    recover_titles=0;recovery_reads=0;
 }
 static void expect_only_second(void) {
     assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
@@ -147,6 +159,29 @@ int main(void) {
     assert(dictionary_reply(&fixture,1)==0);
     assert(calls==1&&select_calls==0&&empty_select_paths==0&&ensure_calls==1);
     expect_empty_reply();
+    // Missing notification names do not suppress usable dictionaries when the
+    // actual title can be recovered from a validated read-only DRT header.
+    base_reset();logical_empty_name[0]=1;recover_titles=1;
+    assert(dictionary_reply(&fixture,1)==0&&recovery_reads==1);
+    size_t recovered=8;expect_text(&recovered,"w");
+    assert(wire_u32(reply_data+recovered)==2);recovered+=4;
+    expect_text(&recovered,"electronic:0");expect_text(&recovered,"A");expect_text(&recovered,"bodyA");
+    expect_text(&recovered,"electronic:1");expect_text(&recovered,"B");expect_text(&recovered,"bodyB");
+    assert(recovered==reply_size&&ensure_calls==1&&empty_select_paths==0);
+    base_reset();logical_empty_name[0]=logical_empty_name[1]=1;recover_titles=1;
+    assert(dictionary_reply(&fixture,1)==0&&recovery_reads==2);
+    recovered=8;expect_text(&recovered,"w");
+    assert(wire_u32(reply_data+recovered)==2);recovered+=4;
+    expect_text(&recovered,"electronic:0");expect_text(&recovered,"A");expect_text(&recovered,"bodyA");
+    expect_text(&recovered,"electronic:1");expect_text(&recovered,"B");expect_text(&recovered,"bodyB");
+    assert(recovered==reply_size&&ensure_calls==1&&empty_select_paths==0);
+    base_reset();logical_empty_name[0]=logical_empty_name[1]=1;
+    assert(dictionary_reply(&fixture,1)==0&&recovery_reads==2&&select_calls==0&&ensure_calls==1);
+    expect_empty_reply();
+    base_reset();logical_empty_name[0]=1;logical_enabled[0]=0;recover_titles=1;
+    assert(dictionary_reply(&fixture,1)==0&&recovery_reads==0);expect_only_second();
+    base_reset();logical_empty_name[0]=logical_empty_path[0]=1;recover_titles=1;
+    assert(dictionary_reply(&fixture,1)==0&&recovery_reads==0);expect_only_second();
     expect_diagnostics(0,0,0,"");
     expect_diagnostics(0,0,1,"dictionary query result=ok count=2 emitted=2");
     expect_diagnostics(1,0,1,"dictionary query result=ok count=2 emitted=0");

@@ -15,38 +15,38 @@ build/unit/test_readonly_guard_failures
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_readonly_worker_scope.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_readonly_worker_scope
 build/unit/test_readonly_worker_scope
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_native_gui_scope.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_native_gui_scope
 build/unit/test_native_gui_scope
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_bitmask_worker.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_bitmask_worker
 build/unit/test_bitmask_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_edict_readback_worker.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_edict_readback_worker
 build/unit/test_edict_readback_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_detail_worker.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_detail_worker
 build/unit/test_detail_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_detail_dispatch.c src/host/local_fop.c src/host/native_store.c \
-    src/host/atok_adapter.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_detail_dispatch
 build/unit/test_detail_dispatch
@@ -63,8 +63,15 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
 build/unit/test_electronic_empty_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_electronic_collection.c src/host/atok_adapter.c -o build/unit/test_electronic_collection
+    tests/unit/test_electronic_collection.c src/host/atok_adapter.c src/host/electronic_title.c \
+    -o build/unit/test_electronic_collection
 build/unit/test_electronic_collection
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    tests/unit/test_electronic_title.c src/host/electronic_title.c -o build/unit/test_electronic_title
+build/unit/test_electronic_title
+# tests/unit/test_electronic_title_reader.c is an exclusive opt-in fixture.
+# It writes synthetic files and must only run against an empty private tmpfs,
+# never against installed product assets, so it is not registered here.
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_electronic_availability.c src/host/atok_adapter.c -o build/unit/test_electronic_availability

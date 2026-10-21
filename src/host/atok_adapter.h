@@ -25,7 +25,11 @@ typedef struct {
     atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
-    int electronic_count, electronic_selected, electronic_enabled[10];
+    /* electronic_enabled is the effective, display-safe flag. The raw LE flag
+     * is kept separately (including for structurally incomplete slots) so the
+     * worker can decide whether a missing name may be recovered from a known
+     * read-only header. It is never exposed as a displayable name. */
+    int electronic_count, electronic_selected, electronic_enabled[10], electronic_raw_enabled[10];
     unsigned electronic_metadata_revision, electronic_body_revision;
     uint32_t *preedit_feedback; /* Owned decoration flags, one per UTF16 unit. */
     int caret;
@@ -53,6 +57,7 @@ int atok_adapter_has_homonym(const atok_adapter *, int candidate_index);
 int atok_adapter_electronic_count(const atok_adapter *);
 const atok_text *atok_adapter_electronic_name(const atok_adapter *, int index);
 const atok_text *atok_adapter_electronic_path(const atok_adapter *, int index);
+int atok_adapter_electronic_raw_enabled(const atok_adapter *, int index);
 const atok_text *atok_adapter_electronic_body(const atok_adapter *);
 /* Requests live at a stable address until synchronous SendEvent returns.
  * Identity: GenericAux -> register BasicAux. Lookup: actions 1/2/4/5/6/7.

@@ -3,6 +3,7 @@
 #include "../host/account.h"
 #include "../host/native_store.h"
 #include "../host/readonly_policy.h"
+#include "../host/electronic_title.h"
 #include "../ipc/wire.h"
 #include "../ipc/aux_wire.h"
 #include "../ipc/kana_save_policy.h"
@@ -563,6 +564,22 @@ static void dictionary_diag_error(const atok_adapter *a,const char *stage,uint32
             stage,a->electronic_metadata_revision,a->electronic_body_revision,
             a->electronic_selected,a->electronic_count,emitted);
 }
+static int recover_electronic_title(atok_text *name,const atok_text *path)
+{
+    atok_text recovered={0};
+    if(!name||!path||!path->length||!path->data||!valid_wire_text(path)) return 0;
+    if(atok_electronic_title_read(path,&recovered)!=1) {
+        free(recovered.data);
+        return 0;
+    }
+    if(!recovered.length||!valid_wire_text(&recovered)) {
+        free(recovered.data);
+        return 0;
+    }
+    free(name->data);
+    *name=recovered;
+    return 1;
+}
 static void dictionary_diag_ok(int count,uint32_t emitted)
 {
     if(!electronic_diag_enabled()) return;
@@ -615,7 +632,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         if(count<0||count>10)goto bad;
     }
     stage="collect";
-    int enabled[10]={0};
+    int raw_enabled[10]={0};
     for(int i=0;i<count;i++) {
         const atok_text *name=atok_adapter_electronic_name(a,i),*path=atok_adapter_electronic_path(a,i);
         if(!name||!path||!valid_wire_text(name)||!valid_wire_text(path)) goto bad;
@@ -625,8 +642,16 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         if(!names[i].data||!paths[i].data) goto bad;
         memcpy(names[i].data,name->data,name->length*sizeof(UTFCHAR));
         memcpy(paths[i].data,path->data,path->length*sizeof(UTFCHAR));
-        enabled[i]=a->electronic_enabled[i];
+        raw_enabled[i]=atok_adapter_electronic_raw_enabled(a,i);
     }
+    /* The LE may replace the notification name with an empty string on every
+       metadata callback, including the prepare/select callbacks below. Recover
+       a missing name from the formal read-only header using the copied path,
+       and retain it locally for the whole selection/restoration sequence. A
+       failed recovery simply omits that slot; it never manufactures a label. */
+    for(int i=0;i<count;i++)
+        if(raw_enabled[i]&&!names[i].length&&paths[i].length)
+            (void)recover_electronic_title(&names[i],&paths[i]);
     /* Restore only a known, non-empty path. An empty placeholder is not a
        selectable identity and must never be sent back to the LE. */
     if(original_selected>=0&&original_selected<count&&paths[original_selected].length&&
@@ -647,8 +672,10 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         const atok_text *name=&names[i],*path=&paths[i];
         /* Missing either field means the slot is not displayable. Skip it
            before any selection so an incomplete selected slot cannot supply
-           its cached body to another path. */
-        if(!name->length||!path->length||!enabled[i]) continue;
+           its cached body to another path. The raw LE flag is used here only
+           together with a non-empty name and path; recovery never promotes a
+           slot the LE marked disabled. */
+        if(!name->length||!path->length||!raw_enabled[i]) continue;
         stage="identity";
         int target_index=-1;
         for(int j=0;j<a->electronic_count;j++) if(text_equal(path,&a->electronic_paths[j])) { target_index=j; break; }

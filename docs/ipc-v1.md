@@ -155,6 +155,8 @@ wire frame上限内に収める。本文のない辞典は省略し、辞典な�
 操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
 この問い合わせを送らないclientには108を送らない。
 
+電子辞典nameがLE通知で空でも、raw enabled=1かつ通知pathが既知systemdic直下の有効な`.drt`なら、workerは固定read-only prefixのheader名を復元して応答できる。復元元はDRT headerの正式name field（offset `0x40`、最大64 CP932 bytes、NUL終端）であり、任意の代替名・総称名は生成しない。固定path外、非ASCII/unsafe basename、symlink、非regular/短いfile、magic不一致、未終端または不正CP932はそのslotを省略する。headerのnameはそのquery内のlocal copyだけに使い、adapter metadata・LE field・wire pathへ書き戻さない。raw disabledまたはpath欠落slotは復元しない。
+
 2026-10-21追記: SNAPSHOT metadata schema 2の`detail_flags` bit1は、現在のfocused/visible
 sessionと実際の現在pageに対してだけ有効な電子辞典有無を表す。workerは値をsession単位で
 保持し、同一session・同一pageのheartbeatでは再利用する。別session、page通知（候補文字列が

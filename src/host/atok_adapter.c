@@ -79,7 +79,10 @@ static void clear_availability(atok_adapter *a)
 }
 static void clear_electronic(atok_adapter *a)
 {
-    for (int i=0;i<10;++i) { clear(&a->electronic_names[i]); clear(&a->electronic_paths[i]); a->electronic_enabled[i]=0; }
+    for (int i=0;i<10;++i) {
+        clear(&a->electronic_names[i]); clear(&a->electronic_paths[i]);
+        a->electronic_enabled[i]=0; a->electronic_raw_enabled[i]=0;
+    }
     clear(&a->electronic_heading); clear(&a->electronic_body);
     a->electronic_count=0; a->electronic_selected=-1;
 }
@@ -87,6 +90,7 @@ int atok_adapter_electronic_count(const atok_adapter *a) { return a ? a->electro
 const atok_text *atok_adapter_electronic_name(const atok_adapter *a,int i) { return a && i>=0 && i<a->electronic_count ? &a->electronic_names[i] : NULL; }
 const atok_text *atok_adapter_electronic_path(const atok_adapter *a,int i) { return a && i>=0 && i<a->electronic_count ? &a->electronic_paths[i] : NULL; }
 const atok_text *atok_adapter_electronic_body(const atok_adapter *a) { return a ? &a->electronic_body : NULL; }
+int atok_adapter_electronic_raw_enabled(const atok_adapter *a,int i) { return a && i>=0 && i<a->electronic_count ? a->electronic_raw_enabled[i] : 0; }
 const atok_text *atok_adapter_comment(const atok_adapter *a, int index)
 {
     if (index<0 || index>=a->page_count) return NULL;
@@ -165,6 +169,7 @@ static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
     for(int i=0;i<n;i++){
         a->electronic_names[i]=names[i];a->electronic_paths[i]=paths[i];
         a->electronic_enabled[i]=(names[i].length&&paths[i].length)?v[6+i]:0;
+        a->electronic_raw_enabled[i]=v[6+i];
     }
     a->electronic_count=n; a->electronic_selected=v[5]; ++a->electronic_metadata_revision;
     diagnose_electronic_metadata(names,paths,v+6,n);
