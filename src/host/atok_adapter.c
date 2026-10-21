@@ -1,4 +1,5 @@
 #include "atok_adapter.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +30,12 @@ static int valid_electronic_text(const atok_text *text)
         } else if (c >= 0xdc00 && c <= 0xdfff) return 0;
     }
     return 1;
+}
+static int reject_electronic_metadata(const char *reason)
+{
+    /* Fixed categories only: never emit dictionary metadata or string data. */
+    fprintf(stderr,"LE adapter: electronic metadata rejected reason=%s\n",reason);
+    return -1;
 }
 static void clear_homonyms(atok_adapter *a)
 {
@@ -94,17 +101,26 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
 }
 static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
 {
-    if (!d || d->count_integer_values < 6 || !d->integer_values) { clear_electronic(a); return -1; }
+    if (!d || d->count_integer_values < 6 || !d->integer_values) { clear_electronic(a); return reject_electronic_metadata("layout"); }
     const int *v=d->integer_values;
     int n=v[4];
-    if(n<0||n>10||v[0]!=6+n||v[1]!=1+2*n||d->count_integer_values!=v[0]||d->count_string_values!=v[1]||!d->string_values||v[5]<0||(n==0?v[5]!=0:v[5]>=n)) { clear_electronic(a); return -1; }
+    if(n<0||n>10||v[0]!=6+n||v[1]!=1+2*n||d->count_integer_values!=v[0]||d->count_string_values!=v[1]||!d->string_values) { clear_electronic(a); return reject_electronic_metadata("layout"); }
+    if(v[5]<0||(n==0?v[5]!=0:v[5]>=n)) { clear_electronic(a); return reject_electronic_metadata("selection"); }
     atok_text copyright={0}, names[10]={{0}}, paths[10]={{0}};
-    if(copy_text(&copyright,&d->string_values[0])<0 || !valid_electronic_text(&copyright)) { clear(&copyright); clear_electronic(a); return -1; }
+    if(copy_text(&copyright,&d->string_values[0])<0 || !valid_electronic_text(&copyright)) { clear(&copyright); clear_electronic(a); return reject_electronic_metadata("copyright-text"); }
     clear(&copyright);
-    for(int i=0;i<n;i++) if(copy_text(&names[i],&d->string_values[1+2*i])<0||copy_text(&paths[i],&d->string_values[2+2*i])<0||!valid_electronic_text(&names[i])||!valid_electronic_text(&paths[i])||!names[i].length||!paths[i].length||v[6+i]<0||v[6+i]>1) {
-        for(int j=0;j<10;j++){clear(&names[j]);clear(&paths[j]);} clear_electronic(a); return -1;
+    for(int i=0;i<n;i++) {
+        const char *reason=NULL;
+        if(copy_text(&names[i],&d->string_values[1+2*i])<0||copy_text(&paths[i],&d->string_values[2+2*i])<0) reason="entry-text";
+        else if(!valid_electronic_text(&names[i])||!valid_electronic_text(&paths[i])) reason="entry-text";
+        else if(!names[i].length||!paths[i].length) reason="entry-empty";
+        else if(v[6+i]<0||v[6+i]>1) reason="entry-flag";
+        if(reason) {
+            for(int j=0;j<10;j++){clear(&names[j]);clear(&paths[j]);}
+            clear_electronic(a); return reject_electronic_metadata(reason);
+        }
     }
-    for (int i=0;i<n;i++) for(int j=0;j<i;j++) if((names[i].length==names[j].length && !memcmp(names[i].data,names[j].data,names[i].length*sizeof(UTFCHAR))) || (paths[i].length==paths[j].length && !memcmp(paths[i].data,paths[j].data,paths[i].length*sizeof(UTFCHAR)))) { for(int k=0;k<10;k++){clear(&names[k]);clear(&paths[k]);} clear_electronic(a); return -1; }
+    for (int i=0;i<n;i++) for(int j=0;j<i;j++) if((names[i].length==names[j].length && !memcmp(names[i].data,names[j].data,names[i].length*sizeof(UTFCHAR))) || (paths[i].length==paths[j].length && !memcmp(paths[i].data,paths[j].data,paths[i].length*sizeof(UTFCHAR)))) { for(int k=0;k<10;k++){clear(&names[k]);clear(&paths[k]);} clear_electronic(a); return reject_electronic_metadata("duplicate"); }
     clear_electronic(a);
     for(int i=0;i<n;i++){a->electronic_names[i]=names[i];a->electronic_paths[i]=paths[i];a->electronic_enabled[i]=v[6+i];}
     a->electronic_count=n; a->electronic_selected=v[5]; ++a->electronic_metadata_revision;

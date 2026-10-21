@@ -31,8 +31,25 @@ iml_inst *iml_execute_iml_wrapper(iml_session_t *le, iml_inst **head)
     for (iml_inst *p=*head;p;p=p->next) {
         unsigned op=p->opcode & ~IMM_CB_RESULT_REQUIRED;
         void *operand=&p->operand;
-        if (atok_adapter_instruction(&s->ui,op,operand)<0)
+        if (atok_adapter_instruction(&s->ui,op,operand)<0) {
+            /* Keep crash diagnostics useful without logging candidate text,
+             * dictionary names, paths, or any string payload from the LE. */
+            if (op==IMM_AUX_DRAW_2 && operand) {
+                const IMAuxDrawCallbackStruct *aux=operand;
+                const int *values=aux->integer_values;
+                const unsigned command=values && aux->count_integer_values>=3 ? (unsigned)values[2] : 0;
+                const int declared_ints=values && aux->count_integer_values>=1 ? values[0] : -1;
+                const int declared_strings=values && aux->count_integer_values>=2 ? values[1] : -1;
+                const char *name_class=!aux->aux_name ? "null" :
+                    strcmp(aux->aux_name,"jp.co.justsystem.atokx3.BasicAux")==0 ? "basic" : "other";
+                fprintf(stderr,"LE host: adapter rejected AUX_DRAW opcode=%u aux=%s ints=%d strings=%d command=%08x declared_ints=%d declared_strings=%d\n",
+                        op,name_class,aux->count_integer_values,aux->count_string_values,command,
+                        declared_ints,declared_strings);
+            } else {
+                fprintf(stderr,"LE host: adapter rejected callback opcode=%u\n",op);
+            }
             fatal("unsupported or invalid adapter instruction");
+        }
         if (op==IMM_LOOKUP_START) {
             IMLookupStartCallbackStruct *start=operand;
             start->whoIsMaster=IMIsMaster;
