@@ -57,6 +57,10 @@ private:
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
                      uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
+    // Separate fixed schema for the optional electronic-dictionary transaction.
+    // The homonym `kind` field is never reused as a dictionary entry count.
+    void traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
+                         size_t entries, int replySeen, uint32_t code, uint64_t ticket);
     void reply(const Request &, const Reply &);
     void failure(const std::string &);
     void observeNativeWorkerExit(const char *);

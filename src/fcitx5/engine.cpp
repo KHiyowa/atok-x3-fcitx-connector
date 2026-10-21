@@ -506,6 +506,21 @@ void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint3
         (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0);
     std::fflush(stderr);
 }
+void Engine::traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
+                             size_t entries, int replySeen, uint32_t code, uint64_t ticket) {
+    if (!traceDetail_) return;
+    // Fixed metadata only: no dictionary name, id, title or body text. The
+    // caller passes the ticket so a post-display trace keeps the transaction
+    // identity after the pending fields have been reset.
+    const bool currentValid=latestSnapshotValid_ && latestSnapshot_.visible &&
+        latestSnapshot_.focused && latestSnapshot_.ordinal==ordinal;
+    std::fprintf(stderr,
+        "ATOK detail component=engine event=dictionary_query state=%s request=%u "
+        "session=%u ordinal=%u entries=%zu reply=%d code=%u ticket=%llu current_valid=%d\n",
+        state,request,session_,ordinal,entries,replySeen,code,
+        (unsigned long long)ticket,currentValid ? 1 : 0);
+    std::fflush(stderr);
+}
 void Engine::syncDetailFeature() {
     // The explicit environment helper owns the lifecycle in isolated trials.
     if (detailEnvExplicit_) return;
@@ -1173,6 +1188,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                     Request dictionaries{QueryDictionaries,session_,integers({1,detailExpectedOrdinal_}),epoch_};
                     dictionaries.auxTag=detailTicket_;
                     dictionaryQueryActive_=client_.enqueue(std::move(dictionaries));
+                    traceDictionary("issued",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
+                    if(!dictionaryQueryActive_) traceDictionary("fallback",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
                     if(!dictionaryQueryActive_ && pendingDetail_.kind==1) {
                         detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
                                                pendingDetail_.title.utf8,pendingDetail_.body.utf8);
@@ -1236,21 +1253,49 @@ void Engine::reply(const Request &q, const Reply &r) {
             detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
             pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
         };
-        if(!valid || r.session!=session_) { dictionaryQueryActive_=false; return; }
+        if(!valid || r.session!=session_) {
+            traceDictionary("stale",r.request,detailExpectedOrdinal_,0,
+                            dictionaryReplySeen_ ? 1 : 0,r.code,detailTicket_);
+            dictionaryQueryActive_=false; return;
+        }
         if(r.type==DictionariesReply) {
             if(!dictionaryReplySeen_ && r.request) {
                 dictionaryRequestId_=r.request; pendingDictionaries_=r.dictionaries; dictionaryReplySeen_=true;
             }
+            traceDictionary("reply",r.request,r.dictionaries.ordinal,
+                            r.dictionaries.entries.size(),dictionaryReplySeen_ ? 1 : 0,0,detailTicket_);
             return;
         }
-        if(r.type==Error) { pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; return; }
+        if(r.type==Error) {
+            traceDictionary("error",r.request,detailExpectedOrdinal_,0,
+                            dictionaryReplySeen_ ? 1 : 0,r.code,detailTicket_);
+            pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; return;
+        }
         if(r.type==Done) {
             // Missing/unsupported dictionaries are optional; a current homonym
             // result still opens the viewer.
             if(dictionaryReplySeen_ && dictionaryRequestId_!=r.request) {
                 pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false;
             }
+            const bool replySeen=dictionaryReplySeen_ && dictionaryRequestId_==r.request;
+            const bool hasDictionaryEntries=replySeen &&
+                pendingDictionaries_.ordinal==detailExpectedOrdinal_ &&
+                !pendingDictionaries_.entries.empty();
+            const size_t dictionaryEntries=replySeen ? pendingDictionaries_.entries.size() : 0;
+            // displayPending() consumes the ticket and expected ordinal.
+            const uint32_t expectedOrdinal=detailExpectedOrdinal_;
+            const uint64_t ticket=detailTicket_;
+            traceDictionary("done",r.request,expectedOrdinal,
+                            dictionaryEntries,replySeen ? 1 : 0,r.code,ticket);
+            if(!replySeen)
+                traceDictionary("reply_missing",r.request,expectedOrdinal,0,0,r.code,ticket);
+            const bool displayedBefore=detailDisplayed_;
             displayPending();
+            if(!displayedBefore && detailDisplayed_)
+                traceDictionary(hasDictionaryEntries ? "display" : "fallback",
+                                r.request,expectedOrdinal,
+                                hasDictionaryEntries ? dictionaryEntries : 0,
+                                replySeen ? 1 : 0,r.code,ticket);
             if(!detailDisplayed_) { detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; pendingDictionaries_=DictionariesData{}; dictionaryQueryActive_=false; }
             return;
         }

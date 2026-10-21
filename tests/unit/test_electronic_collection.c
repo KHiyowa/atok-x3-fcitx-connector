@@ -92,6 +92,23 @@ static void expect_empty_reply(void) {
     size_t offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==0);offset+=4;
     assert(offset==reply_size);
 }
+static void expect_diagnostics(int empty,int failing,int enabled,const char *expected) {
+    base_reset();
+    if(empty)logical_empty_name[0]=logical_empty_name[1]=1;
+    fault=failing?2:0;
+    ipc_diag=enabled;
+    FILE *capture=tmpfile();assert(capture);
+    int saved=dup(STDERR_FILENO);assert(saved>=0);
+    assert(dup2(fileno(capture),STDERR_FILENO)>=0);
+    int rc=dictionary_reply(&fixture,1);
+    assert(failing?rc<0:rc==0);
+    fflush(stderr);assert(dup2(saved,STDERR_FILENO)>=0);close(saved);
+    rewind(capture);char log[4096]={0};size_t n=fread(log,1,sizeof(log)-1,capture);
+    assert(!ferror(capture));fclose(capture);
+    if(enabled)assert(strstr(log,expected));else assert(n==0);
+    assert(!strstr(log,"bodyA")&&!strstr(log,"bodyB")&&!strstr(log,"electronic:0"));
+    ipc_diag=0;
+}
 int main(void) {
     base_reset();
     assert(dictionary_reply(&fixture,1)==0&&calls==3&&selected==0&&ensure_calls==1);
@@ -130,6 +147,10 @@ int main(void) {
     assert(dictionary_reply(&fixture,1)==0);
     assert(calls==1&&select_calls==0&&empty_select_paths==0&&ensure_calls==1);
     expect_empty_reply();
+    expect_diagnostics(0,0,0,"");
+    expect_diagnostics(0,0,1,"dictionary query result=ok count=2 emitted=2");
+    expect_diagnostics(1,0,1,"dictionary query result=ok count=2 emitted=0");
+    expect_diagnostics(0,1,1,"dictionary query result=error stage=prepare");
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

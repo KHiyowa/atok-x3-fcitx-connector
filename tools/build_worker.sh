@@ -6,6 +6,13 @@ if [ -n "${ATOK_WORKER_BUILD_DIR:-}" ]; then
 else
     WORKER_BUILD=${ATOK_BUILD_DIR:-build}/worker
 fi
+# Diagnostic bundles compile the narrow content-private electronic-dictionary
+# trace in by default. Ordinary worker builds stay silent without an explicit
+# ATOK_ELECTRONIC_DIAG=1 (or the broader ATOK_IPC_DIAG=1) opt-in.
+worker_diag_flag=
+if [ "${ATOK_ELECTRONIC_DIAG_DEFAULT:-0}" = 1 ]; then
+    worker_diag_flag='-DATOK_ELECTRONIC_DIAG_DEFAULT=1'
+fi
 mkdir -p "$WORKER_BUILD"
 for name in SunIMSubr SunIMSubr2 IMUtil; do
     gcc -m32 -std=gnu11 -g -ffunction-sections -fdata-sections \
@@ -17,4 +24,4 @@ gcc -m32 -std=c11 -Wall -Wextra -Werror -g -rdynamic -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" src/host/atok_adapter.c src/host/le_host.c \
     src/host/local_fop.c src/host/native_store.c src/ipc/wire.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/worker/main.c \
     "$WORKER_BUILD/SunIMSubr.o" "$WORKER_BUILD/SunIMSubr2.o" "$WORKER_BUILD/IMUtil.o" \
-    -ldl -pthread -o "$WORKER_BUILD/atok-worker"
+    ${worker_diag_flag:+$worker_diag_flag} -ldl -pthread -o "$WORKER_BUILD/atok-worker"

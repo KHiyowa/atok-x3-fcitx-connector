@@ -8,6 +8,7 @@ test: test-kana-baseline test-dicset-profile nativeunit
 	python3 tests/unit/test_no_settings_prototype.py
 	python3 tests/unit/test_native_lifecycle_diagnostics.py
 	python3 tests/unit/test_handoff_diagnostics.py
+	python3 -m unittest tests.unit.test_electronic_detail_report tests.unit.test_electronic_detail_report_commit
 	python3 tests/unit/test_repository_audit.py
 	python3 tests/unit/test_installer_main_port.py
 	python3 -m unittest tests.unit.test_installed_gtk2_package tests.unit.test_installed_gtk2_launcher

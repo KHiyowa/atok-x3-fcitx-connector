@@ -14,6 +14,22 @@ native WaylandアプリとXWaylandアプリで以下を別々に確認します�
 
 表示が異なる場合は入力経路、選択語、タブ順、focus／commitの結果を共有してください。利用者による導入・GUI操作以外のホスト設定変更は行いません。
 
+## 手動診断を1回で採取する
+
+利用者がGUI試験を行い、その前後のjournalから許可済み診断行だけを抽出して報告します。
+リポジトリrootで次の1コマンドを実行し、表示される津／対象の操作を手動で行ってください。
+
+```sh
+python3 tools/probe/collect_electronic_detail.py --commit
+```
+
+このコマンドは入力を自動操作せず、ホスト設定変更やFcitx再起動もしません。生journalは保存せず、
+辞書名・path・本文・候補文字列などを除外した診断だけを、mode 0700の一意な
+`docs/evidence/electronic-detail-runs/` 内へmode 0600で保存します。`--commit` はその実行で作った
+REPORT.mdとdiagnostics.logの2ファイルだけをcommitし、pushしません。診断0件やjournal取得失敗は
+成功ではなく未取得です。README形式の手順・結果の解釈・制約は
+[電子辞典・詳細表示の診断レポート手順](electronic-detail-report.md)を参照してください。
+
 既存の単一VM向けKWin probe手順はそのまま保持します。マルチモニター確認は別環境が必要なため保留です。
 
 KWin／Waylandで表示直後にfocusを失うVM報告への修正候補は
@@ -135,7 +151,7 @@ hover350msの通知は公開Fcitx APIから得られないため未対応。窓r
 native WaylandかXWaylandか、表示した語、実際の確定文字、focusの挙動、倍率／モニター構成、
 必要に応じて個人情報を隠した画面。ホストの設定やユーザー辞書全文は共有不要。
 
-## 修正後も消える場合だけ採る診断
+## 従来の詳細寿命診断（必要な場合のみ）
 
 通常ビルドでは `ATOK_FCITX_TRACE_DETAIL=1` で用例窓専用の診断を有効化できる（既定は無効）。
 診断用bundleはビルド時に `ATOK_BUILD_TRACE_DETAIL=1` を指定すると、Fcitxの起動元や環境変数に

@@ -1,5 +1,15 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 電子辞典・詳細表示の内容非公開診断
+
+- 利用者報告は「crash fixed後もdictionary markerあり、homonym-only tab、津で窓なし」。共有engine traceでは同じkind=0でも画面を出さない例とkind=1では表示する例がある。これだけでは原因・修正の関係は確定しない。empty name/path metadataの取扱いと今回の症状が関係するという仮説も未証明であり、今回の作業は診断追加のみで、bug fixや実GUI受入を主張しない。
+- `ATOK_IPC_DIAG=1` または狭い `ATOK_ELECTRONIC_DIAG=1` でadapterはslot位置、name/path空bool、LE raw enabled、adapter effective usableだけを出す。名前・path・長さ・本文は記録しない。workerは成功時のcount/emitted（emitted=0を含む）と固定stage別errorだけを出す。
+- `ATOK_BUILD_TRACE_DETAIL=1` の診断bundleは従来のaddon traceに加えて、workerとadapterの狭い電子辞典診断をcompile-defaultで有効化する。通常buildは診断off。既存native workerは起動元から `ATOK_IPC_DIAG` を子へ継承しうるため、親環境変数を付ければ自動で届くとは限らない。診断bundleでは同版Fcitx addon／workerを揃え、通常logout/login後に手動試験する。`fcitx5 -r` やhost環境設定変更は行わない。
+- Engineはdetail trace opt-in時、QueryDictionariesのissue/reply(entry count)/error/Done/reply-missing/stale/fallback/displayを別の `event=dictionary_query` schemaで出す。homonym `kind`を辞典数として再利用しない。全行はrequest/session/ordinal/ticket/current-valid等のmetadataのみ。
+- 利用者用の一回採取手順は [電子辞典・詳細表示診断](electronic-detail-report.md)。`python3 tools/probe/collect_electronic_detail.py --commit` は手動GUI操作を案内し、journalの固定allowlistだけをunique private reportへ保存、2ファイル限定commitを行う。診断行0件・journal失敗・GUI観察はPASS扱いしない。pushはしない。
+- Docker readonly C32 suiteは `/tmp/opencode/atok-edict-diagnostics-20261021-01/green-readonly-c32.log`、diagnostic-default worker buildは `worker-build-diagnostic.log`、engine compileは `engine-build-final.log`、engine関連CTest 10/10は `engine-ctest-final.log`、runner tests 4/4は `report-tests.log`。最初のfull CTest試行はsignature不一致でcompile fail（`parent-ctest.log`）し、その後signature/call sitesを修正した。最初のnative ASan/UBSan試行はruntime `AddressSanitizer:DEADLYSIGNAL`で停止した（`asan-native.log`）。個別再実行ではelectronic adapter/diagnostics/collection/availabilityの4 fixtureがASan/UBSan・既定LeakSanitizer有効でPASS（`asan-native-4.log`）。作業開始時のREDは `red.log`。独立full-suite最終再試験は親が実施する。
+- 既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は既存状態を維持。host install、GUI操作、setting変更、commit/pushは行わない。
+
 ## 2026-10-21 電子辞典metadata空欄によるworker終了の修正
 
 - 実デスクトップ報告でBasicAux `0x8c100003` metadataが`entry-empty`となり、LE hostが拒否instructionでfail-fastする経路を確認。報告だけでは空欄がname/pathのどちらか、何entry目か、製品仕様上正常かは分からないため推測して補完しない。

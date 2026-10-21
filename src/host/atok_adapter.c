@@ -37,6 +37,37 @@ static int reject_electronic_metadata(const char *reason)
     fprintf(stderr,"LE adapter: electronic metadata rejected reason=%s\n",reason);
     return -1;
 }
+static int electronic_diag_enabled(void)
+{
+    /* A diagnostic bundle compiles the narrow electronic dictionary trace in
+       by default. Ordinary builds require an explicit value of exactly "1";
+       the broader ATOK_IPC_DIAG remains a compatible opt-in. */
+#ifdef ATOK_ELECTRONIC_DIAG_DEFAULT
+    return 1;
+#endif
+    const char *diag=getenv("ATOK_ELECTRONIC_DIAG");
+    if (diag && !strcmp(diag,"1")) return 1;
+    diag=getenv("ATOK_IPC_DIAG");
+    return diag && !strcmp(diag,"1");
+}
+static void diagnose_electronic_metadata(const atok_text *names,const atok_text *paths,
+                                         const int *raw_enabled,int n)
+{
+    /* Explicit opt-in only. Booleans and slot positions are safe to share;
+       dictionary names, paths, bodies and their lengths are not. */
+    if (!electronic_diag_enabled()) return;
+    for (int i=0;i<n;i++) {
+        const int name_empty=names[i].length==0;
+        const int path_empty=paths[i].length==0;
+        const int enabled=raw_enabled[i]!=0;
+        /* The usable flag is the adapter's effective value, not the raw LE
+           flag. A structurally incomplete slot is never usable. */
+        const int usable=enabled&&!name_empty&&!path_empty;
+        fprintf(stderr,
+            "LE adapter: electronic metadata slot=%d name_empty=%d path_empty=%d enabled=%d usable=%d\n",
+            i,name_empty,path_empty,enabled,usable);
+    }
+}
 static void clear_homonyms(atok_adapter *a)
 {
     for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
@@ -136,6 +167,7 @@ static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
         a->electronic_enabled[i]=(names[i].length&&paths[i].length)?v[6+i]:0;
     }
     a->electronic_count=n; a->electronic_selected=v[5]; ++a->electronic_metadata_revision;
+    diagnose_electronic_metadata(names,paths,v+6,n);
     return 1;
 }
 static int electronic_body(atok_adapter *a,const IMAuxDrawCallbackStruct *d)

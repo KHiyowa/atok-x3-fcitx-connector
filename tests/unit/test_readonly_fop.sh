@@ -53,6 +53,9 @@ build/unit/test_detail_dispatch
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
     tests/unit/test_electronic_adapter.c src/host/atok_adapter.c -o build/unit/test_electronic_adapter
 build/unit/test_electronic_adapter
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    tests/unit/test_electronic_diagnostics.c src/host/atok_adapter.c -o build/unit/test_electronic_diagnostics
+build/unit/test_electronic_diagnostics
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
     tests/unit/test_electronic_empty_host.c src/host/atok_adapter.c \

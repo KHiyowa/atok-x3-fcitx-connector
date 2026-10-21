@@ -25,6 +25,18 @@
 static int peer=-1;
 static uint32_t request_id;
 static int ipc_diag;
+/* Narrow content-private electronic-dictionary diagnostics. A diagnostic
+ * bundle compiles the default on; ordinary builds require ATOK_ELECTRONIC_DIAG
+ * exactly "1" (or the existing broader ATOK_IPC_DIAG opt-in). */
+static int electronic_diag;
+static int electronic_diag_enabled(void)
+{
+#ifdef ATOK_ELECTRONIC_DIAG_DEFAULT
+    return 1;
+#else
+    return ipc_diag || electronic_diag;
+#endif
+}
 static uint32_t diag_type, diag_session;
 /* Monotonic lifecycle metadata for ATOK_IPC_DIAG. Never contains input text. */
 static uint64_t diag_started_ms;
@@ -543,6 +555,19 @@ static int text_equal(const atok_text *a,const atok_text *b)
     return a&&b&&a->length==b->length&&(!a->length||
            (a->data&&b->data&&!memcmp(a->data,b->data,a->length*sizeof(UTFCHAR))));
 }
+static void dictionary_diag_error(const atok_adapter *a,const char *stage,uint32_t emitted)
+{
+    if(!electronic_diag_enabled()) return;
+    /* Categorical failure metadata only: no name, path, body or title text. */
+    fprintf(stderr,"dictionary query result=error stage=%s meta=%u body=%u selected=%d count=%d emitted=%u\n",
+            stage,a->electronic_metadata_revision,a->electronic_body_revision,
+            a->electronic_selected,a->electronic_count,emitted);
+}
+static void dictionary_diag_ok(int count,uint32_t emitted)
+{
+    if(!electronic_diag_enabled()) return;
+    fprintf(stderr,"dictionary query result=ok count=%d emitted=%u\n",count,emitted);
+}
 static int dictionary_reply(host_session *s,uint32_t ordinal)
 {
     atok_adapter *a=&s->ui;
@@ -550,24 +575,35 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
        a->ordinal!=(int)ordinal||a->page_count<=0||a->page_count>9||
        a->page_start<0||a->page_start>a->total||a->page_count>a->total-a->page_start||
        a->page_ordinal<=0||a->page_ordinal>a->page_count||
-       a->ordinal!=a->page_start+a->page_ordinal) return -2;
+       a->ordinal!=a->page_start+a->page_ordinal) {
+        dictionary_diag_error(a,"guard",0);
+        return -2;
+    }
     const uint64_t before=detail_state_hash(a);
     const int original_selected=a->electronic_selected;
     const atok_text *chosen_title=&a->candidates[a->page_ordinal-1];
-    if(!valid_wire_text(chosen_title)||!chosen_title->length) return -1;
+    const char *stage="title";
+    if(!valid_wire_text(chosen_title)||!chosen_title->length) {
+        dictionary_diag_error(a,stage,0);
+        return -1;
+    }
     atok_text names[10]={{0}},paths[10]={{0}},original_path={0};
     unsigned char *payload=NULL;
     int failure=-1;
     int detail_restore_needed=0;
     uint32_t emitted=0;
     int count=atok_adapter_electronic_count(a);
-    if(count<0||count>10) return -1;
+    if(count<0||count>10) {
+        dictionary_diag_error(a,"count",0);
+        return -1;
+    }
     /* Initial zero metadata is not a valid no-hit: ask the LE to prepare its
        electronic dictionary view using the fixed public BasicAux operation. */
     {
         uint32_t seq=(uint32_t)(request_id ? request_id : 1);
         unsigned mr=a->electronic_metadata_revision, br=a->electronic_body_revision;
         detail_restore_needed=1;
+        stage="prepare";
         dictionary_query_in_progress=1; dictionary_query_output_seen=0;
          int rc=host_basic_dictionary_prepare(s->id,ordinal,seq);
         dictionary_query_in_progress=0;
@@ -578,6 +614,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         count=atok_adapter_electronic_count(a);
         if(count<0||count>10)goto bad;
     }
+    stage="collect";
     int enabled[10]={0};
     for(int i=0;i<count;i++) {
         const atok_text *name=atok_adapter_electronic_name(a,i),*path=atok_adapter_electronic_path(a,i);
@@ -599,6 +636,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         if(!original_path.data)goto bad;
         memcpy(original_path.data,paths[original_selected].data,original_path.length*sizeof(UTFCHAR));
     }
+    stage="payload";
     payload=malloc(WIRE_MAX-16); if(!payload)goto bad;
     size_t n=0; wire_put(payload+n,1); n+=4; wire_put(payload+n,ordinal); n+=4;
     const atok_text *title=chosen_title;
@@ -611,10 +649,12 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
            before any selection so an incomplete selected slot cannot supply
            its cached body to another path. */
         if(!name->length||!path->length||!enabled[i]) continue;
+        stage="identity";
         int target_index=-1;
         for(int j=0;j<a->electronic_count;j++) if(text_equal(path,&a->electronic_paths[j])) { target_index=j; break; }
         if(target_index<0) goto bad;
         if(a->electronic_selected!=target_index) {
+            stage="select";
             uint32_t seq=(uint32_t)(request_id ? request_id : 1);
             IMText text={.encoding=UTF16_CODESET,.char_length=path->length};
             text.text.utf_chars=path->data;
@@ -630,6 +670,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         } else if(a->electronic_metadata_revision==0||a->electronic_body_revision==0||
                   a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
                   !text_equal(path,&a->electronic_paths[a->electronic_selected])) goto bad;
+        stage="body";
         const atok_text *body=atok_adapter_electronic_body(a);
         if(!valid_wire_text(body)||!body->length) goto bad;
         size_t need=12+2*(3+name->length+body->length);
@@ -643,6 +684,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         ++emitted;
     }
     if(original_path.length) {
+        stage="restore";
         int restore=-1;
         for(int j=0;j<a->electronic_count;j++)
             if(a->electronic_paths[j].length&&text_equal(&original_path,&a->electronic_paths[j])){restore=j;break;}
@@ -666,22 +708,26 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
                !text_equal(&original_path,&a->electronic_paths[a->electronic_selected]))goto bad;
         }
     }
+    stage="state";
     if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1) {failure=-2;goto bad;}
     /* Preparing the electronic dictionary switches the LE out of homonym
        mode. Re-arm the selected candidate's homonyms after copying/restoring
        all dictionary data, so the next selection can refresh its details. */
+    stage="ensure";
     if(detail_restore_needed && ensure_detail(s,ordinal)<0) {failure=-2;goto bad;}
     /* The engine interaction is intentionally ephemeral; the IPC exposes only
        copied title/name/body text and never the raw product path. */
     wire_put(payload+count_offset,emitted);
     (void)original_selected;
-    send_message(W_DICTIONARIES_REPLY,s->id,payload,(uint32_t)n); free(payload);
+    send_message(W_DICTIONARIES_REPLY,s->id,payload,(uint32_t)n);
+    dictionary_diag_ok(a->electronic_count,emitted);
+    free(payload);
     free(original_path.data);
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return 0;
 bad:
     if(detail_restore_needed && a->focused && a->visible && a->ordinal==(int)ordinal)
         (void)ensure_detail(s,ordinal);
-    if(ipc_diag) fprintf(stderr,"dictionary query failed meta=%u body=%u selected=%d count=%d emitted=%u\n",a->electronic_metadata_revision,a->electronic_body_revision,a->electronic_selected,a->electronic_count,emitted);
+    dictionary_diag_error(a,stage,emitted);
     free(payload);
     free(original_path.data);
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return failure;
@@ -1237,6 +1283,8 @@ int main(int argc,char **argv)
     setvbuf(stderr,NULL,_IONBF,0);
     const char *diag_env=getenv("ATOK_IPC_DIAG");
     ipc_diag=diag_env && strcmp(diag_env,"1")==0;
+    const char *electronic_env=getenv("ATOK_ELECTRONIC_DIAG");
+    electronic_diag=electronic_env && strcmp(electronic_env,"1")==0;
     diag_started_ms=monotonic_ms();
     const char *save_env=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
     allow_kana_save=save_env && strcmp(save_env,"1")==0;
