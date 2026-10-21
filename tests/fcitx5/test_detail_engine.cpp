@@ -96,10 +96,13 @@ int main(int argc, char **argv)
                     }
                     bool available=shown && !(lifetime && inputCount==2);
                     if(lifetime && inputCount==3) usleep(100000);
-                    auto b = integers({1, available ? 1u : 0u, available ? 1u : 0u});
+                    auto b = integers({2, available ? 1u : 0u, available ? 1u : 0u});
                     asciiText(b, available ? "a" : ""); asciiText(b, "");
-                    asciiText(b, available ? (lifetime && inputCount==3 ? "detail-replacement" :
-                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "");
+                    const std::string selectedBody=available ? (lifetime && inputCount==3 ? "detail-replacement" :
+                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "";
+                    asciiText(b,selectedBody);
+                    put(b,available?3:0);
+                    if(available) { asciiText(b,"a"); asciiText(b,selectedBody); asciiText(b,"other"); asciiText(b,"other-entry-body"); asciiText(b,"another"); asciiText(b,"another-entry-body"); }
                     writeBytes(fd, response(q, DetailReply, b), true);
                     // Successful worker transactions include snapshots for every
                     // live session, not only the requesting ordinary context.
@@ -221,8 +224,12 @@ int main(int argc, char **argv)
                              bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
                                  (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
                              if(dictionaryMode && displayed)
-                                 check(bytes.find("detail-only <not-html>")!=std::string::npos,
-                                     "homonym and electronic dictionary tabs arrive together");
+                                  check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
+                                      "all homonym entries survive combined display");
+                             if(!dictionaryMode && displayed)
+                                  check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\""+
+                                      std::string(stale ? "detail-only-new" : "detail-only <not-html>")+"\"}")!=std::string::npos,
+                                      "homonym group survives dictionary-query fallback");
                             if (!unsupported && !crash && !configuredOff && !displayed) {
                                 check(now-ready<(stale ? 4500000 : 2500000),"no structured detail delivered to helper");
                             } else if (now-ready>100000) {

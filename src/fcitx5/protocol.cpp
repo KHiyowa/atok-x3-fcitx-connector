@@ -17,7 +17,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
     if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
-    if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1)) throw std::runtime_error("invalid detail request");
+    if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || (u32(r.payload.data())!=1 && u32(r.payload.data())!=2))) throw std::runtime_error("invalid detail request");
     // Fixed narrow ensure request: schema 1 plus the selected ordinal that the
     // worker must still observe. No AUX index, event or string crosses here.
     if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
@@ -141,12 +141,18 @@ Reply decode(const Bytes &frame) {
     }
     case DetailReply: {
         auto schema=in.word(); auto kind=in.word(); auto ordinal=in.word();
-        if (schema!=1 || kind>1 || (kind==0 ? ordinal!=0 : ordinal==0 || ordinal>65535)) throw std::runtime_error("invalid detail header");
+        if ((schema!=1 && schema!=2) || kind>1 || (kind==0 ? ordinal!=0 : ordinal==0 || ordinal>65535)) throw std::runtime_error("invalid detail header");
         r.detail.kind=kind; r.detail.ordinal=ordinal;
         r.detail.title=in.text(); r.detail.dictionaryId=in.text(); r.detail.body=in.text();
         if (kind==0) {
             if (!r.detail.title.utf8.empty() || !r.detail.dictionaryId.utf8.empty() || !r.detail.body.utf8.empty()) throw std::runtime_error("invalid empty detail");
         } else if (r.detail.title.utf8.empty() || r.detail.body.utf8.empty() || !r.detail.dictionaryId.utf8.empty()) throw std::runtime_error("invalid homonym detail");
+        if(schema==2) {
+            const auto count=in.word(); if(count>9 || (kind==0 ? count!=0 : count==0)) throw std::runtime_error("invalid homonym count");
+            bool selected=false;
+            for(uint32_t i=0;i<count;++i) { HomonymEntry e; e.title=in.text(); e.body=in.text(); if(e.title.utf8.empty()||e.body.utf8.empty()) throw std::runtime_error("empty homonym entry"); if(e.title.utf8==r.detail.title.utf8 && e.body.utf8==r.detail.body.utf8) selected=true; r.detail.homonyms.push_back(std::move(e)); }
+            if(kind==1 && !selected) throw std::runtime_error("selected homonym missing");
+        }
         break;
     }
     case DictionariesReply: {

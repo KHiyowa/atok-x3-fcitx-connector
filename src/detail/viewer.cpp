@@ -345,8 +345,32 @@ public:
                 ids.push_back(id); names.push_back(name);
                 if(id==identityDictionary) identityDictionaryFound=true;
                 std::string html;
-                if (entryFormat=="plain") html=plainHtml(body);
-                else html=atok::detail::renderMarkup(body.toUtf8().toStdString()).html;
+                if (d.contains("sections")) {
+                    if (id!="homonym" || entryFormat!="plain" || !d.value("sections").isArray()) return reject();
+                    const auto sections=d.value("sections").toArray();
+                    if (sections.isEmpty() || sections.size()>9) return reject();
+                    std::size_t aggregateBytes=0;
+                    html.reserve(static_cast<std::size_t>(body.size())*3+128);
+                    bool first=true;
+                    for (const auto &sectionValue : sections) {
+                        if (!sectionValue.isObject()) return reject();
+                        const auto section=sectionValue.toObject();
+                        QString sectionHeading,sectionBody;
+                        if (!boundedString(section.value("heading"),4096,1024,sectionHeading) || sectionHeading.isEmpty() ||
+                            !boundedString(section.value("body"),131072,32768,sectionBody) || sectionBody.isEmpty()) return reject();
+                        aggregateBytes+=static_cast<std::size_t>(sectionHeading.toUtf8().size())+
+                            static_cast<std::size_t>(sectionBody.toUtf8().size());
+                        if (aggregateBytes>262144) return reject();
+                        if (!first) html+="<hr>";
+                        first=false;
+                        html+="<div style=\"font-weight: bold; white-space: pre-wrap\">"+
+                            sectionHeading.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+                        html+="<div style=\"white-space: pre-wrap\">"+
+                            sectionBody.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+                    }
+                }
+                if (!d.contains("sections") && entryFormat=="plain") html=plainHtml(body);
+                else if (!d.contains("sections")) html=atok::detail::renderMarkup(body.toUtf8().toStdString()).html;
                 builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
             }
         } catch (...) { return reject(); }

@@ -53,7 +53,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 14 | DICUT_SET | DicUT roleのindex 5 AUX SetValues中継 |
 | 15 | CREATE_NATIVE_GUI | インストール済みnative store設定roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
-| 17 | GET_DETAIL | 通常role専用、`schema:u32=1`。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
+| 17 | GET_DETAIL | 通常role専用、`schema:u32=2`（schema 1も互換受理）。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1, expected_ordinal:u32`。focus・候補可視・有効page・選択序数一致を先に検査し、既知電子辞典本文だけを限定取得する |
 
@@ -142,6 +142,16 @@ focus・候補一覧・同音語用例の表示中だけ、選択候補と完全
 通常の短い候補コメントを用例として流用しない。要求／応答のrequest IDとsession IDは通常どおり対応する。
 成功時は107の後に既存の全存続session SNAPSHOTとDONEを返す。GUI／DicUT roleからの17はE_STATE。
 電子辞典本文や任意AUX操作はこの要求では公開しない。Fcitx側は入力世代も照合し、DONE成功前や古い結果で窓を開かない。
+
+2026-10-21追加（2026-10-22検証）: GET_DETAILのpayload schema 2に対し、DETAIL_REPLY schema 2を返す。
+形式は `schema:u32(2), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text, group_count:u32, (entry_title:text, entry_body:text)*`。
+schema 1の要求と応答は従来の選択1件だけの形式を厳密に保持する。schema 2ではkind 0が空のbase fieldsとcount 0、
+kind 1が1〜9件の非空entryをLE cache順で返し、現在の候補page外のentryも含む。選択候補のtitle/bodyは
+そのgroup内に必ず存在する。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
+応答全体がframe上限内に収まることを送信前に検査する。非空entryのpointer欠落はinvalidとして部分送信しない。
+これはowned同音語cacheの読み取りだけであり、LEの走査・選択、追加I/O、候補変更、comment変更は行わない。
+語数上限9はadapter配列のlocal capacityで製品仕様の上限ではない。電子辞典のlinkおよびunsupported CONTENTSは
+今回変更せず、明示的に据え置く。
 
 ENSURE_DETAIL: ordinalは1〜65535で現在の選択と一致し、focus・候補可視・有効なpageが必要。
 固定のBasicAux SET `0x81001001`、event14、arg0、非zero seqだけをworkerが生成する。

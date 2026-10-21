@@ -60,6 +60,9 @@ int main(void)
     reset();m.length=0;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
     reset();m.length=4;schema[3]=2;assert(dispatch(&m)==0);
+    assert(types[0]==W_DETAIL_REPLY&&requests[0]==51&&sessions[0]==7);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    reset();schema[3]=3;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
     reset();schema[3]=1;gui_role[0]=ROLE_PROPERTYAUX;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);

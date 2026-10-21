@@ -798,6 +798,87 @@ static int detail_reply(host_session *s)
     send_message(W_DETAIL_REPLY,s->id,payload,(uint32_t)n);
     return 0;
 }
+static int detail_group_reply(host_session *s)
+{
+    unsigned char payload[WIRE_MAX-16];
+    size_t n=0, projected=0;
+    atok_adapter *a=&s->ui;
+    const atok_text *selected=NULL, *candidate=NULL, *title=NULL;
+    uint32_t kind=0, ordinal=0, count=0;
+
+    if (a->focused && a->visible && a->homonym_visible && a->total>0 && a->total<=65535 &&
+        a->page_count>0 && a->page_count<=9 && a->page_start>=0 && a->page_start<=a->total &&
+        a->page_count<=a->total-a->page_start && a->page_ordinal>0 &&
+        a->page_ordinal<=a->page_count && a->ordinal==a->page_start+a->page_ordinal &&
+        a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=9) {
+        candidate=&a->candidates[a->page_ordinal-1];
+        if (!candidate->data && candidate->length) return -1;
+        if (candidate->data && candidate->length) {
+            for (int i=0; i<a->homonym_count; ++i) {
+                const atok_text *word=&a->homonym_words[i];
+                const atok_text *note=&a->homonym_notes[i];
+                if ((!word->data && word->length) || (!note->data && note->length)) return -1;
+                if (word->data && word->length==candidate->length &&
+                    !memcmp(word->data,candidate->data,candidate->length*sizeof(UTFCHAR)) &&
+                    note->data && note->length) {
+                    selected=note;
+                    title=candidate;
+                    kind=1;
+                    ordinal=(uint32_t)a->ordinal;
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Validate and size every nonempty group member before writing any bytes. */
+    projected=12;
+    if (kind) {
+        if (title->length>32768 || selected->length>32768) return -1;
+        projected+=4+2*title->length + 4 + 4+2*selected->length + 4;
+        for (int i=0; i<a->homonym_count; ++i) {
+            const atok_text *word=&a->homonym_words[i];
+            const atok_text *note=&a->homonym_notes[i];
+            if ((!word->data && word->length) || (!note->data && note->length)) return -1;
+            if (!word->length || !note->length) continue;
+            if (word->length>32768 || note->length>32768) return -1;
+            const atok_text *texts[2]={word,note};
+            for (unsigned t=0; t<2; ++t) {
+                for (size_t j=0; j<texts[t]->length; ++j) {
+                    uint32_t c=texts[t]->data[j];
+                    if (!c || (c>=0xdc00 && c<=0xdfff) ||
+                        (c>=0xd800 && c<=0xdbff &&
+                         (j+1>=texts[t]->length || texts[t]->data[j+1]<0xdc00 || texts[t]->data[j+1]>0xdfff)))
+                        return -1;
+                    if (c>=0xd800 && c<=0xdbff) ++j;
+                }
+            }
+            const size_t entry_size=8+2*(word->length+note->length);
+            if (projected>WIRE_MAX-16 || entry_size>WIRE_MAX-16-projected) return -1;
+            projected+=entry_size;
+            ++count;
+        }
+        if (!count) return -1;
+    }
+    if (projected>WIRE_MAX-16) return -1;
+
+    wire_put(payload+n,2); n+=4;
+    wire_put(payload+n,kind); n+=4;
+    wire_put(payload+n,ordinal); n+=4;
+    n+=put_text(payload+n,title ? title->data : NULL,title ? title->length : 0);
+    n+=put_text(payload+n,NULL,0);
+    n+=put_text(payload+n,selected ? selected->data : NULL,selected ? selected->length : 0);
+    wire_put(payload+n,count); n+=4;
+    for (int i=0; i<(kind ? a->homonym_count : 0); ++i) {
+        const atok_text *word=&a->homonym_words[i];
+        const atok_text *note=&a->homonym_notes[i];
+        if (!word->length || !note->length) continue;
+        n+=put_text(payload+n,word->data,word->length);
+        n+=put_text(payload+n,note->data,note->length);
+    }
+    send_message(W_DETAIL_REPLY,s->id,payload,(uint32_t)n);
+    return 0;
+}
 static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
@@ -1245,8 +1326,8 @@ static int dispatch(const wire_message *m)
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
     case W_GET_DETAIL:
-        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
-        else if (detail_reply(s)<0) err=E_ENGINE;
+        if (n!=4 || (wire_u32(p)!=1 && wire_u32(p)!=2)) err=E_REQUEST;
+        else if ((wire_u32(p)==1 ? detail_reply(s) : detail_group_reply(s))<0) err=E_ENGINE;
         break;
     case W_ENSURE_DETAIL:
         if (n!=8 || wire_u32(p)!=1 || wire_u32(p+4)<1 || wire_u32(p+4)>65535) err=E_REQUEST;

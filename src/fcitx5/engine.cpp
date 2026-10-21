@@ -634,7 +634,7 @@ void Engine::issueDetailQuery() {
     const auto ticket=++compositionGeneration_;
     detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_;
     detailEnsuring_=false; detailReplySeen_=false; pendingDetail_=DetailData{};
-    Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
+    Request detail{GetDetail,session_,integers({2}),epoch_}; detail.auxTag=ticket;
     if (!client_.enqueue(std::move(detail))) {
         detailTicket_=0;
         traceDetail("query",DetailReason::QueryQueueFailed,-1,0,detailExpectedOrdinal_,ticket,0);
@@ -1192,7 +1192,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                     if(!dictionaryQueryActive_) traceDictionary("fallback",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
                     if(!dictionaryQueryActive_ && pendingDetail_.kind==1) {
                         detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
-                                               pendingDetail_.title.utf8,pendingDetail_.body.utf8);
+                                                pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
                         detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=pendingDetail_.ordinal;
                         detailDisplayDictionary_="homonym";
                     }
@@ -1236,14 +1236,14 @@ void Engine::reply(const Request &q, const Reply &r) {
             if(!hasDetail && !hasDictionaries) return;
             if(hasDictionaries && hasDetail)
                 detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
-                    pendingDetail_.title.utf8,pendingDetail_.body.utf8,pendingDictionaries_.entries);
+                    pendingDetail_.title.utf8,pendingDetail_.body.utf8,pendingDictionaries_.entries,true,pendingDetail_.homonyms);
             else if(hasDictionaries) {
                 detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
                     pendingDictionaries_.title.utf8,{},pendingDictionaries_.entries,false);
                 detailDisplayDictionary_=pendingDictionaries_.entries.front().id.utf8;
             } else {
                 detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
-                    pendingDetail_.title.utf8,pendingDetail_.body.utf8);
+                    pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
                 detailDisplayDictionary_="homonym";
             }
             if(hasDetail && hasDictionaries) detailDisplayDictionary_="homonym";

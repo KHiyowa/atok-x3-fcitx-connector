@@ -71,5 +71,53 @@ int main(int argc,char **argv)
     tabs->setCurrentIndex(1);
     assert(browser->toPlainText().contains("dictionary markup"));
     assert(browser->toHtml().contains("font-weight"));
+    // One homonym tab contains the whole LE group, not one tab per word.
+    auto grouped=mixed;auto groupedEntries=mixedEntries;
+    auto homonym=groupedEntries[0].toObject();
+    homonym["body"]="legacy selected body";
+    homonym["sections"]=QJsonArray{
+        QJsonObject{{"heading","First <b>literal</b>"},{"body","First explanation"}},
+        QJsonObject{{"heading","Second"},{"body","Second <img src='file:///etc/passwd'> explanation"}},
+        QJsonObject{{"heading","Third"},{"body","Third explanation"}}};
+    groupedEntries[0]=homonym;grouped["dictionaries"]=groupedEntries;
+    grouped["identity"]=QJsonObject{{"session",1},{"contextGeneration",1},
+        {"compositionGeneration",3},{"ordinal",1},{"dictionaryId","homonym"}};
+    grouped["token"]="grouped";
+    assert(viewer.message(grouped));assert(tabs->count()==11&&tabs->currentIndex()==0);
+    auto plain=browser->toPlainText();
+    assert(plain.indexOf("First <b>literal</b>")>=0);
+    assert(plain.indexOf("First explanation")<plain.indexOf("Second"));
+    assert(plain.indexOf("Second")<plain.indexOf("Third"));
+    assert(plain.contains("<img src='file:///etc/passwd'>"));
+    for(const auto &heading:{QString("First <b>literal</b>"),QString("Second"),QString("Third")}) {
+        auto cursor=browser->document()->find(heading);assert(!cursor.isNull());
+        assert(cursor.charFormat().fontWeight()>=QFont::Bold);
+    }
+    assert(browser->toHtml().contains("<hr"));
+    auto groupedNext=QJsonObject{{"version",1},{"action","next"},{"identity",grouped["identity"]}};
+    assert(viewer.message(groupedNext)&&tabs->currentIndex()==1);
+    for(int i=0;i<10;++i)assert(viewer.message(groupedNext));
+    assert(tabs->currentIndex()==0&&browser->toPlainText()==plain);
+    auto rejectsSections=[&](const QJsonValue &sections,const QString &format="plain",const QString &id="homonym") {
+        auto bad=grouped;auto list=groupedEntries;auto entry=list[0].toObject();
+        entry["sections"]=sections;entry["format"]=format;entry["id"]=id;list[0]=entry;
+        bad["dictionaries"]=list;Viewer invalid;assert(!invalid.message(bad));
+    };
+    rejectsSections(QJsonArray{});
+    rejectsSections(QJsonObject{});
+    rejectsSections(QJsonArray{QJsonValue(17)});
+    rejectsSections(QJsonArray{QJsonObject{{"heading","missing body"}}});
+    rejectsSections(QJsonArray{QJsonObject{{"heading",""},{"body","text"}}});
+    rejectsSections(QJsonArray{QJsonObject{{"heading","word"},{"body",""}}});
+    const auto validSections=homonym["sections"];
+    rejectsSections(validSections,"atok");
+    rejectsSections(validSections,"plain","not-homonym");
+    rejectsSections(QJsonArray{QJsonObject{{"heading",QString(1025,'H')},{"body","text"}}});
+    rejectsSections(QJsonArray{QJsonObject{{"heading","word"},{"body",QString(32769,'B')}}});
+    QJsonArray tooMany,tooLarge;
+    for(int i=0;i<10;++i)tooMany.append(QJsonObject{{"heading","word"},{"body","text"}});
+    rejectsSections(tooMany);
+    for(int i=0;i<9;++i)tooLarge.append(QJsonObject{{"heading","word"},{"body",QString(32768,'B')}});
+    rejectsSections(tooLarge);
     return 0;
 }

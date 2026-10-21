@@ -45,6 +45,12 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
 build/unit/test_detail_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_homonym_group_worker.c src/host/local_fop.c src/host/native_store.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
+    src/ipc/native_save_policy.c src/ipc/dicset_profile.c -o build/unit/test_homonym_group_worker
+build/unit/test_homonym_group_worker
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_detail_dispatch.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c \

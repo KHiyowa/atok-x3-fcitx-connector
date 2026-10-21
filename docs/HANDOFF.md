@@ -1,5 +1,21 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 同音語グループ一括表示の最終検証（親独立GREEN、実GUIのみ保留）
+
+- 対象はbackend／bridge／engineとviewerの同音語グループ表示。GET_DETAIL schema 2の応答は、従来の選択中title/bodyとidentity guardを保ったまま、adapterが所有する同音語cacheの全非空項目をLE順で同一replyへ含める。schema 1の要求・応答shapeは不変で、旧probe向けの `detail_reply()` も従来どおり。
+- 選択中候補のguardは「現在のfocused／candidate表示／有効page／序数」と「owned cache内の完全一致」だけを条件とする。ページ範囲によるfilter、重複排除、並べ替え、LE再走査／再選択、追加I/O、candidate comment変更は行わない。語数上限9はadapter配列のlocal capacityであり製品仕様の上限ではなく、54候補すべてを取得する意味でもない。全項目＋selected title/bodyのUTF-16とwire sizeを送信前にpreflightし、非空項目のNULL pointerもinvalidとして部分送信しない。空（length 0）項目だけは従来どおり省略する。
+- Engineは常にschema 2を要求し、既存mockのschema 1応答も互換受理する。通常combined表示、dictionary enqueue失敗時fallback、dictionary reply missing／error時fallbackの全経路が同じhomonym groupをBridgeへ渡す。Bridgeは `id=homonym` のdictionaryだけに `sections` を付け、labelは「同音語情報」。電子辞典は従来のATOK markup・選択candidateのみ・最大11タブ・End循環を維持する。
+- 親独立GREEN: 実production 32-bit worker（hookなし）で `taishou-green/result.log` が実際の「対象」3項目、`dai-green/result.log` が「代」2項目をschema 2で返し、dictionary 19＋event14復元後の再取得、ensure／Endなしの別グループ候補移動でも全項目順序・入力・comments不変を確認。TEST-ONLYで全辞典notification nameを空にした `/injected-green/result.log` も「代」2項目とheader復元経路でPASS（製品DLL patchなし）。
+- 自動回帰: `parent-worker-builds-green.log`（通常／診断32-bit build）、`parent-c32-final.log`（adapter C32 normal／ASanとFULL readonly FOP suite、新group workerを含む）、`parent-asan-final.log`（adapter／homonym_layout／homonym_host／homonym_group_worker／electronic_adapter／diagnostics／collection／availability／empty_host／titleの10 fixture、64-bit ASan/UBSan・既定LSan）、`parent-ctest-green.log`（50/50・83.22秒。Qt viewerの太字見出し・literal escape・`<hr>`・11タブ・End wrap・negative sections、headless Engineのgroup normal／fallback／stale／lifetimeを含む）、`parent-python-green.log`（220件・2 skip・35.440秒）、`viewer-green.log`（viewer単体）がすべてPASS。最初の `parent-c32-green.log` は旧 `test_detail_dispatch.c` がGET_DETAIL schema 2をinvalid扱いしたためFAILしたが、これは意図したnegotiation追加に対する旧テスト側の期待であり、親がschema 2をvalidとして受理し、schema 3をinvalidとして拒否する検査へ訂正後にfull suiteがPASSした。worker fixtureのalias不具合も親が別bufferへ訂正済みで、production不具合ではない。
+- 未完了は実desktop GUI確認のみ。実KWin／native Wayland／XWaylandで、利用者が同一版のaddon・worker・viewer・CLIをbundleとして導入し、通常logout/login後に手動確認する。設定OFF/ONだけではworkerは更新されず、`fcitx5 -r` は使わない。host install・設定変更は本作業では行っておらず、親が最終review後にcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。links／unsupported CONTENTSは今回は変更せず、後続の修正課題として残す。
+
+## 2026-10-21 同音語グループ一括表示（実装、最終検証は2026-10-22節）
+
+- 実装対象はbackend/bridge/engineのみ。GET_DETAILはschema 2を要求し、workerは選択中候補との既存identity guardを保ったままcache上の全同音語をLE順で返す。schema 1の応答shapeは保持する。Engineは通常combined／辞典取得fallbackの全表示経路へgroupを渡し、Bridgeは1つの「同音語情報」tab内のsectionsとして出す。
+- Viewerは別担当の実装で、section見出し太字・区切り線・同一tab内scroll。電子辞典のATOK markupおよびcandidate selection/current electronic candidateは不変。links／unsupported CONTENTSは明示的にdeferし、既存挙動から変更しない。
+- 証跡base directoryは `/tmp/opencode/atok-homonym-group-20261021-01/`。実LE IPCの `tests/ipc/check_homonym_group.py` は旧workerでREDとなり、最終版で親がGREENを独立確認した。
+- 実desktopのnative Wayland／XWayland受入は未実施。利用者手動確認でLE順・ページ外同音語を含む全section、候補文字列／注釈／確定不変を確認する。commit/push、host install/config/GUI操作はしない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持する。
+
 ## 2026-10-21 同音語可変行レイアウト修正（親独立GREEN、実desktop native GUIのみ保留）
 
 - `0x88100003` のLE producerは `ints=[5+2T, T+Σnᵢ, command, 0, T, nᵢ..., IDᵢ...]`、stringsは各単語の直後にその語の全行を並べる可変形式。従来の`8+T`整数／`3T`文字列仮定は、`8+T=5+2T`かつ`3T=T+Σnᵢ`となるT=3・全語2行の場合だけ偶然一致する。よって旧実装の「3語で動作」は一般則ではなく、代（T=2）等を拒否して実LEのworker failureになっていた。利用者報告の取込元は`9fb9be7`を`6fae0eb`へcherry-pickしたもので、sanitized evidenceは保持する。

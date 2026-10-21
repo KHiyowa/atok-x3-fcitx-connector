@@ -31,7 +31,8 @@ struct SnapshotData {
     // data available; other bits reserved zero.
     std::vector<uint32_t> detailFlags;
 };
-struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; };
+struct HomonymEntry { Text title, body; };
+struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; std::vector<HomonymEntry> homonyms; };
 struct DictionaryEntry { Text id, name, body; };
 struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<DictionaryEntry> entries; };
 struct Request {
