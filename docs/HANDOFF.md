@@ -1,5 +1,29 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 横配置の自動管理（隔離検証完了）
+
+- 利用者は再インストール後に右上固定へ戻る点を報告。現仕様では一時KWin scriptの手動load/runと
+  120秒で停止することを説明したところ、横配置を普段使いへ移し、手動操作をなくすことを依頼した。
+  「実験終了して固定配置」ではなく「自動で横配置」が意図であると確認済み。
+- 既存の一時probe／安全deadline／試験手順はマルチモニター検証用に保持する。
+  自動管理は横配置対応layer viewerだけで行い、KWin設定やログイン時自動起動設定は書き換えない。
+  単一画面限定、複数画面・曖昧な座標・期限切れで固定配置へ戻る方針は不変。
+- 親の契約RED→coder実装→親独立検証を完了。有限寿命の既存scriptを埋込resourceから一時ファイルへ出し、
+  同一UIDのKWin unique ownerへ非同期load/runする。約100秒で自分のscriptをunloadし、削除確認後に更新する。
+  受信endpoint登録成功＋native Wayland layer backendの時だけ起動する。別窓設定OFFによるhelper終了時は清掃を送信する。
+  viewer起動時の `ATOK_DETAIL_KWIN_AUTOSTART=0` は手動probe用opt-out。feature build自体のopt-inは従来どおり。
+- 親reviewでunload拒否後の復帰停止、stop/start時の同owner再開不能をRED確認し、coderが修正。
+  失敗時の一時ファイル回収も補正した。最終独立CTest44/44、Python215件（2skip）、通常Qt39/39、
+  private DBusで125秒の実時間継続、短縮timerの更新拒否回復・停止再開・KWin遅延起動／名前再取得がPASS。
+  Release buildとprivate sway／DBusの横配置wire・privacy回帰もPASS。
+  full CTestの並行回帰時に既存 `detail_lifetime_lookup` のcommit-hide待ちが1回失敗し、同じbinaryの直列再試験は44/44成功。
+- 証跡 `/var/tmp/atok-detail-placement-managed-parent-20261021-01/`。未commit・未push・ホスト未導入。
+  実KWinの自動load／100秒更新は未確認。新bundle導入後は別窓OFF適用→数秒→ON、または通常再ログインでviewerを切り替え、
+  手動scriptなしで表示・2分超の継続・終了／focusを利用者が確認する。既知の旧手動probeは初回だけunloadする。
+  終了時のDBus清掃はbest-effortで、異常終了時も実行中scriptは120秒deadlineで停止するがobjectの即時消滅は保証しない。
+  旧ownerの遅延replyを新ownerへ適用しないepoch検査は実装済みだが、全通信raceの専用試験は未網羅。
+  1秒自動表示／電子辞典接続／候補注釈の取得タイミングは今回範囲外。
+
 ## 2026-10-21 用例を別窓へ一本化（候補注釈を保持）
 
 - 利用者が改ページ修正 `522e9b7` の実環境での解消を確認。

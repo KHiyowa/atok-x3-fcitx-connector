@@ -106,7 +106,7 @@ if [ "$viewer_enabled" = 1 ]; then
         printf 'NOTE: the experimental viewer links LayerShellQt and requires the target runtime library and a compositor advertising zwlr_layer_shell_v1; without the protocol it shows no window instead of falling back to an xdg-toplevel.\n'
     fi
     if [ "${ATOK_BUILD_DETAIL_KWIN_PLACEMENT:-0}" = 1 ]; then
-        printf 'NOTE: adjacent placement adds a Qt6 DBus runtime dependency (libQt6DBus6) to the viewer and requires the user to load the temporary KWin script manually.\n'
+        printf 'NOTE: adjacent placement adds a Qt6 DBus runtime dependency (libQt6DBus6); the viewer manages its temporary KWin script automatically in this feature build (set ATOK_DETAIL_KWIN_AUTOSTART=0 for manual probe mode).\n'
     fi
     printf 'NOTE: a 64-bit x86-64 Qt6 Widgets runtime alone does not guarantee the Wayland platform plugin or Japanese fonts; verify those separately on the target desktop.\n'
 else

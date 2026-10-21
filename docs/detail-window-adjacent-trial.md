@@ -1,4 +1,27 @@
-# 候補窓の横配置（KWin一時連携・試験手順）
+# 候補窓の横配置（自動管理と手動検証）
+
+## 横配置の自動管理への移行（2026-10-21）
+
+横配置対応のlayer viewerが、KWin scriptの起動・更新・終了を管理する。
+別窓を有効にした通常利用では手動load／run／unloadは不要で、120秒後も横配置を継続する。
+以下の一時scriptの直接操作は、将来のマルチモニター試験や切り分け用として残す。
+
+安全上、probeそのものの120秒deadlineは削除しない。viewerが期限前にinstanceを更新し、
+viewerが異常終了した場合もscript単体は期限で止まるようにする。
+終了時のunload送信はbest-effort。プロセス破壊後の非同期応答や、異常終了時のscript objectの即時削除は保証しない。
+KWin設定ファイルやログイン時の自動起動設定を変更する方式ではない。
+単一画面限定と固定配置へのfallback、およびEndによる用例表示開始は変更しない。
+
+新版導入後は別窓設定をOFF適用→数秒待ってON適用し、新viewerへ切り替える。
+通常のログアウト／ログインでもよい。以前手動でloadしたprobeがある場合だけ、その既知の名前でunloadする。
+他のKWin scriptは止めない。以下の過去の追試にある手動script起動は、通常利用では行わない。
+
+実機では手動scriptなしでEnd表示し、2分以上後にも横配置が使えることと、確定／取消し／focus喪失を確認する。
+今回の自動管理はprivate DBusの模擬KWinと実時間125秒で検証したもので、実KWinでの更新成功は利用者が確認する。
+
+手動probeを再使用する場合は、自動管理と同時に走らせないよう、**viewer起動時に**
+`ATOK_DETAIL_KWIN_AUTOSTART=0` を渡した検証環境を使う。実行中viewerへの後付け設定では効かない。
+これは検証用の環境変数であり、ホスト設定への常設やFcitxの手動再起動を勧めるものではない。
 
 ## 2026-10-21 用例別窓への一本化の追試
 
@@ -48,8 +71,8 @@
   viewerがXWayland／xcb、offscreen、通常のQt toplevelで動く場合はgeometry受信口を
   登録しない。入力先アプリ側はXWaylandでも、viewerがnative Wayland layer-shellなら
   対象になり得る（この組合せの実GUI確認は未実施）。
-- 試験用KWin scriptを利用者が一時的にloadした場合だけruntime opt-inとなる。
-  scriptが無ければ従来どおり右上12px固定で、環境変数やFcitx再起動は要らない。
+- 横配置対応buildではviewerが一時KWin scriptを自動管理する。通常の手動loadは不要。
+  KWin連携が使えなければ従来どおり右上12px固定になる。
 - 既存のATOK入力、worker、IPC、用例本文、close寿命、候補コメントは変更しない。
 - viewerはFcitx bridgeの長寿命childである。**binaryを新しくしても既存viewer processは
   旧版のまま**であり、scriptをloadしただけでは新endpointを持たない。
@@ -108,13 +131,15 @@ ONで適用**する。`Engine::syncDetailFeature()` がOFFで旧bridgeを閉じ�
 利用者の通常のログアウト／ログインでセッションを再作成する。
 **`fcitx5 -r` による手動再起動は行わない**（VMでATOKが有効化できなくなった報告がある）。
 scriptのloadだけでは旧viewerは新endpointを持たないため、順序は
-「新bundle導入 → viewer切替 → script load」とする。
+「新bundle導入 → viewer切替」とする。自動管理版ではこの後の手動script loadは不要。
 
 `ATOK_FCITX_DETAIL_HELPER` を明示設定している場合は、この設定toggleより明示overrideが
 優先されるため新viewerへは切り替わらない。その場合は明示設定を外した**通常セッションの
 再作成**が必要になる。環境変数、自動起動、Fcitx profileをエージェントが変更しない。
 
-## 一時scriptのloadとrun
+## 手動検証専用: 一時scriptのloadとrun
+
+この節は自動管理を無効にした検証環境用。通常利用では実行しない。
 
 対象はKWin 6.5／6.6の公開script API。`tools/probe/kwin_detail_placement.js` は
 `inputMethod===true` のwindowだけを最大32窓追跡し、100ms間隔でsampleする。
@@ -189,7 +214,10 @@ journalctl --user -b -f -o short-precise \
 
 採取したlogはリポジトリへ追加せず、リポジトリ外の試験用ディレクトリに置く。
 
-## 停止と後片付け
+## 手動検証専用: 停止と後片付け
+
+通常の自動管理ではviewerが起動したscriptだけを終了時に清掃する。
+この節のunloadだけで自動管理を恒久停止できるわけではない。
 
 120秒経過でscriptは自分で停止する。その後の操作を続ける場合は同じ手順で
 新しい一意名のscriptをloadする。試験終了時は、runしたscriptを明示的にunloadする。
@@ -228,15 +256,16 @@ unit testや隔離wire試験の成功を、実GUIの成功とは扱わない。
    候補キー操作、入力、viewer上のホイールスクロールで入力先focusが移らない。
 5. Returnで選択語だけが1回確定し、viewerが閉じる。Escape、候補窓終了、
    意図したfocus喪失でも閉じる。再表示で再び配置される。
-6. scriptをunloadする、または120秒のtimeoutを待つと、viewerは右上12px固定へ戻る。
-   viewerが勝手にhide／show／raise／再mapされず、入力や候補が消えない。
+6. **通常の自動管理では2分以上経過後も**横配置が使えることを確認する。
+   更新の前後に勝手なhide／show／raise／再mapや入力・候補の消失がないことを見る。
+   手動検証モードの場合だけ、scriptのunload／120秒停止で右上固定へ戻る旧試験も行う。
 7. 複数画面は今回の受入では**実施不要**。将来、2枚目の画面をruntimeで追加する安全制限を
    任意で確認する場合だけ、隣接配置ではなく固定へfallbackすることを見る。これは安全制限の
    確認であり、**複数モニターの横配置は未実装・未検証**である。
 
 中止条件: viewerが入力focusを奪う、入力モードが変わる、勝手に確定する、
-候補窓ごと消える、configure/unmapが繰り返される。この場合はscriptをunloadし、
-必要ならATOKアドオン設定「同音語用例を別ウインドウに表示」をOFFにして
+候補窓ごと消える、configure/unmapが繰り返される。この場合は
+ATOKアドオン設定「同音語用例を別ウインドウに表示」をOFFにし、手動probeを使っていればunloadして
 以前のlayer版bundleへ戻す。ユーザーデータやKWin設定を削除して復旧しない。
 
 試験前に、ATOKアドオン設定など**既存UI設定の元値を控える**（可能なら画面と値の両方）。

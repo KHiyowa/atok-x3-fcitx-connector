@@ -1,10 +1,10 @@
-// Temporary, read-only KWin 6.5/6.6 placement probe.
+// Read-only KWin 6.5/6.6 geometry script, used by the managed viewer and manual probe.
 //
 // It observes only public inputMethod windows and sends a bounded geometry
 // snapshot to the private detail viewer endpoint. It never moves, focuses,
 // hides, shows or configures a window, and never reads titles, classes,
 // resources, process identity, candidate text, or other applications' lists.
-// The script expires after two minutes; the user unloads it manually.
+// Every instance expires after two minutes; the viewer renews managed instances.
 'use strict';
 
 var DEST = 'org.atokx3.DetailPlacement';

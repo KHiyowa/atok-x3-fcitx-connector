@@ -43,6 +43,7 @@
 
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
 #include "placement_bus.h"
+#include "placement_script.h"
 #include <memory>
 #endif
 
@@ -327,6 +328,10 @@ private:
             return;
         }
         placementBus_=std::move(bus);
+        if (backend_==Backend::Layer && qGuiApp->platformName().contains(QStringLiteral("wayland"))) {
+            placementScript_=std::make_unique<atok::detail::PlacementScript>(this);
+            placementScript_->start();
+        }
     }
     void attachScreenSignals() {
         for (const auto &connection : screenConnections_) disconnect(connection);
@@ -535,6 +540,7 @@ private:
     bool layerShell_=false;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     std::unique_ptr<atok::detail::PlacementBus> placementBus_;
+    std::unique_ptr<atok::detail::PlacementScript> placementScript_;
     QVector<QMetaObject::Connection> screenConnections_;
     QVector<QMetaObject::Connection> screenWatchConnections_;
     bool placementApplied_=false;

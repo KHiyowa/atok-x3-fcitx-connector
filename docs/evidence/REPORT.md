@@ -6212,3 +6212,58 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - README／IPC仕様／設計書を新しい分離仕様へ更新し、実機追試手順も追加。
   候補注釈保持はsyntheticで確認済みだが、実KWin上の既知の注釈付き語は利用者による追試が必要。
   **1秒自動表示・注釈の事前表示・電子辞典の本番接続は未実装**。未commit・未push・ホスト未導入。
+
+### 2026-10-21 横配置を手動試験から自動管理へ移す依頼
+
+- 利用者が再導入だけでは固定配置へ戻ることを報告。一時scriptの手動起動と120秒停止の仕様を説明したところ、
+  手動操作を不要にして横配置を普段使いにするよう依頼された。「固定配置へ戻して実験終了」との意味ではなく、
+  「自動で横表示」であることを選択肢で確認した。既存の検証用実装は将来の複数画面試験向けに保持する。
+- 親が `test_detail_placement_managed_contract.py` を追加し、自動管理クラスのbuild／viewer統合の不足でREDを確認。
+  `/var/tmp/atok-detail-placement-managed-parent-20261021-01/contract-red.log`。
+  同じtestで既存probeの120秒deadlineと送信上限の保持も検査する。手動probeのNode mockは独立PASS
+  (`manual-probe-node.log`)。実装はcoderへ委譲した。
+- MCP web-and-fileでKWin公開実装を確認（master、2026-10-21取得）:
+  https://raw.githubusercontent.com/KDE/kwin/master/src/scripting/scripting.cpp と同directoryの `scripting.h`。
+  `/Scripting` の `loadScript(filePath, pluginName)` は整数IDを返し、`/Scripting/Script{id}` のrunが実行する。
+  runは非同期ファイル読取り後に遅延DBus応答を返すため、投入した一時ファイルはrun完了まで保持する必要がある。
+  `unloadScript(pluginName)` はdeleteLaterであり、trueの応答だけではその場で完全に削除された保証にならない。
+  既存nameの衝突時loadは-1。この知見をcoderへ共有し、owner世代・非同期終了・削除確認の安全性を求めた。
+- 方針は、有限寿命の既存scriptをviewerが期限前に自動更新すること。script自体の停止上限を外さず、
+  viewer異常終了後に監視だけが無期限に残るのを避ける。自分が起動したinstanceのみを清掃し、
+  他script／KWin設定／ログイン時自動起動設定は操作しない。複数画面の固定fallbackと1500ms leaseも維持する。
+
+### 自動管理の実装・独立回帰
+
+- coderが `PlacementScript` を追加。既存JSをQt resourceへ埋め込み、0600のQTemporaryFileをrun応答まで保持する。
+  全RPCは有限timeout付き非同期で、同一UIDのKWin unique ownerを宛先にする。owner世代をepochで区別する。
+  約100秒でnonce名の自己instanceだけをunloadし、isScriptLoadedのfalse確認後に再loadする。
+  同時instanceの並走は避け、失敗時は回数・待機時間を区切って再試行する。
+  本来の受信認証・geometry lease・単一画面の配置計算は変更していない。
+- viewer統合はnative Wayland layer backendかつreceiver endpoint登録成功後だけ。
+  X11／offscreen／通常Qt／feature OFFでは起動しない。`ATOK_DETAIL_KWIN_AUTOSTART=0` で手動probeに戻せる。
+  probeの実処理・120秒deadline・送信上限を維持し、コメントだけを共用仕様に更新。
+  qrcだけをrepository監査の具体path allowlistへ追加し、bundle案内の手動起動必須文も更新した。
+- 親reviewで一時unload拒否後にpollだけになり永遠に更新しない問題を発見し、fake KWinで拒否1回を入れるRED追加。
+  `unload-retry-red.log`。coderがunload再試行を実装しGREEN化した。
+  続いてstop/start後に同じownerだと再開しない問題を親 `restart-red.log` でRED確認。
+  別coderが再開処理とunload完了時の一時ファイル回収を補正した。
+- 親はmock D-Bus fixtureにKWin名の喪失・再取得、初期不在からの遅延起動も追加してPASSを確認。
+  `--real-duration` ではproductionの100秒timerを短縮せず125秒待ち、reload済みでactive instanceがあることを検査。
+  `feature-final-02.log` は最終 **CTest44/44＋実時間125秒継続＋短縮timerの拒否回復／停止再開／owner再接続がPASS**。
+  先行 `real-duration-01.log` も成功。最終全試験と125秒試験を同じbinaryで実行した。
+- 親証跡は `/var/tmp/atok-detail-placement-managed-parent-20261021-01/`。
+  `normal-ctest.log` 通常Qt39/39、`python-final.log` Python215件成功（2skip）、
+  `manual-probe-node.log` 既存Node mock成功。`release-wire-final.log` は最終Release buildとprivate sway／busの
+  横配置／期限切れ／不正sender／metadata privacy回帰に成功した。
+  wire初回はdriver executable名の誤り、02はruntime imageにswayが無い環境障害、開発imageの03は成功。
+  `feature-final.log` ではPython並行実行中に既存の `detail_lifetime_lookup` のcommit-hide待ちが1回失敗した。
+  その後の同一binary・直列 `feature-final-02.log` は44件成功。失敗ログは保持し、テストは弱めていない。
+- 自動管理のmockは終了時にunloadが送信されることを検査するが、終了後の非同期処理完了を保証する試験ではない。
+  異常終了時もscriptの実行は最長120秒の独立deadlineで止まる一方、KWin内objectが残る可能性はある。
+  owner世代のguardは実装済みだが、全遅延reply／timeout raceを専用試験で網羅したわけではない。
+  **実KWinでの自動起動・更新、複数モニターの横配置は未検証**。利用者の実機追試と分離する。
+  新版導入後はviewer切替だけで通常のscript手動操作は不要。旧手動probeだけ既知名で一度unloadする。
+  ホスト導入・設定変更・commit・pushは行っていない。全build／試験はnetwork noneのDockerとprivate bus/display。
+- 親が一時Git indexへ今回の明示したsource／docsだけを反映し、Docker内でrepository監査を実行。
+  `audit.log` は764件のregular UTF8 textを承認し、binary／archive／製品assetなしでPASS。
+  本来のindexにはstageしておらず、既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は変更・取込みしていない。

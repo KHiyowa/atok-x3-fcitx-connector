@@ -18,6 +18,8 @@ native Waylandでの横配置・実環境のfocus保持の受入は未完了で�
 [KWin一時probeの手順](docs/kwin-candidate-geometry-probe.md)を使用します。窓移動・設定変更は行いません。
 単一画面のKWinで候補窓に追従させる任意ビルドの試験は、
 [横配置の試験手順](docs/detail-window-adjacent-trial.md)を参照してください。
+横配置対応ビルドではviewerが一時KWin scriptを自動起動・更新・終了し、通常利用での手動load／runは不要にします。
+既存の120秒限定probeと手動試験手順は、将来のマルチモニター検証用に残します。
 複数画面を検出した場合、対象が曖昧な場合、座標情報が期限切れになった場合は従来の固定配置に戻します。
 実機受入は別途必要です。
 

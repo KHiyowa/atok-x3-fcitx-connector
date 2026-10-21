@@ -1,4 +1,4 @@
-// Optional geometry receiver for the experimental adjacent placement.
+// Geometry receiver for the experimental adjacent placement and its managed KWin script.
 //
 // The service accepts one method, UpdateGeometry(QString), and only from the
 // process that currently owns org.kde.KWin with the viewer's effective UID.
