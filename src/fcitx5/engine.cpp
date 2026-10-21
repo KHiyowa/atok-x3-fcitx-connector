@@ -58,6 +58,14 @@ bool ipcDiagnostic() {
     const char *value=std::getenv("ATOK_IPC_DIAG");
     return value && std::string_view(value)=="1";
 }
+// The native GTK client stabilises the selection for 1500 ms before it asks
+// the LE for the homonym detail.  The original GTK client timer cannot be
+// reused from Fcitx, so the engine keeps the same quiet reservation on its own
+// monotonic event loop: the BasicAux ensure may be issued as soon as the
+// reservation starts, but the detail query/display waits for this deadline.
+// Accuracy 1 us keeps the deadline exact; the unit fixtures measure the same
+// native cadence instead of a shorter test-only delay.
+constexpr uint64_t kNativeSelectionDelayUsec=1500000;
 // Report the status already collected by waitpid/NativeWorker. The failure
 // path observes it from a bounded event-loop timer, never by sleeping on the
 // Fcitx/UI thread. The log contains no request payload, key output or text.
@@ -122,7 +130,12 @@ public:
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
             labels_.emplace_back(std::to_string(i+1));
-            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,state.comments[i].utf8,
+            std::string comment=state.comments[i].utf8;
+            if (i<state.detailFlags.size() && (state.detailFlags[i]&1u)) {
+                if (!comment.empty()) comment.push_back(' ');
+                comment.push_back('>');
+            }
+            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,
                 state.pageStart+i+1, callback_, context));
         }
     }
@@ -175,6 +188,8 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::ReplySideEffect: return "reply_side_effect";
     case DetailReason::WorkerError: return "worker_error";
     case DetailReason::UnexpectedReply: return "unexpected_reply";
+    case DetailReason::EnsureIssued: return "ensure_issued";
+    case DetailReason::EnsureComplete: return "ensure_complete";
     }
     return "unknown";
 }
@@ -430,6 +445,7 @@ void Engine::clearPanel() {
 }
 void Engine::clearDetailFetch() {
     detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+    detailEnsuring_=false; detailEnsureSnapshotSeen_=false;
     latestSnapshotValid_=false;
     detailQueryPending_=false; detailQueryRetries_=0;
     if (detailQueryTimer_) detailQueryTimer_->setEnabled(false);
@@ -443,6 +459,7 @@ void Engine::hideDetail(DetailReason reason) {
     if (sent) detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
     traceDetail("hide",reason,-1,0,detailDisplayOrdinal_,compositionGeneration_,0);
     clearDetailFetch();
+    detailEnsureSent_=false;
     detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
 }
 void Engine::failDetailClosed(DetailReason reason) {
@@ -457,6 +474,7 @@ void Engine::failDetailClosed(DetailReason reason) {
         detailBridge_->disable();
     }
     clearDetailFetch();
+    detailEnsureSent_=false;
     detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
 }
 void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
@@ -512,7 +530,7 @@ void Engine::scheduleDetailRetry() {
     // it while it is being removed from the event loop.
     detailQueryTimer_.reset();
     detailQueryTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
-        fcitx::now(CLOCK_MONOTONIC)+1000,0,[this](fcitx::EventSourceTime *event,uint64_t) {
+        fcitx::now(CLOCK_MONOTONIC)+kNativeSelectionDelayUsec,1,[this](fcitx::EventSourceTime *event,uint64_t) {
             if (!detailQueryPending_) return false;
             if (epoch_!=detailPendingEpoch_ || session_!=detailPendingSession_ ||
                 !detailBridge_ || !detailBridge_->enabled() || !active_ || resetChecking_ || !created_ ||
@@ -523,10 +541,20 @@ void Engine::scheduleDetailRetry() {
                 detailQueryPending_=false; detailQueryRetries_=0; return false;
             }
             if (client_.busy()) {
-                // Normally this is only the local pass-through callback for
-                // the press's key release.  A heartbeat can race too; retry a
-                // bounded number of times without changing the generation.
-                if (++detailQueryRetries_>32) {
+                // Local pass-through work may remain queued behind the press,
+                // or a still in-flight ensure waits for the worker.  Retry
+                // without restarting the quiet interval; any newly accepted
+                // key/lookup cancels this reservation.
+                if (++detailQueryRetries_>512) {
+                    detailQueryPending_=false; detailQueryRetries_=0; return false;
+                }
+                event->setTime(fcitx::now(CLOCK_MONOTONIC)+1000); event->setOneShot(); return true;
+            }
+            // The LE-side ensure waits for the quiet reservation and must be
+            // armed before the read-only query is issued.
+            if (!detailEnsureSent_) issueDetailEnsure();
+            if (!detailEnsureSent_) {
+                if (++detailQueryRetries_>512) {
                     detailQueryPending_=false; detailQueryRetries_=0; return false;
                 }
                 event->setTime(fcitx::now(CLOCK_MONOTONIC)+1000); event->setOneShot(); return true;
@@ -536,6 +564,36 @@ void Engine::scheduleDetailRetry() {
             return false;
         });
 }
+void Engine::issueDetailRequest() {
+    // First automatic display in a composition (or after a real close/session
+    // boundary) needs the LE-side ensure.  Later candidate changes within the
+    // same composition read the read-only cache directly.
+    if (!detailEnsureSent_) {
+        if (!detailEnsuring_) issueDetailEnsure(); // May wait for a drained passthrough.
+        return;
+    }
+    issueDetailQuery();
+}
+void Engine::issueDetailEnsure() {
+    if (!detailBridge_ || !detailBridge_->enabled() || !client_.alive() || client_.busy() ||
+        !active_ || resetChecking_ || !created_ || !session_ || !latestSnapshotValid_ ||
+        !latestSnapshot_.focused || !latestSnapshot_.visible || !latestSnapshot_.ordinal ||
+        latestSnapshot_.ordinal>latestSnapshot_.total || latestSnapshot_.ordinal>65535 ||
+        latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
+        !context_.get() || !context_.get()->hasFocus()) return;
+    const auto ticket=++compositionGeneration_;
+    detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_;
+    // Keep an already armed quiet reservation aligned with the ensure ticket.
+    detailPendingGeneration_=compositionGeneration_;
+    detailEnsuring_=true; detailEnsureSnapshotSeen_=false; detailReplySeen_=false; pendingDetail_=DetailData{};
+    Request ensure{EnsureDetail,session_,integers({1,detailExpectedOrdinal_}),epoch_}; ensure.auxTag=ticket;
+    if (!client_.enqueue(std::move(ensure))) {
+        detailTicket_=0; detailEnsuring_=false;
+        traceDetail("ensure",DetailReason::QueryQueueFailed,-1,0,detailExpectedOrdinal_,ticket,0);
+        return;
+    }
+    traceDetail("ensure",DetailReason::EnsureIssued,-1,0,detailExpectedOrdinal_,ticket,ticket);
+}
 void Engine::issueDetailQuery() {
     if (!detailBridge_ || !detailBridge_->enabled() || !client_.alive() || client_.busy() ||
         !active_ || resetChecking_ || !created_ || !session_ || !latestSnapshotValid_ ||
@@ -544,7 +602,8 @@ void Engine::issueDetailQuery() {
         latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
         !context_.get() || !context_.get()->hasFocus()) return;
     const auto ticket=++compositionGeneration_;
-    detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_; detailReplySeen_=false; pendingDetail_=DetailData{};
+    detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_;
+    detailEnsuring_=false; detailReplySeen_=false; pendingDetail_=DetailData{};
     Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
     if (!client_.enqueue(std::move(detail))) {
         detailTicket_=0;
@@ -560,11 +619,17 @@ void Engine::maybeQueryDetail(const Request &q) {
         !latestSnapshot_.visible || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>latestSnapshot_.total ||
         latestSnapshot_.ordinal>65535 || latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
         !context_.get() || !context_.get()->hasFocus()) return;
-    // The press transaction's DONE can arrive while its release callback is
-    // still queued as local work.  Waiting for the event loop to drain that
-    // work keeps the query on the same snapshot and avoids pump re-entry.
-    if (client_.busy()) { scheduleDetailRetry(); return; }
-    issueDetailQuery();
+    // The fixed BasicAux ensure must reach the LE before the read-only cache
+    // read, so CAtokSessionMng stores the homonym status for the whole
+    // conversion.  It is issued at the same moment the quiet reservation is
+    // armed; even when the client is still draining a passthrough release the
+    // armed hook retries it without extending the reservation.
+    if (!detailEnsureSent_ && !detailEnsuring_) issueDetailEnsure();
+    // A candidate only counts as quiet after this transaction's DONE and the
+    // native 1.5-second monotonic reservation.  The press's release callback may
+    // still be queued as local work; the timer callback waits for it to drain
+    // without restarting the quiet interval.
+    scheduleDetailRetry();
 }
 void Engine::showCandidates(const SnapshotData &state) {
     ++candidateGeneration_;
@@ -902,6 +967,51 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.type==EnsureDetail) {
+        if (!detailBridge_ || !detailBridge_->enabled()) { clearDetailFetch(); return; }
+        if (r.type==Snapshot) {
+            // The ensure transaction's own snapshot refreshes the ordinal this
+            // request was issued for.  It is not a detail query completion.
+            if (r.session==session_ && q.session==session_ && q.epoch==epoch_ && active_ &&
+                !resetChecking_ && q.auxTag==detailTicket_ && detailEnsuring_) {
+                compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
+                latestSnapshot_=r.state; latestSnapshotValid_=true;
+                detailEnsureSnapshotSeen_=true;
+                if (!r.state.visible || r.state.candidates.empty())
+                    hideDetail(DetailReason::SnapshotHidden);
+                else if (!r.state.focused)
+                    hideDetail(DetailReason::SnapshotUnfocused);
+            }
+            return;
+        }
+        if (r.session!=q.session) { failDetailClosed(DetailReason::ReplySessionMismatch); return; }
+        if (r.type==Commit || r.type==Forward) { failDetailClosed(DetailReason::ReplySideEffect); return; }
+        if (r.type==Error || (r.type==Done && r.code)) { failDetailClosed(DetailReason::WorkerError); return; }
+        if (r.type!=Done) { failDetailClosed(DetailReason::UnexpectedReply); return; }
+        if (!q.auxTag || q.auxTag!=detailTicket_ || !detailEnsuring_ || q.epoch!=epoch_ ||
+            q.session!=session_ || !active_ || resetChecking_ || !context_.get() ||
+            !context_.get()->hasFocus()) {
+            const auto reason=q.auxTag!=detailTicket_ ? DetailReason::StaleTicket : DetailReason::StaleEpoch;
+            traceDetail("stale_discard",reason,-1,0,0,q.auxTag,detailTicket_);
+            if (q.auxTag==detailTicket_) clearDetailFetch();
+            return;
+        }
+        if (!detailEnsureSnapshotSeen_ || !latestSnapshotValid_ || !latestSnapshot_.visible ||
+            !latestSnapshot_.focused || latestSnapshot_.ordinal!=detailExpectedOrdinal_) {
+            traceDetail("retain",DetailReason::NoReply,-1,0,0,detailTicket_,detailTicket_);
+            clearDetailFetch();
+            return;
+        }
+        detailEnsureSent_=true; detailEnsuring_=false;
+        traceDetail("ensure",DetailReason::EnsureComplete,-1,0,detailExpectedOrdinal_,detailTicket_,detailTicket_);
+        // Release this transaction and let the already armed quiet reservation
+        // finish; the reservation's timer hook then reads the read-only cache
+        // without a second quiet interval.
+        detailTicket_=0; detailExpectedOrdinal_=0; detailEnsureSnapshotSeen_=false;
+        pendingDetail_=DetailData{};
+        if (!detailQueryPending_) scheduleDetailRetry();
+        return;
+    }
     if (q.type==GetDetail) {
         if (!detailBridge_ || !detailBridge_->enabled()) return;
         // Worker transactions fan out snapshots for all live sessions. Those

@@ -55,6 +55,27 @@ static std::string readCapture(const std::string &path)
     std::ifstream input(path,std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(input)),{});
 }
+// The native 1.5-second quiet reservation means wall-clock heuristics can no longer
+// prove an in-flight GetDetail.  The mock process therefore marks each
+// fixture-relevant receipt/reply in its own directory and the harness only
+// advances on these observable facts.  A missing marker means the request was
+// never routed, never sent, or never received: exactly what these regressions
+// must distinguish.
+static void writeMockMark(const char *tag)
+{
+    const char *base=std::getenv("ATOK_LIFETIME_MOCK_MARKS");
+    check(base && *base,"lifetime mock marker directory available");
+    int fd=open((std::string(base)+"/"+tag).c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    check(fd>=0,"lifetime mock marker write");
+    if (fd>=0) close(fd);
+}
+static bool mockMarkSeen(const char *tag)
+{
+    const char *base=std::getenv("ATOK_LIFETIME_MOCK_MARKS");
+    check(base && *base,"lifetime mock marker directory available");
+    struct stat st{};
+    return stat((std::string(base)+"/"+tag).c_str(),&st)==0;
+}
 int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
@@ -64,11 +85,23 @@ int main(int argc, char **argv)
     const bool focusMode = mode == "--focus";
     const bool raceMode = mode == "--race";
     const bool emptyMode = mode == "--empty";
-    check(lookupMode || closeMode || focusMode || raceMode || emptyMode, "unknown lifetime mode");
+    const bool closePendingMode = mode == "--close-pending";
+    const bool heartbeatMode = mode == "--auto-heartbeat";
+    const bool autoMode = mode == "--auto-delay" || heartbeatMode;
+    check(lookupMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode,
+        "unknown lifetime mode");
     try {
-        Mock mock([lookupMode,closeMode,focusMode,raceMode,emptyMode](int fd) {
+        // The marker directory must exist before the mock process is forked
+        // so the child inherits its path through the environment.
+        char marksTemplate[]="/tmp/opencode/atok-detail-life-mock-XXXXXX";
+        auto *marks=mkdtemp(marksTemplate);
+        check(marks,"lifetime mock marker directory");
+        const std::string marksPath=marks;
+        check(setenv("ATOK_LIFETIME_MOCK_MARKS",marksPath.c_str(),1)==0,"marker env");
+        Mock mock([lookupMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode](int fd) {
             bool shown = false;
             unsigned keyCount = 0, lookupCount = 0;
+            uint32_t prevType = 0;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -87,8 +120,13 @@ int main(int argc, char **argv)
                 } else if (type == Lookup) {
                     ++lookupCount;
                 } else if (type == State) {
-                    // The reset barrier asks for an empty LE state.
-                    if (focusMode) shown = false;
+                    // The reset barrier is always a back-to-back
+                    // FOCUS -> STATE pair.  The periodic heartbeat STATE is a
+                    // lone frame, so it must not clear the LE candidate UI in
+                    // focus mode: the focus boundary only resets on real
+                    // resets, and an unrelated heartbeat must never hide the
+                    // window later in the flow.
+                    if (focusMode && prevType == Focus) shown = false;
                 }
                 if (type == GetDetail) {
                     uint32_t kind = 1;
@@ -96,19 +134,29 @@ int main(int argc, char **argv)
                     if (lookupMode) {
                         if (keyCount == 1 && lookupCount >= 1) kind = 0;
                         else body = keyCount == 1 ? "detail-old" : "detail-new";
-                    } else if (closeMode || focusMode) {
+                    } else if (closeMode || focusMode || closePendingMode) {
                         if (keyCount == 1) body = "detail-old";
-                        else if (keyCount == 2) { usleep(1000000); body = "detail-late"; }
+                        else if (keyCount == 2) {
+                            // Answer only after a full held-reply window so
+                            // close/focus can be timed against an observable
+                            // in-flight request instead of wall-clock hopes.
+                            writeMockMark("close-getdetail-2");
+                            usleep(800000); body = "detail-late";
+                        }
                         else body = "detail-other";
                     } else if (raceMode) {
-                        if (keyCount == 2) { usleep(500000); body = "detail-stale"; }
+                        if (keyCount == 2) { writeMockMark("race-getdetail-2"); usleep(300000); body = "detail-stale"; }
                         else if (keyCount == 3) body = "detail-current";
                         else body = "detail-old";
+                    } else if (autoMode) {
+                        body=keyCount==1 ? "detail-old" : "detail-new";
                     } else if (emptyMode) {
                         if (keyCount == 2) {
                             // Close the candidate UI inside the GetDetail
                             // transaction, then send a late valid reply.
                             writeBytes(fd, response(q, Snapshot, emptyVisibleState()));
+                            // Mark only the actually transmitted close snapshot.
+                            writeMockMark("empty-hide-snapshot");
                             body = "detail-late";
                         } else body = "detail-old";
                     }
@@ -120,8 +168,17 @@ int main(int argc, char **argv)
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
                 writeBytes(fd, response(q, Done, integers({0})));
+                if (type == GetDetail && lookupMode && keyCount == 1 && lookupCount >= 1)
+                    // Mark the full kind=0 lookup transaction (detail reply,
+                    // snapshots and DONE) as complete, so the harness can
+                    // assert retention after the engine observed the DONE.
+                    writeMockMark("lookup-kind0-done");
+                prevType = type;
             }
-        });
+        // Every mode now spans at least one native 1.5 s reservation (race and
+        // close add a second one plus a held reply), so the shared hang-guard
+        // alarm cannot stay at the 5 s default.
+        }, 20u);
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
@@ -145,21 +202,49 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0;
+            bool repeatedDuringAutoWait=false;
             std::string displayedFrames, framesAfterHide;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     const std::string bytes=readCapture(capture);
-                    if (stage==2 && raceMode && now-ready >= 20000) {
-                        // The old GetDetail reply is still delayed at the mock.
+                    if(autoMode && stage==2 && !repeatedDuringAutoWait && now-ready>=600000) {
+                        // Even an accepted operation that leaves the same
+                        // candidate selected must restart the quiet interval.
+                        fcitx::KeyEvent again(&ic,fcitx::Key(FcitxKey_b));
+                        engine.keyEvent(entry,again); check(again.accepted(),"automatic quiet interval restart key");
+                        repeatedDuringAutoWait=true; ready=now;
+                    }
+                    if(autoMode && (stage==1 || stage==2) && now-ready<1400000) {
+                        check(bytes.find(stage==1 ? "detail-old" : "detail-new")==std::string::npos,
+                              "automatic detail displayed before native selection delay");
+                    }
+                    if (stage==2 && raceMode && mockMarkSeen("race-getdetail-2")) {
+                        // Send the superseding input only once the mock has
+                        // actually received the resident query and still holds
+                        // its reply (300 ms window), so the stale check keeps
+                        // covering a real in-flight routed request rather than
+                        // a cancelled or not-yet-issued timer.
                         fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_c));
                         engine.keyEvent(entry,next); check(next.accepted(),"race newer key");
                         stage=3; ready=now;
                     }
-                    if (stage==2 && (closeMode || focusMode) && now-ready >= 30000) {
-                        // Close while the mock still holds the GetDetail reply.
-                        // Deactivate/reset must hide immediately and invalidate
-                        // that request before it can be displayed.
+                    if (stage==2 && closePendingMode && now-ready>=30000) {
+                        // The quiet reservation is still pending here: no
+                        // GetDetail may have been routed yet.  Close must
+                        // cancel it cleanly; a leaked issuance would surface
+                        // as the mock's held 800 ms late reply.
+                        check(!mockMarkSeen("close-getdetail-2"),
+                            "timer-pending close observed an already issued GetDetail");
+                        fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                        stage=3; ready=now;
+                    }
+                    if (stage==2 && (closeMode || focusMode) && mockMarkSeen("close-getdetail-2")) {
+                        // Close while the mock still holds the GetDetail reply
+                        // for a full 800 ms window.  Deactivate/reset must hide
+                        // immediately and invalidate that in-flight request
+                        // before its late reply can be displayed.
                         fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
                         if (closeMode) engine.deactivate(entry,out);
                         else engine.reset(entry,out);
@@ -178,6 +263,14 @@ int main(int argc, char **argv)
                                 fcitx::KeyEvent nav(&ic,fcitx::Key(FcitxKey_Up));
                                 engine.keyEvent(entry,nav); check(nav.accepted(),"candidate lookup accepted");
                                 stage=2; ready=now;
+                            } else if (heartbeatMode) {
+                                check(now-ready>=1500000,"heartbeat initial display did not wait native selection delay");
+                                stage=6; ready=now;
+                            } else if (autoMode) {
+                                check(now-ready>=1500000,"initial automatic detail did not wait native selection delay");
+                                fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                engine.keyEvent(entry,next); check(next.accepted(),"automatic replacement key");
+                                stage=2; ready=now;
                             } else if (raceMode) {
                                 fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
                                 engine.keyEvent(entry,next); check(next.accepted(),"race first key");
@@ -188,27 +281,68 @@ int main(int argc, char **argv)
                                 stage=2; ready=now;
                             }
                         } else if (stage==2) {
-                            if (lookupMode) {
-                                check(bytes==displayedFrames,"lookup with empty detail must retain body and window");
-                                fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
-                                engine.keyEvent(entry,next); check(next.accepted(),"lookup replacement key");
-                                stage=3; ready=now;
+                            if (autoMode) {
+                                check(bytes.find("hide",displayedFrames.size())==std::string::npos,
+                                      "automatic replacement must retain the old window");
+                                if(bytes.find("detail-new")!=std::string::npos) {
+                                    check(now-ready>=1500000,"replacement did not wait native selection delay");
+                                    fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                    engine.keyEvent(entry,enter); stage=4; ready=now;
+                                }
+                            } else if (lookupMode) {
+                                if (!mockMarkSeen("lookup-kind0-done")) {
+                                    // The kind=0 response only means something
+                                    // once its whole transaction (reply plus
+                                    // DONE) reached the engine.
+                                    if (now-ready>2500000) check(false,"lookup kind0 GetDetail never completed its transaction");
+                                    check(bytes.find("hide",displayedFrames.size())==std::string::npos,
+                                        "lookup must not hide while its closed detail is pending");
+                                } else {
+                                    check(bytes==displayedFrames,"lookup with empty detail must retain body and window");
+                                    fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                    engine.keyEvent(entry,next); check(next.accepted(),"lookup replacement key");
+                                    stage=3; ready=now;
+                                }
                             } else if (emptyMode) {
-                                stage=3; ready=now;
+                                // The in-transaction close snapshot is the
+                                // boundary every hide assertion depends on:
+                                // require the mock to have really sent it while
+                                // the GetDetail transaction was open, and the
+                                // engine to have really received it (hide)
+                                // before later checks run.
+                                if (!mockMarkSeen("empty-hide-snapshot") ||
+                                    bytes.find("hide",displayedFrames.size())==std::string::npos) {
+                                    if (now-ready>2500000) {
+                                        check(mockMarkSeen("empty-hide-snapshot"),
+                                            "empty close snapshot was never sent inside the GetDetail transaction");
+                                        check(bytes.find("hide",displayedFrames.size())!=std::string::npos,
+                                            "empty close snapshot never reached the engine");
+                                    }
+                                } else {
+                                    stage=3; ready=now;
+                                }
                             }
                         } else if (stage==3) {
-                            const uint64_t settle=(closeMode || focusMode) ? 1200000 :
-                                (raceMode ? 800000 : 300000);
+                            // Every candidate operation restarts the native
+                            // 1.5 s quiet reservation before its query is
+                            // issued, so the observation windows must cover
+                            // that delay.  Close/focus keep a held 800 ms
+                            // reply; race waits for the superseding query to
+                            // complete its own native reservation.
+                            const uint64_t settle=(closeMode || focusMode || closePendingMode ||
+                                lookupMode || emptyMode) ? 1800000 : (raceMode ? 2500000 : 300000);
                             if (now-ready < settle) {
                                 event->setTime(now+10000);event->setOneShot();return true;
                             }
                             if (lookupMode) {
+                                check(mockMarkSeen("lookup-kind0-done"),"lookup kind0 GetDetail never confirmed received");
                                 check(bytes.find("detail-new")!=std::string::npos,"valid lookup update not displayed");
                                 check(bytes.find("hide",displayedFrames.size())==std::string::npos,
                                     "lookup update must not hide retained window");
                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                 engine.keyEvent(entry,enter); stage=4; ready=now;
                             } else if (raceMode) {
+                                check(mockMarkSeen("race-getdetail-2"),"superseded GetDetail never confirmed in flight");
                                 check(bytes.find("detail-stale")==std::string::npos,
                                     "stale reply overwrote the newer retained body");
                                 check(bytes.find("detail-current")!=std::string::npos,
@@ -218,6 +352,12 @@ int main(int argc, char **argv)
                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                 engine.keyEvent(entry,enter); stage=4; ready=now;
                             } else {
+                                if (closeMode || focusMode)
+                                    check(mockMarkSeen("close-getdetail-2"),
+                                        "close boundary never observed its in-flight GetDetail");
+                                if (closePendingMode)
+                                    check(!mockMarkSeen("close-getdetail-2"),
+                                        "cancelled pending reservation must not issue the GetDetail");
                                 const auto hide=bytes.find("hide",displayedFrames.size());
                                 check(hide!=std::string::npos,
                                     emptyMode ? "visible snapshot with empty candidates must hide displayed body" :
@@ -229,21 +369,31 @@ int main(int argc, char **argv)
                                     "late detail reply resurrected the closed window");
                                 instance.eventLoop().exit(); return true;
                             }
+                        } else if (stage==6 && now-ready>=2200000) {
+                            check(bytes==displayedFrames,"unchanged heartbeat must not redisplay the example");
+                            fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                            engine.keyEvent(entry,enter); stage=4; ready=now;
                         } else if (stage==4 && ic.commits.size()==1) {
                             check(ic.commits[0]=="a","only genuine commit reaches application");
                             const auto hide=bytes.find("hide",displayedFrames.size());
+                            // The helper records its pipe asynchronously. The
+                            // application's commit callback may arrive first.
+                            if(hide==std::string::npos && now-ready<500000) {
+                                event->setTime(now+10000); event->setOneShot(); return true;
+                            }
                             check(hide!=std::string::npos,"commit must hide the detail window");
                             instance.eventLoop().exit(); return true;
                         }
                     }
                     event->setTime(now+10000); event->setOneShot(); return true;
                 });
-            run(instance.eventLoop(),5000000);
-            check(stage==4 || closeMode || focusMode || emptyMode,"detail lifetime mode incomplete");
+            run(instance.eventLoop(),12000000);
+            check(stage==4 || closeMode || focusMode || emptyMode || closePendingMode,"detail lifetime mode incomplete");
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED"); unsetenv("FCITX_CONFIG_HOME");
+        unsetenv("ATOK_LIFETIME_MOCK_MARKS"); std::filesystem::remove_all(marksPath);
         mock.wait(); unlink(capture.c_str());
         std::cout << "PASS detail lifetime " << mode << '\n';
         return 0;

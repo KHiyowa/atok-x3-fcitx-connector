@@ -52,6 +52,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 15 | CREATE_NATIVE_GUI | インストール済みnative store設定roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 17 | GET_DETAIL | 通常role専用、`schema:u32=1`。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
+| 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -112,6 +113,20 @@ conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以�
 現形式の「taishou」で実証した対応で、任意辞典popup／全AUXの互換ではない。
 合計SNAPSHOTがframe上限を超える場合はworkerをfail-closedし、bufferへ書き込まない。
 
+2026-10-21追加: 現workerはcommentsの後へ構造化metadataの末尾拡張を付ける。
+先頭の8整数は従来どおりで、**先頭のfocusedをschema番号として読み替えない**。
+
+```text
+schema:u32=2, flag_count:u32=page_count, detail_flags[flag_count]:u32
+```
+
+bit0は候補別HomonymIDが非zero（同音語用例あり）。BasicAux ints[10+i]から作り、符号・全体のints[9]では判定しない。
+現状はbit0以外を予約0とし、count不一致・未知schema／bit・切れた拡張を拒否する。
+拡張なしの旧形式は新clientで受理し、metadataなしとして扱う。旧clientは新拡張を拒否するため、
+**addon／worker／CLIは同じ版へ更新する**。wire frame version 3は変更していない。
+候補textと元のcommentsは変えず、Fcitx表示時にだけ用例あり候補のcomment末尾へ `>` を付ける。
+電子辞典の有無はこのbitに含めず、今回のmetadataでは未取得。
+
 DETAIL_REPLY: `schema:u32(1), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text`。
 現在kindは0（本文なし）か1（同音語用例）だけ。0はordinal=0・3文字列すべて空、1はordinal=1〜65535・
 titleとbodyが非空・dictionary_idは空。bodyは**plain text**でありHTMLとして解釈しない。
@@ -119,6 +134,13 @@ focus・候補一覧・同音語用例の表示中だけ、選択候補と完全
 通常の短い候補コメントを用例として流用しない。要求／応答のrequest IDとsession IDは通常どおり対応する。
 成功時は107の後に既存の全存続session SNAPSHOTとDONEを返す。GUI／DicUT roleからの17はE_STATE。
 電子辞典本文や任意AUX操作はこの要求では公開しない。Fcitx側は入力世代も照合し、DONE成功前や古い結果で窓を開かない。
+
+ENSURE_DETAIL: ordinalは1〜65535で現在の選択と一致し、focus・候補可視・有効なpageが必要。
+固定のBasicAux SET `0x81001001`、event14、arg0、非zero seqだけをworkerが生成する。
+clientから任意AUX index／event／文字列は渡せず、GUI／DicUT roleではE_STATE。GET_DETAILのreadonly仕様は変えない。
+実行中のCOMMIT／FORWARD callbackは転送せず、入力状態の前後比較に差異があればE_STATEとして用例機能を閉じる。
+Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。
+新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。

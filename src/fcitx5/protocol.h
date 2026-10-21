@@ -10,7 +10,7 @@ namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
                        NativeAuxSave=11, CreateDicut=12, DicutInitial=13, DicutSet=14, CreateNativeGui=15,
                        CreateNativeDicut=16,
-                        GetDetail=17, Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107 };
+                        GetDetail=17, EnsureDetail=18, Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -26,6 +26,9 @@ struct SnapshotData {
     std::vector<uint32_t> feedback; // Decoration bits: reverse=1, underline=2; UTF16 units.
     std::vector<Text> candidates;
     std::vector<Text> comments;
+    // Snapshot schema 2 trail. Empty for schema 1. Each entry: bit0 =
+    // per-candidate homonym/detail ID present; other bits reserved zero.
+    std::vector<uint32_t> detailFlags;
 };
 struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; };
 struct Request {

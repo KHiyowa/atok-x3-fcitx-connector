@@ -23,6 +23,8 @@ def main():
     for name in ('addon','worker','viewer','bridge','external','output-dir'):
         p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--image',default='atok-installed-detail:resolute')
+    p.add_argument('--automatic',action='store_true',help='Require End-free initial display and delayed replacement')
+    p.add_argument('--require-example-markers',action='store_true',help='Require candidate-scoped example availability before any ensure')
     args=p.parse_args()
     out=args.output_dir.resolve();out.mkdir(parents=True,mode=0o700,exist_ok=False);out.chmod(0o700)
     private=out/'private';private.mkdir(mode=0o700)
@@ -113,11 +115,21 @@ def main():
         focus=call('xdotool','getwindowfocus').stdout.strip()
         call('xdotool','type','--clearmodifiers','--delay','80','taishou')
         call('xdotool','key','space','space')
-        r.wait_for(lambda:any(f['type']==107 and struct.unpack_from('!3I',bytes.fromhex(f['payload_hex']))==(1,0,0)
-            for f in r._frames(private)),10,'initial empty detail')
-        assert not windows('ATOK.*用例'),'initial empty detail must not open a window'
-        call('xdotool','key','End')
+        selected_at=time.monotonic()
+        if args.automatic:
+            time.sleep(1.15)
+            assert not windows('ATOK.*用例'),'automatic initial window displayed before native selection delay'
+        else:
+            r.wait_for(lambda:any(f['type']==107 and struct.unpack_from('!3I',bytes.fromhex(f['payload_hex']))==(1,0,0)
+                for f in r._frames(private)),10,'initial empty detail')
+            assert not windows('ATOK.*用例'),'initial empty detail must not open a window'
+            call('xdotool','key','End')
         r.wait_for(lambda:windows('ATOK.*用例'),15,'real Qt detail window')
+        if args.automatic:
+            assert time.monotonic()-selected_at>=1.4,'automatic first display was early'
+            assert not any(f['direction']=='client_to_worker' and f['type']==3 and
+                           struct.unpack_from('!I',bytes.fromhex(f['payload_hex']))[0]==0x23
+                           for f in r._frames(private)), 'automatic display injected an End key'
         detail=windows('ATOK.*用例')[0]
         assert call('xdotool','getwindowfocus').stdout.strip()==focus,'show stole input focus'
         frames=r._frames(private)
@@ -134,6 +146,18 @@ def main():
         def snapshot():
             replies=[f for f in r._frames(private) if f['direction']=='worker_to_client' and f['type']==101]
             return ipc_client.snapshot(bytes.fromhex(replies[-1]['payload_hex'])) if replies else None
+        if args.require_example_markers:
+            initial_frames=r._frames(private)
+            before_ensure=[]
+            for f in initial_frames:
+                if f['direction']=='client_to_worker' and f['type']==18: break
+                if f['direction']=='worker_to_client' and f['type']==101:
+                    state=ipc_client.snapshot(bytes.fromhex(f['payload_hex']))
+                    if state['visible'] and state['candidates'][:3]==['対象','対照','大正']:
+                        before_ensure.append(state)
+            assert before_ensure,'candidate metadata was not published before ensure'
+            flags=before_ensure[-1]['detail_flags']
+            assert flags[0]&1 and flags[1]&1 and not flags[2]&1,'example markers mismatch known candidates'
         def stable_window(label):
             # Observe real visibility over time, not just the first map event.
             end=time.monotonic()+0.7
@@ -156,7 +180,11 @@ def main():
             assert all(body not in comment for comment in snapshot()['comments']),\
                 'homonym explanation duplicated into Fcitx candidate annotations'
         stable_window('End display must persist after key release')
+        initial_body=capture('detail-before-auto-replacement') if args.automatic else None
         call('xdotool','key','Up')
+        if args.automatic:
+            time.sleep(1.15)
+            assert initial_body==capture('detail-during-auto-delay'),'replacement changed before native selection delay'
         r.wait_for(lambda:latest_detail()==(1,1,1),10,'positive-control 対象 detail')
         stable_window('candidate with detail keeps window open')
         detail_is_separate()
@@ -224,19 +252,20 @@ def main():
         detail_requests={f['request'] for f in frames if f['direction']=='client_to_worker' and f['type']==17}
         assert not any(f['request'] in detail_requests and f['type'] in (102,103) for f in frames)
         call('xdotool','type','--clearmodifiers','--delay','80','taishou')
-        call('xdotool','key','space','space','End')
+        call('xdotool','key',*(['space','space'] if args.automatic else ['space','space','End']))
         r.wait_for(lambda:windows('ATOK.*用例'),10,'second detail display')
         call('xdotool','key','Escape')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on cancel')
         assert len([f for f in r._frames(private) if f['type']==102])==1
         call('xdotool','type','--clearmodifiers','--delay','80','taishou')
-        call('xdotool','key','space','space','End')
+        call('xdotool','key',*(['space','space'] if args.automatic else ['space','space','End']))
         r.wait_for(lambda:windows('ATOK.*用例'),10,'detail before focus loss')
         call('xdotool','windowfocus','0')
         r.wait_for(lambda:not windows('ATOK.*用例'),10,'detail hidden on real X focus loss')
         result.update({'gui_pass':True,'commit':commits[0],'focus_preserved_on_show_and_scroll':True,
             'lifetime_retention_and_replacement':True,'positive_control':'対象','empty_candidate':'大正',
-            'focus_loss_hides':True,
+            'focus_loss_hides':True,'automatic_end_free':args.automatic,
+            'example_markers_verified':args.require_example_markers,
             'detail_requests':len(detail_requests),'entry_frontend':'GTK2 XIM','display_backend':'X11 Xvfb/openbox',
             'native_wayland_verified':False})
     except BaseException as error:

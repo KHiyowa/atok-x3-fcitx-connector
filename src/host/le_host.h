@@ -18,6 +18,10 @@ int host_destroy(uint32_t id);
 int host_focus(uint32_t id, int focused);
 int host_key(uint32_t id, int code, int character, int modifiers);
 int host_lookup(uint32_t id, int action, int ordinal);
+/* Narrow, fixed BasicAux lookup event (SET 0x81001001, evt=0x0e, arg=0) that
+ * asks the LE to publish the selected candidate's example payload.  The AUX
+ * index/event/string shape is not caller-controlled. */
+int host_ensure_detail(uint32_t id, uint32_t ordinal);
 /* reply is borrowed and valid only until host_aux_get_done(id). */
 int host_aux_get(uint32_t id, int index, int integer_count, const int *integers,
                  int string_count, IMText *strings, IMAuxDrawCallbackStruct **reply);

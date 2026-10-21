@@ -17,6 +17,9 @@ typedef struct {
     int focused, visible, total, ordinal, page_ordinal, page_count, page_start;
     atok_text candidates[9];
     atok_text comments[9];
+    /* Per-candidate BasicAux HomonymID availability for the current page.
+     * Opaque IDs are reduced to a boolean; 0 means no example entry. */
+    int homonym_available[9];
     int homonym_visible, homonym_count;
     atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
@@ -40,6 +43,9 @@ void atok_adapter_focus(atok_adapter *, int focused);
 int atok_adapter_instruction(atok_adapter *, unsigned opcode, const void *operand);
 /* Visible same-word homonym explanation, otherwise the page's comment. */
 const atok_text *atok_adapter_comment(const atok_adapter *, int candidate_index);
+/* Whether the current page slot has a homonym/detail ID. The LE ID is opaque,
+ * so only zero/non-zero is meaningful. Out-of-page and negative indices are 0. */
+int atok_adapter_has_homonym(const atok_adapter *, int candidate_index);
 /* Requests live at a stable address until synchronous SendEvent returns.
  * Identity: GenericAux -> register BasicAux. Lookup: actions 1/2/4/5/6/7.
  */

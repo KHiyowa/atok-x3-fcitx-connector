@@ -21,6 +21,8 @@ int host_key(uint32_t id,int code,int character,int modifiers)
 { (void)id; (void)code; (void)character; (void)modifiers; return -1; }
 int host_lookup(uint32_t id,int action,int ordinal)
 { (void)id; (void)action; (void)ordinal; return -1; }
+int host_ensure_detail(uint32_t id,uint32_t ordinal)
+{ (void)id; (void)ordinal; return -1; }
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **out)
 {

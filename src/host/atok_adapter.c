@@ -24,10 +24,19 @@ static void clear_homonyms(atok_adapter *a)
     for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
     a->homonym_count=0; a->homonym_visible=0;
 }
+static void clear_availability(atok_adapter *a)
+{
+    memset(a->homonym_available,0,sizeof(a->homonym_available));
+}
 const atok_text *atok_adapter_comment(const atok_adapter *a, int index)
 {
     if (index<0 || index>=a->page_count) return NULL;
     return &a->comments[index];
+}
+int atok_adapter_has_homonym(const atok_adapter *a, int index)
+{
+    if (!a || index<0 || index>=a->page_count || index>=9) return 0;
+    return a->homonym_available[index]!=0;
 }
 static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
 {
@@ -71,13 +80,14 @@ void atok_adapter_destroy(atok_adapter *a)
     clear(&a->preedit);
     free(a->preedit_feedback);
     clear_homonyms(a);
+    clear_availability(a);
     for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
     *a = (atok_adapter){0};
 }
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->visible = 0; clear_homonyms(a); } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; clear_homonyms(a); clear_availability(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -134,7 +144,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     if (command == 0x81101001u || command == 0x81101002u) {
         if (v[0] != 4 || v[1] != 0) return -1;
         a->visible = command == 0x81101001u && a->focused;
-        if (!a->visible) clear_homonyms(a);
+        if (!a->visible) { clear_homonyms(a); clear_availability(a); }
         return 1;
     }
     if (command == 0x81101004u) {
@@ -150,16 +160,22 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         v[5] < v[7] || v[5] - v[7] > v[4] - v[6]) return -1;
     atok_text next[9] = {{0}};
     atok_text comments[9] = {{0}};
+    int available[9] = {0};
     for (int i = 0; i < v[6]; ++i) {
         if (copy_text(&next[i], &d->string_values[i]) < 0 ||
             copy_text(&comments[i], &d->string_values[9+i]) < 0) {
             for (int j = 0; j < 9; ++j) { clear(&next[j]); clear(&comments[j]); }
             return -1; /* Do not partially overwrite the previous page. */
         }
+        /* The HomonymID is opaque. Signed-negative values are still present;
+         * only zero means "no example entry". The trailing list-wide flag at
+         * v[9] is not a per-candidate gate and is deliberately ignored. */
+        available[i] = (uint32_t)v[10+i] != 0;
     }
     for (int i = 0; i < 9; ++i) {
         clear(&a->candidates[i]); a->candidates[i] = next[i];
         clear(&a->comments[i]); a->comments[i] = comments[i];
+        a->homonym_available[i] = available[i];
     }
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
@@ -177,12 +193,13 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     case IMM_PREEDIT_DRAW: return preedit(a, operand);
     case IMM_PREEDIT_DONE:
         clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
-        clear_homonyms(a); return 1;
+        clear_homonyms(a); clear_availability(a); return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
         if (copy_text(&check, operand) < 0) return -1;
         clear(&check);
         clear_homonyms(a);
+        clear_availability(a);
         if (a->output) a->output(a->user, ATOK_COMMIT, operand);
         return 1; /* Never derive a commit from the candidate cache. */
     }

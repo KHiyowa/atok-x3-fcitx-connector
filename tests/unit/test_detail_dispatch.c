@@ -15,6 +15,15 @@ int host_destroy(uint32_t id) { (void)id;return -1; }
 int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m) { (void)id;(void)c;(void)ch;(void)m;return -1; }
 int host_lookup(uint32_t id,int a,int o) { (void)id;(void)a;(void)o;return -1; }
+static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
+int host_ensure_detail(uint32_t id,uint32_t ordinal)
+{
+    (void)id; ++ensure_calls; ensure_ordinal=(int)ordinal;
+    if(ensure_fault==1) output(&session,ATOK_COMMIT,NULL);
+    if(ensure_fault==2) output(&session,ATOK_FORWARD_KEY,NULL);
+    if(ensure_fault==3) ++session.ui.ordinal;
+    return ensure_result;
+}
 int host_aux_get(uint32_t id,int i,int ni,const int *v,int ns,IMText *t,IMAuxDrawCallbackStruct **r)
 { (void)id;(void)i;(void)ni;(void)v;(void)ns;(void)t;(void)r;return -1; }
 void host_aux_get_done(uint32_t id) { (void)id; }
@@ -54,6 +63,44 @@ int main(void)
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
     reset();gui_role[0]=ROLE_NATIVE_DICUT;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+    /* Narrow ensure: fixed schema 1 + expected selected ordinal, ordinary role
+     * only, no COMMIT/FORWARD, and malformed/role/ordinal faults are no-ops. */
+    gui_role[0]=ROLE_NORMAL;session.ui.focused=session.ui.visible=1;
+    session.ui.total=session.ui.ordinal=session.ui.page_count=session.ui.page_ordinal=1;
+    session.ui.page_start=0;
+    unsigned char ensure_payload[8]={0,0,0,1,0,0,0,1};
+    unsigned char bad_ensure[8]={0,0,0,2,0,0,0,1};
+    ensure_calls=0;ensure_result=0;ensure_ordinal=0;
+    reset();m=(wire_message){W_ENSURE_DETAIL,52,7,8,ensure_payload};
+    assert(dispatch(&m)==0);
+    assert(ensure_calls==1&&ensure_ordinal==1);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    reset();m.data=bad_ensure;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_REQUEST&&ensure_calls==1);
+    reset();m.length=4;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_REQUEST&&ensure_calls==1);
+    reset();m.data=ensure_payload;m.length=8;
+    ensure_payload[7]=0;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_REQUEST&&ensure_calls==1);
+    ensure_payload[7]=1;
+    reset();ensure_result=-1;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==2);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    reset();gui_role[0]=ROLE_PROPERTYAUX;ensure_calls=0;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==0);
+    gui_role[0]=ROLE_NORMAL;
+    ensure_result=0;
+    for(ensure_fault=1;ensure_fault<=3;++ensure_fault) {
+        reset();session.ui.ordinal=1;
+        assert(dispatch(&m)==0);
+        assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+        for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    }
+    ensure_fault=0;
+    reset();session.ui.ordinal=2;
+    const int calls_before_stale=ensure_calls;
+    assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==calls_before_stale);
     puts("PASS detail dispatch role, schema, correlation and no-input-effects");
     return 0;
 }

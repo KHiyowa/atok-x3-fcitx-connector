@@ -98,7 +98,9 @@ int main(int argc, char **argv)
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
-        });
+        // The lifetime flow spans two native 1.5 s reservations plus the
+        // replacement transaction, so it needs its own mock-child budget.
+        }, lifetime ? 20u : 5u);
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
@@ -160,7 +162,11 @@ int main(int argc, char **argv)
                         if(lifetime && (stage==3 || stage==4)) {
                             std::ifstream input(capture,std::ios::binary);
                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
-                            if(now-ready<250000) {
+                            // Candidate operations reserve the native 1.5 s
+                            // quiet interval before the next detail query is
+                            // issued, so the retention observation must cover
+                            // it before expecting the newer transaction.
+                            if(now-ready<1800000) {
                                 check(bytes.find("hide",retainedFrames.size())==std::string::npos,
                                     "candidate navigation/empty detail must preserve displayed window");
                             } else if(stage==3) {
@@ -189,7 +195,7 @@ int main(int argc, char **argv)
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                             bool displayed=bytes.find(stale ? "detail-only-new" : "detail-only")!=std::string::npos;
                             if (!unsupported && !crash && !configuredOff && !displayed) {
-                                check(now-ready<2500000,"no structured detail delivered to helper");
+                                check(now-ready<(stale ? 4500000 : 2500000),"no structured detail delivered to helper");
                             } else if (now-ready>100000) {
                                 check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
@@ -228,7 +234,7 @@ int main(int argc, char **argv)
                     }
                     event->setTime(now+10000); event->setOneShot(); return true;
                 });
-            run(instance.eventLoop(),4000000);
+            run(instance.eventLoop(),10000000);
             check(stage==2,"detail lifecycle incomplete");
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");

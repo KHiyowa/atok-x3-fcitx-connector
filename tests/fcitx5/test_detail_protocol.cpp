@@ -46,5 +46,17 @@ int main()
     bad = integers({1, 1, 1, 1}); bad.push_back(0xd8); bad.push_back(0);
     text(bad, {}); text(bad, {}); assert(rejects(frame(bad)));
     assert(rejects(frame(integers({1, 1, 1, 32769}))));
+    // Fixed narrow ensure request 18: schema 1 + expected selected ordinal.
+    auto ensure = encode({EnsureDetail, 7, integers({1, 3})}, 43);
+    assert(ensure.size()==28 && u32(ensure.data()+8)==18 && u32(ensure.data()+24)==3);
+    auto ensureRejects=[&](uint32_t session, Bytes payload) {
+        try { (void)encode({EnsureDetail, session, payload}, 43); return false; }
+        catch (const std::exception &) { return true; }
+    };
+    assert(ensureRejects(7, integers({1})));
+    assert(ensureRejects(7, integers({1, 0})));
+    assert(ensureRejects(7, integers({1, 65536})));
+    assert(ensureRejects(7, integers({2, 1})));
+    assert(ensureRejects(0, integers({1, 1})));
     return 0;
 }

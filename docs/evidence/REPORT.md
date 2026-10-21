@@ -6267,3 +6267,120 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親が一時Git indexへ今回の明示したsource／docsだけを反映し、Docker内でrepository監査を実行。
   `audit.log` は764件のregular UTF8 textを承認し、binary／archive／製品assetなしでPASS。
   本来のindexにはstageしておらず、既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は変更・取込みしていない。
+
+## 2026-10-21 選択後1秒の自動表示・候補の用例有無表示
+
+- 利用者が自動横配置 `f5ddd25` の実機動作を確認。mainへの履歴整理は電子辞典接続後に行うこととし、
+  次にEnd不要の自動表示を依頼した。初回表示も別用例への更新も、候補選択後1秒待つことを明示。
+  本家で用例または電子辞典がある候補の右端に出る `>` も、実現可能なら追加したいとの要望。
+- 作業開始時HEAD `f5ddd25`、branch `feature/homonym-detail-window`。
+  既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は引き続き変更しない。
+- 親は実装を行わず `test_detail_lifetime_engine --auto-delay` を追加し、旧即時queryで
+  `automatic detail displayed before one second` のREDを確認した。
+  `/var/tmp/atok-detail-auto-parent-20261021-01/auto-red.log`。初回・更新両方の下限、更新中の本文保持を検査する。
+  続いて更新待ち600ms後の再入力で静止時間をやり直す検査を追加した。
+- 親は実LE checkerへ `--automatic` を追加。初回Endを送らず650ms時点で未表示、以後表示を要求する。
+  別用例候補への移動後も650msまで前の画像と一致し、以後更新することを検査。
+  既存の用例なし保持／Space改ページ／End明示切替／確定／取消し／focus喪失も引き続き検査する。
+- 旧addonとworkerに対して `--automatic` を実行し、fresh storeの実LE→installed Fcitx→Qtで
+  初回End無し表示が15秒timeoutするREDを確認。
+  `/var/tmp/atok-detail-auto-real-red-20261021-02/result.json` はhost home/displayともfalse、fresh_store true。
+  01はexternal path指定誤りによるmount失敗で、機能REDではない。いずれも保存し上書きしていない。
+- timer実装・回帰はcoder、LEの狭い非toggle取得操作と `>` の候補属性の特定はdisassemblerへ委譲。
+  自動End注入、readonly GET_DETAILの副作用化、注釈や全候補への推測 `>` 付与は行わない方針。
+  候補選択はLEの反転選択を対象とし、公開Fcitx APIに通知がないpointer hoverとの同一視はしない。
+- 親がMCP web-and-fileでFcitx 5.1.19の公開実装を再確認:
+  https://raw.githubusercontent.com/fcitx/fcitx5/5.1.19/src/lib/fcitx/candidatelist.h と
+  https://raw.githubusercontent.com/fcitx/fcitx5/5.1.19/src/ui/classic/inputwindow.cpp 。
+  CandidateWordはtext／comment／番号のcustomLabelを持つが、行右端専用suffixを持たない。
+  ClassicUIはlabel→text→commentを並べ、hoverは内部hoverIndexだけを変更している。
+  候補属性が特定できればcomment末尾等の右側マーク表示は可能だが、全行の窓右端への整列と
+  pointer hover選択を公開addon APIだけで実現したとは主張できない。
+- Fcitx側のtimerだけを1秒へ変更した中間版も親が実LEで検証した。
+  `/var/tmp/atok-detail-auto-timeronly-red-20261021-01/result.json` は初回表示timeout。
+  合成mockの `--auto-delay` は初回・更新・600ms後の再入力による再計時を2.85秒でPASSしたが、
+  それだけでは実LEからの自動取得を実現できないことを分離して確認した。GET_DETAILはcache読取りのまま。
+  取得要求の解析を継続し、実LE受入前に完了と扱わない。
+- Fcitx側coderは1秒timerとauto-delay／heartbeatのCTest登録を実装。
+  親は同candidate再操作の600ms後再計時と、無操作2.2秒間のheartbeatによる再display防止も検査した。
+  `auto-stability.log` はそれぞれ5回ずつ成功。単独試験の初回 `auto-repeat.log` は/tmp/opencode未作成による
+  mkdtemp失敗で、runner側にprivate directoryを作ることで `auto-repeat-02.log` で5回成功した。
+- 旧regression fixtureは即時GETを仮定していたため、中間全試験ではlookup／race／empty等が失敗した。
+  別coderへREDを渡し、mockの実受信markerでGETがin-flightになったことを確認してから新入力やcloseを行うよう修正。
+  close-pendingは30msで閉じ、GET未発行のまま予約取消しを確認する別モードとして登録した。
+  reset用fixtureが周期heartbeatのStateまで誤って候補を消す問題も、Focus→Stateバリアと区別して修正。
+  既存のstale discard／kind0保持／empty close／commit単一性のassertは保持した。
+- 親追加heartbeat試験の初回 `auto-heartbeat.log` はアプリcommitがhelper記録より先に届く既存raceで失敗した。
+  親はhelper pipe記録の到着を最大500msだけ待機するようfixtureを補正し、hide必須assertは維持した。
+  `auto-heartbeat-02.log` が成功。以後のtimer repeatも安定した。
+- 親の独立 `feature-timing-final.log` は **47/47、75.10秒で成功**。
+  Python baseline215件（2skip）、adapter baseline、nativeworker baselineのDocker buildも成功。
+  coder側の別Python試験にはtmpfs等の環境障害報告があったが、親の成功ログと混ぜず、成功として数えない。
+- **未完了のblockerはLEからのEnd無し初回取得と候補 `>` metadata**。
+  disassemblerへ解析を依頼中で、まず狭い非toggle取得要求を優先し、候補属性は次段へ分割するよう範囲を狭めた。
+  親とcoderによる逆解析代行・推測AUX送信・End自動注入は行っていない。
+  この中間版のホスト導入・commit・pushは行わず、実LE `--automatic` がGREENになるまで完成と扱わない。
+
+### 非toggle取得要求の静的解析結果を受領
+
+- disassemblerの結果 `/var/tmp/atok-detail-auto-analysis-20261021-01/FINDINGS.md` を受領。
+  BasicAuxの静止timerはclient側にあり、満了時にSET `0x81001001` のevt14・arg0を送る。
+  LEの分岐は `SetHomonymStatus(3,0)` で、End/cycleのevt15／18とは区別される。
+  この専用要求を使うこと自体には静的根拠が得られたが、状態設定単通で即本文がpushされるかは未実証。
+- 純正timer値はhover350ms・選択静止1500ms・窓reset既定1000msと複合しているとの結果。
+  今回は利用者が明示した**1000ms**をconnector仕様にする。純正も一律1秒であるとは主張しない。
+- producerのpage属性はints[10+i]がHomonymIDで、clientのmode bit0の元となる。
+  電子辞典は別GET `0x81201002`→応答`0x81301006`からmode bit1を得るという先取り結果。
+  正確なGET shapeとbounds・候補対応付けは、別disassemblerの新しい限定タスクへ分割した。
+- coderへ、外部診断workerだけでevt14を単通・再送し、本文push／GET_DETAIL応答と
+  COMMIT／FORWARDなし・preedit／選択／候補内容不変を検査するよう委譲した。
+  本番実装や汎用AUX受付の拡張はまだ行わず、readonly GET_DETAILの仕様も維持する。
+
+### 専用取得の実測・1500msへの仕様変更・候補マーク
+
+- coderの外部診断 `/var/tmp/atok-detail-auto-ensure-coder-20261021-01/run-01/result.json` を親が確認。
+  初期はkind0、固定evt14の後にkind1・ordinal2「対照」を取得。再送でもstate_same true／hide false。
+  前候補「対象」への対応、用例なし「大正」のkind0も確認している。製品readonly・network none・fresh store。
+  本番にはENSURE_DETAIL18を別立てで実装し、GET_DETAIL17はcache read-onlyのまま維持した。
+- 18はschema1＋期待ordinalだけの狭い要求で、normal role・focused／visible・page整合を検査。
+  固定のBasicAux SET evt14のみを生成し、任意index／event／文字列はclientへ公開しない。
+  初回に表示状態を準備しておき、Fcitxの静止timer満了で17を読む。新入力／終了でticketを無効化する。
+  workerは18中のCOMMIT／FORWARDを転送せずE_STATEとし、前後の入力状態も照合する。
+  親がfault注入でCOMMIT／FORWARD抑止・ordinal変化の拒否・古いordinalでhost未呼出しを追加検査した。
+- 1秒版はcoderが実LE GREENを得たが、利用者が純正timerの値を知り、無理に1秒固定せず流用できる仕様を使うよう変更を依頼。
+  純正GTKtimerそのものはFcitxから使えない点を説明し、**選択静止1500ms**をFcitx側に引き継ぐこととした。
+  hover350msは通知APIがなく対象外、窓reset1000msは表示遅延やfocus喪失後のclose猶予へ転用しない。
+- 親は合成試験を1400ms未満表示禁止／1500ms以降表示へ変更し、旧1秒版の早期表示REDを
+  `native1500-red.log` で確認してcoderへ渡した。実LE checkerも1150ms時点の未表示／本文不変を検査するよう変更。
+  coderが待機時間とfixture budgetを整合し、in-flight reply取消／timer待機取消の区別は維持した。
+  Fcitx event timerのaccuracy=0は既定のcoalescing遅延を許すため、accuracy=1にして静止deadlineを明確にした。
+- 親の1500ms初回試験01は、coder buildのinstall pathsが/usr/localだったためaddon未検出の環境障害。
+  /usrの正規pathsで独立buildし直した02 `/var/tmp/atok-detail-native-delay-parent-green-20261021-02/result.json` はPASS。
+  失敗01は保存し、timer機能のREDや成功件数へ数えない。
+- 候補属性の追加解析は `/var/tmp/atok-detail-availability-analysis-20261021-01/FINDINGS.md`。
+  HomonymIDはBasicAux ints[10+i]の非zeroのみで判定し、符号や全体のints[9]では判定しない。
+  親が負のopaque ID・範囲外・ページ置換の契約REDを作成し、coderがadapterへowned bool配列を追加した。
+  新Snapshotは従来の8整数・text・feedback・commentsを維持し、末尾にschema2/count/flagsを追加。
+  新clientは旧形式も受理し、未知bit・count不整合等は拒否。旧clientは新末尾を拒否するため同版更新が必要。
+- Fcitx表示時だけ元注釈へ `>` を追加し、候補text／wire comments／commit値を変更しない。
+  純正はmode bit0/bit1でXPMを選ぶことも特定された（前解析のCandStr4Disp帰属は訂正された）。
+  ただし電子辞典有無GET `0x81201002` は候補ごとの実エンジン通信を伴うため、今回は本番へ追加せず
+  電子辞典接続と一緒に次段へ分ける。マークなしを電子辞典も存在しないという断言には使わない。
+
+### 最終の親独立検証（1500ms・用例マーク版）
+
+- `/var/tmp/atok-detail-auto-parent-20261021-01/final-ctest.log`: **47/47 PASS**。
+  `final-python.log`: **215件・2skipで成功**（coder側の一部除外runではなく、親が全対象を再実行）。
+  `final-native.log`: adapter通常／ASan／UBSan＋32bit worker build成功。
+  `final-dispatch-sanitized.log`: COMMIT／FORWARD fault抑止、選択変化拒否を含むASan／UBSan成功。
+  `final-release-wire.log`: Release buildとprivate sway／busの横配置・不正sender・lease・privacy回帰成功。
+  `final-audit.log`: tracked source監査PASS。製品asset／binaryをrepositoryへ追加していない。
+- 同じ親build addon／workerで `--automatic --require-example-markers` を実行。
+  `/var/tmp/atok-detail-auto-marker-parent-green-20261021-01/result.json` は **pass=true**、
+  automatic_end_free=true、example_markers_verified=true、host_home/display=false、fresh_store=true。
+  初回prepare18前に対象／対照のflagあり・大正flagなしを検査し、1150ms時点の初回未表示・更新前本文不変、
+  End注入なし、実用例表示／更新、用例なし保持、Space改ページ往復、手動End切替、commit対象1回、取消し／focus離脱、
+  uninstall後のstore保持まで確認した。親がdetail-screen.pngで3候補の `>` と大正のマークなしも目視した。
+- これはprivate Xvfb/openboxのGTK2 XIM入力＋Qt X11の成功であり、実KWin／native Waylandでの今回の自動表示成功ではない。
+  導入・実機入力は利用者が手動で行う。同版addon／workerを導入した後に通常再ログインし、End無しで約1.5秒待つ。
+  未commit・未push・ホスト未導入。既存D AGENTS.mdとswapは変更／取込みしていない。

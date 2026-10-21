@@ -17,6 +17,10 @@ Bytes encode(const Request &r, uint32_t id) {
     if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
     if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
     if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1)) throw std::runtime_error("invalid detail request");
+    // Fixed narrow ensure request: schema 1 plus the selected ordinal that the
+    // worker must still observe. No AUX index, event or string crosses here.
+    if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
+        u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
     Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
     return out;
@@ -85,6 +89,20 @@ Reply decode(const Bytes &frame) {
             s.feedback.push_back(flags);
         }
         for (uint32_t i=0;i<count;++i) s.comments.push_back(in.text());
+        // Optional schema 2 trail. Schema 1 ends after comments and means no
+        // per-candidate detail flags. Schema 2 must carry exactly one flag per
+        // candidate and only defined bits (currently bit0).
+        if (in.pos<frame.size()) {
+            auto trail=in.word();
+            if (trail!=2) throw std::runtime_error("unsupported snapshot schema");
+            auto flagCount=in.word();
+            if (flagCount!=count) throw std::runtime_error("invalid detail flag count");
+            for (uint32_t i=0;i<flagCount;++i) {
+                auto flags=in.word();
+                if (flags&~1u) throw std::runtime_error("unknown detail flag bits");
+                s.detailFlags.push_back(flags);
+            }
+        }
         break;
     }
     case Commit: r.text=in.text(); break;

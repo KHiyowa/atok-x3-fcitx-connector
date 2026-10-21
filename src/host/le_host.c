@@ -182,6 +182,28 @@ int host_lookup(uint32_t id,int action,int ordinal)
     methods->if_SendEvent(&s->le,&r.event); callbacks.iml_delete(&s->le);
     return 0;
 }
+int host_ensure_detail(uint32_t id,uint32_t ordinal)
+{
+    static unsigned sequence=0;
+    host_session *s=host_find(id);
+    int values[6]={6,0,(int)0x81001001u,0,0x0e,0};
+    if (!s || !s->ui.focused || !s->ui.visible || !s->ui.page_count ||
+        s->ui.page_count<1 || s->ui.page_count>9 || s->ui.total<1 ||
+        s->ui.page_ordinal<1 || s->ui.page_ordinal>s->ui.page_count ||
+        s->ui.page_start<0 || s->ui.page_start>s->ui.total ||
+        s->ui.page_count>s->ui.total-s->ui.page_start ||
+        ordinal<1 || ordinal>65535 || s->ui.ordinal!=(int)ordinal ||
+        (int)ordinal>s->ui.total || s->ui.page_start+s->ui.page_ordinal!=(int)ordinal)
+        return -1;
+    if (!++sequence) sequence=1;
+    values[3]=(int)sequence;
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,6,values,0,NULL};
+    IMInputEvent event={0};
+    event.aux.type=IM_EventAuxSet; event.aux.aux=&aux;
+    methods->if_SendEvent(&s->le,&event);
+    callbacks.iml_delete(&s->le);
+    return 0;
+}
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
 {

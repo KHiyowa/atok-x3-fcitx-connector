@@ -31,10 +31,14 @@ int main(void)
     strings[9]=text(comment,4);
     strings[0] = text(ac, 2);
     int v[43] = {43, 19, (int)0x81101003u, 0, 1, 1, 1, 1};
+    v[10]=(int)0x80010001u; /* Opaque HomonymID can be signed-negative. */
     IMAuxDrawCallbackStruct draw = {"jp.co.justsystem.atokx3.BasicAux", 1, 43, v, 19, strings};
     assert(atok_adapter_instruction(&a, IMM_AUX_DRAW_2, &draw) == 1);
+    assert(atok_adapter_has_homonym(&a,0)==1);
+    assert(atok_adapter_has_homonym(&a,-1)==0 && atok_adapter_has_homonym(&a,1)==0);
     strings[0] = text(bc, 1);
     assert(atok_adapter_instruction(&b, IMM_AUX_DRAW_2, &draw) == 1);
+    v[10]=0;
     ac[0] = 0; bc[0] = 0; /* Source can be released/reused by the LE. */
     assert(a.candidates[0].data[0] == 0x6f22 && b.candidates[0].data[0] == 0x7bb8);
     comment[0]='x';
@@ -74,9 +78,10 @@ int main(void)
     UTFCHAR pageword[]={'q'};
     IMText page_strings[19]={{0}};
     page_strings[0]=text(pageword,1);
-    int page_values[]={43,19,(int)0x81101003u,0,2,2,1,1};
+    int page_values[43]={43,19,(int)0x81101003u,0,2,2,1,1};
     IMAuxDrawCallbackStruct page={"jp.co.justsystem.atokx3.BasicAux",1,43,page_values,19,page_strings};
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&page)==1);
+    assert(atok_adapter_has_homonym(&a,0)==0); /* New page must replace availability. */
     assert(a.homonym_visible && a.homonym_count==1);
     assert(atok_adapter_comment(&a,0)->length==0); /* nonmatching page word */
     page_values[4]=1; page_values[5]=1; page_values[7]=1;
@@ -158,6 +163,27 @@ int main(void)
     assert(atok_adapter_instruction(&a,IMM_PREEDIT_DONE,NULL)==1 && !a.homonym_count);
     atok_adapter_identity(&request);
     assert(request.aux.aux_index == 0 && request.values[4] == 1 && request.values[0] == 5);
+    /* Availability is page-scoped, uses opacity != 0, and malformed updates
+     * keep both the previous text and the previous metadata atomically. */
+    strings[0]=text(original_candidate,2);
+    v[4]=1; v[5]=1; v[6]=1; v[7]=1; v[10]=(int)0x80010001u;
+    draw=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,43,v,19,strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&draw)==1);
+    assert(atok_adapter_has_homonym(&a,0)==1 && atok_adapter_has_homonym(&a,1)==0);
+    v[6]=10;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&draw)==-1);
+    assert(atok_adapter_has_homonym(&a,0)==1);
+    v[6]=1; v[10]=0;
+    draw=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,43,v,19,strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&draw)==1);
+    assert(atok_adapter_has_homonym(&a,0)==0);
+    for (int i=0;i<19;++i) strings[i]=text(NULL,0);
+    strings[0]=text(original_candidate,2);
+    v[4]=9; v[5]=1; v[6]=9; v[7]=1; v[10]=0; v[18]=(int)0x80010001u;
+    draw=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,43,v,19,strings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&draw)==1);
+    assert(atok_adapter_has_homonym(&a,8)==1 && atok_adapter_has_homonym(&a,9)==0 &&
+           atok_adapter_has_homonym(&a,-1)==0);
     atok_adapter_destroy(&a); atok_adapter_destroy(&b);
     puts("PASS adapter: owned text, two-context isolation, validation, preedit deltas, core-only commit");
     return 0;

@@ -6,9 +6,9 @@ KWin／Waylandで表示直後にfocusを失うVM報告への修正候補は
 
 ## 対象と境界
 
-今回の対象は **同音語用例を手動操作から別窓で読む機能**。電子辞典の切り替え、候補hover、
-約1秒後の自動取得、候補窓への厳密な横配置は対象外。従来の候補コメントも残す。
-通常のQtツールウインドウを使うため、Waylandでは配置をコンポジターが決める。
+今回の対象は **選択後約1500ms静止して同音語用例を別窓で読む機能**。初回表示と別用例への更新で同じ待ち時間を使う。
+電子辞典の切り替えとpointer hoverは対象外。本来の候補注釈は残し、用例本文は別窓にだけ表示する。
+Waylandのlayer版と通常Qt版を区別する。KWinの単一画面横配置は [横配置と自動管理](detail-window-adjacent-trial.md) を参照。
 
 エージェントはホストへのインストール、Fcitxの再起動、実デスクトップでの入力操作を行わない。
 インストール済みの旧版へ自動上書きしない。既存manifestがある場合はinstallerが更新を拒否するため、
@@ -52,7 +52,7 @@ docker build -f tools/docker/Dockerfile.detail --target installed-runtime \
 PYTHONDONTWRITEBYTECODE=1 python3 tests/probe/check_installed_detail.py \
   --addon "$BUILD/fcitx5/atokx3.so" --worker "$BUILD/worker/atok-worker" \
   --viewer "$BUILD/fcitx5/atok-detail-viewer" --bridge "$BUILD/installer-propertyaux" \
-  --external /path/to/investigation --output-dir /var/tmp/atok-detail-gui-new
+  --external /path/to/investigation --output-dir /var/tmp/atok-detail-gui-new --automatic --require-example-markers
 ```
 
 これはXvfb/openbox上のGTK2 XIM経路の試験であり、実KWin／native Wayland／XWaylandの成功根拠にはしない。
@@ -60,7 +60,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/probe/check_installed_detail.py \
 ## 有効化
 
 1. 新版のaddon・worker・`atok-detail-viewer` を同じ配布物から導入してあることを確認する。
-   導入後は、利用者自身が未確定入力を終えてからFcitx5を再起動するか再ログインし、新版をロードする。
+   導入後は、利用者自身が未確定入力を終えてから通常のログアウト／ログインで新版をロードする。
+   今回はworkerも更新するためviewer設定OFF／ONだけでは不足する。`fcitx5 -r` による手動再起動は行わない。
    viewerには64bit Qt6 Widgetsと使用する表示backendのplatform plugin、日本語フォントが必要。
    開発用パッケージは実機には不要。実機への依存パッケージ導入は利用者が判断して行う。
    開発・隔離GUI試験はUbuntu 26.04系のイメージを使う。そこで作ったバイナリを、より古いOSへ
@@ -81,20 +82,25 @@ native WaylandアプリとXWaylandアプリを**分けて**、以下を実施す
 
 1. Ｒ漢のローマ字入力で `taishou` を入力し、Spaceで変換候補を開く。
    必要に応じてもう一度Spaceを押し、同音語用例を持つ「対照」等を選ぶ。
-2. **確定せずにEnd**を押す。見出しと意味・用例が別窓に表示されることを確認する。
+   「対象」「対照」「対称」に `>` があり、「大正」にはないことも確認する。
+   マークは通常の注釈の右側へ付き、行の窓右端へ揃える機能ではない。電子辞典だけがある候補の判定は今回未対応。
+2. **Endを押さず、確定せずに約1.5秒待つ**。見出しと意味・用例が別窓に表示されることを確認する。
    通常の短い候補コメントだけでは別窓は開かない。
 3. 別窓の表示後も入力先のカーソルが残り、入力欄に説明文が挿入されていないことを確認する。
 4. 別窓へポインターを移し、ホイールでスクロールする。
    入力先のfocusが移ったり、未確定文字が勝手に確定されたりしないことを確認する。
 5. 入力先へReturnを送り、選択した語だけが1回確定し、用例窓が消えることを確認する。
 6. 新しい変換で再度用例窓を表示し、Escapeで取り消す。本文が確定されず、窓が消えることを確認する。
-7. 用例窓を開いたまま候補を移動する。用例のある候補では本文を更新し、用例のない候補では
+7. 用例窓を開いたまま候補を移動する。用例のある候補では約1.5秒静止してから本文を更新し、用例のない候補では
    **直前に表示した本文をそのまま維持**する。候補移動のたびに窓が閉じたり点滅したりしないことを確認する。
    `taishou` の「対象」「対照」は用例あり、「大正」は用例なしの比較対象として使える。
    意図的に保持している直前の本文と、古い取得応答による上書きは区別する。
 8. 入力先を別アプリへ切り替えた場合も窓が消え、元アプリに戻って入力を続けられることを確認する。
 
-用例取得は読み取り専用で、表示のためにEndキーを自動注入するものではない。
+本文を読むGET_DETAILは読み取り専用。初回は別の固定ENSURE_DETAIL要求で純正の用例表示状態を準備し、
+本文の取得・表示を静止時間満了後に行う。表示のためにEndキーを自動注入するものではない。
+純正GTK候補窓のtimerそのものではなく、選択静止1500msをFcitxのmonotonic timerへ引き継ぐ。
+hover350msの通知は公開Fcitx APIから得られないため未対応。窓reset1000msを終了の猶予時間にはしない。
 一度表示した窓は、候補窓を閉じる・確定／取消し・focus喪失などの終了境界まで維持する。
 用例のない候補では見出しも直前のものを残す（現在の候補に対応する説明があるように見せない）。
 窓の画面端・倍率・複数モニターでの見え方は別途確認する。候補窓の真横に出る保証はない。

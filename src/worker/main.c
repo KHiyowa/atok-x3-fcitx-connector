@@ -61,6 +61,11 @@ static unsigned char gui_role[HOST_SESSIONS];
 static int refresh_in_progress;
 static int refresh_output_seen;
 static int refresh_poison;
+/* The narrow detail ensure is a state query, never an input operation.  Any
+ * COMMIT/FORWARD callback observed while it runs is suppressed, never relayed
+ * to the client, and fails the ensure closed. */
+static int ensure_in_progress;
+static int ensure_output_seen;
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -399,6 +404,8 @@ static const char *type_name(uint32_t type)
     case W_CREATE_DICUT: return "CREATE_DICUT"; case W_DICUT_INITIAL: return "DICUT_INITIAL"; case W_DICUT_SET: return "DICUT_SET";
     case W_CREATE_NATIVE_GUI: return "CREATE_NATIVE_GUI";
     case W_CREATE_NATIVE_DICUT: return "CREATE_NATIVE_DICUT";
+    case W_GET_DETAIL: return "GET_DETAIL";
+    case W_ENSURE_DETAIL: return "ENSURE_DETAIL";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -445,6 +452,36 @@ static size_t put_text(unsigned char *out,const UTFCHAR *data,size_t n)
     for (size_t i=0;i<n;++i) { out[4+2*i]=data[i]>>8; out[5+2*i]=data[i]; }
     return 4+2*n;
 }
+static uint64_t detail_state_hash(const atok_adapter *a)
+{
+    uint64_t h=1469598103934665603ull;
+#define HASH_U32(v) do { uint32_t x_=(uint32_t)(v); for(int i_=0;i_<4;++i_) { h^=(x_>>(8*i_))&0xffu; h*=1099511628211ull; } } while (0)
+#define HASH_TEXT(t) do { const atok_text *t_=&(t); HASH_U32(t_->length); \
+    for(size_t i_=0;i_<t_->length;++i_) HASH_U32(t_->data[i_]); } while (0)
+    HASH_U32(a->focused); HASH_U32(a->visible); HASH_U32(a->total); HASH_U32(a->ordinal);
+    HASH_U32(a->page_ordinal); HASH_U32(a->page_count); HASH_U32(a->page_start);
+    HASH_TEXT(a->preedit);
+    for (int i=0;i<9;++i) { HASH_TEXT(a->candidates[i]); HASH_TEXT(a->comments[i]); }
+#undef HASH_TEXT
+#undef HASH_U32
+    return h;
+}
+/* Ask the LE for the selected candidate's examples through the fixed BasicAux
+ * ensure event.  The adapter snapshot must be unchanged except for the homonym
+ * cache itself; any COMMIT/FORWARD is suppressed before it can reach the
+ * application and fails this detail-only operation closed. */
+static int ensure_detail(host_session *s,uint32_t ordinal)
+{
+    if (!s || !ordinary_session(s->id) || !s->ui.focused || !s->ui.visible ||
+        s->ui.ordinal!=(int)ordinal) return -1;
+    const uint64_t before=detail_state_hash(&s->ui);
+    ensure_in_progress=1; ensure_output_seen=0;
+    int rc=host_ensure_detail(s->id,ordinal);
+    ensure_in_progress=0;
+    if (rc<0 || ensure_output_seen) return -1;
+    if (detail_state_hash(&s->ui)!=before) return -1;
+    return 0;
+}
 static int detail_reply(host_session *s)
 {
     unsigned char payload[WIRE_MAX-16]; size_t n=0;
@@ -487,6 +524,13 @@ static int detail_reply(host_session *s)
 static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
+    if (ensure_in_progress) {
+        /* A detail ensure must never become a commit/forward.  Drop the
+         * callback here; the dispatch reports E_STATE and the engine keeps the
+         * detail feature closed rather than feeding input from a query. */
+        ensure_output_seen=1;
+        return;
+    }
     host_session *s=user;
     if (dicut_session(s->id) || native_dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
     if (refresh_in_progress) {
@@ -516,6 +560,7 @@ static void snapshot(host_session *s)
     size_t required=40+6*a->preedit.length;
     for (int i=0;i<a->page_count;++i)
         required+=8+2*(a->candidates[i].length+atok_adapter_comment(a,i)->length);
+    required+=8+4*a->page_count; /* schema 2 per-candidate detail flags */
     if (required>WIRE_MAX-16) { fputs("snapshot output exceeds wire limit\n",stderr); _Exit(9); }
     unsigned char *buffer=malloc(WIRE_MAX-16);
     if (!buffer) _Exit(9);
@@ -530,6 +575,15 @@ static void snapshot(host_session *s)
     for (int i=0;i<a->page_count;++i) {
         const atok_text *comment=atok_adapter_comment(a,i);
         n+=put_text(buffer+n,comment->data,comment->length);
+    }
+    /* SNAPSHOT schema 2 trail: structured detail availability, one u32 per
+     * candidate.  bit0 is the per-candidate HomonymID != 0 bit; all other
+     * bits are reserved zero.  Candidate text and ordinary comments above are
+     * transported unchanged. */
+    wire_put(buffer+n,2); n+=4;
+    wire_put(buffer+n,(uint32_t)a->page_count); n+=4;
+    for (int i=0;i<a->page_count;++i) {
+        wire_put(buffer+n,(uint32_t)atok_adapter_has_homonym(a,i)); n+=4;
     }
     send_message(W_SNAPSHOT,s->id,buffer,(uint32_t)n);
     free(buffer);
@@ -883,6 +937,7 @@ static int dispatch(const wire_message *m)
     } else if (!s) err=E_SESSION;
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
     else if (m->type==W_GET_DETAIL && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_ENSURE_DETAIL && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -910,6 +965,10 @@ static int dispatch(const wire_message *m)
     case W_GET_DETAIL:
         if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
         else if (detail_reply(s)<0) err=E_ENGINE;
+        break;
+    case W_ENSURE_DETAIL:
+        if (n!=8 || wire_u32(p)!=1 || wire_u32(p+4)<1 || wire_u32(p+4)>65535) err=E_REQUEST;
+        else if (ensure_detail(s,wire_u32(p+4))<0) err=E_STATE;
         break;
     case W_DICUT_INITIAL:
         { int native=native_dicut_session(m->session);

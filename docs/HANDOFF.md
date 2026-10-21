@@ -1,5 +1,54 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 自動表示と用例マーク（最終仕様・隔離検証完了）
+
+- 利用者の追加指示により、当初の1秒固定を取りやめ、純正GTKの**選択静止1500ms**に合わせた。
+  GTK内のtimer自体はFcitxから利用できないため、同じ待ち時間をFcitxのmonotonic timerへ引き継ぐ。
+  初回も別用例への更新も1500ms。新入力で再計時、用例なしは直前本文を保持、終了境界では即閉じる。
+  hover350msは公開Fcitx APIに通知がなく未対応。窓reset1000msを表示待ちや終了猶予へ転用しない。
+- readonly GET_DETAIL17は不変。別の固定ENSURE_DETAIL18（schema1＋期待ordinal）で
+  BasicAux evt14の用例表示状態を準備し、静止時間満了時にcacheを読む。End自動注入なし。
+  通常role・focus・候補可視・選択一致を検査し、任意AUXは受け付けない。異常COMMIT/FORWARDは抑止して用例をfail-closed。
+- 用例ありはBasicAux pageのHomonymID非zeroで判定し、候補注釈の右側へ `>` を表示する。
+  signed負のopaque IDも有効。候補text／wire commentsは不変、Snapshot末尾拡張の構造化bitだけで表示する。
+  旧Snapshot受信は可能だが旧clientは拡張を拒否するため、**addon／workerを同じ版へ更新**する。
+  電子辞典だけの有無GETはLE追加通信を伴うため、本番辞典接続と一緒に次段で扱い、今回は推測マークを付けない。
+- 親の最終独立検証: CTest47/47、Python215件（2skip）、adapter通常＋ASan/UBSan、32bit worker build、
+  異常出力抑止のdispatch ASan/UBSan、Release build＋private sway／bus横配置wireがPASS。
+  `/var/tmp/atok-detail-auto-marker-parent-green-20261021-01/result.json` は
+  End無し1500ms表示・更新、ensure前の候補別metadata、用例なし保持、Space改ページ、確定／取消し／focus離脱、
+  uninstall後のstore保持までPASS。実KWin／native Waylandの今回の自動表示受入とは区別する。
+- 開発証跡 `/var/tmp/atok-detail-auto-parent-20261021-01/`、解析は
+  `/var/tmp/atok-detail-auto-analysis-20261021-01/` と `/var/tmp/atok-detail-availability-analysis-20261021-01/`。
+  未commit・未push・ホスト未導入。実機は同版bundleへ更新後、通常ログアウト／ログインが必要。
+  viewer設定OFF／ONだけではworkerが更新されない。`fcitx5 -r` は使わない。
+  [実機確認](detail-window-desktop-test.md) の手順で利用者が確認する。履歴整理は電子辞典接続後へ保留中。
+
+## 候補選択後の自動表示：初期REDと途中のblocker（後続作業で解消）
+
+- 利用者は自動横配置 `f5ddd25` の実機動作を確認。「OK動いた」。履歴整理は電子辞典接続まで保留する。
+- 今回はEnd不要の自動表示を依頼。初回も、別の用例あり候補への本文更新も、選択後1秒静止してから行う。
+  用例なしで直前本文を保持すること、候補終了／確定／取消し／focus喪失で閉じることは維持する。
+  用例・電子辞典あり候補の右端 `>` も、確かな候補別metadataを取得できる場合は付ける。
+- 親が `test_detail_lifetime_engine --auto-delay` を追加し、旧実装の即時表示をRED確認。
+  `check_installed_detail.py --automatic` も追加し、旧addon＋実LEではEnd無し初回表示がtimeoutするREDを確認。
+  証跡は `/var/tmp/atok-detail-auto-parent-20261021-01/` と `/var/tmp/atok-detail-auto-real-red-20261021-02/`。
+  real-red-01は外部資産path指定誤りの環境障害であり、機能REDではない。
+- timer／表示の実装・回帰はcoder、LE側の非toggle取得要求と候補属性の解析はdisassemblerに委譲中。
+  タイマーからEndを注入しない。readonly GET_DETAILを副作用付き要求に変更しない。
+  Fcitxの公開候補APIはpointer hover通知を持たないため、LEが実際に選択した候補と見かけのhoverを区別する。
+  実ホーム・ホストKWin／Fcitx設定は操作しない。未commit・未push。
+- coderがFcitx側の1秒timerを実装。親の初回／更新／600ms後の再操作による再計時／heartbeat回帰は各5回PASS。
+  親の最終 `feature-timing-final.log` は47/47成功。旧即時取得前提のfixtureも別coderが調整し、
+  mock受信markerでin-flight reply取消とtimer待機中取消を区別して検証するよう強化した。
+- **ただし実LEのEnd無し初回表示は未達**。timerだけ変更した中間版も
+  `/var/tmp/atok-detail-auto-timeronly-red-20261021-01/result.json` で表示timeout。
+  cacheを読むGET_DETAILだけでは初回本文が得られない。製品側の安全な自動取得操作を解析する必要がある。
+  `>` の属性判定も未完了で、現時点では追加していない。合成47件成功を製品の自動表示完成と扱わない。
+- この中間変更は導入用ではない。disassemblerの非toggle取得操作の根拠が得られたら、まず実LEの診断で
+  COMMIT／FORWARDなし・選択不変を確認し、狭い要求として実装をcoderへ委譲する。
+  readonly GET_DETAILや既存IPCの権限を緩めず、親 `--automatic` の実LE GREENまで完了としない。
+
 ## 2026-10-21 横配置の自動管理（隔離検証完了）
 
 - 利用者は再インストール後に右上固定へ戻る点を報告。現仕様では一時KWin scriptの手動load/runと

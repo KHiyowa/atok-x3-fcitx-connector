@@ -51,7 +51,8 @@ private:
         FetchInvalidated, QueryIssued, QueryQueueFailed, ReplyReceived,
         Displayable, KindEmpty, InvalidOrdinal, SnapshotNotCurrent, NoReply,
         StaleTicket, StaleEpoch,
-        DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply
+        DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply,
+        EnsureIssued, EnsureComplete
     };
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
@@ -71,6 +72,8 @@ private:
     void failDetailClosed(DetailReason);
     void maybeQueryDetail(const Request &);
     void scheduleDetailRetry();
+    void issueDetailRequest();
+    void issueDetailEnsure();
     void issueDetailQuery();
     void syncDetailFeature();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
@@ -123,6 +126,12 @@ private:
     uint32_t detailExpectedOrdinal_=0;
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
+    // The fixed BasicAux ensure is sent at most once per composition lifetime
+    // (first automatic display, or after a real close/session boundary).  The
+    // read-only GetDetail remains the only per-candidate cache read.
+    bool detailEnsureSent_=false;
+    bool detailEnsuring_=false;
+    bool detailEnsureSnapshotSeen_=false;
     // The body currently shown by the helper is retained independently of the
     // in-flight request.  An empty/invalid reply never tears it down.
     bool detailDisplayed_=false;
