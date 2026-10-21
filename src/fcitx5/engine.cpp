@@ -58,11 +58,9 @@ bool ipcDiagnostic() {
     const char *value=std::getenv("ATOK_IPC_DIAG");
     return value && std::string_view(value)=="1";
 }
-// The native GTK client stabilises the selection for 1500 ms before it asks
-// the LE for the homonym detail.  The original GTK client timer cannot be
-// reused from Fcitx, so the engine keeps the same quiet reservation on its own
-// monotonic event loop: the BasicAux ensure may be issued as soon as the
-// reservation starts, but the detail query/display waits for this deadline.
+// Keep the native GTK client's 1500 ms quiet interval for the first display
+// only. Once a detail window is displayed, candidate changes refresh it without
+// imposing an additional artificial delay.
 // Accuracy 1 us keeps the deadline exact; the unit fixtures measure the same
 // native cadence instead of a shorter test-only delay.
 constexpr uint64_t kNativeSelectionDelayUsec=1500000;
@@ -529,8 +527,9 @@ void Engine::scheduleDetailRetry() {
     // Recreate a completed one-shot source instead of relying on re-enabling
     // it while it is being removed from the event loop.
     detailQueryTimer_.reset();
+    const auto delay=detailDisplayed_ ? 0 : kNativeSelectionDelayUsec;
     detailQueryTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
-        fcitx::now(CLOCK_MONOTONIC)+kNativeSelectionDelayUsec,1,[this](fcitx::EventSourceTime *event,uint64_t) {
+        fcitx::now(CLOCK_MONOTONIC)+delay,1,[this](fcitx::EventSourceTime *event,uint64_t) {
             if (!detailQueryPending_) return false;
             if (epoch_!=detailPendingEpoch_ || session_!=detailPendingSession_ ||
                 !detailBridge_ || !detailBridge_->enabled() || !active_ || resetChecking_ || !created_ ||
@@ -625,10 +624,9 @@ void Engine::maybeQueryDetail(const Request &q) {
     // armed; even when the client is still draining a passthrough release the
     // armed hook retries it without extending the reservation.
     if (!detailEnsureSent_ && !detailEnsuring_) issueDetailEnsure();
-    // A candidate only counts as quiet after this transaction's DONE and the
-    // native 1.5-second monotonic reservation.  The press's release callback may
-    // still be queued as local work; the timer callback waits for it to drain
-    // without restarting the quiet interval.
+    // The first display uses the native 1.5-second reservation. Later updates
+    // are immediate; the timer callback still waits for local release work to
+    // drain without losing the latest selected candidate.
     scheduleDetailRetry();
 }
 void Engine::showCandidates(const SnapshotData &state) {

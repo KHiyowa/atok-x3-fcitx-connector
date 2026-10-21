@@ -6384,3 +6384,33 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - これはprivate Xvfb/openboxのGTK2 XIM入力＋Qt X11の成功であり、実KWin／native Waylandでの今回の自動表示成功ではない。
   導入・実機入力は利用者が手動で行う。同版addon／workerを導入した後に通常再ログインし、End無しで約1.5秒待つ。
   未commit・未push・ホスト未導入。既存D AGENTS.mdとswapは変更／取込みしていない。
+
+## 2026-10-21 初回待機・表示後即時更新・幅半減の追試
+
+- 親reviewで、`detailEnsureSent_` は初回ensure開始時点でtrueとなるため初回待機を短絡し得ると指摘された。即時予約条件を `detailDisplayed_` だけに限定し、ensureSentでは初回待機を短絡しないよう修正した。初回表示1500ms、同一選択再操作による予約restart、表示済み更新即時、新変換後の初回待機をheadless lifetime fixtureで検証する。
+- `closePendingMode` は初回timer取消に置き換え、キャンセルから1800ms以上観測。初回GETの受信markerと、表示本文が出ないことを確認する。表示済み本文保持、close境界・遅延reply・heartbeat回帰を削除していない。
+- Viewerは280x420、最小180x220。見出しlabelだけfont-bold、PlainText／折返しを維持し、辞典comboの長文が横幅を押し広げないよう最小幅を制約した。電子辞典本番接続は対象外。
+- Docker隔離のDebug CTest **47/47 PASS**（`/tmp/opencode/atok-detail-immediate-coder-20261021-01/full-ctest-final.log`）、auto-delay／heartbeat各5連続PASS（`auto-repeat.log`）。Python unit **215件・2skip PASS**（`python-final.log`）。
+- Release build成功。Release CTestは46/47 PASSだが `detail_engine_stale` が `commit did not hide detail window` で失敗し、直列5回再試験でも再現した（`release-safe.log`）。このRelease失敗は未解決であり、Release suite全体の成功とは扱わない。最終ビルドでRelease viewer/window／acceptance／placement／private DBus tests **6/6 PASS**（`release-targeted-final.log`）。長いheading・辞典名でも幅280を保持する。
+  private headless swayでQt Wayland viewerの実layer-shell display wireを確認（`private-sway.log`、backend=layer、layer protocol/shell=1、visible=1・active=0、viewer=280x420）。
+- 実LE隔離試験 `--automatic --require-example-markers` はPASS、最終証跡 `/var/tmp/atok-detail-immediate-real-green-20261021-02`（同条件の先行passは`-01`）。初回表示、表示済み更新、用例なし保持、終了境界、fresh store保持を確認。これはprivate Xvfb/openbox＋Qt X11であり、**実KWin／native Waylandは未確認**。電子辞典本番通信も未実施。
+- HEADは作業開始時 `648f63a`。未commit／未push、ホスト未導入。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保護して保持。
+
+### 追記訂正: 最終Release回帰
+
+- 上記のRelease CTest 46/47は途中経過。原因は `detail_engine_stale` fixtureがcommit直後のhideを、最初のキー入力から数えた固定3秒で制限していたため。stale応答待ち／新入力の経過時間を含んでいたので、計測開始を実際のcommit要求時点へ移し、hide assertion自体と3秒許容値は維持した。
+- 修正版fixtureでDocker Debug CTest **47/47 PASS**（`debug-final-02.log`）、Docker Release CTest **47/47 PASS**（`release-final-02.log`）。Python **215件・2skip PASS**、auto-delay／heartbeat各5連続PASS。前段のRelease failureは解消済み。
+
+### 追記: 初回ensureと即時化条件の訂正
+
+- 初回予約の即時化条件に `detailEnsureSent_` を含めた中間版では、ENSURE_DETAILの完了後に初回GETが1500ms deadlineを待たず、auto-delay／heartbeat fixtureが `automatic detail displayed before native selection delay` で失敗した。原因はensure完了を「既に表示済み」と誤認していたこと。
+- 条件を `detailDisplayed_` のみに限定。ensureの送信・完了は初回待機を短絡しない。表示済み窓の更新だけ待機なしで予約し、close後の新変換は初回待機へ戻る。初回再操作の予約restart、新変換後の初回表示、初回pending timer cancelもfixtureで確認。Debug／Release CTest各47/47、auto-delay／heartbeat各5連続、実LE隔離checkerは上記の最終証跡どおりPASS。
+
+### 親の独立最終確認
+
+- 親がソースから独立再buildし、Docker CTest **47/47 PASS**。ログ `/tmp/opencode/atok-detail-immediate-20261021-01/parent-green.log`。
+- 同buildのaddon／viewerと変更不要の既存workerで、`--automatic --require-example-markers` の実LE受入を再実行しPASS。
+  `/tmp/opencode/atok-detail-immediate-parent-real-20261021-01/result.json` は automatic_end_free／example_markers_verified／store保持がtrue。
+  初回1150ms未表示、表示後更新500ms以内、用例なし保持・改ページ往復・確定／取消し／focus離脱を確認。
+  親が同ディレクトリの `detail-screen.png` で幅縮小と候補句「対照」の太字を目視した。
+- ホスト未導入・未commit・未push。実KWinでの縮小後の横配置は利用者の手動確認が必要。

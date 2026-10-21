@@ -129,6 +129,7 @@ int main(int argc, char **argv)
                     if (focusMode && prevType == Focus) shown = false;
                 }
                 if (type == GetDetail) {
+                    if(closePendingMode) writeMockMark("close-pending-first-getdetail");
                     uint32_t kind = 1;
                     std::string body;
                     if (lookupMode) {
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
                         else if (keyCount == 3) body = "detail-current";
                         else body = "detail-old";
                     } else if (autoMode) {
-                        body=keyCount==1 ? "detail-old" : "detail-new";
+                        body=keyCount<=2 ? "detail-old" : "detail-new";
                     } else if (emptyMode) {
                         if (keyCount == 2) {
                             // Close the candidate UI inside the GetDetail
@@ -175,8 +176,8 @@ int main(int argc, char **argv)
                     writeMockMark("lookup-kind0-done");
                 prevType = type;
             }
-        // Every mode now spans at least one native 1.5 s reservation (race and
-        // close add a second one plus a held reply), so the shared hang-guard
+        // Initial-display modes span the native 1.5 s reservation (race and
+        // close add a held reply), so the shared hang-guard
         // alarm cannot stay at the 5 s default.
         }, 20u);
         std::string capture = mock.directory + "/capture.bin";
@@ -203,19 +204,20 @@ int main(int argc, char **argv)
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0;
             bool repeatedDuringAutoWait=false;
+            std::string newCompositionBaseline;
             std::string displayedFrames, framesAfterHide;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     const std::string bytes=readCapture(capture);
-                    if(autoMode && stage==2 && !repeatedDuringAutoWait && now-ready>=600000) {
+                    if(autoMode && stage==1 && !repeatedDuringAutoWait && now-ready>=600000) {
                         // Even an accepted operation that leaves the same
                         // candidate selected must restart the quiet interval.
                         fcitx::KeyEvent again(&ic,fcitx::Key(FcitxKey_b));
                         engine.keyEvent(entry,again); check(again.accepted(),"automatic quiet interval restart key");
                         repeatedDuringAutoWait=true; ready=now;
                     }
-                    if(autoMode && (stage==1 || stage==2) && now-ready<1400000) {
+                    if(autoMode && stage==1 && now-ready<1400000) {
                         check(bytes.find(stage==1 ? "detail-old" : "detail-new")==std::string::npos,
                               "automatic detail displayed before native selection delay");
                     }
@@ -255,6 +257,14 @@ int main(int argc, char **argv)
                             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
                             engine.keyEvent(entry,key); check(key.accepted(),"initial key");
                             stage=1; ready=now;
+                        } else if(stage==1 && closePendingMode) {
+                            // Cancel the original first-display reservation,
+                            // before any body has been shown.
+                            if(now-ready<30000) {
+                                event->setTime(now+10000);event->setOneShot();return true;
+                            }
+                            fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                            engine.deactivate(entry,out); stage=3; ready=now;
                         } else if (stage==1 && bytes.find("detail-old")!=std::string::npos) {
                             displayedFrames=bytes;
                             if (lookupMode) {
@@ -285,9 +295,11 @@ int main(int argc, char **argv)
                                 check(bytes.find("hide",displayedFrames.size())==std::string::npos,
                                       "automatic replacement must retain the old window");
                                 if(bytes.find("detail-new")!=std::string::npos) {
-                                    check(now-ready>=1500000,"replacement did not wait native selection delay");
+                                    check(now-ready<500000,"visible detail replacement must not wait for the initial selection delay");
                                     fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                     engine.keyEvent(entry,enter); stage=4; ready=now;
+                                } else if(now-ready>=500000) {
+                                    check(false,"visible detail replacement was not immediate");
                                 }
                             } else if (lookupMode) {
                                 if (!mockMarkSeen("lookup-kind0-done")) {
@@ -323,12 +335,8 @@ int main(int argc, char **argv)
                                 }
                             }
                         } else if (stage==3) {
-                            // Every candidate operation restarts the native
-                            // 1.5 s quiet reservation before its query is
-                            // issued, so the observation windows must cover
-                            // that delay.  Close/focus keep a held 800 ms
-                            // reply; race waits for the superseding query to
-                            // complete its own native reservation.
+                            // Close/focus keep a held 800 ms reply; already
+                            // visible replacements and race recovery are prompt.
                             const uint64_t settle=(closeMode || focusMode || closePendingMode ||
                                 lookupMode || emptyMode) ? 1800000 : (raceMode ? 2500000 : 300000);
                             if (now-ready < settle) {
@@ -356,8 +364,14 @@ int main(int argc, char **argv)
                                     check(mockMarkSeen("close-getdetail-2"),
                                         "close boundary never observed its in-flight GetDetail");
                                 if (closePendingMode)
-                                    check(!mockMarkSeen("close-getdetail-2"),
-                                        "cancelled pending reservation must not issue the GetDetail");
+                                    check(!mockMarkSeen("close-pending-first-getdetail") &&
+                                          !mockMarkSeen("close-getdetail-2"),
+                                        "cancelled pending reservation must not issue any GetDetail");
+                                if(closePendingMode) {
+                                    check(bytes.find("detail-old")==std::string::npos,
+                                        "cancelled first-display reservation displayed late detail");
+                                    instance.eventLoop().exit(); return true;
+                                }
                                 const auto hide=bytes.find("hide",displayedFrames.size());
                                 check(hide!=std::string::npos,
                                     emptyMode ? "visible snapshot with empty candidates must hide displayed body" :
@@ -368,6 +382,19 @@ int main(int argc, char **argv)
                                 check(framesAfterHide.find("\"action\":\"display\"")==std::string::npos,
                                     "late detail reply resurrected the closed window");
                                 instance.eventLoop().exit(); return true;
+                            }
+                        } else if (stage==5) {
+                            const std::string displayMarker="\"action\":\"display\"";
+                            const auto previous=std::count(newCompositionBaseline.begin(),newCompositionBaseline.end(),'{');
+                            const auto current=std::count(bytes.begin(),bytes.end(),'{');
+                            if(now-ready<1400000) {
+                                check(current==previous,"new composition displayed before first-display delay");
+                            } else if(now-ready>=1500000 &&
+                                      bytes.find(displayMarker,newCompositionBaseline.size())!=std::string::npos) {
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter); stage=7; ready=now;
+                            } else if(now-ready>=2000000) {
+                                check(false,"new composition did not issue a fresh display");
                             }
                         } else if (stage==6 && now-ready>=2200000) {
                             check(bytes==displayedFrames,"unchanged heartbeat must not redisplay the example");
@@ -382,13 +409,27 @@ int main(int argc, char **argv)
                                 event->setTime(now+10000); event->setOneShot(); return true;
                             }
                             check(hide!=std::string::npos,"commit must hide the detail window");
+                            if(autoMode) {
+                                newCompositionBaseline=bytes;
+                                fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_a));
+                                engine.keyEvent(entry,next); check(next.accepted(),"new composition first key");
+                                stage=5; ready=now;
+                            } else {
+                                instance.eventLoop().exit(); return true;
+                            }
+                        } else if(stage==7 && ic.commits.size()==2) {
+                            const auto hide=bytes.find("hide",newCompositionBaseline.size());
+                            if(hide==std::string::npos && now-ready<500000) {
+                                event->setTime(now+10000); event->setOneShot(); return true;
+                            }
+                            check(hide!=std::string::npos,"new composition commit must hide detail");
                             instance.eventLoop().exit(); return true;
                         }
                     }
                     event->setTime(now+10000); event->setOneShot(); return true;
                 });
             run(instance.eventLoop(),12000000);
-            check(stage==4 || closeMode || focusMode || emptyMode || closePendingMode,"detail lifetime mode incomplete");
+            check(stage==4 || stage==6 || stage==7 || closeMode || focusMode || emptyMode || closePendingMode,"detail lifetime mode incomplete");
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");

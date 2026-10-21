@@ -190,8 +190,8 @@ public:
     Viewer() {
         traceEnabled_=atok::diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"),nullptr).detail;
         setWindowTitle(QStringLiteral("ATOK 同音語用例"));
-        resize(560,420);
-        setMinimumSize(360,220);
+        resize(280,420);
+        setMinimumSize(180,220);
         setWindowFlag(Qt::Tool,true);
         setWindowFlag(Qt::WindowDoesNotAcceptFocus,true);
         setAttribute(Qt::WA_ShowWithoutActivating,true);
@@ -199,7 +199,15 @@ public:
         auto *layout=new QVBoxLayout(this);
         heading_=new QLabel(this); kind_=new QLabel(this);
         for (auto *label : {heading_,kind_}) { label->setTextFormat(Qt::PlainText); label->setFocusPolicy(Qt::NoFocus); }
+        auto headingFont=heading_->font();
+        headingFont.setBold(true);
+        heading_->setFont(headingFont);
+        heading_->setWordWrap(true); kind_->setWordWrap(true);
+        heading_->setMinimumWidth(0); kind_->setMinimumWidth(0);
         dictionaries_=new QComboBox(this); dictionaries_->setFocusPolicy(Qt::NoFocus);
+        dictionaries_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        dictionaries_->setMinimumContentsLength(8);
+        dictionaries_->setMinimumWidth(0);
         text_=new SafeBrowser(this); text_->setFocusPolicy(Qt::NoFocus);
         text_->setOpenLinks(false); text_->setOpenExternalLinks(false);
         text_->setTextInteractionFlags(Qt::TextSelectableByMouse);

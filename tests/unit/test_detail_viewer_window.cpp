@@ -31,14 +31,25 @@ int main(int argc,char **argv)
     Viewer viewer;
     assert(viewer.windowTitle().contains(QStringLiteral("ATOK")));
     assert(viewer.windowTitle().contains(QStringLiteral("同音語用例")));
-    assert(viewer.minimumWidth()>=320 && viewer.minimumHeight()>=160);
-    assert(viewer.width()>=480 && viewer.height()>=320); // readable before the first show
+    assert(viewer.minimumWidth()==180 && viewer.minimumHeight()==220);
+    assert(viewer.width()==280 && viewer.height()==420); // half width, unchanged height
     assert(viewer.testAttribute(Qt::WA_ShowWithoutActivating));
     assert(viewer.windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
     assert(viewer.focusPolicy()==Qt::NoFocus);
 
     auto *combo=viewer.findChild<QComboBox*>(); assert(combo);
     viewer.message(display(1)); assert(viewer.isVisible());
+    assert(viewer.width()==280 && viewer.height()==420);
+    bool headingSeen=false;
+    for(auto *label:viewer.findChildren<QLabel*>()) {
+        if(label->text()==QStringLiteral("見出し")) {
+            headingSeen=true;
+            assert(label->font().bold());
+            assert(label->textFormat()==Qt::PlainText);
+        }
+        if(label->text()==QStringLiteral("同音語用例")) assert(!label->font().bold());
+    }
+    assert(headingSeen);
     assert(!combo->isVisible()); // one dictionary: no selection needed
     const auto shownSize=viewer.size();
     StackingObserver stacking;
@@ -56,11 +67,20 @@ int main(int argc,char **argv)
     assert(viewer.isVisible());
     assert(viewer.size()==shownSize);
     assert(viewer.windowTitle().contains(QStringLiteral("ATOK")));
+    auto longContent=display(4,true);
+    longContent["heading"]=QString(900,QChar(u'長'));
+    auto dictionaries=longContent["dictionaries"].toArray();
+    auto firstDictionary=dictionaries[0].toObject();
+    firstDictionary["name"]=QString(256,QChar(u'辞'));
+    dictionaries[0]=firstDictionary;
+    longContent["dictionaries"]=dictionaries;
+    viewer.message(longContent);
+    assert(viewer.isVisible() && viewer.width()==280); // Long text must wrap instead of enlarging the window.
 
     // The stdin hide action and the close button share the same reveal path.
-    auto hide=QJsonObject{{"version",1},{"action","hide"},{"identity",display(4)["identity"]}};
+    auto hide=QJsonObject{{"version",1},{"action","hide"},{"identity",display(5)["identity"]}};
     auto hideIdentity=hide["identity"].toObject(); hideIdentity["ordinal"]=0; hide["identity"]=hideIdentity;
     viewer.message(hide); assert(!viewer.isVisible());
-    viewer.message(display(5,true)); assert(viewer.isVisible());
+    viewer.message(display(6,true)); assert(viewer.isVisible());
     return 0;
 }

@@ -183,8 +183,14 @@ def main():
         initial_body=capture('detail-before-auto-replacement') if args.automatic else None
         call('xdotool','key','Up')
         if args.automatic:
-            time.sleep(1.15)
-            assert initial_body==capture('detail-during-auto-delay'),'replacement changed before native selection delay'
+            deadline=time.monotonic()+0.5
+            updated=False
+            while time.monotonic()<deadline:
+                if initial_body!=capture('detail-during-auto-delay'):
+                    updated=True
+                    break
+                time.sleep(0.025)
+            assert updated,'visible detail replacement did not update promptly'
         r.wait_for(lambda:latest_detail()==(1,1,1),10,'positive-control 対象 detail')
         stable_window('candidate with detail keeps window open')
         detail_is_separate()

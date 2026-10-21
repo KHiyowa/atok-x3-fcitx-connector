@@ -18,7 +18,7 @@ int main(int argc,char **argv)
     Viewer viewer;
     assert(!viewer.isVisible());
     assert(viewer.windowTitle().contains(QStringLiteral("ATOK")));
-    assert(viewer.minimumWidth()>=320 && viewer.minimumHeight()>=160);
+    assert(viewer.minimumWidth()==180 && viewer.minimumHeight()==220);
     assert(viewer.testAttribute(Qt::WA_ShowWithoutActivating));
     viewer.message(display(1));
     auto *browser=viewer.findChild<QTextBrowser*>(); assert(browser);
@@ -26,6 +26,14 @@ int main(int argc,char **argv)
     assert(browser->toPlainText()==QStringLiteral("literal <b>not bold</b>"));
     assert(!browser->openLinks() && !browser->openExternalLinks());
     for(auto *label:viewer.findChildren<QLabel*>()) assert(label->textFormat()==Qt::PlainText);
+    bool literalHeadingSeen=false;
+    for(auto *label:viewer.findChildren<QLabel*>()) {
+        if(label->text()==QStringLiteral("<b>literal heading</b>")) {
+            literalHeadingSeen=true;
+            assert(label->font().bold());
+        }
+    }
+    assert(literalHeadingSeen);
     assert(viewer.findChild<QComboBox*>()->focusPolicy()==Qt::NoFocus);
     auto *safe=static_cast<SafeBrowser*>(browser);
     assert(!safe->loadResource(QTextDocument::ImageResource,QUrl("file:///etc/passwd")).isValid());

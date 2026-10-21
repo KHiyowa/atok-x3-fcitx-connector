@@ -1,5 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 表示後の用例即時更新・窓幅縮小（隔離検証対象）
+
+- 利用者指定: 初回表示の1500ms静止は維持し、表示済み窓の用例更新は待機なし。候補句headingだけbold、窓幅560→280／最小幅360→180、高さ420／最小220を保持する。
+- 用例なしは直前本文保持、close／commit／cancel／focus境界で即閉じ、stale返信抑止、heartbeatによる無意味なredisplay禁止を維持する。辞典本番接続は対象外。
+- 利用者は以前の実KWin版で横配置等の動作を確認済み（下記履歴）。この縮小幅・即時更新を含む今回変更の実KWin/native Wayland受入は未確認。利用者の手動確認待ち。
+- 初回は1500ms静止後にGETして表示する。初回ENSURE_DETAILを送信・完了しただけでは即時化せず、表示済み窓の更新だけ待機なしでGETする。close後の新変換も初回扱いで1500ms待つ。viewerは280x420／最小180x220、heading labelだけbold、PlainTextとwrapを維持。
+- 最終Docker Debug／Release CTest **各47/47 PASS**、自動delay／heartbeat各5回PASS、Python **215件・2skip PASS**。stale fixtureのcommit-hide timeout計測開始点をcommit要求時点に合わせて修正し、assertionは維持。
+- Release viewer/window／acceptance／placement／private DBusの対象6件PASS。長いheading・辞典名でも幅280を保持する回帰を追加。
+- 実LE checker `/var/tmp/atok-detail-immediate-real-green-20261021-02` PASS。実LE→隔離Fcitx→Qt X11の初回表示・表示後更新・commit/cancel/store保持。実KWin/native Waylandは未確認。
+- 独立RED証跡 `/tmp/opencode/atok-detail-immediate-20261021-01/red.log`、`red-timing.log`。実LE本番辞典接続は対象外。
+- 未commit／未push／host未導入。`D AGENTS.md` と `docs/.gui-trial.md.swp` は既存状態のまま保持する。
+
 ## 2026-10-21 自動表示と用例マーク（最終仕様・隔離検証完了）
 
 - 利用者の追加指示により、当初の1秒固定を取りやめ、純正GTKの**選択静止1500ms**に合わせた。

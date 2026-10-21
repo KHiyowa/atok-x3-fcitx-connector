@@ -139,7 +139,7 @@ ENSURE_DETAIL: ordinalは1〜65535で現在の選択と一致し、focus・候�
 固定のBasicAux SET `0x81001001`、event14、arg0、非zero seqだけをworkerが生成する。
 clientから任意AUX index／event／文字列は渡せず、GUI／DicUT roleではE_STATE。GET_DETAILのreadonly仕様は変えない。
 実行中のCOMMIT／FORWARD callbackは転送せず、入力状態の前後比較に差異があればE_STATEとして用例機能を閉じる。
-Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。
+Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。表示後の候補移動では17を待機なしで再発行する。
 新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、

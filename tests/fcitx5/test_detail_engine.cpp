@@ -208,9 +208,9 @@ int main(int argc, char **argv)
                                      stage=3;ready=now;
                                      event->setTime(now+10000);event->setOneShot();return true;
                                  }
-                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
-                                engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");
-                                stage=2;
+                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                 engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");
+                                 stage=2; ready=now;
                             }
                         } else if (stage==2 && ic.commits.size()==1) {
                             check(ic.commits[0]=="a","only genuine commit reaches application");
