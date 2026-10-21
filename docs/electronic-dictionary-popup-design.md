@@ -13,7 +13,7 @@
   hover350msは公開APIに通知がなく対象外。窓reset1000msを表示待ちやclose猶予へ流用しない。
 - End無し初回表示・表示後更新・終了は隔離した実LE→Fcitx→Qt（X11）で成功。今回変更の実KWin/native Wayland受入は未確認で、利用者が行う。
   電子辞典の本番本文転送・切り替えは引き続き別段階。
-- HomonymID非zeroの候補へ、元の注釈を保持したまま表示用commentの右側に `>` を付ける。
+- HomonymID非zeroの候補へ、元の注釈を保持したまま表示用commentの右側に `▶`（U+25B6）を付ける。
   候補のmetadataはSnapshot末尾拡張で構造化し、本文やwire上のcommentsには混ぜない。
   電子辞典の有無GETはLEとの追加通信を伴うため、今段階で推測マークは付けず、本番辞典接続へ分ける。
 

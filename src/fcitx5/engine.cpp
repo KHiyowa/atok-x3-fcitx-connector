@@ -131,7 +131,7 @@ public:
             std::string comment=state.comments[i].utf8;
             if (i<state.detailFlags.size() && (state.detailFlags[i]&1u)) {
                 if (!comment.empty()) comment.push_back(' ');
-                comment.push_back('>');
+                comment += "▶";
             }
             words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,
                 state.pageStart+i+1, callback_, context));

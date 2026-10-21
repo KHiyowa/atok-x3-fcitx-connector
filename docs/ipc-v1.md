@@ -124,8 +124,8 @@ bit0は候補別HomonymIDが非zero（同音語用例あり）。BasicAux ints[1
 現状はbit0以外を予約0とし、count不一致・未知schema／bit・切れた拡張を拒否する。
 拡張なしの旧形式は新clientで受理し、metadataなしとして扱う。旧clientは新拡張を拒否するため、
 **addon／worker／CLIは同じ版へ更新する**。wire frame version 3は変更していない。
-候補textと元のcommentsは変えず、Fcitx表示時にだけ用例あり候補のcomment末尾へ `>` を付ける。
-電子辞典の有無はこのbitに含めず、今回のmetadataでは未取得。
+候補textと元のcommentsは変えず、Fcitx表示時にだけ用例あり候補のcomment末尾へ `▶`（U+25B6）を付ける。
+電子辞典の有無はこのbitに含めず、今回のmetadataでは未取得。電子辞典マークは `＞`（U+FF1E）とし、両方ある場合は `▶＞` の順とするが、電子辞典接続・bit追加は次段仕様として記録し今回は実装しない。
 
 DETAIL_REPLY: `schema:u32(1), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text`。
 現在kindは0（本文なし）か1（同音語用例）だけ。0はordinal=0・3文字列すべて空、1はordinal=1〜65535・
