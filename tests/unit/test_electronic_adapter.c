@@ -37,6 +37,29 @@ int main(void)
     assert(atok_adapter_electronic_body(&a)->length==8);
     body[3]='X';
     assert(atok_adapter_electronic_body(&a)->data[3]=='B');
+    // Real desktop report: a well-shaped two-entry notification may contain
+    // an empty name OR path. This optional data must not terminate the worker.
+    // Preserve LE slot indices, but never select or display an incomplete slot.
+    for (int field=1;field<=4;++field) {
+        const unsigned saved=strings[field].char_length;
+        strings[field].char_length=0;
+        ints[5]=(field-1)/2; // incomplete slot may be selected by the LE
+        const unsigned revision=a.electronic_metadata_revision;
+        assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
+        assert(a.electronic_metadata_revision!=revision);
+        assert(atok_adapter_electronic_count(&a)==2);
+        assert(a.electronic_enabled[(field-1)/2]==0);
+        assert(a.electronic_enabled[1-(field-1)/2]==1);
+        assert(a.electronic_body.length==0); // old body cannot follow new metadata
+        assert(a.focused==1);
+        strings[field].char_length=saved;
+    }
+    ints[5]=0;
+    for (int field=1;field<=4;++field) strings[field].char_length=0;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
+    assert(a.electronic_enabled[0]==0&&a.electronic_enabled[1]==0);
+    strings[1].char_length=strings[3].char_length=2;
+    strings[2].char_length=strings[4].char_length=7;
     body_ints[6]=2; // missing segment must be rejected
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==-1);
     ints[4]=11; // never silently clamp an oversized list
@@ -50,6 +73,38 @@ int main(void)
     UTFCHAR broken[]={0xd800};
     body_strings[3].text.utf_chars=broken;body_strings[3].char_length=1;
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==-1);
+    ints[4]=2;ints[5]=0;
+    // A display name is not identity: equal names with distinct paths are valid.
+    UTFCHAR same[]={'S','a','m','e'},dpath0[]={'d','0'},dpath1[]={'d','1'};
+    strings[1]=(IMText){.encoding=UTF16_CODESET,.char_length=4,.text.utf_chars=same};
+    strings[2]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=dpath0};
+    strings[3]=(IMText){.encoding=UTF16_CODESET,.char_length=4,.text.utf_chars=same};
+    strings[4]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=dpath1};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
+    assert(atok_adapter_electronic_count(&a)==2);
+    assert(a.electronic_enabled[0]==1&&a.electronic_enabled[1]==1);
+    // A repeated non-empty path stays ambiguous after LE reordering: reject.
+    strings[3]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=name1};
+    strings[4]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=dpath0};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==-1);
+    assert(atok_adapter_electronic_count(&a)==0);
+    // Empty placeholders are not identities. The all-empty metadata earlier
+    // already proves duplicate empty names/paths are not rejected.
+    // The documented cap is ten complete entries, not eleven.
+    UTFCHAR capnames[10][2],cappaths[10][2];
+    IMText capstrings[21];int capints[16]={16,21,(int)0x8c100003u,0,10,0};
+    capstrings[0]=(IMText){.encoding=UTF16_CODESET,.char_length=0,.text.utf_chars=copyright};
+    for(int i=0;i<10;i++) {
+        capnames[i][0]='N';capnames[i][1]=(UTFCHAR)('0'+i);
+        cappaths[i][0]='p';cappaths[i][1]=(UTFCHAR)('0'+i);
+        capstrings[1+2*i]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=capnames[i]};
+        capstrings[2+2*i]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=cappaths[i]};
+        capints[6+i]=1;
+    }
+    IMAuxDrawCallbackStruct capaux={"jp.co.justsystem.atokx3.BasicAux",1,16,capints,21,capstrings};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&capaux)==1);
+    assert(atok_adapter_electronic_count(&a)==10);
+    for(int i=0;i<10;i++) assert(a.electronic_enabled[i]==1);
     atok_adapter_focus(&a,0);
     assert(atok_adapter_electronic_count(&a)==0);
     assert(atok_adapter_electronic_body(&a)->length==0);

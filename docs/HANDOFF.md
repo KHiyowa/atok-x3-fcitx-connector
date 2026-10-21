@@ -1,5 +1,16 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 電子辞典metadata空欄によるworker終了の修正
+
+- 実デスクトップ報告でBasicAux `0x8c100003` metadataが`entry-empty`となり、LE hostが拒否instructionでfail-fastする経路を確認。報告だけでは空欄がname/pathのどちらか、何entry目か、製品仕様上正常かは分からないため推測して補完しない。
+- adapterはUTF-16、サイズ、レイアウト、選択序数、flag検査を維持したまま、空nameまたは空pathのslotを元の配列位置ごと保持し、実効enabledをfalseにする。空placeholder同士はduplicate判定せず、同じ表示名でも異なる非空pathなら有効。非空duplicate pathは従来どおりrejectし、identity曖昧性を許容しない。
+- workerは不完全slotを返信・選択対象から省略し、空pathをLEへ送らない。元選択pathが空なら復元操作を行わず、本文cacheを別の辞典へ付け替えない。元pathが非空の場合は従来のidentity復元・状態不整合拒否を維持。全slotが空でも辞典0件の応答後にhomonym ensure 14を復元する。
+- 回帰: adapterの各4空欄／選択中不完全slot／全空、同名別path、duplicate非空path、上限10件を追加。実production host wrapper経由で各空欄後のcommit継続を確認する `test_electronic_empty_host.c` をreadonly C32 suiteへ登録。collection fixtureは空name/path、raw enabled 0/1、全空・応答index・空path非送信・ensure復元を検査。
+- 親の独立確認: host C32およびASan/UBSan PASS（`/tmp/opencode/atok-edict-empty-20261021-01/host-green.log`, `host-asan-green.log`）、readonly C32 suite PASS（`readonly-parent.log`）、Debug CTest **50/50**（`ctest.log`）、Python **216件・2skip PASS**（`python.log`）、worker build（`worker-build-parent.log`）。coder側のreadonly C32（`readonly-coder-final-02.log`）と32-bit worker build（`worker-build-coder-final.log`, SHA256 `4ce233fd694522cb74e22512143522f9ba334452a3538331a48ffc0b123a491f`）もPASS。
+- 最終独立確認でreadonly C32 suite PASS（`readonly-parent-final.log`）、Debug CTest **50/50・83.69s**（`ctest.log`）、Release `-O2 -UNDEBUG` CTest **50/50・83.92s**（`ctest-release.log`）。電子辞典adapter／collection／availability／empty-hostのnative ASan/UBSan、既定LeakSanitizer有効で4件すべてPASS（`asan-parent-final.log`）。以前のcoder側LeakSanitizer実行でruntime `DEADLYSIGNAL`となった試行記録は残すが、最終独立実行は成功している。
+- 実LEの隔離確認は有効な既知2辞典（321/266 UTF-16 units）とhomonym continuityのみPASS（`real-dictionaries/result.log`, `real-homonyms/result.log`）。これは製品が空欄metadataを発行する実機desktopでの再確認ではない。実LEの空欄通知・実GUI入力は未確認であり、利用者の手動追試待ち。
+- 作業証跡は `/tmp/opencode/atok-edict-empty-20261021-01/`。検証時点ではhost未導入・未push。利用者の指示により修正・回帰・reportを合わせてcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は変更せず保持。
+
 ## 2026-10-21 電子辞典の別窓統合（隔離検証完了・実機GUI受入待ち）
 
 - 用例窓へ「用例」タブと最大10件の電子辞典タブを統合。タブ順は設定済みpath identityに対応付け、LEの内部順序変更後も設定／初期metadata順を維持する。タブ名は収まる場合はfull名を保持し、overflow時だけ省略する。タブ領域はスクロールせず窓幅も拡張しない。full名はtooltipで示す。

@@ -590,9 +590,12 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         memcpy(paths[i].data,path->data,path->length*sizeof(UTFCHAR));
         enabled[i]=a->electronic_enabled[i];
     }
-    if(original_selected>=0&&original_selected<count) {
+    /* Restore only a known, non-empty path. An empty placeholder is not a
+       selectable identity and must never be sent back to the LE. */
+    if(original_selected>=0&&original_selected<count&&paths[original_selected].length&&
+       valid_wire_text(&paths[original_selected])) {
         original_path.length=paths[original_selected].length;
-        original_path.data=malloc((original_path.length?original_path.length:1)*sizeof(UTFCHAR));
+        original_path.data=malloc(original_path.length*sizeof(UTFCHAR));
         if(!original_path.data)goto bad;
         memcpy(original_path.data,paths[original_selected].data,original_path.length*sizeof(UTFCHAR));
     }
@@ -604,7 +607,10 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
     size_t count_offset=n; wire_put(payload+n,0); n+=4;
     for(int i=0;i<count;i++) {
         const atok_text *name=&names[i],*path=&paths[i];
-        if(!path->length||!enabled[i]) continue;
+        /* Missing either field means the slot is not displayable. Skip it
+           before any selection so an incomplete selected slot cannot supply
+           its cached body to another path. */
+        if(!name->length||!path->length||!enabled[i]) continue;
         int target_index=-1;
         for(int j=0;j<a->electronic_count;j++) if(text_equal(path,&a->electronic_paths[j])) { target_index=j; break; }
         if(target_index<0) goto bad;
@@ -636,9 +642,13 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         n+=put_text(payload+n,body->data,body->length);
         ++emitted;
     }
-    if(original_path.data) {
+    if(original_path.length) {
         int restore=-1;
-        for(int j=0;j<a->electronic_count;j++)if(text_equal(&original_path,&a->electronic_paths[j])){restore=j;break;}
+        for(int j=0;j<a->electronic_count;j++)
+            if(a->electronic_paths[j].length&&text_equal(&original_path,&a->electronic_paths[j])){restore=j;break;}
+        /* A formerly known non-empty identity must remain addressable. If it
+           disappears after switching, treat the state as stale and fail this
+           query rather than silently accepting another slot. */
         if(restore<0)goto bad;
         if(a->electronic_selected!=restore) {
             uint32_t seq=(uint32_t)(request_id?request_id:1);

@@ -9,7 +9,8 @@ static host_session fixture;
 static unsigned char reply_data[2048];
 static uint32_t reply_size;
 static int fault, selected, calls;
-static int ensure_calls;
+static int ensure_calls, select_calls, empty_select_paths, last_select_index;
+static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
 host_session *host_slot(int index) { return index==0?&fixture:NULL; }
 uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
 void wire_put(unsigned char *p,uint32_t n) {p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
@@ -22,9 +23,13 @@ static IMText txt(UTFCHAR *s,unsigned n) {
 }
 static void publish(void) {
     UTFCHAR word[]={'w'},empty[]={0},names[2][2]={{'A',0},{'B',0}},paths[2][2]={{'a',0},{'b',0}};
-    IMText strings[5]={txt(empty,0),txt(names[selected],1),txt(paths[selected],1),
-        txt(names[1-selected],1),txt(paths[1-selected],1)};
-    int values[]={8,5,(int)0x8c100003u,0,2,0,1,1};
+    int first=selected,second=1-selected;
+    IMText strings[5]={txt(empty,0),
+        txt(names[first],logical_empty_name[first]?0:1),
+        txt(paths[first],logical_empty_path[first]?0:1),
+        txt(names[second],logical_empty_name[second]?0:1),
+        txt(paths[second],logical_empty_path[second]?0:1)};
+    int values[]={8,5,(int)0x8c100003u,0,2,0,logical_enabled[first],logical_enabled[second]};
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,8,values,5,strings};
     assert(atok_adapter_instruction(&fixture.ui,IMM_AUX_DRAW_2,&aux)==1);
     UTFCHAR body[]={'b','o','d','y',(UTFCHAR)('A'+selected)};
@@ -40,9 +45,16 @@ int host_basic_dictionary_prepare(uint32_t sid,uint32_t ordinal,uint32_t seq) {
     return 0;
 }
 int host_basic_dictionary_select(uint32_t sid,uint32_t ordinal,uint32_t seq,int index,IMText *path) {
-    assert(sid==7&&ordinal==1&&seq&&index==1&&path&&path->char_length==1);
-    assert(path->text.utf_chars[0]==(selected?'a':'b'));
-    ++calls;selected=1-selected;publish();return 0;
+    assert(sid==7&&ordinal==1&&seq&&path&&path->encoding==UTF16_CODESET);
+    if(!path->char_length)++empty_select_paths;
+    assert(path->char_length==1&&path->text.utf_chars);
+    UTFCHAR c=path->text.utf_chars[0];
+    assert(c=='a'||c=='b');
+    assert(index>=0&&index<fixture.ui.electronic_count);
+    assert(fixture.ui.electronic_paths[index].length==path->char_length);
+    assert(!memcmp(fixture.ui.electronic_paths[index].data,path->text.utf_chars,
+                   path->char_length*sizeof(UTFCHAR)));
+    ++calls;++select_calls;last_select_index=index;selected=c=='b';publish();return 0;
 }
 int host_basic_dictionary_availability(uint32_t sid,uint32_t ordinal,uint32_t seq,IMAuxDrawCallbackStruct **reply) {
     (void)sid;(void)ordinal;(void)seq;(void)reply;return -1;
@@ -54,14 +66,36 @@ static void expect_text(size_t *offset,const char *s) {
     size_t n=strlen(s);assert(wire_u32(reply_data+*offset)==n);*offset+=4;
     for(size_t i=0;i<n;i++){assert(reply_data[*offset]==0&&reply_data[*offset+1]==(unsigned char)s[i]);*offset+=2;}
 }
-int main(void) {
+static void base_reset(void) {
+    atok_adapter_destroy(&fixture.ui);
+    memset(&fixture,0,sizeof(fixture));
     fixture.id=7;atok_adapter_init(&fixture.ui,output,&fixture);
     fixture.ui.focused=fixture.ui.visible=1;
     fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=1;
     UTFCHAR *word=malloc(sizeof(*word));assert(word);*word='w';
     fixture.ui.candidates[0]=(atok_text){word,1};
     peer=1;request_id=42;gui_role[0]=ROLE_NORMAL;
+    reply_size=0;fault=0;selected=0;calls=0;ensure_calls=0;select_calls=0;
+    empty_select_paths=0;last_select_index=-1;
+    logical_empty_name[0]=logical_empty_name[1]=0;
+    logical_empty_path[0]=logical_empty_path[1]=0;
+    logical_enabled[0]=logical_enabled[1]=1;
+}
+static void expect_only_second(void) {
+    assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
+    size_t offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==1);offset+=4;
+    expect_text(&offset,"electronic:1");expect_text(&offset,"B");expect_text(&offset,"bodyB");
+    assert(offset==reply_size);
+}
+static void expect_empty_reply(void) {
+    assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
+    size_t offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==0);offset+=4;
+    assert(offset==reply_size);
+}
+int main(void) {
+    base_reset();
     assert(dictionary_reply(&fixture,1)==0&&calls==3&&selected==0&&ensure_calls==1);
+    assert(select_calls==2&&empty_select_paths==0&&last_select_index==1);
     assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
     size_t offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==2);offset+=4;
     expect_text(&offset,"electronic:0");expect_text(&offset,"A");expect_text(&offset,"bodyA");
@@ -71,6 +105,31 @@ int main(void) {
         reply_size=0;fixture.ui.ordinal=1;
         assert(dictionary_reply(&fixture,1)<0&&reply_size==0);
     }
+    // A valid second slot must still be emitted when the first name is empty,
+    // even if the LE marked that incomplete slot enabled. The known non-empty
+    // path may be restored; no empty path is ever selected.
+    for(int raw=0;raw<=1;raw++) {
+        base_reset();logical_empty_name[0]=1;logical_enabled[0]=raw;
+        assert(dictionary_reply(&fixture,1)==0);
+        assert(calls==3&&selected==0&&select_calls==2&&empty_select_paths==0&&ensure_calls==1);
+        expect_only_second();
+    }
+    // Same for a missing path: it is not addressable, so it must not be
+    // restored or substituted with another slot's path/body.
+    for(int raw=0;raw<=1;raw++) {
+        base_reset();logical_empty_path[0]=1;logical_enabled[0]=raw;
+        assert(dictionary_reply(&fixture,1)==0);
+        assert(calls==2&&selected==1&&select_calls==1&&empty_select_paths==0&&ensure_calls==1);
+        expect_only_second();
+    }
+    // All-empty metadata still yields one successful reply with count 0 and
+    // restores the fixed homonym ensure (14); it must not fail the engine.
+    base_reset();
+    logical_empty_name[0]=logical_empty_name[1]=1;
+    logical_empty_path[0]=logical_empty_path[1]=1;
+    assert(dictionary_reply(&fixture,1)==0);
+    assert(calls==1&&select_calls==0&&empty_select_paths==0&&ensure_calls==1);
+    expect_empty_reply();
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

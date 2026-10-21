@@ -113,16 +113,28 @@ static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
         const char *reason=NULL;
         if(copy_text(&names[i],&d->string_values[1+2*i])<0||copy_text(&paths[i],&d->string_values[2+2*i])<0) reason="entry-text";
         else if(!valid_electronic_text(&names[i])||!valid_electronic_text(&paths[i])) reason="entry-text";
-        else if(!names[i].length||!paths[i].length) reason="entry-empty";
         else if(v[6+i]<0||v[6+i]>1) reason="entry-flag";
         if(reason) {
             for(int j=0;j<10;j++){clear(&names[j]);clear(&paths[j]);}
             clear_electronic(a); return reject_electronic_metadata(reason);
         }
     }
-    for (int i=0;i<n;i++) for(int j=0;j<i;j++) if((names[i].length==names[j].length && !memcmp(names[i].data,names[j].data,names[i].length*sizeof(UTFCHAR))) || (paths[i].length==paths[j].length && !memcmp(paths[i].data,paths[j].data,paths[i].length*sizeof(UTFCHAR)))) { for(int k=0;k<10;k++){clear(&names[k]);clear(&paths[k]);} clear_electronic(a); return reject_electronic_metadata("duplicate"); }
+    /* The reported LE notification may omit a display name OR a path for a
+       slot. Those slots are not displayable, but their position and the LE's
+       selection are preserved so tab/switch indices still correlate. Empty
+       placeholders are never compared for identity. A repeated non-empty path
+       remains ambiguous after LE reordering, so keep rejecting it strictly. */
+    for(int i=0;i<n;i++) for(int j=0;j<i;j++)
+        if(paths[i].length&&paths[i].length==paths[j].length&&
+           !memcmp(paths[i].data,paths[j].data,paths[i].length*sizeof(UTFCHAR))) {
+            for(int k=0;k<10;k++){clear(&names[k]);clear(&paths[k]);}
+            clear_electronic(a); return reject_electronic_metadata("duplicate");
+        }
     clear_electronic(a);
-    for(int i=0;i<n;i++){a->electronic_names[i]=names[i];a->electronic_paths[i]=paths[i];a->electronic_enabled[i]=v[6+i];}
+    for(int i=0;i<n;i++){
+        a->electronic_names[i]=names[i];a->electronic_paths[i]=paths[i];
+        a->electronic_enabled[i]=(names[i].length&&paths[i].length)?v[6+i]:0;
+    }
     a->electronic_count=n; a->electronic_selected=v[5]; ++a->electronic_metadata_revision;
     return 1;
 }
