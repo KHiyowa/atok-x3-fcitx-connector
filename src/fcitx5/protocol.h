@@ -10,7 +10,7 @@ namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
                        NativeAuxSave=11, CreateDicut=12, DicutInitial=13, DicutSet=14, CreateNativeGui=15,
                        CreateNativeDicut=16,
-                        GetDetail=17, EnsureDetail=18, Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107 };
+                        GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20, Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -27,10 +27,13 @@ struct SnapshotData {
     std::vector<Text> candidates;
     std::vector<Text> comments;
     // Snapshot schema 2 trail. Empty for schema 1. Each entry: bit0 =
-    // per-candidate homonym/detail ID present; other bits reserved zero.
+    // per-candidate homonym/detail ID present; bit1 = electronic dictionary
+    // data available; other bits reserved zero.
     std::vector<uint32_t> detailFlags;
 };
 struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; };
+struct DictionaryEntry { Text id, name, body; };
+struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<DictionaryEntry> entries; };
 struct Request {
     uint32_t type, session;
     Bytes payload;
@@ -47,6 +50,7 @@ struct Reply {
     std::array<uint32_t, 3> key{};
     Bytes opaqueBytes; // Validated AUX schema bytes; item semantics remain opaque.
     DetailData detail;
+    DictionariesData dictionaries;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

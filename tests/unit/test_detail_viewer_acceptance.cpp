@@ -3,6 +3,7 @@
 #include "../../src/detail/viewer.cpp"
 #undef main
 #include <cassert>
+#include <QComboBox>
 
 static QJsonObject display(int generation, QString body=QStringLiteral("literal <b>not bold</b>"))
 {
@@ -34,7 +35,7 @@ int main(int argc,char **argv)
         }
     }
     assert(literalHeadingSeen);
-    assert(viewer.findChild<QComboBox*>()->focusPolicy()==Qt::NoFocus);
+    assert(!viewer.findChild<QComboBox*>());
     auto *safe=static_cast<SafeBrowser*>(browser);
     assert(!safe->loadResource(QTextDocument::ImageResource,QUrl("file:///etc/passwd")).isValid());
     assert(!safe->loadResource(QTextDocument::ImageResource,QUrl("https://example.invalid/x")).isValid());

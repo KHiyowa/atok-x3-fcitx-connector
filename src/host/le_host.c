@@ -204,6 +204,58 @@ int host_ensure_detail(uint32_t id,uint32_t ordinal)
     callbacks.iml_delete(&s->le);
     return 0;
 }
+static int basic_dictionary_session(uint32_t id,uint32_t ordinal,host_session **out)
+{
+    host_session *s=host_find(id);
+    if (!s || !s->ui.focused || !s->ui.visible || s->ui.page_count<1 ||
+        s->ui.page_count>9 || s->ui.total<1 || s->ui.page_ordinal<1 ||
+        s->ui.page_ordinal>s->ui.page_count || s->ui.page_start<0 ||
+        s->ui.page_start>s->ui.total || s->ui.page_count>s->ui.total-s->ui.page_start ||
+        ordinal<1 || ordinal>65535 || s->ui.ordinal!=(int)ordinal ||
+        (int)ordinal>s->ui.total || s->ui.page_start+s->ui.page_ordinal!=(int)ordinal)
+        return -1;
+    *out=s; return 0;
+}
+static int basic_dictionary_event(host_session *s, IMAuxDrawCallbackStruct *aux)
+{
+    IMInputEvent event={0};
+    event.aux.type=IM_EventAuxSet; event.aux.aux=aux;
+    methods->if_SendEvent(&s->le,&event);
+    callbacks.iml_delete(&s->le);
+    return 0;
+}
+int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)
+{
+    host_session *s;
+    if (!sequence || basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    int values[6]={6,0,(int)0x81001001u,(int)sequence,17,0};
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,6,values,0,NULL};
+    return basic_dictionary_event(s,&aux);
+}
+int host_basic_dictionary_select(uint32_t id,uint32_t ordinal,uint32_t sequence,
+                                 int dictionary_index,IMText *path)
+{
+    host_session *s;
+    if (!sequence || dictionary_index<0 || !path || path->encoding!=UTF16_CODESET ||
+        path->char_length<=0 || !path->text.utf_chars ||
+        basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    int values[5]={5,1,0x8c000002,(int)sequence,dictionary_index};
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,5,values,1,path};
+    return basic_dictionary_event(s,&aux);
+}
+int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t sequence,
+                                       IMAuxDrawCallbackStruct **reply)
+{
+    host_session *s;
+    if (!sequence || !reply || basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    int values[5]={5,0,(int)0x81201002u,(int)sequence,-1};
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,5,values,0,NULL};
+    IMInputEvent event={0};
+    event.auxget.type=IM_EventAuxGet; event.auxget.fromaux=&aux; event.auxget.toaux=NULL;
+    methods->if_SendEvent(&s->le,&event);
+    *reply=event.auxget.toaux;
+    return 0;
+}
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
 {

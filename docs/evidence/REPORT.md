@@ -1,5 +1,11 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-21 電子辞典照会IPCの実装作業（途中時点の記録）
+
+この段落は途中時点の状態記録であり、最終状況は末尾の「電子辞典タブ統合の進捗」を参照。workerに通常role限定のtype 19／response 108を追加し、入力状態を確認したうえで電子辞典本文を収集する経路を実装した。辞典pathはIPCへ公開せず、出力IDは`electronic:N`とする。辞典切替後のmetadata並び替えを考慮してpathで選択先を再特定し、開始時の選択pathへ戻す。
+
+当時はDockerの32-bit worker buildと既存dispatch試験のみ成功し、電子辞典の合成ケースと実LE検証は未完了だった。後続修正・検証は末尾の追記を参照。ホスト設定・製品資産・実ユーザーデータは変更していない。
+
 調査日: 2026-10-03。提供されたアーカイブを展開し、同梱ソース、ELF動的シンボル、依存ライブラリ、限定的な逆アセンブルを確認した。インストーラや製品バイナリは実行していない。ホストは Darwin arm64 なので Linux i386 バイナリの起動・変換結果は未検証。
 
 ## 判断
@@ -6419,3 +6425,23 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者が最新版の実環境動作を「OK動いた」と確認。表示用例マークをASCII `>` から `▶`（U+25B6）へ訂正した。
 - 電子辞典マークは `＞`（U+FF1E）、両方ある場合は `▶＞`。電子辞典接続とmetadata bit追加は次段仕様に留め、今回は実装しない。
 - 独立した表示確認用テストは `tests/fcitx5/test_client.cpp` の候補comment assertion。実測はDocker隔離CTestを通して記録する。
+## 2026-10-21 電子辞典タブ統合の進捗（実機GUI受入待ち）
+
+- 既存のpassive 280x420 viewerへ「用例」＋最大10件の電子辞典タブを統合。path identityで設定／初期metadata順を保持し、長い名前は省略、タブ領域は非スクロール・窓幅固定。Endは循環する次タブ移動に置換。
+- 元候補コメントは常時表示し、用例 `▶`／電子辞典 `＞`／両方 `▶＞` のmarkerを使う。表示・切替・読取はcandidate text、commit、preeditを変更しない。初回1500ms、表示済み更新即時、詳細なしなら本文全体とtabsを保持、close／commit／cancel／focus喪失でhide、focus stealなし。
+- readonly GET_DETAIL(17)維持。新要求19／応答108で電子辞典情報収集、20は固定内部BasicAux可否判定。通常role・ordinal/page/sequence/state検査と異常出力抑止を維持。restricted ATOK markupは資源・network・リンク起動なし。
+- 確認済み: offscreen 11タブ geometry 280/180、mixed plain homonym/restricted-markup protocol C++。adapter ASanと既存回帰。Python 215件・2 skip。readonly C32 full suite `/tmp/opencode/atok-edict-unit-fixtures-20261021-01/readonly.log` PASS。
+- 実LEはfresh private store、製品read-only、networkなしで19/20を検証。津の駅名321 UTF-16単位・漢字266単位。`/tmp/opencode/atok-edict-tabs-parent-20261021-01/real-green-03/result.log`。別の実LE→実Engine→DetailBridge→capture helper `/tmp/opencode/atok-edict-tabs-parent-20261021-01/real-engine/result.log` で初回遅延、End三回目の次タブ、非forward Returnを確認。これは実Qt GUI／KWinではない。aen hashはreal-green-02で期待値 `79850fc96c91b5baa81e42e88a5ffa0feb113030f854b7c9079a028e6241f831` と不変。
+- RED記録は `/tmp/opencode/atok-edict-tabs-parent-20261021-01/tabs-baseline-red.log`（QTabBarなし、rc134）、`dictionary-engine-red.log`（query19なし、rc134）、`real-red/result.log`（unknown19）。中間の `/real-green/result.log` は初回host gate E5で失敗し、公開helper利用に修正した後の`real-green-02`がGREEN。失敗記録は機能成功数に含めない。
+- 最終 full CTest／frontend確認は未完了で、完了扱いしない。ホスト未導入、未commit、未push。実KWin/native WaylandとXWaylandは利用者が別々に手動確認する。viewer設定OFF/ONのみではworkerは更新されないため通常logout/login。`fcitx5 -r`不使用。履歴整理は辞典統合受入まで保留。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持。
+
+## 2026-10-21 電子辞典タブ統合の最終独立検証（隔離）
+
+- 親がcoder成果を独立再buildし、Debug full CTest **50/50 PASS**（`/tmp/opencode/atok-edict-tabs-parent-20261021-01/full-suite-final.log`、83.22秒。以下の相対pathは同directory配下）。Releaseは`-O2 -UNDEBUG`かつassertionを残した構成でfull **50/50 PASS**（`release-suite-02.log`、82.95秒）。Release初回buildは警告をエラーとして停止し（`release-suite.log`）、fixtureのchecked write修正後に再実行した。この初回失敗は成功件数へ含めない。
+- Pythonは**216件・2skip PASS**（`python-final-02.log`）。既存adapter回帰（`adapter-regressions.log`）、readonly C32 suite（`readonly-final-02.log`）、新electronic adapter／collection／session可否のASan/UBSan（`electronic-asan-final-02.log`）もPASS。32bit worker `final-worker-04/atok-worker` のSHA256は`783824524ecdff9b0a788558ce56fd35f5309977eae9223ed58235fddd08d087`。
+- 最終実LE回帰で、辞典evt17がLE mode 4へ切り替わり後続の同音語更新を止める不具合を発見した。REDは`real-homonym-continuity/result.log`で、対象kind1の後にselection対照がkind0となった。worker 19の処理後に固定homonym ensure 14を成功・安全なerror経路とも復元し、GET17はreadonlyのまま、Endは送らない。`real-homonym-green/result.log`は初回18を一度だけ、17対象、19収集、20可否、対照選択後のkind1を新規18／Endなしで確認した。`real-dictionaries-final/result.log`は実LE 19+20で両辞典（津: 駅名321 UTF-16 units、漢字266 units、Endなし、入力不変）を確認した。
+- 実LE→実Engine→DetailBridge→captureは`real-engine-final/result.log`でPASS。実`＞`マーカー、初回1500ms、End3回で次タブ、forwardなし、Return津のみを確認した。続くcapture→実Qt viewerのoffscreen replayは`real-capture-viewer-final-02.log`で両本文・次タブ・hide・資源取得なしを確認した。profile aen hashは`79850fc96c91b5baa81e42e88a5ffa0feb113030f854b7c9079a028e6241f831`でreal-engine-finalと一致する。
+- 実LE試験はnetworkなし、製品mount読取専用、fresh private store、製品のコピーのみのtest storeを使用し、実ホームへ接続していない。空のfresh storeでは辞典なしの空結果と通常commitがPASS（`real-nohit-02/result.log`）。Python clientの要求19に対する応答108のrouting欠落は`python-client-red.log`でRED確認後に修正し、上記full PythonでPASSした。
+- タブ名は収まる場合はfull名を保持し、overflow時だけcompactする。RED `title-adaptive-red.log`の後、full Qt回帰でGREEN。full名はtooltipで示す。`tests/unit/test_electronic_capture_viewer.cpp`はstandalone外部引数の任意試験で製品本文を埋め込まない。`tests/fcitx5/test_electronic_real_engine.cpp`はprivate socketを要する任意試験で自動CTestには含めない。
+- 上記は隔離した実LEとoffscreen viewerの検証であり、実Qt X11 GUIのjoint受入、実KWin、native Waylandデスクトップの確認ではない。実機では利用者が`docs/detail-window-desktop-test.md`に沿って経路別に確認する。ホスト未導入・未commit・未push、既存履歴の整理は未実施。HEADは`6667cdc`（`feature/homonym-detail-window`）で、既存の`D AGENTS.md`と`docs/.gui-trial.md.swp`は保持した。辞典統合の利用者受入後に履歴整理を行う。
+- 本節より前の「最終 full CTest／frontend確認は未完了」「Python 215件」等の途中記録は当時の状態であり、最終状況は本節の50/50・216件・実LE continuity PASSで置き換える。過去の記録自体は削除しない。

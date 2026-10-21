@@ -19,6 +19,17 @@ static int copy_text(atok_text *out, const IMText *in)
     *out = (atok_text){data, n};
     return 1;
 }
+static int valid_electronic_text(const atok_text *text)
+{
+    for (size_t i = 0; i < text->length; ++i) {
+        uint32_t c = text->data[i];
+        if (!c) return 0;
+        if (c >= 0xd800 && c <= 0xdbff) {
+            if (++i >= text->length || text->data[i] < 0xdc00 || text->data[i] > 0xdfff) return 0;
+        } else if (c >= 0xdc00 && c <= 0xdfff) return 0;
+    }
+    return 1;
+}
 static void clear_homonyms(atok_adapter *a)
 {
     for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
@@ -28,6 +39,16 @@ static void clear_availability(atok_adapter *a)
 {
     memset(a->homonym_available,0,sizeof(a->homonym_available));
 }
+static void clear_electronic(atok_adapter *a)
+{
+    for (int i=0;i<10;++i) { clear(&a->electronic_names[i]); clear(&a->electronic_paths[i]); a->electronic_enabled[i]=0; }
+    clear(&a->electronic_heading); clear(&a->electronic_body);
+    a->electronic_count=0; a->electronic_selected=-1;
+}
+int atok_adapter_electronic_count(const atok_adapter *a) { return a ? a->electronic_count : 0; }
+const atok_text *atok_adapter_electronic_name(const atok_adapter *a,int i) { return a && i>=0 && i<a->electronic_count ? &a->electronic_names[i] : NULL; }
+const atok_text *atok_adapter_electronic_path(const atok_adapter *a,int i) { return a && i>=0 && i<a->electronic_count ? &a->electronic_paths[i] : NULL; }
+const atok_text *atok_adapter_electronic_body(const atok_adapter *a) { return a ? &a->electronic_body : NULL; }
 const atok_text *atok_adapter_comment(const atok_adapter *a, int index)
 {
     if (index<0 || index>=a->page_count) return NULL;
@@ -71,6 +92,39 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     a->homonym_count=v[4]; a->homonym_visible=visible;
     return 1;
 }
+static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
+{
+    if (!d || d->count_integer_values < 6 || !d->integer_values) { clear_electronic(a); return -1; }
+    const int *v=d->integer_values;
+    int n=v[4];
+    if(n<0||n>10||v[0]!=6+n||v[1]!=1+2*n||d->count_integer_values!=v[0]||d->count_string_values!=v[1]||!d->string_values||v[5]<0||(n==0?v[5]!=0:v[5]>=n)) { clear_electronic(a); return -1; }
+    atok_text copyright={0}, names[10]={{0}}, paths[10]={{0}};
+    if(copy_text(&copyright,&d->string_values[0])<0 || !valid_electronic_text(&copyright)) { clear(&copyright); clear_electronic(a); return -1; }
+    clear(&copyright);
+    for(int i=0;i<n;i++) if(copy_text(&names[i],&d->string_values[1+2*i])<0||copy_text(&paths[i],&d->string_values[2+2*i])<0||!valid_electronic_text(&names[i])||!valid_electronic_text(&paths[i])||!names[i].length||!paths[i].length||v[6+i]<0||v[6+i]>1) {
+        for(int j=0;j<10;j++){clear(&names[j]);clear(&paths[j]);} clear_electronic(a); return -1;
+    }
+    for (int i=0;i<n;i++) for(int j=0;j<i;j++) if((names[i].length==names[j].length && !memcmp(names[i].data,names[j].data,names[i].length*sizeof(UTFCHAR))) || (paths[i].length==paths[j].length && !memcmp(paths[i].data,paths[j].data,paths[i].length*sizeof(UTFCHAR)))) { for(int k=0;k<10;k++){clear(&names[k]);clear(&paths[k]);} clear_electronic(a); return -1; }
+    clear_electronic(a);
+    for(int i=0;i<n;i++){a->electronic_names[i]=names[i];a->electronic_paths[i]=paths[i];a->electronic_enabled[i]=v[6+i];}
+    a->electronic_count=n; a->electronic_selected=v[5]; ++a->electronic_metadata_revision;
+    return 1;
+}
+static int electronic_body(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
+{
+    if (!d || d->count_integer_values < 7 || !d->integer_values) { clear(&a->electronic_heading); clear(&a->electronic_body); ++a->electronic_body_revision; return -1; }
+    const int *v=d->integer_values;
+    clear(&a->electronic_heading); clear(&a->electronic_body); ++a->electronic_body_revision;
+    if(v[0]!=7||v[1]<3||v[1]>32768||d->count_integer_values!=v[0]||d->count_string_values!=v[1]||!d->string_values||v[6]<0||v[6]>v[1]-3||v[1]!=3+v[6]) return -1;
+    atok_text h={0},body={0};
+    if(copy_text(&h,&d->string_values[0])<0 || !valid_electronic_text(&h)) { clear(&h); return -1; }
+    size_t total=0;
+    for(int i=0;i<v[6];i++){atok_text s={0};if(copy_text(&s,&d->string_values[3+i])<0||!valid_electronic_text(&s)||s.length>MAX_TEXT-total){clear(&s);clear(&h);return -1;}total+=s.length;clear(&s);}
+    body.data=calloc(total+1,sizeof(UTFCHAR)); if(!body.data){clear(&h);return -1;} body.length=total;
+    size_t pos=0;
+    for(int i=0;i<v[6];i++){atok_text s={0};if(copy_text(&s,&d->string_values[3+i])<0){clear(&s);clear(&h);clear(&body);return -1;}memcpy(body.data+pos,s.data,s.length*sizeof(UTFCHAR));pos+=s.length;clear(&s);}
+    a->electronic_heading=h;a->electronic_body=body; return 1;
+}
 void atok_adapter_init(atok_adapter *a, atok_output_fn output, void *user)
 {
     *a = (atok_adapter){.output = output, .user = user};
@@ -81,13 +135,14 @@ void atok_adapter_destroy(atok_adapter *a)
     free(a->preedit_feedback);
     clear_homonyms(a);
     clear_availability(a);
+    clear_electronic(a);
     for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
     *a = (atok_adapter){0};
 }
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->visible = 0; clear_homonyms(a); clear_availability(a); } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -139,12 +194,19 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         if (!a->homonym_visible) clear_homonyms(a);
         return 1;
     }
+    if(command==0x8c100002u) {
+        if (v[0]!=4 || v[1]!=0 || d->count_integer_values!=4 || d->count_string_values!=0) { clear_electronic(a); return -1; }
+        clear_electronic(a); return 1;
+    }
+    if(command==0x8c100003u||command==0x8c100004u) {
+        return command==0x8c100003u?electronic_metadata(a,d):electronic_body(a,d);
+    }
     if (command < 0x81101001u || command > 0x81101004u) return 0;
     if (v[0] != d->count_integer_values || v[1] != d->count_string_values) return -1;
     if (command == 0x81101001u || command == 0x81101002u) {
         if (v[0] != 4 || v[1] != 0) return -1;
         a->visible = command == 0x81101001u && a->focused;
-        if (!a->visible) { clear_homonyms(a); clear_availability(a); }
+        if (!a->visible) { clear_homonyms(a); clear_availability(a); clear_electronic(a); }
         return 1;
     }
     if (command == 0x81101004u) {
@@ -172,6 +234,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
          * v[9] is not a per-candidate gate and is deliberately ignored. */
         available[i] = (uint32_t)v[10+i] != 0;
     }
+    int changed = a->total != v[4] || a->page_start != v[5]-v[7] || a->page_count != v[6];
     for (int i = 0; i < 9; ++i) {
         clear(&a->candidates[i]); a->candidates[i] = next[i];
         clear(&a->comments[i]); a->comments[i] = comments[i];
@@ -179,6 +242,8 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     }
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
+    ++a->page_revision;
+    if(changed) clear_electronic(a);
     /* Page replacement is not a composition boundary. ATOK may not resend
      * the homonym payload when a previous page is revisited. Keep this owned
      * cache; consumers still require an exact match against the current word.
@@ -193,13 +258,14 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     case IMM_PREEDIT_DRAW: return preedit(a, operand);
     case IMM_PREEDIT_DONE:
         clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
-        clear_homonyms(a); clear_availability(a); return 1;
+        clear_homonyms(a); clear_availability(a); clear_electronic(a); return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
         if (copy_text(&check, operand) < 0) return -1;
         clear(&check);
         clear_homonyms(a);
         clear_availability(a);
+        clear_electronic(a);
         if (a->output) a->output(a->user, ATOK_COMMIT, operand);
         return 1; /* Never derive a commit from the candidate cache. */
     }

@@ -1,5 +1,6 @@
 #include "protocol.h"
 #include <stdexcept>
+#include <unordered_set>
 
 namespace atok {
 uint32_t u32(const uint8_t *p) {
@@ -99,7 +100,7 @@ Reply decode(const Bytes &frame) {
             if (flagCount!=count) throw std::runtime_error("invalid detail flag count");
             for (uint32_t i=0;i<flagCount;++i) {
                 auto flags=in.word();
-                if (flags&~1u) throw std::runtime_error("unknown detail flag bits");
+                if (flags&~3u) throw std::runtime_error("unknown detail flag bits");
                 s.detailFlags.push_back(flags);
             }
         }
@@ -146,6 +147,26 @@ Reply decode(const Bytes &frame) {
         if (kind==0) {
             if (!r.detail.title.utf8.empty() || !r.detail.dictionaryId.utf8.empty() || !r.detail.body.utf8.empty()) throw std::runtime_error("invalid empty detail");
         } else if (r.detail.title.utf8.empty() || r.detail.body.utf8.empty() || !r.detail.dictionaryId.utf8.empty()) throw std::runtime_error("invalid homonym detail");
+        break;
+    }
+    case DictionariesReply: {
+        const auto schema=in.word();
+        r.dictionaries.ordinal=in.word();
+        if (schema!=1 || !r.dictionaries.ordinal || r.dictionaries.ordinal>65535)
+            throw std::runtime_error("invalid dictionaries header");
+        r.dictionaries.title=in.text();
+        if (r.dictionaries.title.utf8.empty()) throw std::runtime_error("empty dictionaries title");
+        const auto count=in.word();
+        if (count>10) throw std::runtime_error("too many dictionaries");
+        std::unordered_set<std::string> ids;
+        for (uint32_t i=0;i<count;++i) {
+            DictionaryEntry entry;
+            entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
+            if (entry.id.utf8.empty() || entry.name.utf8.empty() || entry.body.utf8.empty() ||
+                !ids.insert(entry.id.utf8).second)
+                throw std::runtime_error("invalid dictionary entry");
+            r.dictionaries.entries.push_back(std::move(entry));
+        }
         break;
     }
     default: throw std::runtime_error("unknown reply");

@@ -174,7 +174,7 @@ void protocolTests() {
     check(rejectsSnapshot(badCount),"detail flag count must equal candidate count");
     Bytes truncated=flagBase; append(truncated,integers({2,2,1}));
     check(rejectsSnapshot(truncated),"truncated detail flags must be rejected");
-    Bytes unknownBits=flagBase; append(unknownBits,integers({2,2,1,2}));
+    Bytes unknownBits=flagBase; append(unknownBits,integers({2,2,1,4}));
     check(rejectsSnapshot(unknownBits),"reserved detail flag bits must be rejected");
     Bytes badSchema=flagBase; append(badSchema,integers({3,2,1,0}));
     check(rejectsSnapshot(badSchema),"unknown snapshot schema must be rejected");
@@ -888,10 +888,10 @@ void candidateTest() {
             if (step==5) writeBytes(fd,response(q,Commit,text({'c'})));
             if (step==0) {
                 writeBytes(fd,response(q,Snapshot,snapshotWithFlags(candidateState(0,true),
-                    {0,1,0,0,0,1,0,0,0})));
+                    {0,3,0,0,0,2,0,0,0})));
             } else if (step<=2) {
                 writeBytes(fd,response(q,Snapshot,snapshotWithFlags(candidateState(0,true),
-                    {0,1,0,0,0,1,0,0,0})));
+                    {0,3,0,0,0,2,0,0,0})));
             } else writeBytes(fd,response(q,Snapshot,candidateState(step==3 ? 9 : 0,step<5)));
             writeBytes(fd,response(q,Done,integers({0})));
         }
@@ -918,9 +918,9 @@ void candidateTest() {
                               "candidate rendering / label / cursor");
                         check(list->candidate(0).comment().toString()=="note😀","candidate comment Unicode rendering");
                         check(list->candidate(1).text().toString()=="b" &&
-                              list->candidate(1).comment().toString()=="note😀 ▶",
-                              "flagged candidate keeps text and gains marker");
-                        check(list->candidate(5).comment().toString()=="note😀 ▶","second flagged candidate marker");
+                              list->candidate(1).comment().toString()=="note😀 ▶＞",
+                              "homonym and electronic markers retain candidate text/comment");
+                        check(list->candidate(5).comment().toString()=="note😀 ＞","electronic-only marker");
                         check(list->candidate(2).comment().toString()=="note😀",
                               "unflagged candidate comment stays byte exact (no blanket marker)");
                         check(list->toPageable() && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"first page boundaries");

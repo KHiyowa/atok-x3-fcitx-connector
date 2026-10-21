@@ -1,7 +1,7 @@
 # Detail viewer stdin protocol (schema version 1)
 
 The optional `atok-detail-viewer` is a separate-process helper. The experimental
-Fcitx bridge connects it to the worker's readonly homonym detail export when the
+Fcitx bridge connects it to the worker's readonly homonym and electronic-dictionary exports when the
 persisted addon option `ShowExampleWindow` is enabled and the installed helper
 passes executable/parent-directory safety checks. This option defaults to false.
 The explicit `ATOK_FCITX_DETAIL_HELPER` override remains an independent development
@@ -31,8 +31,13 @@ nonempty opaque string. `format` is required and is either `plain` or `atok`.
 `plain` body is rendered as literal preformatted text; it must never be parsed
 as ATOK markup. `atok` body is the raw ATOK-markup `body` passed to the strict
 markup renderer; there is no separate `markup` field. Dictionary
-array length is 1..32, `name` <=256 UTF-16 units, and body <=262144 UTF-8 bytes.
-The selected dictionary can be changed in the viewer. No link opens externally
+array length is 1..11, `name` <=256 UTF-16 units, and body <=262144 UTF-8 bytes.
+Each dictionary may specify an optional `format` (`plain` or `atok`); omitted
+values inherit the message-level format. The selected dictionary can be changed
+using passive tabs in the viewer. The `next` action carries the complete current
+display identity and advances one tab only when it exactly matches the currently
+visible display. A stale or mismatched `next` is a successful no-op and cannot
+reopen a closed window. No link opens externally
 or as a dictionary navigation in this initial helper.
 
 Hide schema is `{"version":1,"action":"hide","identity":{...}}`; it carries
@@ -72,10 +77,11 @@ preflight is a read-only check, not package installation. The native addon optio
 enables/disables the feature while input is idle, without persistent environment
 edits. See [desktop checks](detail-window-desktop-test.md) for the manual gate.
 
-The current bridge exports an already available, selected homonym explanation as
-plain text after input completes. It does not inject End, implement pointer hover,
-request electronic-dictionary bodies, or wire the standalone one-second controller
-into live retrieval. Existing candidate comments are retained. Offscreen/headless
+The bridge exports the selected homonym as literal plain text and any available
+electronic-dictionary bodies as restricted ATOK markup in passive tabs. Unmodified
+End cycles those tabs only while the focused candidate UI is active; it is consumed
+locally and is never injected into the worker or application. Modified End and End
+outside candidate conversion retain normal key behavior. Existing candidate comments are retained. Offscreen/headless
 tests do not establish native Wayland placement or real-desktop focus preservation.
 
 ## Visible-window lifetime

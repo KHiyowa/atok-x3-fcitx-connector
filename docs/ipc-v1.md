@@ -11,6 +11,8 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 既存snapshot形式は不変で、この要求を送らないクライアントへ107は送信しない。
 旧workerは17をE_REQUESTで拒否する。新Fcitx側は詳細表示だけを無効化し、通常入力を継続する。
 
+2026-10-21に電子辞典の狭い検索type 19／応答108を追加した。旧workerは19をE_REQUESTで拒否する。
+
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
 変更可能な試作仕様であり、既存Fcitx5 addonとの互換仕様ではない。
@@ -53,6 +55,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 17 | GET_DETAIL | 通常role専用、`schema:u32=1`。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
+| 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1, expected_ordinal:u32`。focus・候補可視・有効page・選択序数一致を先に検査し、既知電子辞典本文だけを限定取得する |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -77,6 +80,7 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 104 | ERROR | error code |
 | 105 | DONE | error code。0=成功。reply列の終了 |
 | 107 | DETAIL_REPLY | GET_DETAILだけへの構造化した応答。下記 |
+| 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや
@@ -141,6 +145,23 @@ clientから任意AUX index／event／文字列は渡せず、GUI／DicUT role�
 実行中のCOMMIT／FORWARD callbackは転送せず、入力状態の前後比較に差異があればE_STATEとして用例機能を閉じる。
 Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。表示後の候補移動では17を待機なしで再発行する。
 新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
+
+QUERY_DICTIONARIES (19) は`schema=1, expected_ordinal`の8-byte payloadを使う。
+選択中候補に一致するfocus・visible・有効pageと序数をengine呼出し前に検査する。
+workerが生成する固定BasicAux SETだけで辞典を切り替え、任意AUX payloadは受け取らない。
+応答108は`schema:u32=1, ordinal:u32, title:text, count:u32, (id:text,name:text,body:text)*`。
+`id`は`electronic:N`形式の不透明識別子で、製品パスを公開しない。各本文はUTF-16上限と
+wire frame上限内に収める。本文のない辞典は省略し、辞典なしはcount=0とする。
+操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
+この問い合わせを送らないclientには108を送らない。
+
+2026-10-21追記: SNAPSHOT metadata schema 2の`detail_flags` bit1は、現在のfocused/visible
+sessionと実際の現在pageに対してだけ有効な電子辞典有無を表す。workerは値をsession単位で
+保持し、同一session・同一pageのheartbeatでは再利用する。別session、page通知（候補文字列が
+同じでも）、focus/visibility境界、session破棄では流用しない。応答のsequence、整数count、
+page count/start、boolean値が完全一致した場合だけ採用する。不正応答はそのsessionのcacheを
+無効化し、snapshotに古いbitを出さない。取得はCOMMIT/FORWARDを抑止し、DONEを含む要求完了後に
+行う。問い合わせを送らない旧clientには新metadataを送らない。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。

@@ -4,6 +4,9 @@
 #include "../../src/detail/viewer.cpp"
 #undef main
 #include <cassert>
+#include <QComboBox>
+#include <QTabBar>
+#include <QTextBrowser>
 
 class StackingObserver final : public QObject {
 public:
@@ -37,7 +40,14 @@ int main(int argc,char **argv)
     assert(viewer.windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
     assert(viewer.focusPolicy()==Qt::NoFocus);
 
-    auto *combo=viewer.findChild<QComboBox*>(); assert(combo);
+    // Electronic dictionaries share the existing window as passive tabs,
+    // never a focus-taking popup selector.
+    auto *tabs=viewer.findChild<QTabBar*>();
+    assert(tabs && "detail window must expose a tab bar");
+    assert(tabs->focusPolicy()==Qt::NoFocus);
+    assert(!tabs->usesScrollButtons());
+
+    assert(!viewer.findChild<QComboBox*>());
     viewer.message(display(1)); assert(viewer.isVisible());
     assert(viewer.width()==280 && viewer.height()==420);
     bool headingSeen=false;
@@ -50,12 +60,14 @@ int main(int argc,char **argv)
         if(label->text()==QStringLiteral("同音語用例")) assert(!label->font().bold());
     }
     assert(headingSeen);
-    assert(!combo->isVisible()); // one dictionary: no selection needed
+    assert(!tabs->isVisible()); // one dictionary: no selection needed
     const auto shownSize=viewer.size();
     StackingObserver stacking;
     viewer.installEventFilter(&stacking);
     viewer.message(display(2,true)); // two dictionaries keep the existing schema working
-    assert(viewer.isVisible() && combo->isVisible() && combo->count()==2);
+    assert(tabs->tabText(0)==QStringLiteral("用例"));
+    assert(tabs->tabText(1)==QStringLiteral("辞典")); // shorten only when space is insufficient
+    assert(viewer.isVisible() && tabs->isVisible() && tabs->count()==2);
     assert(stacking.changes==0); // updating a passive viewer must not request raising it
 
     // A window-manager close hides the window but must not end the helper.

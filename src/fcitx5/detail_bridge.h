@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
+#include "protocol.h"
 
 namespace atok {
 // Optional, event-loop driven stdin bridge for the standalone detail viewer.
@@ -17,7 +19,12 @@ public:
     bool enabled() const;
     void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                  uint32_t ordinal, const std::string &title, const std::string &body);
+    void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
+                 uint32_t ordinal, const std::string &title, const std::string &body,
+                 const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym=true);
     void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration);
+    void next(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
+              uint32_t ordinal, const std::string &dictionaryId="homonym");
     void disable();
 private:
     struct Impl;

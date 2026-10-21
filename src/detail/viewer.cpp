@@ -3,14 +3,15 @@
 
 #include <QApplication>
 #include <QCloseEvent>
-#include <QComboBox>
 #include <QGuiApplication>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QSocketNotifier>
 #include <QTextBrowser>
+#include <QTabBar>
 #include <QMetaObject>
 #include <QResizeEvent>
 #include <QScopedValueRollback>
@@ -93,6 +94,48 @@ bool integerField(const QJsonObject &object,const char *name,double maximum,doub
     out=value.toDouble();
     return std::isfinite(out) && out>=0 && out<=maximum && std::floor(out)==out;
 }
+
+class CompactTabBar final : public QTabBar {
+public:
+    using QTabBar::QTabBar;
+    void setFullTitles(const QStringList &titles) { fullTitles_=titles; updateLabels(); }
+    QSize tabSizeHint(int index) const override {
+        auto hint=QTabBar::tabSizeHint(index);
+        const int n=count();
+        if(n>0) hint.setWidth(std::max(1,width()/n));
+        return hint;
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QTabBar::resizeEvent(event);
+        updateLabels();
+    }
+private:
+    void updateLabels() {
+        if(fullTitles_.size()!=count() || count()==0) return;
+        const int available=std::max(0,width()/count());
+        const QFontMetrics metrics(font());
+        for(int i=0;i<count();++i) {
+            const auto &title=fullTitles_[i];
+            QString shown=title;
+            if(metrics.horizontalAdvance(title)>available) {
+                shown.clear();
+                for(int units=1;units<=title.size();++units) {
+                    if(units<title.size() && title[units-1].isHighSurrogate() && title[units].isLowSurrogate()) continue;
+                    const auto prefix=title.left(units);
+                    if(metrics.horizontalAdvance(prefix)<=available) shown=prefix;
+                    else break;
+                }
+                if(shown.isEmpty() && !title.isEmpty()) {
+                    const int firstUnits=title.front().isHighSurrogate() && title.size()>1 && title[1].isLowSurrogate()?2:1;
+                    shown=title.left(firstUnits);
+                }
+            }
+            setTabText(i,shown);
+        }
+    }
+    QStringList fullTitles_;
+};
 bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits,QString &out) {
     if (!v.isString()) return false;
     out=v.toString();
@@ -204,17 +247,22 @@ public:
         heading_->setFont(headingFont);
         heading_->setWordWrap(true); kind_->setWordWrap(true);
         heading_->setMinimumWidth(0); kind_->setMinimumWidth(0);
-        dictionaries_=new QComboBox(this); dictionaries_->setFocusPolicy(Qt::NoFocus);
-        dictionaries_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        dictionaries_->setMinimumContentsLength(8);
-        dictionaries_->setMinimumWidth(0);
+        tabs_=new CompactTabBar(this);
+        tabs_->setFocusPolicy(Qt::NoFocus);
+        tabs_->setUsesScrollButtons(false);
+        tabs_->setExpanding(true);
+        tabs_->setElideMode(Qt::ElideRight);
+        tabs_->setStyleSheet(QStringLiteral("QTabBar::tab { padding: 0px; margin: 0px; min-width: 0px; }"));
+        tabs_->setMinimumWidth(0);
         text_=new SafeBrowser(this); text_->setFocusPolicy(Qt::NoFocus);
         text_->setOpenLinks(false); text_->setOpenExternalLinks(false);
         text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        layout->addWidget(kind_); layout->addWidget(heading_); layout->addWidget(dictionaries_); layout->addWidget(text_);
+        layout->addWidget(kind_); layout->addWidget(heading_); layout->addWidget(tabs_); layout->addWidget(text_);
         connect(text_,&QTextBrowser::anchorClicked,this,[](const QUrl &){});
-        connect(dictionaries_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int index){
-            if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+        connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
+            if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
+                text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+            }
         });
         configureBackend();
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
@@ -258,6 +306,12 @@ public:
             }
             return true;
         }
+        if(action=="next") {
+            if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
+               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && isVisible() && tabs_->count()>0)
+                tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
+            return true;
+        }
         if (action!="display") return reject();
         if(session==0 || ordinal==0 || identityDictionary.isEmpty()) return reject();
         const auto tokenValue=o.value("token");
@@ -271,7 +325,7 @@ public:
         const auto arrayValue=o.value("dictionaries");
         if (!arrayValue.isArray()) return reject();
         const auto dictionaries=arrayValue.toArray();
-        if (dictionaries.isEmpty() || dictionaries.size()>32) return reject();
+        if (dictionaries.isEmpty() || dictionaries.size()>11) return reject();
         QStringList names;
         std::vector<QString> builtContents;
         std::vector<QString> ids;
@@ -281,6 +335,9 @@ public:
                 if (!entry.isObject()) return reject();
                 const auto d=entry.toObject();
                 QString id,name,body;
+                QString entryFormat=format;
+                if(d.contains("format") && (!d.value("format").isString() ||
+                    ((entryFormat=d.value("format").toString())!="plain" && entryFormat!="atok"))) return reject();
                 if (!boundedString(d.value("id"),256,256,id) || id.isEmpty() ||
                     !boundedString(d.value("name"),1024,256,name) || name.isEmpty() ||
                     !boundedString(d.value("body"),262144,262144,body)) return reject();
@@ -288,7 +345,7 @@ public:
                 ids.push_back(id); names.push_back(name);
                 if(id==identityDictionary) identityDictionaryFound=true;
                 std::string html;
-                if (format=="plain") html=plainHtml(body);
+                if (entryFormat=="plain") html=plainHtml(body);
                 else html=atok::detail::renderMarkup(body.toUtf8().toStdString()).html;
                 builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
             }
@@ -308,11 +365,18 @@ public:
         // Commit only after the complete message validates and renders.
         generation_=generation;
         contents_=std::move(builtContents);
-        dictionaries_->clear(); dictionaries_->addItems(names);
-        // A single dictionary needs no selection; keep the combo only when the
-        // schema actually carries a choice.
-        dictionaries_->setVisible(names.size()>1);
-        kind_->setText(kind); heading_->setText(heading); text_->setHtml(contents_.front());
+        while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
+        for (const auto &name : names) {
+            const int tab=tabs_->addTab(name);
+            tabs_->setTabToolTip(tab,name);
+        }
+        static_cast<CompactTabBar *>(tabs_)->setFullTitles(names);
+        const auto identityIndex=static_cast<int>(std::find(ids.begin(),ids.end(),identityDictionary)-ids.begin());
+        tabs_->setCurrentIndex(identityIndex);
+        tabs_->setVisible(names.size()>1);
+        displaySession_=session; displayContext_=context; displayGeneration_=generation;
+        displayOrdinal_=ordinal; displayDictionary_=identityDictionary;
+        kind_->setText(kind); heading_->setText(heading); text_->setHtml(contents_[static_cast<std::size_t>(identityIndex)]);
         // An already visible passive viewer only changes its contents. Showing
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the
@@ -539,10 +603,12 @@ private:
         std::fflush(stderr);
     }
     QLabel *heading_=nullptr,*kind_=nullptr;
-    QComboBox *dictionaries_=nullptr;
+    QTabBar *tabs_=nullptr;
     QTextBrowser *text_=nullptr;
     std::vector<QString> contents_;
     double generation_=0;
+    double displaySession_=0,displayContext_=0,displayGeneration_=0,displayOrdinal_=0;
+    QString displayDictionary_;
     bool traceEnabled_=false;
     bool layerProtocol_=false;
     bool layerShell_=false;

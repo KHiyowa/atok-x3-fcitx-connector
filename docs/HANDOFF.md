@@ -1,5 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 電子辞典の別窓統合（隔離検証完了・実機GUI受入待ち）
+
+- 用例窓へ「用例」タブと最大10件の電子辞典タブを統合。タブ順は設定済みpath identityに対応付け、LEの内部順序変更後も設定／初期metadata順を維持する。タブ名は収まる場合はfull名を保持し、overflow時だけ省略する。タブ領域はスクロールせず窓幅も拡張しない。full名はtooltipで示す。
+- Endは次タブへ進み、末尾から先頭へ循環する。旧LEコメントtoggleを置き換える。候補コメントは常時そのまま表示し、表示マークは用例 `▶`、電子辞典 `＞`、両方 `▶＞`。本文・commitは不変。
+- 初回表示は1500ms静止後。表示済み内容の更新は即時。取得できる詳細がない場合は既存の本文全体とタブ状態を保持する。close／commit／cancel／focus喪失で隠し、focusを奪わない。
+- readonly GET_DETAIL 17を維持。新規19は辞典情報収集要求、108は応答、20は固定内部BasicAux利用可否。通常role・ordinal/page/sequence/state整合を検査し、異常時のcommit/forward等出力を抑止する。任意AUX操作は公開しない。
+- 最終回帰で、辞典evt17がLE mode 4へ切り替わり後続の同音語更新が止まる不具合をRED確認（証跡`real-homonym-continuity/result.log`: 対象kind1→次対照kind0）。worker 19の完了後に固定homonym ensure 14を復元し、成功・安全なerror経路とも実施。GET17はreadonly、Endは送らない。`real-homonym-green/result.log` で初回18を一度だけ、17対象、19収集、20可否、対照選択後のkind1を新規18／Endなしで確認した。
+- 最終独立検証は完了。Debug full CTest **50/50 PASS**（`full-suite-final.log`、83.22s）、Release `-O2 -UNDEBUG`・assertion維持のfull **50/50 PASS**（`release-suite-02.log`、82.95s）。初回Release buildは警告をエラー扱いして停止し（`release-suite.log`）、fixtureのchecked write修正後に再実行した。Python **216件・2skip PASS**（`python-final-02.log`）、adapter回帰、readonly C32、新electronic adapter／collection／session可否のASan/UBSanもPASS。32bit workerはSHA256 `78382452…08d087`。
+- 実LEはfresh private store・製品ro・networkなしで、19/20両辞典（津: 駅名321 units／漢字266 units、Endなし・入力不変）、同音語continuity、no-hit空結果と通常commit、実LE→実Engine→Bridge→capture（実 `＞`、初回1500ms、End3回で次タブ・forwardなし、Return津のみ）、capture→Qt viewer offscreen replay（両本文・次タブ・hide・資源取得なし）までPASS。aen hashはreal-engine-finalと一致し `79850fc9…e6241f831`。
+- 上記は実Qt X11 GUIのjoint受入でも実KWin／native Waylandデスクトップでもない。host未導入・未commit・未push。証跡baseは`/tmp/opencode/atok-edict-tabs-parent-20261021-01/`。利用者が [デスクトップ確認手順](detail-window-desktop-test.md) に沿ってnative WaylandとXWaylandを別々に手動確認する。viewer・addon・worker・CLIは同じ版へ揃え、bundle導入後は通常logout/loginを使う（設定OFF/ONだけではworker更新にならず、`fcitx5 -r` は行わない）。
+- 単一VMでの既存KWin probeは維持し、マルチモニター確認は保留。履歴整理は辞典統合の受入後まで保留し、未実施を完了扱いしない。
+
 ## 最新の利用者確認とマーク修正
 
 - 利用者より最新版の実環境動作は「OK動いた」と報告あり。

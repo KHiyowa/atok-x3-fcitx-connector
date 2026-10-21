@@ -6,8 +6,10 @@ import json
 CREATE, FOCUS, KEY, LOOKUP, DESTROY, STATE, STOP = range(1, 8)
 CREATE_GUI, NATIVE_SAVE = 10, 11
 CREATE_NATIVE_GUI = 15
+GET_DETAIL, ENSURE_DETAIL, QUERY_DICTIONARIES = 17, 18, 19
+QUERY_DICTIONARY_AVAILABILITY = 20
 SNAPSHOT, COMMIT, FORWARD, ERROR, DONE = range(101, 106)
-AUX_REPLY = 106
+AUX_REPLY, DETAIL_REPLY, DICTIONARIES_REPLY = 106, 107, 108
 MAX_FRAME = 1048576
 VERSION = 3
 def integers(*values):
@@ -32,6 +34,40 @@ def text(data, offset=0):
     if units > 32768 or end > len(data):
         raise ValueError("invalid text length")
     return data[offset + 4:end].decode("utf-16-be"), end
+
+
+def dictionaries(data):
+    """Decode a DICTIONARIES_REPLY (schema 1) payload strictly."""
+    def word(offset):
+        if offset + 4 > len(data):
+            raise ValueError("truncated dictionaries reply")
+        return struct.unpack_from("!I", data, offset)[0], offset + 4
+
+    schema, offset = word(0)
+    ordinal, offset = word(offset)
+    if schema != 1 or not 1 <= ordinal <= 65535:
+        raise ValueError("invalid dictionaries header")
+    title, offset = text(data, offset)
+    if not title or "\0" in title:
+        raise ValueError("empty dictionaries title")
+    count, offset = word(offset)
+    if count > 10:
+        raise ValueError("too many dictionaries")
+    entries, ids = [], set()
+    for _ in range(count):
+        values = []
+        for _field in range(3):
+            value, offset = text(data, offset)
+            if not value or "\0" in value:
+                raise ValueError("empty dictionary field")
+            values.append(value)
+        if values[0] in ids:
+            raise ValueError("duplicate dictionary ID")
+        ids.add(values[0])
+        entries.append(dict(id=values[0], name=values[1], body=values[2]))
+    if offset != len(data):
+        raise ValueError("trailing dictionaries data")
+    return dict(ordinal=ordinal, title=title, entries=entries)
 
 
 def snapshot(data):
@@ -73,7 +109,7 @@ def snapshot(data):
         if offset + 4 * flag_count > len(data):
             raise ValueError('truncated snapshot detail flags')
         detail_flags = list(struct.unpack_from('!' + 'I' * flag_count, data, offset))
-        if any(flags & ~1 for flags in detail_flags):
+        if any(flags & ~3 for flags in detail_flags):
             raise ValueError('unknown snapshot detail flag bits')
         offset += 4 * flag_count
     if offset != len(data):
@@ -137,6 +173,10 @@ class Client:
                 events.append((response, sid, struct.unpack("!3I", data)))
             elif response == AUX_REPLY:
                 events.append((response, sid, data))
+            elif response == DICTIONARIES_REPLY:
+                if sid != session:
+                    raise ValueError("invalid dictionaries reply session")
+                events.append((response, sid, dictionaries(data)))
             elif response == ERROR:
                 if len(data) != 4 or sid != session:
                     raise ValueError("invalid error")

@@ -66,6 +66,8 @@ static int refresh_poison;
  * to the client, and fails the ensure closed. */
 static int ensure_in_progress;
 static int ensure_output_seen;
+static int dictionary_query_in_progress;
+static int dictionary_query_output_seen;
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -406,6 +408,7 @@ static const char *type_name(uint32_t type)
     case W_CREATE_NATIVE_DICUT: return "CREATE_NATIVE_DICUT";
     case W_GET_DETAIL: return "GET_DETAIL";
     case W_ENSURE_DETAIL: return "ENSURE_DETAIL";
+    case W_QUERY_DICTIONARIES: return "QUERY_DICTIONARIES";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -460,7 +463,9 @@ static uint64_t detail_state_hash(const atok_adapter *a)
     for(size_t i_=0;i_<t_->length;++i_) HASH_U32(t_->data[i_]); } while (0)
     HASH_U32(a->focused); HASH_U32(a->visible); HASH_U32(a->total); HASH_U32(a->ordinal);
     HASH_U32(a->page_ordinal); HASH_U32(a->page_count); HASH_U32(a->page_start);
+    HASH_U32(a->caret);
     HASH_TEXT(a->preedit);
+    for (size_t i=0;i<a->preedit.length;++i) HASH_U32(a->preedit_feedback[i]);
     for (int i=0;i<9;++i) { HASH_TEXT(a->candidates[i]); HASH_TEXT(a->comments[i]); }
 #undef HASH_TEXT
 #undef HASH_U32
@@ -481,6 +486,195 @@ static int ensure_detail(host_session *s,uint32_t ordinal)
     if (rc<0 || ensure_output_seen) return -1;
     if (detail_state_hash(&s->ui)!=before) return -1;
     return 0;
+}
+static uint64_t page_signature(const atok_adapter *a)
+{
+    uint64_t h=1469598103934665603ull;
+    h=(h^(uint32_t)a->page_start)*1099511628211ull;
+    h=(h^(uint32_t)a->page_count)*1099511628211ull;
+    for(int i=0;i<a->page_count&&i<9;i++) {
+        h=(h^(uint32_t)a->candidates[i].length)*1099511628211ull;
+        for(size_t j=0;j<a->candidates[i].length;j++) h=(h^a->candidates[i].data[j])*1099511628211ull;
+    }
+    return h;
+}
+static int query_availability(host_session *s,uint32_t ordinal)
+{
+    atok_adapter *a=&s->ui;
+    if(!ordinary_session(s->id)||!a->focused||!a->visible||a->page_count<1||a->page_count>9||
+       a->ordinal!=(int)ordinal||a->page_ordinal<1||a->page_ordinal>a->page_count||
+       a->page_start+a->page_ordinal!=(int)ordinal) return -2;
+    uint64_t sig=page_signature(a);
+    if(sig!=s->availability_signature || a->page_revision!=s->availability_page_revision) {
+        memset(s->availability_valid,0,sizeof(s->availability_valid));
+        s->availability_signature=sig;
+        s->availability_page_revision=a->page_revision;
+    }
+    int slot=a->page_ordinal-1;
+    if(!s->availability_valid[slot]) {
+        uint64_t before=detail_state_hash(a); uint32_t seq=request_id?request_id:1;
+        IMAuxDrawCallbackStruct *r=NULL;
+        dictionary_query_in_progress=1; dictionary_query_output_seen=0;
+        int rc=host_basic_dictionary_availability(s->id,ordinal,seq,&r);
+        dictionary_query_in_progress=0;
+        int ok=rc==0&&!dictionary_query_output_seen&&detail_state_hash(a)==before&&a->focused&&a->visible&&a->ordinal==(int)ordinal;
+        if(!ok||!r||r->count_integer_values<6||!r->integer_values) { memset(s->availability_valid,0,sizeof(s->availability_valid)); if(rc==0)host_aux_get_done(s->id); return -1; }
+        const int *v=r->integer_values; int count=v[4];
+        if(v[0]!=6+count||v[1]!=0||v[2]!=(int)0x81301006u||v[3]!=(int)seq||count!=a->page_count||count<1||count>9||r->count_integer_values!=6+count||r->count_string_values!=0) {memset(s->availability_valid,0,sizeof(s->availability_valid));host_aux_get_done(s->id);return -1;}
+        for(int i=0;i<count;i++) if(v[6+i]!=0&&v[6+i]!=1){memset(s->availability_valid,0,sizeof(s->availability_valid));host_aux_get_done(s->id);return -1;}
+        for(int i=0;i<count;i++){s->availability_value[i]=v[6+i];s->availability_valid[i]=1;}
+        host_aux_get_done(s->id);
+    }
+    return s->availability_value[slot];
+}
+static int valid_wire_text(const atok_text *t)
+{
+    if (!t || t->length>32768 || (t->length&&!t->data)) return 0;
+    for(size_t i=0;i<t->length;i++) {
+        uint32_t c=t->data[i];
+        if(!c || (c>=0xdc00&&c<=0xdfff) ||
+           (c>=0xd800&&c<=0xdbff&&(i+1>=t->length||t->data[i+1]<0xdc00||t->data[i+1]>0xdfff))) return 0;
+        if(c>=0xd800&&c<=0xdbff) ++i;
+    }
+    return 1;
+}
+static int text_equal(const atok_text *a,const atok_text *b)
+{
+    return a&&b&&a->length==b->length&&(!a->length||
+           (a->data&&b->data&&!memcmp(a->data,b->data,a->length*sizeof(UTFCHAR))));
+}
+static int dictionary_reply(host_session *s,uint32_t ordinal)
+{
+    atok_adapter *a=&s->ui;
+    if(!ordinary_session(s->id)||!a->focused||!a->visible||a->total<=0||
+       a->ordinal!=(int)ordinal||a->page_count<=0||a->page_count>9||
+       a->page_start<0||a->page_start>a->total||a->page_count>a->total-a->page_start||
+       a->page_ordinal<=0||a->page_ordinal>a->page_count||
+       a->ordinal!=a->page_start+a->page_ordinal) return -2;
+    const uint64_t before=detail_state_hash(a);
+    const int original_selected=a->electronic_selected;
+    const atok_text *chosen_title=&a->candidates[a->page_ordinal-1];
+    if(!valid_wire_text(chosen_title)||!chosen_title->length) return -1;
+    atok_text names[10]={{0}},paths[10]={{0}},original_path={0};
+    unsigned char *payload=NULL;
+    int failure=-1;
+    int detail_restore_needed=0;
+    uint32_t emitted=0;
+    int count=atok_adapter_electronic_count(a);
+    if(count<0||count>10) return -1;
+    /* Initial zero metadata is not a valid no-hit: ask the LE to prepare its
+       electronic dictionary view using the fixed public BasicAux operation. */
+    {
+        uint32_t seq=(uint32_t)(request_id ? request_id : 1);
+        unsigned mr=a->electronic_metadata_revision, br=a->electronic_body_revision;
+        detail_restore_needed=1;
+        dictionary_query_in_progress=1; dictionary_query_output_seen=0;
+         int rc=host_basic_dictionary_prepare(s->id,ordinal,seq);
+        dictionary_query_in_progress=0;
+        if(dictionary_query_output_seen){failure=-2;goto bad;}
+        if(rc<0||detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||
+           a->ordinal!=(int)ordinal||a->electronic_metadata_revision==mr||
+           a->electronic_body_revision==br) goto bad;
+        count=atok_adapter_electronic_count(a);
+        if(count<0||count>10)goto bad;
+    }
+    int enabled[10]={0};
+    for(int i=0;i<count;i++) {
+        const atok_text *name=atok_adapter_electronic_name(a,i),*path=atok_adapter_electronic_path(a,i);
+        if(!name||!path||!valid_wire_text(name)||!valid_wire_text(path)) goto bad;
+        names[i].length=name->length; paths[i].length=path->length;
+        names[i].data=malloc((name->length?name->length:1)*sizeof(UTFCHAR));
+        paths[i].data=malloc((path->length?path->length:1)*sizeof(UTFCHAR));
+        if(!names[i].data||!paths[i].data) goto bad;
+        memcpy(names[i].data,name->data,name->length*sizeof(UTFCHAR));
+        memcpy(paths[i].data,path->data,path->length*sizeof(UTFCHAR));
+        enabled[i]=a->electronic_enabled[i];
+    }
+    if(original_selected>=0&&original_selected<count) {
+        original_path.length=paths[original_selected].length;
+        original_path.data=malloc((original_path.length?original_path.length:1)*sizeof(UTFCHAR));
+        if(!original_path.data)goto bad;
+        memcpy(original_path.data,paths[original_selected].data,original_path.length*sizeof(UTFCHAR));
+    }
+    payload=malloc(WIRE_MAX-16); if(!payload)goto bad;
+    size_t n=0; wire_put(payload+n,1); n+=4; wire_put(payload+n,ordinal); n+=4;
+    const atok_text *title=chosen_title;
+    if(!valid_wire_text(title)||n+4+2*title->length+4>WIRE_MAX-16)goto bad;
+    n+=put_text(payload+n,title->data,title->length);
+    size_t count_offset=n; wire_put(payload+n,0); n+=4;
+    for(int i=0;i<count;i++) {
+        const atok_text *name=&names[i],*path=&paths[i];
+        if(!path->length||!enabled[i]) continue;
+        int target_index=-1;
+        for(int j=0;j<a->electronic_count;j++) if(text_equal(path,&a->electronic_paths[j])) { target_index=j; break; }
+        if(target_index<0) goto bad;
+        if(a->electronic_selected!=target_index) {
+            uint32_t seq=(uint32_t)(request_id ? request_id : 1);
+            IMText text={.encoding=UTF16_CODESET,.char_length=path->length};
+            text.text.utf_chars=path->data;
+            unsigned mr=a->electronic_metadata_revision, br=a->electronic_body_revision;
+            dictionary_query_in_progress=1; dictionary_query_output_seen=0;
+             int rc=host_basic_dictionary_select(s->id,ordinal,seq,target_index,&text);
+            dictionary_query_in_progress=0;
+            if(dictionary_query_output_seen){failure=-2;goto bad;}
+            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
+            if(rc<0||a->electronic_metadata_revision==mr||
+               a->electronic_body_revision==br||a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
+               !text_equal(path,&a->electronic_paths[a->electronic_selected])) goto bad;
+        } else if(a->electronic_metadata_revision==0||a->electronic_body_revision==0||
+                  a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
+                  !text_equal(path,&a->electronic_paths[a->electronic_selected])) goto bad;
+        const atok_text *body=atok_adapter_electronic_body(a);
+        if(!valid_wire_text(body)||!body->length) goto bad;
+        size_t need=12+2*(3+name->length+body->length);
+        if(need>WIRE_MAX-16-n) goto bad;
+        char id[32]; int idn=snprintf(id,sizeof(id),"electronic:%d",i);
+        uint16_t idunits[32]; for(int j=0;j<idn;j++) idunits[j]=(uint8_t)id[j];
+        atok_text ident={idunits,(size_t)idn};
+        n+=put_text(payload+n,ident.data,ident.length);
+        n+=put_text(payload+n,name->data,name->length);
+        n+=put_text(payload+n,body->data,body->length);
+        ++emitted;
+    }
+    if(original_path.data) {
+        int restore=-1;
+        for(int j=0;j<a->electronic_count;j++)if(text_equal(&original_path,&a->electronic_paths[j])){restore=j;break;}
+        if(restore<0)goto bad;
+        if(a->electronic_selected!=restore) {
+            uint32_t seq=(uint32_t)(request_id?request_id:1);
+            IMText text={.encoding=UTF16_CODESET,.char_length=original_path.length};
+            text.text.utf_chars=original_path.data;
+            unsigned mr=a->electronic_metadata_revision,br=a->electronic_body_revision;
+            dictionary_query_in_progress=1;dictionary_query_output_seen=0;
+             int rc=host_basic_dictionary_select(s->id,ordinal,seq,restore,&text);
+            dictionary_query_in_progress=0;
+            if(dictionary_query_output_seen){failure=-2;goto bad;}
+            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
+            if(rc<0||a->electronic_metadata_revision==mr||
+               a->electronic_body_revision==br||a->electronic_selected<0||
+               a->electronic_selected>=a->electronic_count||
+               !text_equal(&original_path,&a->electronic_paths[a->electronic_selected]))goto bad;
+        }
+    }
+    if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1) {failure=-2;goto bad;}
+    /* Preparing the electronic dictionary switches the LE out of homonym
+       mode. Re-arm the selected candidate's homonyms after copying/restoring
+       all dictionary data, so the next selection can refresh its details. */
+    if(detail_restore_needed && ensure_detail(s,ordinal)<0) {failure=-2;goto bad;}
+    /* The engine interaction is intentionally ephemeral; the IPC exposes only
+       copied title/name/body text and never the raw product path. */
+    wire_put(payload+count_offset,emitted);
+    (void)original_selected;
+    send_message(W_DICTIONARIES_REPLY,s->id,payload,(uint32_t)n); free(payload);
+    free(original_path.data);
+    for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return 0;
+bad:
+    if(detail_restore_needed && a->focused && a->visible && a->ordinal==(int)ordinal)
+        (void)ensure_detail(s,ordinal);
+    if(ipc_diag) fprintf(stderr,"dictionary query failed meta=%u body=%u selected=%d count=%d emitted=%u\n",a->electronic_metadata_revision,a->electronic_body_revision,a->electronic_selected,a->electronic_count,emitted);
+    free(payload);
+    free(original_path.data);
+    for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return failure;
 }
 static int detail_reply(host_session *s)
 {
@@ -524,11 +718,12 @@ static int detail_reply(host_session *s)
 static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
-    if (ensure_in_progress) {
+    if (ensure_in_progress || dictionary_query_in_progress) {
         /* A detail ensure must never become a commit/forward.  Drop the
          * callback here; the dispatch reports E_STATE and the engine keeps the
          * detail feature closed rather than feeding input from a query. */
-        ensure_output_seen=1;
+        if(ensure_in_progress) ensure_output_seen=1;
+        if(dictionary_query_in_progress) dictionary_query_output_seen=1;
         return;
     }
     host_session *s=user;
@@ -583,7 +778,9 @@ static void snapshot(host_session *s)
     wire_put(buffer+n,2); n+=4;
     wire_put(buffer+n,(uint32_t)a->page_count); n+=4;
     for (int i=0;i<a->page_count;++i) {
-        wire_put(buffer+n,(uint32_t)atok_adapter_has_homonym(a,i)); n+=4;
+        uint32_t flags=(uint32_t)atok_adapter_has_homonym(a,i);
+        if(s->availability_valid[i]&&s->availability_value[i]) flags|=2u;
+        wire_put(buffer+n,flags); n+=4;
     }
     send_message(W_SNAPSHOT,s->id,buffer,(uint32_t)n);
     free(buffer);
@@ -938,6 +1135,8 @@ static int dispatch(const wire_message *m)
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
     else if (m->type==W_GET_DETAIL && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_ENSURE_DETAIL && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_DICTIONARIES && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_DICTIONARY_AVAILABILITY && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -969,6 +1168,14 @@ static int dispatch(const wire_message *m)
     case W_ENSURE_DETAIL:
         if (n!=8 || wire_u32(p)!=1 || wire_u32(p+4)<1 || wire_u32(p+4)>65535) err=E_REQUEST;
         else if (ensure_detail(s,wire_u32(p+4))<0) err=E_STATE;
+        break;
+    case W_QUERY_DICTIONARIES:
+        if(n!=8||wire_u32(p)!=1||wire_u32(p+4)<1||wire_u32(p+4)>65535) err=E_REQUEST;
+        else { int rc=dictionary_reply(s,wire_u32(p+4)); if(rc<0) err=rc==-2?E_STATE:E_ENGINE; }
+        break;
+    case W_QUERY_DICTIONARY_AVAILABILITY:
+        if(n!=8||wire_u32(p)!=1||wire_u32(p+4)<1||wire_u32(p+4)>65535) err=E_REQUEST;
+        else {int rc=query_availability(s,wire_u32(p+4));if(rc<0)err=rc==-2?E_STATE:E_ENGINE;}
         break;
     case W_DICUT_INITIAL:
         { int native=native_dicut_session(m->session);

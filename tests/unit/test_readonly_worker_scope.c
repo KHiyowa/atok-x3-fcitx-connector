@@ -23,6 +23,12 @@ int host_lookup(uint32_t id,int action,int ordinal)
 { (void)id; (void)action; (void)ordinal; return -1; }
 int host_ensure_detail(uint32_t id,uint32_t ordinal)
 { (void)id; (void)ordinal; return -1; }
+int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)
+{ (void)id; (void)ordinal; (void)sequence; return -1; }
+int host_basic_dictionary_select(uint32_t id,uint32_t ordinal,uint32_t sequence,int index,IMText *path)
+{ (void)id; (void)ordinal; (void)sequence; (void)index; (void)path; return -1; }
+int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t sequence,IMAuxDrawCallbackStruct **reply)
+{ (void)id; (void)ordinal; (void)sequence; (void)reply; return -1; }
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **out)
 {

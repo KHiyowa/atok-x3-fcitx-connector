@@ -50,3 +50,14 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_detail_dispatch
 build/unit/test_detail_dispatch
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    tests/unit/test_electronic_adapter.c src/host/atok_adapter.c -o build/unit/test_electronic_adapter
+build/unit/test_electronic_adapter
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_electronic_collection.c src/host/atok_adapter.c -o build/unit/test_electronic_collection
+build/unit/test_electronic_collection
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_electronic_availability.c src/host/atok_adapter.c -o build/unit/test_electronic_availability
+build/unit/test_electronic_availability
