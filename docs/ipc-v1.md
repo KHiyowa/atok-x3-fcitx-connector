@@ -108,9 +108,13 @@ preedit差分と属性差分を同時に再構築し、借用pointerをwireへ�
 commentsは候補と同順のtext。現BasicAux形式のstring_values[9+i]を対応付ける。
 空コメントは表示しない。末尾string_values[18]、RGB属性／annotation、status、
 conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以内。
-同音語用例のBasicAux `0x88100003`（8+n整数、3*n文字列、現在1〜9件対応）も保持する。
-各組は単語・意味・用例で、`0x88100001/2`のshow/hideに従う。
-同音語の意味＋改行＋用例はGET_DETAIL／別窓専用であり、commentsには載せない。
+同音語のBasicAux `0x88100003` は可変形式で保持する。整数列は
+`[5+2*T, T+Σnᵢ, 0x88100003, 0, T, n₀..nₜ₋₁, ID₀..IDₜ₋₁]`、
+文字列列は各項目順に `[単語ᵢ, 行ᵢ₀..行ᵢₙ₋₁]` を連結する。`nᵢ` は0以上で、
+項目ごとの行数に固定上限があるとは扱わない。`T=0` は有効なcache clear通知。
+hostの保持語数は現在のlocal配列容量9であり、製品側の上限を意味しない。
+各語の本文は非空行を順序どおり改行結合し、個々の長さと結合後（改行を含む）は
+32768 UTF-16単位以内。同音語の意味＋改行＋用例はGET_DETAIL／別窓専用であり、commentsには載せない。
 本来のpage候補注釈は用例の表示状態・別窓の有効無効に関係なく保持し、空注釈を用例で補完しない。
 ページ移動中は用例cacheを保持し、GET_DETAILで選択候補との完全一致を検査する。
 明示hide、commit、preedit完了、focus離脱、session破棄で用例cacheを破棄する。

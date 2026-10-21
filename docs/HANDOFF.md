@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-21 同音語可変行レイアウト修正（親独立GREEN、実desktop native GUIのみ保留）
+
+- `0x88100003` のLE producerは `ints=[5+2T, T+Σnᵢ, command, 0, T, nᵢ..., IDᵢ...]`、stringsは各単語の直後にその語の全行を並べる可変形式。従来の`8+T`整数／`3T`文字列仮定は、`8+T=5+2T`かつ`3T=T+Σnᵢ`となるT=3・全語2行の場合だけ偶然一致する。よって旧実装の「3語で動作」は一般則ではなく、代（T=2）等を拒否して実LEのworker failureになっていた。利用者報告の取込元は`9fb9be7`を`6fae0eb`へcherry-pickしたもので、sanitized evidenceは保持する。
+- adapterは正確な整数・文字列count、可変行数、各UTF-16文字列、改行込み結合本文上限を検証し、全データをowned copyへ作成してからcacheを一括更新する。malformed/OOM時は既存cacheを保持し、正しいT=0（5 integers・0 strings）はclear通知として受理する。IDはopaque u32（負値含む）として扱う。語数上限9は既存adapter配列のlocal capacityであり、製品仕様の上限とはしない。
+- 回帰はlayout境界（T=1..9、0/1/3行、nᵢ/T INT_MAX、不足count、late不正encoding、aggregate overflow、clear）と実host fail-fast回復fixtureをreadonly C suiteへ登録し、layoutはadapterのASan/UBSan suiteにも追加した。既存synthetic T=1 fixtureもproducer準拠へ訂正した。
+- 親独立GREEN: 実LE `green/result.log` は実際の「だい」→「代」で18/17/19を2回、同音語と電子辞典の両方、入力不変、通常worker・readonly・networkなし・fresh 2辞典fixtureでPASS。全metadata name空注入の`injected-green/result.log`もPASS（実際のheader復元を含む。TEST-ONLY wrapperで製品DLL patchなし）。`parent-c32-green.log`（adapter 32、ASan/UBSan、FULL readonly FOP suite、probe`/etc/passwd` mount）、`parent-worker-builds-green.log`、`parent-asan-green.log`（9 fixture、既定LSan）もPASS。`parent-ctest-green.log` 50/50・83.72秒、`parent-python-green.log` 220件・2 skip・20.200秒。coder環境のnative GUI `user_name` assertionはUID lookup mount欠落で、回帰ではない。
+- 最終normal production worker（32-bit、hookなし）でも既存`check_electronic_query.py`の津・2辞典照会とEndなし再取得・入力不変が`tsu-green/result.log`でPASS。既存`check_electronic_homonym_continuity.py`の対象で辞典収集後、再ensureなし・Endなしに対照の同音語詳細へ戻るcontinuityも`continuity-green/result.log`でPASS。全自動試験は完了。
+- 未完了は実desktop native GUI確認のみ（実KWin／native Wayland／XWayland）。利用者の手動確認領域で、隔離suiteやmetadata注入GREENを実GUI受入とは扱わない。host install・設定変更・commit・pushは行っていない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。
+
 ## 2026-10-21 電子辞典名の欠落を既知read-onlyヘッダから補う修正（実GUI受入待ち）
 
 - 実報告 `docs/evidence/electronic-detail-runs/20261021T102259Z-76968b8b` は、slot 0/1の両辞典ともLE通知nameが空（n=0）、pathは非空、raw enabled=1だった。adapterの実効enabledは0となり、workerのemitted=0、津では詳細窓なし・同音語のみだった。name/pathのどちらが空かという点は今回の報告で確定している。製品名や総称ラベルは発明せず、正式名をheaderから回復する。

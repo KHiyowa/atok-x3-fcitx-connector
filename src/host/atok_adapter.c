@@ -103,26 +103,52 @@ int atok_adapter_has_homonym(const atok_adapter *a, int index)
 }
 static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
 {
+    if (!d || !d->integer_values || d->count_integer_values < 5) return -1;
     const int *v=d->integer_values;
-    if (v[0]<8 || v[4]<1 || v[4]>9 || v[0]!=8+v[4] || v[1]!=3*v[4] || !d->string_values) return -1;
+    /* The product has no known fixed word-count maximum. The adapter's
+       existing owned cache has nine slots, so this is a local capacity. */
+    if (v[4] < 0 || v[4] > 9) return -1;
+    size_t count=(size_t)v[4];
+    if (count > (SIZE_MAX-5)/2 || (size_t)d->count_integer_values != 5+2*count ||
+        v[0] != d->count_integer_values || v[1] < 0 ||
+        (count && !d->string_values)) return -1;
+    size_t declared_strings=(size_t)v[1];
+    size_t string_count=0;
+    for (size_t i=0;i<count;++i) {
+        if (v[5+i] < 0 || string_count>=declared_strings ||
+            (size_t)v[5+i] >= declared_strings-string_count) return -1;
+        string_count += 1+(size_t)v[5+i];
+    }
+    if (string_count != declared_strings) return -1;
     atok_text words[9]={{0}}, notes[9]={{0}};
+    size_t offset=0;
     for (int i=0;i<v[4];++i) {
-        atok_text meaning={0}, example={0};
-        int ok=copy_text(&words[i],&d->string_values[3*i]);
-        if (ok>0) ok=copy_text(&meaning,&d->string_values[3*i+1]);
-        if (ok>0) ok=copy_text(&example,&d->string_values[3*i+2]);
-        size_t separator=meaning.length && example.length ? 1 : 0;
-        size_t n=meaning.length+separator+example.length;
+        size_t lines=(size_t)v[5+i];
+        int ok=copy_text(&words[i],&d->string_values[offset++]);
+        size_t total=0, nonempty=0;
+        for (size_t j=0;ok>0 && j<lines;++j) {
+            const IMText *in=&d->string_values[offset++];
+            if (!in || in->encoding!=UTF16_CODESET || in->char_length>MAX_TEXT ||
+                (in->char_length && !in->text.utf_chars) || in->char_length>MAX_TEXT-total) { ok=-1; break; }
+            total+=in->char_length;
+            if (in->char_length) ++nonempty;
+        }
+        size_t n=total+(nonempty ? nonempty-1 : 0);
         if (ok>0 && n<=MAX_TEXT) {
-            notes[i].data=calloc(n+1,sizeof(UTFCHAR)); notes[i].length=n;
+            notes[i].data=calloc(n+1,sizeof(UTFCHAR));
             if (!notes[i].data) ok=-1;
             else {
-                if (meaning.length) memcpy(notes[i].data,meaning.data,meaning.length*sizeof(UTFCHAR));
-                if (separator) notes[i].data[meaning.length]='\n';
-                if (example.length) memcpy(notes[i].data+meaning.length+separator,example.data,example.length*sizeof(UTFCHAR));
+                size_t pos=0, emitted=0;
+                for (size_t j=0;j<lines;++j) {
+                    const IMText *in=&d->string_values[offset-lines+j];
+                    if (!in->char_length) continue;
+                    if (emitted++) notes[i].data[pos++]='\n';
+                    memcpy(notes[i].data+pos,in->text.utf_chars,in->char_length*sizeof(UTFCHAR));
+                    pos+=in->char_length;
+                }
+                notes[i].length=n;
             }
         } else ok=-1;
-        clear(&meaning); clear(&example);
         if (ok<0) {
             for (int j=0;j<9;++j) { clear(&words[j]); clear(&notes[j]); }
             return -1;

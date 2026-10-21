@@ -76,3 +76,10 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_electronic_availability.c src/host/atok_adapter.c -o build/unit/test_electronic_availability
 build/unit/test_electronic_availability
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    tests/unit/test_homonym_layout.c src/host/atok_adapter.c -o build/unit/test_homonym_layout
+build/unit/test_homonym_layout
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    tests/unit/test_homonym_host.c src/host/atok_adapter.c -o build/unit/test_homonym_host
+build/unit/test_homonym_host
