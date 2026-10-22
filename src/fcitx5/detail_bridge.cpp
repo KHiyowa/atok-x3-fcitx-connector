@@ -96,6 +96,33 @@ std::string frame(const std::string &json) {
     out.push_back(char(n>>24)); out.push_back(char(n>>16)); out.push_back(char(n>>8)); out.push_back(char(n));
     out+=json; return out;
 }
+std::string base64(const Bytes &bytes) {
+    static constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out; out.reserve((bytes.size()+2)/3*4);
+    for(size_t i=0;i<bytes.size();i+=3) {
+        const uint32_t a=bytes[i], b=i+1<bytes.size()?bytes[i+1]:0, c=i+2<bytes.size()?bytes[i+2]:0;
+        const uint32_t v=(a<<16)|(b<<8)|c;
+        out.push_back(alphabet[(v>>18)&63]); out.push_back(alphabet[(v>>12)&63]);
+        out.push_back(i+1<bytes.size()?alphabet[(v>>6)&63]:'='); out.push_back(i+2<bytes.size()?alphabet[v&63]:'=');
+    }
+    return out;
+}
+std::string resourceJson(const std::vector<DictionaryResource> &resources, bool omitBinary=false) {
+    std::string out="["; bool first=true;
+    for(const auto &r:resources) {
+        // Images are the only attachment class that may be omitted under the
+        // viewer frame budget. Omitting the resource (rather than rewriting it
+        // as an empty resource) lets the viewer report a missing image.
+        if(omitBinary && r.type==3 && !r.data.empty()) continue;
+        if(!first) out+=",";
+        first=false;
+        auto text=jsonString(r.text.utf8); auto data=jsonString(base64(r.data));
+        if(text.empty()||data.empty()) return {};
+        out+="{\"type\":"+std::to_string(r.type)+",\"key\":"+std::to_string(r.key)+
+            ",\"format\":"+std::to_string(r.format)+",\"text\":"+text+",\"data\":"+data+"}";
+    }
+    out+="]"; return out;
+}
 
 // ---- Bounded strict JSON reader for viewer->engine navigation requests ----
 // fcitx-utils does not ship a JSON parser and the addon must not depend on Qt.
@@ -538,15 +565,20 @@ struct DetailBridge::Impl {
         const auto id=jsonString(result.id), name=jsonString(result.name), body=jsonString(result.body);
         if (token.empty() || request.empty() || word.empty() || dictionaryId.empty() ||
             id.empty() || name.empty() || body.empty()) { traceBridge("frame","invalid"); return false; }
-        std::string json="{\"version\":1,\"action\":\"navigation\",\"token\":"+token+
+        auto makeJson=[&](bool omitBinary) {
+        auto resources=resourceJson(result.resources,omitBinary);
+        if(resources.empty()) resources="[]";
+        return std::string("{\"version\":1,\"action\":\"navigation\",\"token\":")+token+
             ",\"requestToken\":"+request+",\"identity\":{\"session\":"+std::to_string(result.session)+
             ",\"contextGeneration\":"+std::to_string(result.contextGeneration)+
             ",\"compositionGeneration\":"+std::to_string(result.compositionGeneration)+
             ",\"ordinal\":"+std::to_string(result.ordinal)+",\"dictionaryId\":"+dictionaryId+
             "},\"word\":"+word+",\"miss\":"+(result.miss ? "true" : "false")+
             (result.cancel ? ",\"cancel\":true" : "")+
-            ",\"dictionary\":{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+body+"}}";
-        auto framed=frame(json);
+            ",\"dictionary\":{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+body+",\"resources\":"+resources+"}}";
+        };
+        auto json=makeJson(false); auto framed=frame(json);
+        if(framed.empty()) { json=makeJson(true); framed=frame(json); }
         if (framed.empty()) { traceBridge("frame","invalid"); return false; }
         send(std::move(framed));
         return fd>=0;
@@ -567,26 +599,31 @@ struct DetailBridge::Impl {
         if(homonyms.size()>9) { traceBridge("frame","homonym_count"); disable("frame_invalid"); return; }
         auto t=jsonString(title),b=jsonString(body);
         if(t.empty()||b.empty()) { traceBridge("frame","invalid"); return; }
+        auto makeJson=[&](bool omitBinary) {
         std::string list="[";
         if(includeHomonym) {
             list+="{\"id\":\"homonym\",\"name\":\"同音語情報\",\"format\":\"plain\",\"body\":"+b;
-            if(!homonyms.empty()) { list+=",\"sections\":["; bool first=true; for(const auto &h:homonyms) { auto heading=jsonString(h.title.utf8),text=jsonString(h.body.utf8); if(heading.empty()||text.empty()) { traceBridge("frame","invalid"); return; } if(!first)list+=","; first=false; list+="{\"heading\":"+heading+",\"body\":"+text+"}"; } list+="]"; }
+            if(!homonyms.empty()) { list+=",\"sections\":["; bool first=true; for(const auto &h:homonyms) { auto heading=jsonString(h.title.utf8),text=jsonString(h.body.utf8); if(heading.empty()||text.empty()) { traceBridge("frame","invalid"); return std::string{}; } if(!first)list+=","; first=false; list+="{\"heading\":"+heading+",\"body\":"+text+"}"; } list+="]"; }
             list+="}";
         }
         for(const auto &entry:entries) {
             auto id=jsonString(entry.id.utf8),name=jsonString(entry.name.utf8),text=jsonString(entry.body.utf8);
             if(id.empty()||name.empty()||text.empty()) continue;
             if(list.size()>1) list+=",";
-            list+="{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+text+"}";
+             auto resources=resourceJson(entry.resources,omitBinary); if(resources.empty()) resources="[]";
+             list+="{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+text+",\"resources\":"+resources+"}";
         }
         list+="]";
-        std::string json="{\"version\":1,\"action\":\"display\",\"token\":\""+std::to_string(gen)+
+        return std::string("{\"version\":1,\"action\":\"display\",\"token\":\"")+std::to_string(gen)+
             "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
             ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
             ",\"dictionaryId\":"+(includeHomonym?"\"homonym\"":jsonString(entries.front().id.utf8))+
             "},\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
             ",\"dictionaries\":"+list+"}";
-        auto framed=frame(json); if(!framed.empty()) send(std::move(framed)); else { traceBridge("frame","invalid"); disable("frame_invalid"); }
+        };
+        auto json=makeJson(false); auto framed=frame(json);
+        if(framed.empty()) { json=makeJson(true); framed=frame(json); }
+        if(!framed.empty()) send(std::move(framed)); else { traceBridge("frame","invalid"); disable("frame_invalid"); }
     }
     void hide(uint32_t session,uint64_t cg,uint64_t gen) {
         auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+

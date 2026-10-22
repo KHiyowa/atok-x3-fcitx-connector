@@ -2,9 +2,11 @@
 #include "../fcitx5/trace_flags.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCloseEvent>
 #include <QGuiApplication>
 #include <QFontMetrics>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,12 +19,20 @@
 #include <QResizeEvent>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
+#include <QTextImageFormat>
 #include <QDesktopServices>
 #include <QUrl>
 #include <QVariant>
 #include <QVBoxLayout>
 #include <QVector>
+#include <QImage>
+#include <QHash>
+#include <QMimeData>
+#include <QRegularExpression>
+#include <QTextCursor>
 #include <QWidget>
 #include <algorithm>
 #include <cerrno>
@@ -34,6 +44,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <stdexcept>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
@@ -51,10 +62,82 @@
 #include <memory>
 #endif
 
+class SafeDocument final : public QTextDocument {
+public:
+    struct CopyRegion { int start=0; int end=0; QString replacement; };
+    explicit SafeDocument(QObject *parent=nullptr):QTextDocument(parent) {}
+    QHash<QUrl,QImage> images;
+    // True means the native copycontrol flag applies to this opaque handle.
+    // An unknown handle is treated as restricted rather than silently free.
+    QHash<QUrl,bool> copyRestricted;
+    QVector<CopyRegion> copyRegions;
+    bool isCopyRestricted(const QUrl &url) const { return copyRestricted.value(url,true); }
+    QVariant lookup(int type,const QUrl &url) const {
+        if(type!=QTextDocument::ImageResource) return {};
+        const auto found=images.constFind(url);
+        return found==images.cend()?QVariant():QVariant(*found);
+    }
+protected:
+    QVariant loadResource(int type, const QUrl &url) override { return lookup(type,url); }
+};
 class SafeBrowser final : public QTextBrowser {
 public:
-    using QTextBrowser::QTextBrowser;
-    QVariant loadResource(int, const QUrl &) override { return {}; }
+    explicit SafeBrowser(QWidget *parent=nullptr):QTextBrowser(parent) { setDocument(new SafeDocument(this)); }
+    SafeDocument *safeDocument() const { return static_cast<SafeDocument *>(document()); }
+    QVariant loadResource(int type,const QUrl &url) override { return safeDocument()->lookup(type,url); }
+protected:
+    // Every Qt copy and drag route (edit action, keyboard, context menu and
+    // startDrag) asks for mime data here. Protected images are dropped from a
+    // temporary selection clone before any HTML is generated, so no image
+    // handle, URL or pixel data can escape. Text, links and ordinary images
+    // keep their normal selection behaviour.
+    QMimeData *createMimeDataFromSelection() const override {
+        const auto fragment=textCursor().selection();
+        if(fragment.isEmpty()) return new QMimeData;
+        QTextDocument copy;
+        QTextCursor target(&copy);
+        target.insertFragment(fragment);
+        const int selectionStart=textCursor().selectionStart();
+        const int selectionEnd=textCursor().selectionEnd();
+        QVector<SafeDocument::CopyRegion> substitutions;
+        for(const auto &region:safeDocument()->copyRegions) {
+            if(region.start>=selectionStart && region.end<=selectionEnd && region.end>region.start)
+                substitutions.push_back({region.start-selectionStart,region.end-selectionStart,region.replacement});
+        }
+        std::sort(substitutions.begin(),substitutions.end(),[](const auto &a,const auto &b){return a.start>b.start;});
+        for(const auto &region:substitutions) {
+            QTextCursor replace(&copy);
+            replace.setPosition(std::clamp(region.start,0,copy.characterCount()-1));
+            replace.setPosition(std::clamp(region.end,0,copy.characterCount()-1),QTextCursor::KeepAnchor);
+            replace.insertText(region.replacement);
+        }
+        struct Range { int position; int length; };
+        QVector<Range> protectedRanges;
+        for(QTextBlock block=copy.begin();block.isValid();block=block.next()) {
+            for(auto it=block.begin();!it.atEnd();++it) {
+                const auto current=it.fragment();
+                if(!current.isValid()||!current.charFormat().isImageFormat()) continue;
+                const QUrl url(current.charFormat().toImageFormat().name());
+                if(safeDocument()->isCopyRestricted(url))
+                    protectedRanges.push_back({current.position(),current.length()});
+            }
+        }
+        for(auto it=protectedRanges.crbegin();it!=protectedRanges.crend();++it) {
+            QTextCursor remove(&copy);
+            remove.setPosition(it->position);
+            remove.setPosition(it->position+it->length,QTextCursor::KeepAnchor);
+            remove.removeSelectedText();
+        }
+        auto *mime=new QMimeData;
+        auto html=copy.toHtml();
+        // Defensive: even an unresolved/unprotected image must not expose the
+        // viewer's opaque handle outside this process.
+        html.remove(QRegularExpression(QStringLiteral("<img[^>]*atok-image:[^>]*>"),
+                                       QRegularExpression::CaseInsensitiveOption));
+        mime->setHtml(html);
+        mime->setText(copy.toPlainText());
+        return mime;
+    }
 };
 
 class FrameReader {
@@ -131,6 +214,7 @@ private:
     QSocketNotifier *notifier_=nullptr;
 };
 
+struct DecodedImage { QImage image; bool copyRestricted=false; };
 namespace {
 constexpr double maxJsonInteger=9007199254740991.0; // 2^53-1: exact IEEE-754 JSON integer range.
 bool integerField(const QJsonObject &object,const char *name,double maximum,double &out) {
@@ -138,6 +222,66 @@ bool integerField(const QJsonObject &object,const char *name,double maximum,doub
     if (!value.isDouble()) return false;
     out=value.toDouble();
     return std::isfinite(out) && out>=0 && out<=maximum && std::floor(out)==out;
+}
+bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits,QString &out);
+bool strictBase64(const QString &input,std::vector<unsigned char> &out) {
+    const auto bytes=input.toLatin1();
+    if(bytes.size()%4 || bytes.size()>262144) return false;
+    auto value=[](char c)->int {
+        if(c>='A'&&c<='Z') return c-'A';
+        if(c>='a'&&c<='z') return c-'a'+26;
+        if(c>='0'&&c<='9') return c-'0'+52;
+        if(c=='+') return 62;
+        if(c=='/') return 63;
+        return -1;
+    };
+    out.clear(); out.reserve(static_cast<std::size_t>(bytes.size()/4)*3);
+    for(qsizetype i=0;i<bytes.size();i+=4) {
+        const bool last=i+4==bytes.size();
+        int a=value(bytes[i]),b=value(bytes[i+1]);
+        int c=bytes[i+2]=='='?-2:value(bytes[i+2]);
+        int d=bytes[i+3]=='='?-2:value(bytes[i+3]);
+        if(a<0||b<0||c==-1||d==-1||(!last&&(c==-2||d==-2))||(c==-2&&d!=-2)) return false;
+        if(c==-2 && (b&15)) return false;
+        if(d==-2 && c>=0 && (c&3)) return false;
+        out.push_back(static_cast<unsigned char>((a<<2)|(b>>4)));
+        if(c>=0) out.push_back(static_cast<unsigned char>((b<<4)|(c>>2)));
+        if(d>=0) out.push_back(static_cast<unsigned char>((c<<6)|d));
+    }
+    return true;
+}
+bool parseResources(const QJsonValue &value,std::vector<atok::detail::MarkupResource> &out) {
+    if(value.isUndefined()) { out.clear(); return true; }
+    if(!value.isArray()) return false;
+    const auto array=value.toArray();
+    if(array.size()>65536) return false;
+    out.clear(); out.reserve(static_cast<std::size_t>(array.size()));
+    std::size_t aggregate=0;
+    for(const auto &v:array) {
+        if(!v.isObject()) return false;
+        const auto o=v.toObject(); double type=0,key=0,format=0;
+        if(!integerField(o,"type",std::numeric_limits<std::uint32_t>::max(),type)||
+           !integerField(o,"key",std::numeric_limits<std::uint32_t>::max(),key)||
+           !integerField(o,"format",std::numeric_limits<std::uint32_t>::max(),format)) return false;
+        QString text,data;
+        if(!boundedString(o.value("text"),4096,4096,text)||!boundedString(o.value("data"),262144,262144,data)) return false;
+        atok::detail::MarkupResource r{static_cast<std::uint32_t>(type),static_cast<std::uint32_t>(key),
+            static_cast<std::uint32_t>(format),text.toUtf8().toStdString(),{}};
+        if(r.type==1 && (r.key>255 || r.format!=0 || !data.isEmpty())) return false;
+        if(r.type==2 && (r.key<1 || r.key>3 || r.format!=0 || !data.isEmpty())) return false;
+        if(r.type==4 && (r.key!=0 || r.format!=0 || !data.isEmpty())) return false;
+        if(r.type==3) {
+            if(!text.isEmpty()) return false;
+            if(r.format==0) { if(!data.isEmpty()) return false; }
+            else if(!strictBase64(data,r.data)) return false;
+        } else if(r.type!=1 && r.type!=2 && r.type!=4) {
+            if(!strictBase64(data,r.data)) return false;
+        }
+        aggregate+=r.data.size();
+        if(aggregate>262144) return false;
+        out.push_back(std::move(r));
+    }
+    return true;
 }
 
 class CompactTabBar final : public QTabBar {
@@ -189,14 +333,36 @@ bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits
 std::string plainHtml(const QString &text) {
     return "<div style=\"white-space: pre-wrap\">"+text.toHtmlEscaped().toUtf8().toStdString()+"</div>";
 }
-struct RenderedEntry { QString html; std::vector<atok::detail::Link> links; };
+struct RenderedEntry { QString html; std::vector<atok::detail::Link> links; std::vector<atok::detail::Image> images; std::vector<atok::detail::CopyRegion> copyRegions; };
+QVector<DecodedImage> decodeImages(const std::vector<atok::detail::Image> &images) {
+    QVector<DecodedImage> result;
+    if(images.size()>65536) throw std::invalid_argument("too many images");
+    QImageReader::setAllocationLimit(64);
+    std::uint64_t aggregate=0;
+    for(const auto &entry:images) {
+        DecodedImage decoded; decoded.copyRestricted=entry.copyRestricted;
+        if(entry.data.empty() || entry.data.size()>262144) { result.push_back(std::move(decoded)); continue; }
+        QByteArray bytes(reinterpret_cast<const char *>(entry.data.data()),static_cast<qsizetype>(entry.data.size()));
+        QBuffer buffer(&bytes); if(!buffer.open(QIODevice::ReadOnly)) { result.push_back(std::move(decoded)); continue; }
+        QImageReader reader(&buffer,QByteArray::fromStdString(entry.format));
+        const auto size=reader.size();
+        if(!size.isValid() || size.width()<=0 || size.height()<=0 || size.width()>4096 || size.height()>4096 ||
+           std::uint64_t(size.width())*std::uint64_t(size.height())>16*1024*1024) { result.push_back(std::move(decoded)); continue; }
+        aggregate+=std::uint64_t(size.width())*std::uint64_t(size.height())*4;
+        if(aggregate>64*1024*1024) { result.push_back(std::move(decoded)); continue; }
+        decoded.image=reader.read();
+        result.push_back(std::move(decoded));
+    }
+    return result;
+}
 // Render an ATOK electronic-dictionary body and rewrite the sequential
 // placeholder anchors into opaque per-render handles. The handle carries the
 // sender composition generation, a viewer-local render serial (so any earlier
 // handle is invalidated after a navigation response that keeps the sender
 // generation), the dictionary tab index and the link index.
-RenderedEntry renderAtokEntry(const QString &body,std::uint64_t generation,std::uint64_t serial,std::size_t tabIndex) {
-    auto rendered=atok::detail::renderMarkup(body.toUtf8().toStdString());
+RenderedEntry renderAtokEntry(const QString &body,const std::vector<atok::detail::MarkupResource> &resources,
+                              std::uint64_t generation,std::uint64_t serial,std::size_t tabIndex) {
+    auto rendered=atok::detail::renderMarkup(body.toUtf8().toStdString(),resources);
     const auto gen=std::to_string(generation),ser=std::to_string(serial),tab=std::to_string(tabIndex);
     for(std::size_t i=0;i<rendered.links.size();++i) {
         const auto old="href=\"atok-link:"+std::to_string(i+1)+"\"";
@@ -204,10 +370,48 @@ RenderedEntry renderAtokEntry(const QString &body,std::uint64_t generation,std::
         const auto pos=rendered.html.find(old);
         if(pos!=std::string::npos) rendered.html.replace(pos,old.size(),replacement);
     }
+    for(std::size_t i=0;i<rendered.images.size();++i) {
+        const auto old="src=\"atok-image:"+std::to_string(i+1)+"\"";
+        const auto replacement="src=\"atok-image:"+gen+"-"+ser+"-"+tab+"-"+std::to_string(i+1)+"\"";
+        const auto pos=rendered.html.find(old);
+        if(pos!=std::string::npos) rendered.html.replace(pos,old.size(),replacement);
+    }
+    for(const auto &region:rendered.copyRegions) {
+        const auto old="atok-copy:"+region.marker.substr(std::string("atok-copy:").size());
+        const auto replacement="atok-copy:"+gen+"-"+ser+"-"+tab+"-"+region.marker.substr(std::string("atok-copy:").size());
+        std::size_t pos=0;
+        while((pos=rendered.html.find(old,pos))!=std::string::npos) { rendered.html.replace(pos,old.size(),replacement); pos+=replacement.size(); }
+    }
     RenderedEntry out;
     out.html=QString::fromUtf8(rendered.html.data(),static_cast<qsizetype>(rendered.html.size()));
     out.links=std::move(rendered.links);
+    out.images=std::move(rendered.images);
+    out.copyRegions=std::move(rendered.copyRegions);
     return out;
+}
+void replaceBrokenImageTags(QString &html,const QVector<DecodedImage> &images,std::uint64_t generation,
+                            std::uint64_t serial,std::size_t tabIndex) {
+    for(qsizetype i=0;i<images.size();++i) {
+        if(!images[i].image.isNull()) continue;
+        const auto source=QStringLiteral("src=\"atok-image:%1-%2-%3-%4\"")
+            .arg(static_cast<qulonglong>(generation)).arg(static_cast<qulonglong>(serial))
+            .arg(static_cast<qulonglong>(tabIndex)).arg(static_cast<qulonglong>(i+1));
+        const auto pos=html.indexOf(source);
+        if(pos<0) continue;
+        const auto start=html.lastIndexOf(QStringLiteral("<img "),pos);
+        const auto end=html.indexOf(QLatin1Char('>'),pos);
+        if(start<0||end<0) continue;
+        const auto altKey=QStringLiteral("alt=\"");
+        const auto altPos=html.indexOf(altKey,pos);
+        QString fallback;
+        if(altPos>=0&&altPos<end) {
+            const auto valueStart=altPos+altKey.size();
+            const auto valueEnd=html.indexOf(QLatin1Char('"'),valueStart);
+            if(valueEnd>=0&&valueEnd<end) fallback=html.mid(valueStart,valueEnd-valueStart);
+        }
+        html.replace(start,end-start+1,QStringLiteral("<span>")+fallback+
+            QStringLiteral(" [unsupported: IMG]</span>"));
+    }
 }
 
 #if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
@@ -334,7 +538,7 @@ public:
         connect(text_,&QTextBrowser::anchorClicked,this,[this](const QUrl &url){ openRenderedLink(url); });
         connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
-                text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+                setTabContent(static_cast<std::size_t>(index));
                 if(index<fullTitles_.size()) {
                     setWindowTitle(fullTitles_[static_cast<std::size_t>(index)]);
                     kind_->setText(fullTitles_[static_cast<std::size_t>(index)]);
@@ -418,6 +622,8 @@ public:
         QStringList names;
         std::vector<QString> builtContents;
         std::vector<std::vector<atok::detail::Link>> builtLinks;
+        std::vector<QVector<DecodedImage>> builtImages;
+        std::vector<std::vector<atok::detail::CopyRegion>> builtCopyRegions;
         std::vector<std::uint64_t> builtRevisions;
         std::vector<QString> ids;
         auto nextRevision=renderSerial_;
@@ -439,6 +645,9 @@ public:
                 builtRevisions.push_back(revision);
                 if(id==identityDictionary) identityDictionaryFound=true;
                 std::string html;
+                std::vector<atok::detail::MarkupResource> resources;
+                if(!parseResources(d.value("resources"),resources)) return reject();
+                QVector<DecodedImage> images;
                 if (d.contains("sections")) {
                     if (id!="homonym" || entryFormat!="plain" || !d.value("sections").isArray()) return reject();
                     const auto sections=d.value("sections").toArray();
@@ -465,14 +674,21 @@ public:
                 }
                 if (!d.contains("sections") && entryFormat=="plain") html=plainHtml(body);
                 std::vector<atok::detail::Link> renderedLinks;
+                std::vector<atok::detail::CopyRegion> renderedCopyRegions;
                 if (!d.contains("sections") && entryFormat=="atok") {
-                    auto rendered=renderAtokEntry(body,static_cast<std::uint64_t>(generation),
+                    auto rendered=renderAtokEntry(body,resources,static_cast<std::uint64_t>(generation),
                                                   revision,ids.size()-1);
+                    images=decodeImages(rendered.images);
+                    replaceBrokenImageTags(rendered.html,images,static_cast<std::uint64_t>(generation),
+                                           revision,ids.size()-1);
                     html=rendered.html.toUtf8().toStdString();
                     renderedLinks=std::move(rendered.links);
+                    renderedCopyRegions=std::move(rendered.copyRegions);
                 }
                 builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
                 builtLinks.push_back(std::move(renderedLinks));
+                builtImages.push_back(std::move(images));
+                builtCopyRegions.push_back(std::move(renderedCopyRegions));
             }
         } catch (...) { return reject(); }
         if(!identityDictionaryFound) return reject();
@@ -493,6 +709,8 @@ public:
         tabRevisions_=std::move(builtRevisions);
         contents_=std::move(builtContents);
         links_=std::move(builtLinks);
+        images_=std::move(builtImages);
+        copyRegions_=std::move(builtCopyRegions);
         fullTitles_=names;
         ids_=ids;
         while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
@@ -510,7 +728,7 @@ public:
         pendingNavigation_=false;
         disarmNavigationTimeout();
         clearMiss();
-        kind_->setText(fullTitles_[identityIndex]); heading_->setText(heading); text_->setHtml(contents_[static_cast<std::size_t>(identityIndex)]);
+        kind_->setText(fullTitles_[identityIndex]); heading_->setText(heading); setTabContent(static_cast<std::size_t>(identityIndex));
         // An already visible passive viewer only changes its contents. Showing
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the
@@ -523,6 +741,79 @@ public:
         return true;
     }
 private:
+    void setTabContent(std::size_t index) {
+        if(index>=contents_.size() || index>=images_.size()) return;
+        auto *oldDocument=text_->document();
+        auto *document=new SafeDocument(text_);
+        text_->setDocument(document);
+        if(oldDocument!=document) oldDocument->deleteLater();
+        for(qsizetype i=0;i<images_[index].size();++i) {
+            if(images_[index][i].image.isNull()) continue;
+            const auto name=QStringLiteral("atok-image:%1-%2-%3-%4").arg(static_cast<qulonglong>(generation_))
+                .arg(static_cast<qulonglong>(tabRevisions_[index])).arg(static_cast<qulonglong>(index))
+                .arg(static_cast<qulonglong>(i+1));
+            const QUrl url(name);
+            document->images.insert(url,images_[index][i].image);
+            document->copyRestricted.insert(url,images_[index][i].copyRestricted);
+            document->addResource(QTextDocument::ImageResource,url,images_[index][i].image);
+        }
+        QString html=contents_[index];
+        const QString prefix=QStringLiteral("atok-copy:%1-%2-%3-").arg(static_cast<qulonglong>(generation_))
+            .arg(static_cast<qulonglong>(tabRevisions_[index])).arg(static_cast<qulonglong>(index));
+        // Choose an internal sentinel prefix absent from Qt's normalized body
+        // text (entities decoded and markup boundaries resolved), so user
+        // content can never be mistaken for a boundary and removed.
+        QTextDocument normalizedBody;
+        normalizedBody.setHtml(html);
+        const QString plainBody=normalizedBody.toPlainText();
+        QString sentinelPrefix;
+        for(quint64 nonce=0;;++nonce) {
+            sentinelPrefix=QStringLiteral("X3COPYBOUNDARY_%1_%2_%3_%4_")
+                .arg(static_cast<qulonglong>(generation_)).arg(static_cast<qulonglong>(tabRevisions_[index]))
+                .arg(static_cast<qulonglong>(index)).arg(static_cast<qulonglong>(nonce));
+            if(!plainBody.contains(sentinelPrefix)) break;
+        }
+        auto boundaryToken=[&](const atok::detail::CopyRegion &region,const char *edge) {
+            const QString marker=QString::fromUtf8(region.marker.data(),static_cast<qsizetype>(region.marker.size()));
+            const QString suffix=marker.mid(QStringLiteral("atok-copy:").size());
+            return sentinelPrefix+suffix+
+                QLatin1Char('_')+QLatin1String(edge)+QStringLiteral("_END");
+        };
+        for(const auto &region:copyRegions_[index]) {
+            for(const char *edge:{"start","end"}) {
+                const QString anchor=QStringLiteral("<a name=\"")+prefix+
+                    QString::fromUtf8(region.marker.data()+std::string("atok-copy:").size(),
+                        static_cast<qsizetype>(region.marker.size()-std::string("atok-copy:").size()))+
+                    QLatin1Char(':')+QLatin1String(edge)+QStringLiteral("\"></a>");
+                html.replace(anchor,QStringLiteral("<span>")+boundaryToken(region,edge)+QStringLiteral("</span>"));
+            }
+        }
+        text_->setHtml(html);
+        document->copyRegions.clear();
+        const auto &regions=copyRegions_[index];
+        struct Boundary { int position; int length; };
+        QVector<Boundary> boundaries;
+        for(const auto &region:regions) {
+            int start=-1,end=-1;
+            auto startCursor=document->find(boundaryToken(region,"start"));
+            auto endCursor=document->find(boundaryToken(region,"end"));
+            if(!startCursor.isNull()) { start=startCursor.selectionStart(); boundaries.push_back({start,static_cast<int>(startCursor.selectedText().size())}); }
+            if(!endCursor.isNull()) { end=endCursor.selectionStart(); boundaries.push_back({end,static_cast<int>(endCursor.selectedText().size())}); }
+            // An empty named anchor at end-of-document has no character
+            // format to attach to. Its text sentinel survives HTML parsing;
+            // this fallback is only for malformed/missing sentinel markup.
+            if(start>=0 && end<0 && &region==&regions.back()) end=document->characterCount()-1;
+            if(start>=0 && end>=start) document->copyRegions.push_back({start,end,QString::fromUtf8(region.replacement.data(),static_cast<qsizetype>(region.replacement.size()))});
+        }
+        std::sort(boundaries.begin(),boundaries.end(),[](const auto &a,const auto &b){return a.position>b.position;});
+        for(const auto &boundary:boundaries) { QTextCursor remove(document); remove.setPosition(boundary.position); remove.setPosition(boundary.position+boundary.length,QTextCursor::KeepAnchor); remove.removeSelectedText(); }
+        for(auto &region:document->copyRegions) {
+            for(const auto &boundary:boundaries) {
+                if(boundary.position<region.start) region.start-=boundary.length;
+                if(boundary.position<region.end) region.end-=boundary.length;
+            }
+        }
+    }
     void openRenderedLink(const QUrl &url) {
         if (!isVisible() || url.scheme()!=QStringLiteral("atok-link")) return;
         const auto parts=url.toString().mid(QStringLiteral("atok-link:").size()).split('-');
@@ -635,15 +926,21 @@ private:
         const bool append=index<0;
         if (append && ids_.size()>=11) return true;
         RenderedEntry rendered;
+        QVector<DecodedImage> decodedImages;
         std::uint64_t revision=0;
         try {
+            std::vector<atok::detail::MarkupResource> resources;
+            if(!parseResources(dictionary.value("resources"),resources)) return true;
             revision=++renderSerial_;
-            rendered=renderAtokEntry(body,static_cast<std::uint64_t>(generation_),
+            rendered=renderAtokEntry(body,resources,static_cast<std::uint64_t>(generation_),
+                revision,append?ids_.size():static_cast<std::size_t>(index));
+            decodedImages=decodeImages(rendered.images);
+            replaceBrokenImageTags(rendered.html,decodedImages,static_cast<std::uint64_t>(generation_),
                 revision,append?ids_.size():static_cast<std::size_t>(index));
         } catch (...) { return true; }
         if (append) {
             index=static_cast<int>(ids_.size());
-            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back();
+            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back();
             tabRevisions_.push_back(revision);
             const int tab=tabs_->addTab(name);
             tabs_->setTabToolTip(tab,name);
@@ -652,6 +949,8 @@ private:
         }
         contents_[static_cast<std::size_t>(index)]=rendered.html;
         links_[static_cast<std::size_t>(index)]=std::move(rendered.links);
+        images_[static_cast<std::size_t>(index)]=std::move(decodedImages);
+        copyRegions_[static_cast<std::size_t>(index)]=std::move(rendered.copyRegions);
         fullTitles_[static_cast<std::size_t>(index)]=name;
         ids_[static_cast<std::size_t>(index)]=id;
         tabs_->setTabText(index,name);
@@ -663,7 +962,7 @@ private:
         // heading, homonym sections and window geometry stay untouched.
         displayDictionary_=id;
         kind_->setText(name);
-        text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+        setTabContent(static_cast<std::size_t>(index));
         setWindowTitle(name);
         clearMiss();
         return true;
@@ -923,6 +1222,8 @@ private:
     QTextBrowser *text_=nullptr;
     std::vector<QString> contents_;
     std::vector<std::vector<atok::detail::Link>> links_;
+    std::vector<QVector<DecodedImage>> images_;
+    std::vector<std::vector<atok::detail::CopyRegion>> copyRegions_;
     std::function<bool(const QUrl &)> externalOpener_;
     NavigationHandler navigationHandler_;
     QStringList fullTitles_;

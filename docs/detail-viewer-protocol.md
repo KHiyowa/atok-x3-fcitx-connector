@@ -7,8 +7,9 @@ passes executable/parent-directory safety checks. This option defaults to false.
 The explicit `ATOK_FCITX_DETAIL_HELPER` override remains an independent development
 opt-in; normal installed use needs no environment edit. Electronic-dictionary
 retrieval is connected through the narrow worker requests. Explicit dictionary
-navigation and external links are described below; automatic resource loading
-remains prohibited.
+navigation and external links are described below. External file/network
+resource loading remains prohibited; dictionary-owned bytes may be supplied
+explicitly with an entry as described below.
 Send UTF-8 JSON over stdin in frames consisting of
 an unsigned 32-bit big-endian byte length followed by exactly that many bytes.
 The length must be 1..262144. Frames may be fragmented or coalesced. A malformed,
@@ -74,15 +75,62 @@ the executable and parent directories, uses bounded nonblocking writes, and clos
 the channel on feature failure; helper failure does not stop normal input. No
 automatic reconnection or helper restart is implemented.
 
-The ATOK renderer recognizes `CONTENTS`, `EXT01`, `EXT02`, `I1`, `I2`, `KWIC`, `URL`, `A`
-and a small HTML subset (`br`, `p`, `b`, `strong`, `i`, `em`, `ul`, `ol`, `li`),
-with no arbitrary attributes. Indentation/headings map to constrained Qt rich
-text styles. Unknown, mismatched, malformed, or excessive-nesting tags are
-marked visibly as unsupported while surrounding text is preserved; unsupported
-markup is never emitted as active HTML. Only HTTP(S) `URL` and internal
-dictionary `A` targets are retained as opaque link records, not raw active hrefs.
-Attribute-free balanced top-level `CONTENTS` blocks delimit records without
-visible unsupported-tag labels. Internal newlines and nested links are preserved.
+The ATOK renderer recognizes `CONTENTS`, `EXT00`–`EXTFF` (hexadecimal indices),
+`I1`–`I3`, `KWIC`, `URL`, `A`, `IMG`, `SOUND`, `HR`, `TABLE`, `TR`, and `TD`,
+plus a small HTML subset (`br`, `p`, `b`, `strong`, `i`, `em`, `ul`, `ol`, `li`).
+It does not assign visual meanings to EXT numbers or dictionary names. EXT,
+BASE, and indent definitions come from the dictionary itself. Supported
+validated properties include colors, font family/size/weight/style,
+underline, and super/subscript. Native EXT opens OR the style index; closing
+an EXT resets it to BASE rather than restoring an outer HTML style.
+
+Native indent values are DLU, multiplied by eight pixels in this X11 product.
+Missing definitions use 32/64/96-pixel defaults for I1/I2/I3. Active overlapping
+levels use zero margin, not additive margins. Table cells have local style
+contexts and recursively support markup, links, images, and nested tables.
+Native table backgrounds and borders are accepted; unrelated HTML attributes
+such as `colspan`, `rowspan`, `width`, and `align` are not forwarded.
+
+KWIC displays its original body without invented bold styling. If `subst`
+exists, copying a complete KWIC region substitutes that literal text; duplicate
+visible words retain distinct regions. Partial selections remain literal.
+Temporary boundary markers never appear in displayed/copied text, and cannot
+collide with user-authored text. Plain homonym bodies are not parsed as markup.
+
+Unknown, mismatched, malformed, or excessive-nesting markup remains visibly
+marked as unsupported during debugging; surrounding text is preserved. This
+diagnostic is not silently suppressed. Only HTTP(S) `URL` and dictionary `A`
+targets become opaque link records, never original active hrefs. Balanced
+`CONTENTS` blocks delimit records, including within a table cell.
+
+### Dictionary-owned resources
+
+An ATOK entry may have an optional `resources` array. Each object contains
+integer `type`, `key`, and `format`, string `text`, and canonical-base64 string
+`data`. The type/key namespaces and empty-miss meaning are the same as worker
+schema2, documented in `ipc-v1.md`. Styles have empty `data`; binary resources
+have empty `text`. Duplicate keys, malformed encodings, invalid type/format
+combinations, and resource budget violations are rejected. Neither a path nor
+a resource URL is accepted. Initial display and navigation results use the
+same entry-local representation.
+
+IMG numeric source/variant references resolve only against supplied resources.
+GIF/JPEG bytes are decoded in memory after dimension and allocation checks,
+then exposed through per-render opaque `atok-image:` handles. All other
+resource URLs, including file, HTTP(S), and data URLs, remain blocked. Handles,
+decoded image caches, and KWIC regions are bound to the current tab/revision;
+switching/replacing content cannot reuse a stale image handle.
+`copycontrol="true"` retains image display but excludes the image from copy/
+drag MIME extraction while keeping text selection and surrounding text.
+Rendering never changes the clipboard. Unknown copy-control values remain
+conservatively restricted and visibly diagnosed.
+
+SOUND renders a non-autoplay audio indicator for supplied MP3 resources; it
+does not invoke an external player. Missing/unsupported resources retain their
+`subst` text and a visible diagnostic. Unproven image transformations and
+unsupported binary formats are not treated as fully implemented merely because
+the tag name is recognized. The bridge preserves body/style text and omits
+binary attachments when needed to stay within the existing frame bound.
 
 ## Explicit link actions (version 1)
 

@@ -815,7 +815,7 @@ void Engine::navigationAction(const DetailNavigationAction &action) {
     if(!known) return;
     uint32_t units=0;
     if(!navigationWordUnits(action.word,units)) return;
-    Bytes payload=integers({1,action.ordinal});
+    Bytes payload=integers({2,action.ordinal});
     if(!appendUtf16Text(payload,action.dictionaryId) || !appendUtf16Text(payload,action.word)) return;
     if(payload.size()>MaxFrame-16) return;
     const auto ticket=++navigationSerial_;
@@ -1359,7 +1359,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                     // Best-effort electronic dictionaries are an independent worker
                     // transaction. Older workers may simply return Done without a
                     // dictionary response; the valid homonym body remains displayable.
-                    Request dictionaries{QueryDictionaries,session_,integers({1,detailExpectedOrdinal_}),epoch_};
+                    Request dictionaries{QueryDictionaries,session_,integers({2,detailExpectedOrdinal_}),epoch_};
                     dictionaries.auxTag=detailTicket_;
                     dictionaryQueryActive_=client_.enqueue(std::move(dictionaries));
                     traceDictionary("issued",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
@@ -1556,7 +1556,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             result.dictionaryId=dictionarySearchSourceId_;
             result.word=dictionarySearchWord_;
             result.miss=miss;
-            if(!miss) { result.id=entry.id.utf8; result.name=entry.name.utf8; result.body=entry.body.utf8; }
+            if(!miss) { result.id=entry.id.utf8; result.name=entry.name.utf8; result.body=entry.body.utf8; result.resources=entry.resources; }
             const bool sent=detailBridge_->navigationResult(result);
             traceDictionary(miss?"nav_miss":"nav_hit",r.request,dictionarySearchOrdinal_,
                             miss?0:1,1,0,dictionarySearchTicket_);

@@ -1,5 +1,18 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 辞典マークアップの共通描画（作業中・未コミット）
+
+2026-10-23更新: 以下の途中記録よりこの更新を優先。共通書式・画像・図版・表・KWIC・DLU字下げは実装済み。最終レビューのreply解放中COMMIT漏れもcoder修正済みで、親 `parent-cleanup-backend-20261023-01.log` のfull C32／64bit ASan・UBSan・LSan／Python220件2skipがPASS。修正後workerは `parent-worker-cleanup-20261023-01/atok-worker`。実LE再試験 `parent-cleanup-real-{tsu,igeta}-20261023-01/` とQt再描画もPASS（48pt、赤字16pt、514×158図版、対象警告0）。最新全体CTest `parent-cleanup-ctest-20261023-01.log` は62/62・91.24秒PASS。fold/turn/vsourceの視覚効果など未確定項目は解析レポート参照。未知タグ警告は維持し、実デスクトップ受入・導入・commit/pushは未実施。
+
+- 利用者の `img/駅名.png`・`単漢字.png`・`広辞苑.png`・`広辞苑_現状実装.png` が起点。辞書名別の例外ではなく、LEの書式定義・埋め込み資源を読み共通描画する。**デバッグ中の未対応警告は残す**。先行の警告抑制案は利用者指示で撤回済み。
+- HEADは `9da1318` のまま。codec・host・worker・protocol・bridge・model・viewerと回帰試験に未コミット変更あり。既存 `D AGENTS.md`／swapは今回対象外。製品本文・画像・参考画像・同梱sourceはGitに入れない。
+- 解析は `.../atok-markup-20261022-01/analysis-{01,02-rawdic,03-layout}/FINDINGS.md`。rawdic要求は **type/keyの2整数組**、応答seqは0固定、CMWは15bit/unitの非圧縮搬送符号。前段の3整数組・16bit長さ式は誤りとしてREPORTで訂正。EXTの意味は辞書内の定義で異なり、番号別の太字／色hardcodeは不可。
+- schema2の本文／検索応答へ、pathを公開せずentry単位の書式・画像を添付する。schema1は保持。hostはindex1の固定rawdic読み取りfamilyだけを検証後に通し、workerはコピー済みmetadata path・応答相関・状態不変・FOP書込拒否を検査する。codecのlimitは破損と区別し、上限を広げる再decodeはしない。bridgeはframe超過時、本文／styleを保持しbinary添付だけ省略。欠落はviewerの代替文字＋可視警告で分かる。
+- 親の実LE＋隔離Qt確認で津の駅名赤字16pt、単漢字48pt、広辞苑の埋め込みGIFが描画できた。`parent-real-tsu-04/`・`parent-real-igeta-02/` のresult／render-result／tab画像。井桁→井筒の図版は `parent-real-igeta-navigation-04/` でGIF8493 bytes取得まで成功、copycontrol属性の描画・clipboard制御を実装中。これを図版表示完了とはしない。
+- copycontrol・表／入れ子表・HR・SOUND icon・KWIC（表示本文とコピーsubst）・EXT状態（openでOR、closeでBASE）は実装・対象fixtureで確認中。親がKWICのblock終端／EOF／同一表示文字の別subst／本文と内部markerの衝突もRED化し修正した。backendの合成EXT定義／signed画像ID収集は親C32・ASan確認済み。最後のindent換算と表セル内のローカルstyle文脈を修正してから全体最終試験へ進む（model fileの同時編集はしない）。
+- **indent訂正**: `analysis-04-indent/FINDINGS.md` により「裸整数=u16なのでpx」は誤りと確定。native消費側はDLU値にGetDialogBaseUnits().LOWORDを乗じ、このX11版は定数8。従ってI1=2→16px、I2=4→32px、I3=6→48px。未定義時は32/64/96px、多ビット同時は0px。親RED `test_detail_indent.cpp` はこの換算・全行margin・多重scopeを検証する。n<=256はnative由来ではなく、正の257等も有効。以前のREPORT中のpx直用は時点別記録で、後段の訂正を優先する。
+- artifact rootは `/tmp/opencode/atok-markup-20261022-01/`。tmp満杯に対し完了済analysis02を `investigation/evidence/atok-markup-20261022-01/` へ移動、元pathはsymlink維持。親persistent Qt buildは同evidence配下 `parent-build-03/`。既存試験は前段57/57・Python220件2skip PASSだが、その後の新layout/copycontrol REDはまだ未解決。最新の親backend full C32は `parent-readonly-rich-04.log`、collection／host／codec ASan・UBSan・LSanは `parent-rich-backend-asan-04.log` がPASS。実Wayland／XWayland受入・ホスト導入・commit/pushは未実施。
+
 ## 2026-10-22 追加電子辞典の汎用読み取り修正（広辞苑・隔離GUI成功）
 
 - `KOUJIEN.DRT` の「広辞苑 第六版」をprivate Xvfbの「電子辞典検索→ファイルから追加」で登録し、日本語／英語の有効化、保存、設定画面の再表示とON読み戻し、井桁の本文636 UTF-16 units取得を親独立確認。入力不変・製品3資産hash不変。最新証跡は `/tmp/opencode/atok-koujien-fix-20261022-01/parent-gui-final-05/`（04もPASS）。最終workerは `parent-worker-final-02/atok-worker`、sha256 `dd871a7e1a2173c134275751a8dff68d4f32936bb7724810c4039c641fa355d9`。実Wayland／XWaylandでの利用者受入やホスト導入とは区別する。

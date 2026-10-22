@@ -9,8 +9,20 @@ namespace atok::detail {
 
 enum class LinkKind { External, Dictionary };
 struct Link { LinkKind kind; std::string target; };
-struct RenderResult { std::string html; std::vector<Link> links; bool unsupported = false; };
+// copyRestricted mirrors the native per-image copycontrol flag. It is
+// deliberately separate from resource identity and never affects rendering.
+struct Image { std::string format; std::vector<unsigned char> data; bool copyRestricted = false; };
+struct CopyRegion { std::string marker; std::string replacement; };
+struct RenderResult { std::string html; std::vector<Link> links; std::vector<Image> images; std::vector<CopyRegion> copyRegions; bool unsupported = false; };
+struct MarkupResource {
+    std::uint32_t type;
+    std::uint32_t key;
+    std::uint32_t format;
+    std::string text;
+    std::vector<unsigned char> data;
+};
 RenderResult renderMarkup(const std::string &markup);
+RenderResult renderMarkup(const std::string &markup, const std::vector<MarkupResource> &resources);
 
 struct Identity {
     std::uint32_t session;

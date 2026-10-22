@@ -41,7 +41,9 @@ int main() {
     assert(rejected);
     auto valid=integers({1,1});text(valid,"chosen");put(valid,0);
     assert(decode(encode({DictionariesReply,1,valid},44)).dictionaries.entries.empty());
-    auto bad=integers({2,1});text(bad,"chosen");put(bad,0);assert(rejects(bad));
+    auto enriched=integers({2,1});text(enriched,"chosen");put(enriched,0);
+    assert(decode(encode({DictionariesReply,1,enriched},44)).dictionaries.entries.empty());
+    auto bad=integers({3,1});text(bad,"chosen");put(bad,0);assert(rejects(bad));
     bad=integers({1,0});text(bad,"chosen");put(bad,0);assert(rejects(bad));
     bad=integers({1,1});text(bad,"");put(bad,0);assert(rejects(bad));
     bad=integers({1,1});text(bad,"chosen");put(bad,11);assert(rejects(bad));

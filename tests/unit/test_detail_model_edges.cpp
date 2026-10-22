@@ -14,8 +14,10 @@ int main()
     auto unclosed=renderMarkup("<KWIC>x"); assert(unclosed.unsupported);
     auto control=renderMarkup("<URL href=\"https://example.invalid/\nsecret\">x</URL>");
     assert(control.links.empty() && control.unsupported);
-    auto indent=renderMarkup("<EXT01>head</EXT01><EXT02>reading</EXT02><I1>one</I1><I2>two</I2>");
-    // Indentation and headings must not all normalize to identical unstyled spans.
+    auto indent=renderMarkup("<EXT01>head</EXT01><EXT02>reading</EXT02><I1>one</I1><I2>two</I2>",{
+        {1,1,0,"<EXT01 font-weight=bold />",{}},{1,2,0,"",{}},
+        {2,1,0,"<I1 text-indent=1 />",{}},{2,2,0,"<I2 text-indent=2 />",{}}});
+    // Formatting follows supplied definitions, never an EXT-number meaning.
     assert(indent.html.find("margin-left")!=std::string::npos);
     assert(indent.html.find("font-weight")!=std::string::npos || indent.html.find("<strong>")!=std::string::npos);
     Controller c;

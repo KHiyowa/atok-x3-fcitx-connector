@@ -1,0 +1,73 @@
+#define main detail_viewer_program_main
+#include "../../src/detail/viewer.cpp"
+#undef main
+#include <QTextBlock>
+#include <QTextFragment>
+#include <QTextImageFormat>
+#include <QClipboard>
+#include <QMimeData>
+#include <cassert>
+static QJsonObject style(int key,const QString &text){return {{"type",1},{"key",key},{"format",0},{"text",text},{"data",""}};}
+int main(int argc,char **argv){
+    QApplication app(argc,argv);Viewer viewer;
+    auto entry=QJsonObject{{"id","electronic:0"},{"name","Synthetic arbitrary dictionary"},{"format","atok"},
+        {"body","<EXT0A>large blue text</EXT0A> plain <IMG source=99 xsource1=100 xsource2=101 color=\"true\" fold=\"false\" turn=\"false\" subst=\"fallback\" />"},
+        {"resources",QJsonArray{style(10,"<EXT0A color=blue font-size=36 />"),
+            QJsonObject{{"type",3},{"key",99},{"format",1},{"text",""},
+                {"data","R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"}}}}};
+    auto message=QJsonObject{{"version",1},{"action","display"},{"token","resources"},
+        {"identity",QJsonObject{{"session",1},{"contextGeneration",1},{"compositionGeneration",1},{"ordinal",1},{"dictionaryId","electronic:0"}}},
+        {"format","atok"},{"kind","dictionary"},{"heading","synthetic"},{"dictionaries",QJsonArray{entry}}};
+    assert(viewer.message(message));app.processEvents();
+    auto *browser=viewer.findChild<QTextBrowser*>();assert(browser);
+    auto styled=browser->document()->find("large blue text");assert(!styled.isNull());
+    assert(styled.charFormat().foreground().color()==QColor(Qt::blue));
+    assert(styled.charFormat().fontPointSize()==36);
+    auto plain=browser->document()->find("plain");assert(!plain.isNull());
+    assert(plain.charFormat().fontPointSize()!=36);
+    int images=0;QString firstImage;
+    for(auto block=browser->document()->begin();block.isValid();block=block.next())
+        for(auto it=block.begin();!it.atEnd();++it){auto f=it.fragment();if(f.isValid()&&f.charFormat().isImageFormat()){
+            auto name=f.charFormat().toImageFormat().name();assert(name.startsWith("atok-image:"));firstImage=name;
+            auto image=browser->document()->resource(QTextDocument::ImageResource,QUrl(name));
+            assert(image.isValid()&&!image.isNull());++images;
+        }}
+    assert(images==1);
+    assert(!browser->toPlainText().contains("unsupported:"));
+    // copycontrol is present on actual embedded diagrams, not a reason to
+    // suppress their visual rendering. Clipboard policy is tested separately.
+    QApplication::clipboard()->setText("clipboard sentinel");
+    auto diagramEntry=entry;diagramEntry["body"]="before<IMG source=99 copycontrol=\"true\" />after";
+    auto diagramMessage=message;diagramMessage["dictionaries"]=QJsonArray{diagramEntry};
+    Viewer diagram;assert(diagram.message(diagramMessage));
+    auto *diagramBrowser=diagram.findChild<QTextBrowser*>();assert(diagramBrowser);
+    assert(!diagramBrowser->toPlainText().contains("unsupported:"));
+    assert(diagramBrowser->toHtml().contains("atok-image:"));
+    assert(QApplication::clipboard()->text()=="clipboard sentinel");
+    assert(diagramBrowser->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+    diagramBrowser->selectAll();diagramBrowser->copy();
+    const auto *copied=QApplication::clipboard()->mimeData();assert(copied);
+    assert(!copied->hasImage()&&!copied->html().contains("atok-image:"));
+    assert(copied->text().contains("before")&&copied->text().contains("after"));
+    // No resource lookup may escape the delivered dictionary resource set.
+    assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("file:///etc/passwd")).isValid());
+    assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("https://example.invalid/image")).isValid());
+    auto other=entry;other["id"]="electronic:1";other["name"]="Another arbitrary dictionary";
+    other["body"]="<EXT0A>large blue text</EXT0A>";
+    other["resources"]=QJsonArray{style(10,"<EXT0A color=red font-size=11 />")};
+    auto switched=message;switched["dictionaries"]=QJsonArray{entry,other};
+    auto identity=message["identity"].toObject();identity["compositionGeneration"]=2;switched["identity"]=identity;
+    assert(viewer.message(switched));auto *tabs=viewer.findChild<QTabBar*>();assert(tabs);tabs->setCurrentIndex(1);
+    auto red=browser->document()->find("large blue text");assert(!red.isNull());
+    assert(red.charFormat().foreground().color()==QColor(Qt::red)&&red.charFormat().fontPointSize()==11);
+    assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl(firstImage)).isValid());
+    auto bad=entry;bad["resources"]=QJsonArray{QJsonObject{{"type",3},{"key",99},{"format",1},{"text",""},{"data","%%%not-base64%%%"}}};
+    auto rejected=message;rejected["dictionaries"]=QJsonArray{bad};Viewer invalid;assert(!invalid.message(rejected));
+    // Numeric identifiers are not capabilities for unrelated file/URL loading.
+    auto missing=entry;missing["resources"]=QJsonArray{style(10,"<EXT0A color=blue font-size=36 />")};
+    auto fallback=message;fallback["dictionaries"]=QJsonArray{missing};Viewer absent;
+    assert(absent.message(fallback));auto *body=absent.findChild<QTextBrowser*>();assert(body);
+    assert(body->toPlainText().contains("fallback"));
+    assert(body->toPlainText().contains("unsupported:"));
+    return 0;
+}

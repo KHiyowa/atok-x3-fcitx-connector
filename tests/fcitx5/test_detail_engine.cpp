@@ -13,6 +13,13 @@ static void utf16Text(Bytes &out,const std::u16string &s)
     put(out,s.size());
     for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
 }
+static void syntheticResources(Bytes &out,bool image,bool large=false)
+{
+    put(out,1);put(out,image?3:1);put(out,image?99:10);put(out,image?1:0);
+    asciiText(out,image?"":"<EXT0A color=blue />");put(out,image?(large?98304:6):0);
+    if(image)for(unsigned char c:std::string("GIF89a"))out.push_back(c);
+    if(image&&large)out.insert(out.end(),98304-6,0);
+}
 static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
@@ -84,7 +91,8 @@ int main(int argc, char **argv)
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
-    const bool dictionaryMode = navigationMode || (argc > 1 && std::string(argv[1]) == "--dictionaries");
+    const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
+    const bool dictionaryMode = resourceBudgetMode || navigationMode || (argc > 1 && std::string(argv[1]) == "--dictionaries");
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
@@ -93,7 +101,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
@@ -146,11 +154,18 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
-                    auto b=integers({1,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
+                    check(u32(q.data()+20)==2,"rich dictionary request schema");
+                    auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
-                        utf16Text(b,u"dictionary-body-A<A href=\"紀　\">reference</A>");
-                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");asciiText(b,"dictionary-body-B");
+                        std::u16string first=u"dictionary-body-A<A href=\"紀　\">reference</A>";
+                        if(resourceBudgetMode)first+=std::u16string(30000,u'字');
+                        utf16Text(b,first);
+                        syntheticResources(b,false);
+                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
+                        if(resourceBudgetMode)utf16Text(b,u"dictionary-body-B"+std::u16string(30000,u'字'));
+                        else asciiText(b,"dictionary-body-B");
+                        syntheticResources(b,true,resourceBudgetMode);
                     }
                     writeBytes(fd,response(q,108,b));
                 }
@@ -161,15 +176,16 @@ int main(int argc, char **argv)
                 }
                 if(type==21) {
                     check(navigationMode,"search only after explicit helper action");
-                    auto expected=integers({1,1});asciiText(expected,"electronic:0");
+                    auto expected=integers({2,1});asciiText(expected,"electronic:0");
                     put(expected,2);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00});
                     check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
                     if(navigationStale) {
                         char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
                     }
-                    auto b=integers({1,1});put(b,2);b.insert(b.end(),{0x7d,0x00,0x30,0x00});asciiText(b,"electronic:1");
+                    auto b=integers({2,1});put(b,2);b.insert(b.end(),{0x7d,0x00,0x30,0x00});asciiText(b,"electronic:1");
                     asciiText(b,"Dictionary B");asciiText(b,"navigation-resolved-body");
+                    syntheticResources(b,true);
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
@@ -280,6 +296,11 @@ int main(int argc, char **argv)
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                               bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
                                   (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                             if(dictionaryMode&&displayed){
+                                 check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
+                                 if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
+                                 else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
+                             }
                              if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
                              if(navigationStale) {
                                  check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");

@@ -36,7 +36,8 @@ struct SnapshotData {
 };
 struct HomonymEntry { Text title, body; };
 struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; std::vector<HomonymEntry> homonyms; };
-struct DictionaryEntry { Text id, name, body; };
+struct DictionaryResource { uint32_t type=0,key=0,format=0; Text text; Bytes data; };
+struct DictionaryEntry { Text id, name, body; std::vector<DictionaryResource> resources; };
 struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<DictionaryEntry> entries; };
 // Explicit internal-link traversal. The headword is the request word echoed
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.

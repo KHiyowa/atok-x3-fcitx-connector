@@ -55,7 +55,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 17 | GET_DETAIL | 通常role専用、`schema:u32=2`（schema 1も互換受理）。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
-| 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1, expected_ordinal:u32`。focus・候補可視・有効page・選択序数一致を先に検査し、既知電子辞典本文だけを限定取得する |
+| 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -160,7 +160,7 @@ clientから任意AUX index／event／文字列は渡せず、GUI／DicUT role�
 Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。表示後の候補移動では17を待機なしで再発行する。
 新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
 
-QUERY_DICTIONARIES (19) は`schema=1, expected_ordinal`の8-byte payloadを使う。
+QUERY_DICTIONARIES (19) は`schema=1/2, expected_ordinal`の8-byte payloadを使う。
 選択中候補に一致するfocus・visible・有効pageと序数をengine呼出し前に検査する。
 workerが生成する固定BasicAux SETだけで辞典を切り替え、任意AUX payloadは受け取らない。
 応答108は`schema:u32=1, ordinal:u32, title:text, count:u32, (id:text,name:text,body:text)*`。
@@ -169,10 +169,31 @@ wire frame上限内に収める。本文のない辞典は省略し、辞典な�
 操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
 この問い合わせを送らないclientには108を送らない。
 
+2026-10-22追加のschema2はheaderと各entryのid/name/bodyを維持し、各bodyの直後に
+`resource_count:u32, (type:u32,key:u32,format:u32,text:text,byte_length:u32,bytes)*`
+を付ける。schema1のwire形式と取得範囲は変更しない。要求schemaと応答schemaは一致する。
+typeはEXT定義=1、I1/I2/I3定義=2、埋め込み資源=3、BASE定義=4。keyはtypeとの複合識別子で、
+EXTは2桁16進の0..255、Iは1..3、BASEは0、画像／音声はnativeの整数IDの32bitパターンである。
+同じkey=0でもtype1/3/4は別の資源。type1/2/4はformat=0と定義文字列、type3は空textとbytesを持つ。
+空の定義／資源は正当な未定義応答で、item欠落・相関不一致と区別する。
+
+資源はworkerがコピー済み本文の参照から収集し、認可済みmetadataの全文pathに束縛して取得する。
+内部rawdic GETは `[2n+5,1,0x8c200011,seq,n,(type,key)*]` とpath1件、
+応答は `[5+4n,ns,0x8c300011,0,n,(type,key,format,segment_count)*]` とpathエコー／各segment／末尾空文字列。
+応答seqは要求をechoしないため、path・件数・type/keyの順序と既存IPC transactionで相関を検査する。
+一般のraw-AUXやpath選択能力はclientへ公開しない。FOP書込拒否はreply解放まで維持し、入力・候補・注釈の不変も検査する。
+
+type3の各segmentはCMW（15bit/unitのバイト搬送符号）を厳密検査して復号する。
+長さは `((u0-0x1000)<<15)+(u1-0x1000)`、unit範囲は0x1000..0x8fff、符号長は
+`2+ceil(byte_length*8/15)`、payloadはMSB-first。複数segmentの復号bytesを順に連結する。
+破損と資源上限を区別し、上限超過を大きな再割り当てで回避しない。現在のデコード予算128KiB、
+collection全体への配賦96KiB、既存wire/frame上限はいずれもconnectorの安全上限であり製品仕様の上限ではない。
+予算で資源を添付できない場合も本文は保持し、viewerで代替文字と可視の未対応診断を表示する。
+
 ### 辞典内参照（21／109、2026-10-22追加）
 
 `SEARCH_DICTIONARY` (21) は明示クリック用の限定要求で、payloadは
-`schema:u32=1, expected_ordinal:u32, source_dictionary_id:text, word:text`。
+`schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。
 ordinalは1..65535、source IDは前の本文取得または参照で公開された `electronic:N`（N=0..9）。
 wordは1..256 UTF-16単位の厳密な文字列とし、NUL、ASCII空白・制御文字、DEL、backslash、colon、slashを拒否する。
 末尾U+3000を含めて逐語で送る。256はconnectorの安全上限であり、製品仕様の上限を意味しない。
@@ -188,6 +209,8 @@ metadata／body両方の新通知と検索語に完全一致する見出しエ�
 ヒットは各textが非空。ミスはheadwordだけ非空でid／name／bodyの3項目はすべて空とし、成功した該当なし応答として扱う。
 部分的な空項目、不正UTF-16、余剰byteは拒否する。提供辞典はクリック元と異なってよく、通知中にslot順が変わっても全文path照合で公開IDを維持する。
 成功応答後のSNAPSHOTとDONE、および要求／応答ID・session照合は既存transactionと同じ。
+schema2の109はschema2の108と同じ資源一覧をbodyの直後に持つ。hitでは解決先辞典のpath・本文に束縛し、
+missでは3つの空textの後にresource_count=0を必ず付ける。クリック元の資源を解決先へ流用しない。
 
 Fcitxは表示identityと現在の入力世代を検査し、新入力・候補操作・focus離脱・終了後の応答を破棄する。
 viewerの描画済みハンドルからの明示操作だけを受け付ける。これは電子辞典の表示状態を変更する限定検索であり、GET_DETAILのowned cache読み取りとは区別する。
