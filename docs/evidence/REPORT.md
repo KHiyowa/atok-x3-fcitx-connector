@@ -6532,3 +6532,14 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親通常workerと実LEの来歴・hash・57候補／group回帰は前節のとおり。追加 `navigation-miss-recovery-{station,variant}-20261022-01/` は、同語連続検索を含む3段参照の後にmissを返し、coverageが全無効になった状態からもprepare／要求19なしの明示検索で再びヒットすることをPASS（各client 0／worker 0）。通常要求19で候補駆動表示へ戻ることも確認した。
 - 既存入力仕様は、280×420・最小180×220・passive focus・配置・同音語group一括表示・最大10電子辞典・End循環・普通の注釈とmarker・初回1500ms／表示後即時・no-detail時保持・終了境界を回帰確認した。新入力後のflagless snapshotでは、availabilityのpage dedupeを解き、消えた電子辞典markerを固定availability queryで復元する修正も含む。本文の自動再検索ではない。
 - 未完了は実GUI手動受入。実Wayland／KWin／Fcitx5／XWaylandをエージェントは操作しておらず、hostへの導入・パッケージ追加・設定変更・再起動・pushはしていない。利用者が同一版bundleを導入し、`docs/detail-window-desktop-test.md` の経路別手順を実施する。既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持し、この修正に含めない。製品本文・バイナリ・辞書・配布物・同梱ソースをgitへ追加していない。
+
+## 2026-10-22 広辞苑 第六版のファイル追加・検索・設定再表示の隔離確認（未達あり）
+
+- 利用者は6159d00について「OK動いた」と報告した。ただし入力経路別の詳細は未指定で、全Wayland／XWayland項目の受入完了とは扱わない。続く依頼は管理外systemdicへ置いたKOUJIEN資産のGUI追加、有効化、いげた→井桁の辞書検索、追加後の設定画面再表示。当初DIC指定だったが、利用者の訂正で選択対象は `KOUJIEN.DRT` に変更した。
+- artifact rootは `/tmp/opencode/atok-koujien-20261022-01/`。既存installed GTK2 runnerを基に、Docker／network none／製品read-only／コピーしたprivate store／private Xvfbで実施。ホストの実デスクトップや実ホームには接続せず、production実装は変更していない。複数試行・診断用preseedは別directoryへ保持し、GUI操作による追加と混同しない。
+- 親が `run-06/step-04-koujien-drt-selected.png` を確認し、ファイル選択でKOUJIEN.DRTとタイトル「広辞苑 第六版」を認めた。`step-06-edict-tab-enabled.png` では日本語・英語双方の辞典一覧で同タイトルがチェック済み。正式表示には空白がある。coder監査ではSave／Finish応答と、当該storeの設定に日本語辞書3・英語辞書2のON登録を確認した。GUI観測器がcustom controlのtitleを取れず `run-06/result.json` にnullを残したため、そのfield単独で登録失敗とは判定しない。
+- GUIで保存した実storeは `/tmp/opencode/installed-gtk2-u2z_0a95/install-root/home/probe/.local/share/atokx3/le-store`。監査用コピーを通常workerで検索した `audit-01/query-01/result.json` では、井桁をordinal 1で選択し、要求19は成功したが108のentriesは空だった。入力・候補状態は不変、worker exit 0。worker logはname空・pathあり・raw enabledなslotを含むmetadataを示すが、emitted 0。対照の津では単漢字情報の本文を取得できた。したがって「井桁の広辞苑本文が引ける」は未達であり、辞書自体の非互換や根本原因を確定したとはしない。
+- 設定の再表示も未達。`run-06/step-09-reopen-failed.png` にPropertyAuxは表示されず、Fcitx logには再表示時のinitialized idle input session警告がある。その後にworker disconnectedも記録されている。最初の警告は切断より前なので、切断だけが全再表示失敗の原因とは断定しない。保存後の設定を再オープンしたGUIで読み戻せたという主張はしない。
+- 親レビューでは `src/host/electronic_title.c` がheader名復元対象を小文字 `.drt` に限定し、今回の大文字 `.DRT` を受理しないことも見つかった。ただし、この確認だけで本文欠落や再表示失敗の原因を確定せず、ファイルの改名や保護検査の緩和で成功を作っていない。
+- 親の `result.json` は上記画像・同一保存storeコピーのquery・再表示ログを監査した結果で、`acceptance-observed-red.log` は本文取得がfalseのためRED。最初の `acceptance-red.log` は試行前の結果file未生成を検出したもので実装不具合の証跡ではない。既存のexplore／only-koujien等のpreseed診断をGUI追加の成功証拠へ流用していない。
+- 資産3件のSHA256を親がDocker read-only mountから前後比較し、全件一致。製品本文・画像・生設定・辞書資産はgitへ追加しない。ホスト設定・入力メソッド・環境変数・自動起動は未変更。確認結果は「GUI追加とON保存は確認、井桁本文取得と設定再表示は未達」で、修正は別途必要。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。
