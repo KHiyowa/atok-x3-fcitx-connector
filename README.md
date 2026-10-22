@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-22: 追加電子辞典の読み取りを汎用化。辞典名・拡張子・要求token・観測済み件数への依存を除き、書き込み拒否と形式・サイズ・応答照合を維持しました。隔離Docker／Xvfbで `KOUJIEN.DRT`（広辞苑 第六版）のGUI追加・有効化・保存・設定再表示・井桁の本文取得を確認。CTest 53/53、Python 220件（2 skip）、C32・ASan/UBSan回帰はPASS。実デスクトップへの導入・入力経路別受入は別途必要です。証跡と試験ハーネスの誤判定に関する訂正は `docs/evidence/REPORT.md` を参照してください。
+
 2026-10-22: 電子辞典リンク・異体字参照・CONTENTS表示とタブ名追従に対応しました。駅名／異体字のリンクは候補や入力文字列を変えずに辞典内を参照し、地図リンクは明示クリック時だけHTTP(S)を開きます。親独立Docker CTest 53/53、Python 220件（2 skip）、readonly C32／ASan/UBSan、fresh-store実LEの多段参照・同語再検索・該当なし後の復帰・全57候補回帰はPASS。実Wayland／XWaylandのGUI受入とホスト導入は未実施です。手順は `docs/detail-window-desktop-test.md`、証跡はREPORT末尾を参照してください。
 
 2026-10-22: 電子辞典本文queryでprepare後に無効化されたslotを復元してE_ENGINEとなり、収集済み本文まで失う問題を修正。旧workerの全候補試験ではno-hit候補でworker exit 139も再現した。親独立Docker C32／ASan／CTest 50/50／Python 220件、fresh-store実LE全57候補（normal・全name空注入）のmarker／本文整合・later-page本文・入力／注釈不変を確認。齋本文は旧worker scanでも取得成功しており、利用者報告を実GUIで再現したとはしていない。native Wayland／XWayland GUI確認は未実施。手順は `docs/detail-window-desktop-test.md`、詳細は `docs/HANDOFF.md` とREPORT末尾。

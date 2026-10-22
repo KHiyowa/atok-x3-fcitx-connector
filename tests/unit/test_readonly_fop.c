@@ -26,7 +26,11 @@ int main(void)
     char path[]="/tmp/atok-readonly-XXXXXX", bytes[4];
     int writer=mkstemp(path);
     assert(writer>=0 && write(writer,"safe",4)==4);
-    for (uint32_t command=0x04200005u;command<=0x04200006u;++command) {
+    // This is a write-denial mechanism, not a request authorization list.
+    // New read-only callers must not need a new command-id exception here.
+    const uint32_t commands[]={0x04200003u,0x04200005u,0x04200006u,0xdeadbeefu};
+    for (size_t i=0;i<sizeof(commands)/sizeof(commands[0]);++i) {
+        uint32_t command=commands[i];
         assert(host_readonly_begin(command)==0);
         int reader=f->fop_open(NULL,path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
         assert(reader>=0 && f->fop_read(NULL,reader,bytes,4)==4);

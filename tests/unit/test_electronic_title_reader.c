@@ -8,17 +8,23 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <uchar.h>
 
 #define ROOT "/opt/atokx3/share/systemdic/"
-static void expect(const char *name,int wanted)
+static void expect_units(const UTFCHAR *units,size_t n,int wanted)
 {
-    UTFCHAR units[512];size_t n=strlen(name);assert(n<512);
-    for(size_t i=0;i<n;i++)units[i]=(unsigned char)name[i];
-    atok_text path={units,n},title={0};
+    atok_text path={(UTFCHAR *)units,n},title={0};
     assert(atok_electronic_title_read(&path,&title)==wanted);
     if(wanted)assert(title.length==5&&title.data[4]==0x3042);
     else assert(!title.data&&!title.length);
     free(title.data);
+}
+static void expect(const char *name,int wanted)
+{
+    UTFCHAR units[512];size_t n=strlen(name);assert(n<512);
+    for(size_t i=0;i<n;i++)units[i]=(unsigned char)name[i];
+    expect_units(units,n,wanted);
 }
 int main(void)
 {
@@ -30,6 +36,25 @@ int main(void)
     int fd=open(ROOT "fixture.drt",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);assert(fd>=0);
     assert(write(fd,header,sizeof(header))==sizeof(header));assert(close(fd)==0);
     expect(ROOT "fixture.drt",1);
+    // Discover by the validated file format, not a filename/extension list.
+    for(size_t i=0;i<4;++i) {
+        const char *names[]={ROOT "ANY_VENDOR.DRT",ROOT "Other-Edition.DrT",
+                             ROOT "registered data.bin",ROOT "no-extension"};
+        fd=open(names[i],O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);assert(fd>=0);
+        assert(write(fd,header,sizeof(header))==sizeof(header));assert(close(fd)==0);
+        expect(names[i],1);
+    }
+    // A dictionary explicitly registered by the LE need not live in the
+    // product's fixed systemdic directory, nor have an ASCII-only basename.
+    char directory[]="/tmp/atok-title-reader-private-XXXXXX";assert(mkdtemp(directory));
+    char registered[1024];assert(snprintf(registered,sizeof(registered),"%s/日本語の 辞典.DRT",directory)>0);
+    fd=open(registered,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);assert(fd>=0);
+    assert(write(fd,header,sizeof(header))==sizeof(header));assert(close(fd)==0);
+    UTFCHAR registered_units[1024];size_t prefix=strlen(directory);
+    for(size_t i=0;i<prefix;++i)registered_units[i]=(unsigned char)directory[i];
+    const char16_t suffix[]=u"/日本語の 辞典.DRT";
+    for(size_t i=0;i<sizeof(suffix)/sizeof(suffix[0])-1;++i)registered_units[prefix+i]=(UTFCHAR)suffix[i];
+    expect_units(registered_units,prefix+sizeof(suffix)/sizeof(suffix[0])-1,1);
     assert(symlink("fixture.drt",ROOT "link.drt")==0);expect(ROOT "link.drt",0);
     assert(mkfifo(ROOT "fifo.drt",0600)==0);expect(ROOT "fifo.drt",0);
     assert(mkdir(ROOT "dir.drt",0700)==0);expect(ROOT "dir.drt",0);

@@ -348,6 +348,20 @@ dup fd（`host_native_store_dup()`）を使い、実LEが書くprivate storeの
 `probe`は使わず、fresh一時storeのパスも経由しません。owner／modeの
 再確認、O_NOFOLLOWでの階層open、読み取り前後のrace再確認は維持します。
 
+2026-10-22: `0x04200003` のGetは、要求tokenや観測済みkey件数を許可表とせず、
+通信形式・サイズを検査したうえでfamily全体をFOP書き込み拒否scope内で実行します。
+GetPropertyの5整数・section＋1件以上のkey・整数内の件数と文字列数の一致は必須です。
+応答解放までscopeを維持し、書き込み試行があれば成功応答を返しません。
+`0x04200005/06` の既存scopeとSave系の別認可は維持します。GetValuesという呼出名だけで
+他のnative commandを読み取り扱いにはしません。
+
+辞書セット／電子辞典の読み戻し補正は実際のsection/keyで判定し、tokenはopaqueな
+応答照合値として扱います。部分読取・key順序変更にも対応し、補正対象以外は元の応答を
+維持します。電子辞典asset名は表示用dataであり、書込先検査を流用しません。
+大文字小文字・Unicode・path・任意拡張子を保持し、field構造・Unicode・資源上限と
+応答のsection/key/token照合は残します。LE登録metadataからのタイトル復元も固定filenameや
+directoryではなくheader内容で判断し、絶対pathのcomponentごとの非symlink openと通常file確認を行います。
+
 ## インストール済みnative store辞書role（2026-10-19、PHASE 2 CORE）
 
 type 16 `CREATE_NATIVE_DICUT` は、インストール済みのFcitxアドオンが純正GTK2辞書ユーティリティ

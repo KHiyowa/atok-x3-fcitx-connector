@@ -78,18 +78,40 @@ int main(void)
 #ifdef O_TMPFILE
     assert(!readonly_open_flags(O_RDONLY|O_TMPFILE));
 #endif
-    uint32_t ints[]={4,1,0x04200005u,7};
+    // Read-only admission still requires a complete GetProperty envelope.
+    uint32_t truncated[]={3,0,0x04200003u};
+    assert(!aux_command_allowed(truncated,3,0));
+    uint32_t property[]={5,2,0x04200003u,0xffffffffu,1};
+    assert(aux_command_allowed(property,5,2));
+    property[4]=2;assert(!aux_command_allowed(property,5,2));
+    uint32_t ints[]={4,1,0x04200005u,7,1};
     uint16_t unit[]={'x'};
-    aux_value text={1,unit};
-    unsigned char *payload=NULL; size_t length=0;
-    assert(aux_wire_encode(4,ints,4,&text,1,&payload,&length)==0);
+    aux_value text[2]={{1,unit},{1,unit}};
     fops=host_file_function("_fop_basicfopset");
     peer=1; request_id=9; ipc_diag=0;
-    wire_message m={W_AUX_GET,9,1,(uint32_t)length,payload};
-    assert(dispatch(&m)==0);
-    assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
-    assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
-    free(payload);
+    // Getter families share the same write-denial scope, independent of
+    // dictionary name, observed request token, and style-query shape.
+    const uint32_t commands[]={0x04200005u,0x04200006u,0x04200003u};
+    const uint32_t tokens[]={0,5,0xffffffffu};
+    for(size_t c=0;c<sizeof(commands)/sizeof(commands[0]);++c) {
+        for(size_t t=0;t<sizeof(tokens)/sizeof(tokens[0]);++t) {
+            ints[2]=commands[c];ints[3]=tokens[t];
+            uint32_t ni=commands[c]==0x04200003u?5:4;
+            uint32_t ns=commands[c]==0x04200003u?2:1;
+            ints[0]=ni;ints[1]=ns;
+            unsigned char *payload=NULL;size_t length=0;
+            assert(aux_wire_encode(4,ints,ni,text,ns,&payload,&length)==0);
+            sent_count=0;
+            wire_message m={W_AUX_GET,9,1,(uint32_t)length,payload};
+            assert(dispatch(&m)==0);
+            assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
+            assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
+            free(payload);
+            // Even a denied mutation during reply cleanup must end the scope.
+            assert(host_readonly_begin(0xdeadbeefu)==0);
+            assert(host_readonly_end()==0);
+        }
+    }
     /* A legacy tmpfs attestation cannot authorize a different native store. */
     char native[]="/tmp/atok-native-role-XXXXXX";
     assert(mkdtemp(native));

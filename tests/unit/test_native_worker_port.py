@@ -49,7 +49,7 @@ class NativeWorkerPort(unittest.TestCase):
             data.mkdir(mode=0o700)
             worker = base / 'mock-worker'
             record = base / 'argv'
-            worker.write_text('#!/usr/bin/python3\n'
+            worker.write_text(f'#!{sys.executable}\n'
                               'import json, os, socket, sys, time\n'
                               's=socket.socket(socket.AF_UNIX)\n'
                               's.bind(sys.argv[2]); os.chmod(sys.argv[2], 0o600)\n'
@@ -62,11 +62,15 @@ class NativeWorkerPort(unittest.TestCase):
             source.write_text('''#include "native_worker.h"
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <thread>
 int main() {
     atok::NativeWorker worker;
     std::string error;
-    assert(worker.start(error));
+    if (!worker.start(error)) {
+        std::fprintf(stderr, "native worker start failed: %s\\n", error.c_str());
+        return 1;
+    }
     assert(worker.start(error));
     for (int i=0; i<200 && !worker.ready() && !worker.exited(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 追加電子辞典の汎用読み取り修正（広辞苑・隔離GUI成功）
+
+- `KOUJIEN.DRT` の「広辞苑 第六版」をprivate Xvfbの「電子辞典検索→ファイルから追加」で登録し、日本語／英語の有効化、保存、設定画面の再表示とON読み戻し、井桁の本文636 UTF-16 units取得を親独立確認。入力不変・製品3資産hash不変。最新証跡は `/tmp/opencode/atok-koujien-fix-20261022-01/parent-gui-final-05/`（04もPASS）。最終workerは `parent-worker-final-02/atok-worker`、sha256 `dd871a7e1a2173c134275751a8dff68d4f32936bb7724810c4039c641fa355d9`。実Wayland／XWaylandでの利用者受入やホスト導入とは区別する。
+- DRTタイトル復元は固定directory・ASCII・拡張子の許可表を廃し、LE登録の絶対UTF-16 pathを逐語で安全に読み、header内容を検証する。設定読み戻しもfilenameを表示用の不透明dataとして保持。実section/keyで補正し、要求token・固定23-key・辞典番号30・補正配列60件への依存を除去。形式・サイズ・応答section/key/token照合・write認可は維持する。
+- `0x04200003` getter family全体をFOP書き込み拒否scope内で実行し、reply解放中の書込試行もfail closed。05/06の既存scopeとSave familyの別認可は維持。GetValues全体を読み取りとはみなさない。親のscope／opaque token／100辞典／Unicode・path・長値／key順序変更／不正応答・値のREDをcoderでGREEN化。疎な所有配列の解放漏れも親LSan REDから修正した。
+- 最終段の親CTest `parent-ctest-final-03.log` は53/53・89.78秒、Python `parent-python-current-04.log` は220件・2skip・24.405秒。必須field／件数一致の境界REDも修正後、親 `parent-envelope-final-02.log` の最終worker build・full C32・scope／readback ASan/UBSan・LSanがPASS。タイトルreaderのprivate fixtureも親 `parent-title-reader-final-asan.log` でPASS。詳細な時系列はREPORT末尾。
+- **調査上の訂正**: 外部GUI harnessの再表示判定が誤ったdict keyを参照し、XID再利用も拒否していた。先行試行の「製品clientが表示前で停止」という推定は撤回。別コピーで新CREATE session＋map確認へ修正し、親が再表示画面を確認した。worker切断もproxyの120秒deadlineによるもので、製品の停止原因ではない。旧証跡は書き換えず、`analysis-reopen-02/FINDINGS.md` とREPORTへ訂正を記録。
+- 作業開始時からの `D AGENTS.md` と `docs/.gui-trial.md.swp` は無関係なので保持・stageしない。製品資産・同梱source・画像・生設定はすべてGit外。元storeと過去証跡は上書きしない。
+
 ## 2026-10-22 リンク・異体字・CONTENTS・タブ名修正（親独立GREEN、実GUI確認待ち）
 
 - 電子辞典の内部 `A` を固定検索21／応答109でたどれる。単漢字情報の異体字も同じ経路で、通常の同音語グループや不透明IDを操作しない。hrefの末尾U+3000は逐語保存。複数レコードのCONTENTSを構造表示し、選択タブの正式名に窓内見出しとOSタイトルが追従する。外部URLは明示クリック時の検証済みHTTP(S)だけ許可し、自動資源取得は引き続き禁止。

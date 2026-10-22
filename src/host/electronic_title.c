@@ -15,11 +15,8 @@
 #define DRT_HEADER_SIZE 128u
 #define DRT_TITLE_OFFSET 64u
 #define DRT_TITLE_BYTES 64u
-#define DRT_NAME_MAX 255u
-
-static const char drt_prefix[] = "/opt/atokx3/share/systemdic/";
-static const char *const drt_components[] = { "opt", "atokx3", "share", "systemdic" };
-#define DRT_COMPONENT_COUNT (sizeof(drt_components)/sizeof(drt_components[0]))
+#define DRT_PATH_MAX 4096u
+#define DRT_COMPONENT_MAX 255u
 
 static int title_unit_allowed(uint32_t c)
 {
@@ -96,29 +93,29 @@ int atok_electronic_title_decode(const unsigned char *header,size_t n,atok_text 
     return 1;
 }
 
-static int ascii_drt_basename(const atok_text *path,char *name,size_t cap)
+/* Convert one validated UTF-16 path component to its exact UTF-8 filename.
+   Rejecting malformed Unicode and control characters avoids ambiguous paths. */
+static int path_component_utf8(const UTFCHAR *units,size_t count,char *out,size_t cap)
 {
-    const size_t prefix_length=sizeof(drt_prefix)-1;
-    if (!path || !path->data || path->length<=prefix_length) return 0;
-    /* The only accepted form is the exact fixed absolute prefix followed by a
-       plain ASCII basename. Relative paths, other prefixes and traversal forms
-       are rejected before any filesystem access. */
-    for (size_t i=0;i<prefix_length;++i)
-        if (path->data[i]!=(unsigned char)drt_prefix[i]) return 0;
-    const size_t length=path->length-prefix_length;
-    if (!length || length>DRT_NAME_MAX || length+1>cap) return 0;
-    for (size_t i=0;i<length;++i) {
-        uint32_t c=path->data[prefix_length+i];
-        /* The same conservative ASCII basename alphabet as the existing
-           dictionary profile validator: no slash, traversal or metadata. */
-        if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
-              c=='.'||c=='_'||c=='-')) return 0;
-        name[i]=(char)c;
+    size_t used=0;
+    if (!count || count>DRT_COMPONENT_MAX) return 0;
+    if ((count==1&&units[0]=='.') || (count==2&&units[0]=='.'&&units[1]=='.')) return 0;
+    for (size_t i=0;i<count;++i) {
+        uint32_t c=units[i];
+        if (c==0 || c<0x20 || c==0x7f || c=='/') return 0;
+        if (c>=0xd800&&c<=0xdbff) {
+            if (++i>=count || units[i]<0xdc00 || units[i]>0xdfff) return 0;
+            c=0x10000+((c-0xd800)<<10)+(units[i]-0xdc00);
+        } else if (c>=0xdc00&&c<=0xdfff) return 0;
+        unsigned char bytes[4]; size_t n;
+        if (c<0x80) { bytes[0]=(unsigned char)c; n=1; }
+        else if (c<0x800) { bytes[0]=0xc0|(c>>6); bytes[1]=0x80|(c&0x3f); n=2; }
+        else if (c<0x10000) { bytes[0]=0xe0|(c>>12); bytes[1]=0x80|((c>>6)&0x3f); bytes[2]=0x80|(c&0x3f); n=3; }
+        else { bytes[0]=0xf0|(c>>18); bytes[1]=0x80|((c>>12)&0x3f); bytes[2]=0x80|((c>>6)&0x3f); bytes[3]=0x80|(c&0x3f); n=4; }
+        if (used+n>=cap) return 0;
+        memcpy(out+used,bytes,n); used+=n;
     }
-    name[length]='\0';
-    if (name[0]=='.') return 0; /* includes "." and ".." plus dot-leading names */
-    if (length<5) return 0;
-    if (strcmp(name+length-4,".drt")!=0) return 0;
+    out[used]='\0';
     return 1;
 }
 
@@ -126,25 +123,29 @@ int atok_electronic_title_read(const atok_text *path,atok_text *out)
 {
     if (!out) return 0;
     *out=(atok_text){0};
-    char name[DRT_NAME_MAX+1];
-    if (!ascii_drt_basename(path,name,sizeof(name))) return 0;
+    if (!path || !path->data || path->length<2 || path->length>DRT_PATH_MAX || path->data[0]!='/') return 0;
 
     int dir=-1;
-    /* Walk from the filesystem root so the fixed absolute prefix cannot be
-       redirected by a symlink between validation and open. */
     dir=open("/",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if (dir<0) return 0;
-    for (size_t i=0;i<DRT_COMPONENT_COUNT;++i) {
-        int next=openat(dir,drt_components[i],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    size_t start=1;
+    while (start<path->length) {
+        size_t end=start;
+        while (end<path->length && path->data[end]!='/') ++end;
+        char component[DRT_COMPONENT_MAX*4+1];
+        if (!path_component_utf8(path->data+start,end-start,component,sizeof(component))) { close(dir); return 0; }
+        int leaf=end==path->length;
+        int flags=O_RDONLY|O_NOFOLLOW|O_CLOEXEC|(leaf?O_NONBLOCK:O_DIRECTORY);
+        int next=openat(dir,component,flags);
         int saved=errno;
         close(dir);
         if (next<0) { errno=saved; return 0; }
+        if (leaf) { dir=next; break; }
         dir=next;
+        start=end+1;
+        if (start==path->length) { close(dir); return 0; }
     }
-    int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
-    int saved=errno;
-    close(dir);
-    if (fd<0) { errno=saved; return 0; }
+    int fd=dir;
 
     struct stat st;
     if (fstat(fd,&st)<0 || !S_ISREG(st.st_mode) || st.st_size<(off_t)DRT_HEADER_SIZE) {
