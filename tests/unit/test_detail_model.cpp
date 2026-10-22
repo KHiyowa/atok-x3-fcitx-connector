@@ -46,6 +46,30 @@ int main()
     try { (void)renderMarkup(std::string("\xc0\xaf", 2)); }
     catch (const std::exception &) { invalidUtf8 = true; }
     assert(invalidUtf8);
+    // Entry containers are structure, not visible unsupported-tag messages.
+    auto contents=renderMarkup("<CONTENTS><EXT01>Synthetic first entry</EXT01>"
+        "<URL href=\"https://example.invalid/map\">Map</URL></CONTENTS>"
+        "<CONTENTS><EXT01>Synthetic second entry</EXT01>second body</CONTENTS>");
+    assert(!contents.unsupported);
+    assert(contents.html.find("unsupported: CONTENTS")==std::string::npos);
+    assert(contents.html.find("unsupported: /CONTENTS")==std::string::npos);
+    assert(contents.html.find("Synthetic first entry")<contents.html.find("Synthetic second entry"));
+    assert(contents.links.size()==1&&contents.links[0].kind==LinkKind::External);
+    assert(renderMarkup("<CONTENTS>unclosed").unsupported);
+    auto records=renderMarkup("<CONTENTS>first line\n<I2><A href=\"合成線　\">Railway</A></I2>"
+        "</CONTENTS><CONTENTS>second line</CONTENTS>");
+    assert(!records.unsupported);
+    assert(records.html.find("first line\n")!=std::string::npos);
+    assert(records.html.find("</div><div",records.html.find("Railway"))!=std::string::npos);
+    assert(records.links.size()==1&&records.links[0].kind==LinkKind::Dictionary);
+    assert(records.links[0].target=="合成線　");
+    assert(renderMarkup("<CONTENTS bogus=\"value\">text</CONTENTS>").unsupported);
+    assert(renderMarkup("<CONTENTS><I1>text</CONTENTS></I1>").unsupported);
+    // Variant references are dictionary anchors nested inside KWIC, not
+    // actionable homonym IDs or arbitrary markup in plain-text sections.
+    auto variant=renderMarkup("<EXT02><KWIC><A href=\"齋\">齋</A></KWIC></EXT02>");
+    assert(!variant.unsupported&&variant.links.size()==1);
+    assert(variant.links[0].kind==LinkKind::Dictionary&&variant.links[0].target=="齋");
 
     // This clock is injected: no sleep, event loop, or simulated End presses.
     Controller c;

@@ -12,11 +12,13 @@
 #include <QSocketNotifier>
 #include <QTextBrowser>
 #include <QTabBar>
+#include <QTimer>
 #include <QMetaObject>
 #include <QResizeEvent>
 #include <QScopedValueRollback>
 #include <QScreen>
 #include <QTextDocument>
+#include <QDesktopServices>
 #include <QUrl>
 #include <QVariant>
 #include <QVBoxLayout>
@@ -32,6 +34,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
 
@@ -84,6 +87,48 @@ private:
     QByteArray pending_;
     bool failed_=false;
     bool eof_=false;
+};
+
+// Nonblocking, bounded back-channel for viewer->engine navigation requests.
+// It writes only to the duplex helper socket duplicated onto stdin; the
+// process stdout is never used because fixtures use it for diagnostics.
+class ReverseWriter {
+public:
+    explicit ReverseWriter(int fd) : fd_(fd) {
+        const int flags=::fcntl(fd_,F_GETFL,0);
+        if(flags>=0) (void)::fcntl(fd_,F_SETFL,flags|O_NONBLOCK);
+        notifier_=new QSocketNotifier(fd_,QSocketNotifier::Write,qApp);
+        notifier_->setEnabled(false);
+        QObject::connect(notifier_,&QSocketNotifier::activated,notifier_,[this]{ flush(); });
+    }
+    ~ReverseWriter() { delete notifier_; }
+    bool send(const QJsonObject &object) {
+        const auto payload=QJsonDocument(object).toJson(QJsonDocument::Compact);
+        if(payload.isEmpty() || payload.size()>262144) return false;
+        const auto length=static_cast<std::uint32_t>(payload.size());
+        if(pending_.size()+payload.size()+4>262144) return false;
+        char header[4]={char(length>>24),char(length>>16),char(length>>8),char(length)};
+        pending_.append(header,4);
+        pending_.append(payload);
+        return flush();
+    }
+private:
+    bool flush() {
+        std::size_t budget=65536;
+        while(fd_>=0 && !pending_.isEmpty() && budget) {
+            const auto chunk=std::min<int>(pending_.size(),static_cast<int>(budget));
+            const auto n=::send(fd_,pending_.constData(),static_cast<std::size_t>(chunk),MSG_NOSIGNAL);
+            if(n<0 && errno==EINTR) continue;
+            if(n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) { notifier_->setEnabled(true); return true; }
+            if(n<=0) { pending_.clear(); notifier_->setEnabled(false); return false; }
+            pending_.remove(0,static_cast<int>(n)); budget-=static_cast<std::size_t>(n);
+        }
+        notifier_->setEnabled(!pending_.isEmpty());
+        return true;
+    }
+    int fd_=-1;
+    QByteArray pending_;
+    QSocketNotifier *notifier_=nullptr;
 };
 
 namespace {
@@ -143,6 +188,26 @@ bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits
 }
 std::string plainHtml(const QString &text) {
     return "<div style=\"white-space: pre-wrap\">"+text.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+}
+struct RenderedEntry { QString html; std::vector<atok::detail::Link> links; };
+// Render an ATOK electronic-dictionary body and rewrite the sequential
+// placeholder anchors into opaque per-render handles. The handle carries the
+// sender composition generation, a viewer-local render serial (so any earlier
+// handle is invalidated after a navigation response that keeps the sender
+// generation), the dictionary tab index and the link index.
+RenderedEntry renderAtokEntry(const QString &body,std::uint64_t generation,std::uint64_t serial,std::size_t tabIndex) {
+    auto rendered=atok::detail::renderMarkup(body.toUtf8().toStdString());
+    const auto gen=std::to_string(generation),ser=std::to_string(serial),tab=std::to_string(tabIndex);
+    for(std::size_t i=0;i<rendered.links.size();++i) {
+        const auto old="href=\"atok-link:"+std::to_string(i+1)+"\"";
+        const auto replacement="href=\"atok-link:"+gen+"-"+ser+"-"+tab+"-"+std::to_string(i+1)+"\"";
+        const auto pos=rendered.html.find(old);
+        if(pos!=std::string::npos) rendered.html.replace(pos,old.size(),replacement);
+    }
+    RenderedEntry out;
+    out.html=QString::fromUtf8(rendered.html.data(),static_cast<qsizetype>(rendered.html.size()));
+    out.links=std::move(rendered.links);
+    return out;
 }
 
 #if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
@@ -230,7 +295,15 @@ bool layerShellProtocolAdvertised()
 
 class Viewer final : public QWidget {
 public:
-    Viewer() {
+    // The external opener handles validated user-clicked http/https anchors.
+    // The navigation handler receives a structured `navigate` request when the
+    // user clicks an internal electronic-dictionary anchor (an A href inside
+    // the ATOK markup). Returns false when the handler declines the request.
+    using NavigationHandler = std::function<bool(const QJsonObject &)>;
+    explicit Viewer(std::function<bool(const QUrl &)> externalOpener = {},
+                    NavigationHandler navigationHandler = {})
+        : externalOpener_(std::move(externalOpener)), navigationHandler_(std::move(navigationHandler)) {
+        if (!externalOpener_) externalOpener_=[](const QUrl &url) { return QDesktopServices::openUrl(url); };
         traceEnabled_=atok::diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"),nullptr).detail;
         setWindowTitle(QStringLiteral("ATOK 同音語用例"));
         resize(280,420);
@@ -256,12 +329,16 @@ public:
         tabs_->setMinimumWidth(0);
         text_=new SafeBrowser(this); text_->setFocusPolicy(Qt::NoFocus);
         text_->setOpenLinks(false); text_->setOpenExternalLinks(false);
-        text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
         layout->addWidget(kind_); layout->addWidget(heading_); layout->addWidget(tabs_); layout->addWidget(text_);
-        connect(text_,&QTextBrowser::anchorClicked,this,[](const QUrl &){});
+        connect(text_,&QTextBrowser::anchorClicked,this,[this](const QUrl &url){ openRenderedLink(url); });
         connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
                 text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+                if(index<fullTitles_.size()) {
+                    setWindowTitle(fullTitles_[static_cast<std::size_t>(index)]);
+                    kind_->setText(fullTitles_[static_cast<std::size_t>(index)]);
+                }
             }
         });
         configureBackend();
@@ -279,6 +356,11 @@ public:
 #endif
         hide();
     }
+
+    // Installed only by the production helper entry point. Unit and capture
+    // harnesses inject their own handler (or none), keeping the navigation
+    // feature optional and fail-graceful.
+    void setNavigationHandler(NavigationHandler handler) { navigationHandler_=std::move(handler); }
 
     bool message(const QJsonObject &o) {
         auto reject=[this]() { hide(); return false; };
@@ -301,6 +383,11 @@ public:
             if (ordinal!=0) return reject();
             if (generation>=generation_) {
                 generation_=std::max(generation_,generation);
+                // A close boundary invalidates any outstanding traversal so a
+                // late navigation response cannot resurrect the window.
+                pendingNavigation_=false;
+                disarmNavigationTimeout();
+                clearMiss();
                 traceIdentity("hide","action",session,context,generation,ordinal,isVisible()?1:0,0);
                 hide();
             }
@@ -312,10 +399,12 @@ public:
                 tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
             return true;
         }
+        if(action=="navigation") return navigationResult(o);
         if (action!="display") return reject();
         if(session==0 || ordinal==0 || identityDictionary.isEmpty()) return reject();
         const auto tokenValue=o.value("token");
         if (!tokenValue.isString() || tokenValue.toString().isEmpty()) return reject();
+        const auto displayToken=tokenValue.toString();
         const auto formatValue=o.value("format");
         if (!formatValue.isString()) return reject();
         const auto format=formatValue.toString();
@@ -328,7 +417,10 @@ public:
         if (dictionaries.isEmpty() || dictionaries.size()>11) return reject();
         QStringList names;
         std::vector<QString> builtContents;
+        std::vector<std::vector<atok::detail::Link>> builtLinks;
+        std::vector<std::uint64_t> builtRevisions;
         std::vector<QString> ids;
+        auto nextRevision=renderSerial_;
         bool identityDictionaryFound=false;
         try {
             for (const auto &entry : dictionaries) {
@@ -343,6 +435,8 @@ public:
                     !boundedString(d.value("body"),262144,262144,body)) return reject();
                 if (ids.end()!=std::find(ids.begin(),ids.end(),id)) return reject();
                 ids.push_back(id); names.push_back(name);
+                const auto revision=++nextRevision;
+                builtRevisions.push_back(revision);
                 if(id==identityDictionary) identityDictionaryFound=true;
                 std::string html;
                 if (d.contains("sections")) {
@@ -370,8 +464,15 @@ public:
                     }
                 }
                 if (!d.contains("sections") && entryFormat=="plain") html=plainHtml(body);
-                else if (!d.contains("sections")) html=atok::detail::renderMarkup(body.toUtf8().toStdString()).html;
+                std::vector<atok::detail::Link> renderedLinks;
+                if (!d.contains("sections") && entryFormat=="atok") {
+                    auto rendered=renderAtokEntry(body,static_cast<std::uint64_t>(generation),
+                                                  revision,ids.size()-1);
+                    html=rendered.html.toUtf8().toStdString();
+                    renderedLinks=std::move(rendered.links);
+                }
                 builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
+                builtLinks.push_back(std::move(renderedLinks));
             }
         } catch (...) { return reject(); }
         if(!identityDictionaryFound) return reject();
@@ -388,7 +489,12 @@ public:
         const bool wasVisible=isVisible();
         // Commit only after the complete message validates and renders.
         generation_=generation;
+        renderSerial_=nextRevision;
+        tabRevisions_=std::move(builtRevisions);
         contents_=std::move(builtContents);
+        links_=std::move(builtLinks);
+        fullTitles_=names;
+        ids_=ids;
         while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
         for (const auto &name : names) {
             const int tab=tabs_->addTab(name);
@@ -400,7 +506,11 @@ public:
         tabs_->setVisible(names.size()>1);
         displaySession_=session; displayContext_=context; displayGeneration_=generation;
         displayOrdinal_=ordinal; displayDictionary_=identityDictionary;
-        kind_->setText(kind); heading_->setText(heading); text_->setHtml(contents_[static_cast<std::size_t>(identityIndex)]);
+        displayToken_=displayToken;
+        pendingNavigation_=false;
+        disarmNavigationTimeout();
+        clearMiss();
+        kind_->setText(fullTitles_[identityIndex]); heading_->setText(heading); text_->setHtml(contents_[static_cast<std::size_t>(identityIndex)]);
         // An already visible passive viewer only changes its contents. Showing
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the
@@ -413,6 +523,187 @@ public:
         return true;
     }
 private:
+    void openRenderedLink(const QUrl &url) {
+        if (!isVisible() || url.scheme()!=QStringLiteral("atok-link")) return;
+        const auto parts=url.toString().mid(QStringLiteral("atok-link:").size()).split('-');
+        if (parts.size()!=4) return;
+        bool ok1=false,ok2=false,ok3=false,ok4=false;
+        const auto gen=parts[0].toULongLong(&ok1);
+        const auto serial=parts[1].toULongLong(&ok2);
+        const auto tab=parts[2].toUInt(&ok3);
+        const auto index=parts[3].toUInt(&ok4);
+        if (!ok1 || !ok2 || !ok3 || !ok4 || gen!=static_cast<qulonglong>(generation_) ||
+            tab>=links_.size() || tab>=tabRevisions_.size() ||
+            serial!=static_cast<qulonglong>(tabRevisions_[tab]) ||
+            tab!=static_cast<uint>(tabs_->currentIndex()) || index==0 || index>links_[tab].size()) return;
+        const QString canonical=QStringLiteral("atok-link:%1-%2-%3-%4").arg(gen).arg(serial).arg(tab).arg(index);
+        if (url.toString(QUrl::FullyEncoded)!=canonical) return;
+        const auto &link=links_[tab][index-1];
+        if (link.kind==atok::detail::LinkKind::Dictionary) {
+            // Internal A anchors (including variants inside KWIC) travel over
+            // the authenticated helper channel, never through the URL opener.
+            navigate(link);
+            return;
+        }
+        if (link.kind!=atok::detail::LinkKind::External) return;
+        const QUrl target(QString::fromUtf8(link.target.data(),static_cast<qsizetype>(link.target.size())),QUrl::StrictMode);
+        const auto scheme=target.scheme().toLower();
+        const auto encodedTarget=target.toString(QUrl::FullyEncoded);
+        if (!target.isValid() || (scheme!="http" && scheme!="https") || target.host().isEmpty() ||
+            !target.userInfo().isEmpty() || encodedTarget.contains('\\')) return;
+        const auto decodedTarget=QUrl::fromPercentEncoding(target.toEncoded(QUrl::FullyEncoded)).toUtf8();
+        for (const auto ch : decodedTarget) {
+            const auto byte=static_cast<unsigned char>(ch);
+            if (byte<0x20 || byte==0x7f || ch=='\\') return;
+        }
+        for (const auto ch : link.target) if (static_cast<unsigned char>(ch)<0x20 || static_cast<unsigned char>(ch)==0x7f || ch=='\\') return;
+        externalOpener_(target);
+    }
+    // Emit the narrow navigate request for a user click on an internal
+    // dictionary anchor. One outstanding traversal exists at a time; a newer
+    // explicit click supersedes it with a fresh requestToken (the old response
+    // can no longer match), and a bounded timeout clears it if the engine
+    // rejects without answering. The word is sent verbatim (including a
+    // trailing U+3000); it is never trimmed or normalized.
+    void navigate(const atok::detail::Link &link) {
+        if (!navigationHandler_) return;
+        const int current=tabs_->currentIndex();
+        if(current<0 || static_cast<std::size_t>(current)>=ids_.size()) return;
+        const auto word=QString::fromUtf8(link.target.data(),static_cast<qsizetype>(link.target.size()));
+        if (word.isEmpty() || word.size()>256) return;
+        for (const auto unit : word) {
+            const auto c=unit.unicode();
+            if (c<=0x20 || c==0x7f || c=='\\' || c==':' || c=='/') return;
+        }
+        const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
+            {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
+            {"dictionaryId",ids_[static_cast<std::size_t>(current)]}};
+        const auto requestToken=QStringLiteral("nav-%1").arg(++navigationSerial_);
+        const QJsonObject action{{"version",1},{"action",QStringLiteral("navigate")},{"token",displayToken_},
+            {"requestToken",requestToken},{"identity",identity},{"word",word}};
+        if (!navigationHandler_(action)) return;
+        pendingNavigation_=true;
+        navToken_=displayToken_; navRequestToken_=requestToken; navWord_=word;
+        navSession_=displaySession_; navContext_=displayContext_;
+        navGeneration_=displayGeneration_; navOrdinal_=displayOrdinal_;
+        navDictionary_=ids_[static_cast<std::size_t>(current)];
+        armNavigationTimeout();
+    }
+    // Consume a navigation response only when it matches the outstanding
+    // action exactly: version, token, requestToken, identity (source
+    // dictionary), word, the unchanged sender generation and a still-visible
+    // window. Anything else is a no-op that must not consume the pending action
+    // (the engine can legitimately send a corrected response afterwards).
+    bool navigationResult(const QJsonObject &o) {
+        const auto identityValue=o.value("identity");
+        if (!identityValue.isObject()) return true;
+        const auto identity=identityValue.toObject();
+        double session=0,context=0,generation=0,ordinal=0;
+        if (!integerField(identity,"session",std::numeric_limits<std::uint32_t>::max(),session) ||
+            !integerField(identity,"contextGeneration",maxJsonInteger,context) ||
+            !integerField(identity,"compositionGeneration",maxJsonInteger,generation) ||
+            !integerField(identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return true;
+        QString identityDictionary,token,requestToken,word;
+        if (!boundedString(identity.value("dictionaryId"),256,256,identityDictionary) ||
+            !boundedString(o.value("token"),1024,1024,token) ||
+            !boundedString(o.value("requestToken"),1024,1024,requestToken) ||
+            !boundedString(o.value("word"),1024,1024,word)) return true;
+        const auto missValue=o.value("miss");
+        if (!missValue.isBool()) return true;
+        if (!pendingNavigation_ || !isVisible() || generation_!=navGeneration_ ||
+            session!=navSession_ || context!=navContext_ || generation!=navGeneration_ || ordinal!=navOrdinal_ ||
+            identityDictionary!=navDictionary_ || token!=navToken_ ||
+            requestToken!=navRequestToken_ || word!=navWord_) return true;
+        disarmNavigationTimeout();
+        pendingNavigation_=false;
+        // An engine-side cancellation (worker error or rejected traversal) is
+        // deliberately not a miss: clear only the pending action and keep the
+        // previously shown body/title untouched.
+        const auto cancelValue=o.value("cancel");
+        if (cancelValue.isBool() && cancelValue.toBool()) return true;
+        if (missValue.toBool()) { showMiss(); return true; }
+        const auto dictionaryValue=o.value("dictionary");
+        if (!dictionaryValue.isObject()) return true;
+        const auto dictionary=dictionaryValue.toObject();
+        QString id,name,body,format;
+        if (!boundedString(dictionary.value("id"),256,256,id) || id.isEmpty() ||
+            !boundedString(dictionary.value("name"),1024,256,name) || name.isEmpty() ||
+            !boundedString(dictionary.value("body"),262144,262144,body) ||
+            !boundedString(dictionary.value("format"),32,32,format) || format!=QStringLiteral("atok")) return true;
+        int index=-1;
+        for (std::size_t i=0;i<ids_.size();++i) if (ids_[i]==id) { index=static_cast<int>(i); break; }
+        const bool append=index<0;
+        if (append && ids_.size()>=11) return true;
+        RenderedEntry rendered;
+        std::uint64_t revision=0;
+        try {
+            revision=++renderSerial_;
+            rendered=renderAtokEntry(body,static_cast<std::uint64_t>(generation_),
+                revision,append?ids_.size():static_cast<std::size_t>(index));
+        } catch (...) { return true; }
+        if (append) {
+            index=static_cast<int>(ids_.size());
+            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back();
+            tabRevisions_.push_back(revision);
+            const int tab=tabs_->addTab(name);
+            tabs_->setTabToolTip(tab,name);
+        } else {
+            tabRevisions_[static_cast<std::size_t>(index)]=revision;
+        }
+        contents_[static_cast<std::size_t>(index)]=rendered.html;
+        links_[static_cast<std::size_t>(index)]=std::move(rendered.links);
+        fullTitles_[static_cast<std::size_t>(index)]=name;
+        ids_[static_cast<std::size_t>(index)]=id;
+        tabs_->setTabText(index,name);
+        tabs_->setTabToolTip(index,name);
+        static_cast<CompactTabBar *>(tabs_)->setFullTitles(fullTitles_);
+        tabs_->setVisible(fullTitles_.size()>1);
+        tabs_->setCurrentIndex(index);
+        // Only the resolved dictionary identity changes; the candidate
+        // heading, homonym sections and window geometry stay untouched.
+        displayDictionary_=id;
+        kind_->setText(name);
+        text_->setHtml(contents_[static_cast<std::size_t>(index)]);
+        setWindowTitle(name);
+        clearMiss();
+        return true;
+    }
+    // A bounded timeout keeps one unanswered traversal from permanently
+    // disabling the navigation feature. The viewer never retries by itself.
+    void armNavigationTimeout() {
+        if (!navigationTimer_) {
+            navigationTimer_=new QTimer(this);
+            navigationTimer_->setSingleShot(true);
+            navigationTimer_->setInterval(4000);
+            connect(navigationTimer_,&QTimer::timeout,this,[this]{ pendingNavigation_=false; });
+        }
+        navigationTimer_->start();
+    }
+    void disarmNavigationTimeout() { if (navigationTimer_) navigationTimer_->stop(); }
+    // A miss is explicitly non-modal: no new tab, browser, title change or
+    // substitution of the previously shown body. The status label is created
+    // lazily so ordinary displays keep the original label set and geometry.
+    void showMiss() {
+        if (!miss_) {
+            if (auto *layout=static_cast<QVBoxLayout *>(this->layout())) {
+                miss_=new QLabel(this);
+                miss_->setTextFormat(Qt::PlainText);
+                miss_->setFocusPolicy(Qt::NoFocus);
+                miss_->setWordWrap(true);
+                miss_->setMinimumWidth(0);
+                layout->addWidget(miss_);
+            }
+        }
+        if (miss_) {
+            miss_->setText(QStringLiteral("該当する項目がありません"));
+            miss_->setVisible(isVisible());
+        }
+        if (text_) text_->setToolTip(QStringLiteral("該当する項目がありません"));
+    }
+    void clearMiss() {
+        if (text_) text_->setToolTip(QString());
+        if (miss_) miss_->hide();
+    }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     void startPlacementReceiver() {
         auto bus=std::make_unique<atok::detail::PlacementBus>(this);
@@ -558,6 +849,7 @@ protected:
     // alive so the next valid display can reveal the same window again.
     void closeEvent(QCloseEvent *event) override {
         event->accept();
+        pendingNavigation_=false;
         hide();
     }
 private:
@@ -630,6 +922,23 @@ private:
     QTabBar *tabs_=nullptr;
     QTextBrowser *text_=nullptr;
     std::vector<QString> contents_;
+    std::vector<std::vector<atok::detail::Link>> links_;
+    std::function<bool(const QUrl &)> externalOpener_;
+    NavigationHandler navigationHandler_;
+    QStringList fullTitles_;
+    std::vector<QString> ids_;
+    // Viewer-local monotonic render revision counter. Each tab stores the
+    // revision of its currently rendered contents, so a navigation update
+    // invalidates only that tab's older handles while untouched tabs stay
+    // clickable even though the sender generation is unchanged.
+    std::uint64_t renderSerial_=0;
+    std::vector<std::uint64_t> tabRevisions_;
+    std::uint64_t navigationSerial_=0;
+    bool pendingNavigation_=false;
+    QString displayToken_,navToken_,navRequestToken_,navWord_,navDictionary_;
+    double navSession_=0,navContext_=0,navGeneration_=0,navOrdinal_=0;
+    QLabel *miss_=nullptr;
+    QTimer *navigationTimer_=nullptr;
     double generation_=0;
     double displaySession_=0,displayContext_=0,displayGeneration_=0,displayOrdinal_=0;
     QString displayDictionary_;
@@ -655,6 +964,12 @@ int main(int argc,char **argv) {
     // normal shutdown path for the helper.
     app.setQuitOnLastWindowClosed(false);
     Viewer viewer;
+    // The helper shares one duplex socket with the engine (dup2 onto stdin).
+    // Navigation requests travel back on that same fd; the process stdout is
+    // left to the caller. On a plain pipe/regular stdin the write fails and the
+    // navigation feature degrades to disabled without affecting input.
+    ReverseWriter reverseWriter(STDIN_FILENO);
+    viewer.setNavigationHandler([&reverseWriter](const QJsonObject &action){ return reverseWriter.send(action); });
     const int flags=::fcntl(STDIN_FILENO,F_GETFL,0);
     if (flags<0 || ::fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK)<0) return 2;
     FrameReader reader([&viewer](const QJsonObject &message){return viewer.message(message);});

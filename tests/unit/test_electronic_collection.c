@@ -10,6 +10,9 @@
 static host_session fixture;
 static unsigned char reply_data[2048];
 static uint32_t reply_size;
+static uint32_t reply_type;
+static const atok_text *search_word;
+static int search_calls,search_fault;
 static int fault, selected, calls;
 static int ensure_calls, select_calls, empty_select_paths, last_select_index;
 static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
@@ -26,7 +29,8 @@ host_session *host_slot(int index) { return index==0?&fixture:NULL; }
 uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
 void wire_put(unsigned char *p,uint32_t n) {p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n) {
-    (void)fd;assert(type==108&&req==42&&sid==7&&n<=sizeof(reply_data));
+    (void)fd;assert((type==108||type==109)&&req==42&&sid==7&&n<=sizeof(reply_data));
+    reply_type=type;
     memcpy(reply_data,data,n);reply_size=n;return 0;
 }
 static IMText txt(UTFCHAR *s,unsigned n) {
@@ -44,10 +48,27 @@ static void publish(void) {
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,8,values,5,strings};
     assert(atok_adapter_instruction(&fixture.ui,IMM_AUX_DRAW_2,&aux)==1);
     UTFCHAR body[]={'b','o','d','y',(UTFCHAR)('A'+selected)};
-    IMText bodies[]={txt(word,1),txt(empty,0),txt(empty,0),txt(body,5)};
+    IMText heading=search_word?txt(search_word->data,search_word->length):txt(word,1);
+    IMText bodies[]={heading,txt(empty,0),txt(empty,0),txt(body,search_fault==4?0:5)};
     int body_values[]={7,4,(int)0x8c100004u,0,0,-1,1};
     aux=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,7,body_values,4,bodies};
     assert(atok_adapter_instruction(&fixture.ui,IMM_AUX_DRAW_2,&aux)==1);
+}
+int host_basic_dictionary_search(uint32_t sid,uint32_t ordinal,uint32_t seq,IMText *word) {
+    assert(sid==7&&ordinal==1&&seq&&word&&word->encoding==UTF16_CODESET);
+    assert(search_word&&word->char_length==search_word->length);
+    assert(!memcmp(word->text.utf_chars,search_word->data,word->char_length*sizeof(UTFCHAR)));
+    ++search_calls;
+    if(search_fault==3)return 0; /* No fresh notification is not a hit. */
+    unsigned metadata_before=fixture.ui.electronic_metadata_revision;
+    if(search_fault==8)logical_enabled[1]=0;
+    selected=1;publish(); /* Reorders paths, resolves in another dictionary. */
+    if(search_fault==1)output(&fixture,ATOK_COMMIT,NULL);
+    if(search_fault==2)++fixture.ui.ordinal;
+    if(search_fault==5)fixture.ui.electronic_heading.data[0]^=1;
+    if(search_fault==6)fixture.ui.electronic_metadata_revision=metadata_before;
+    if(search_fault==7)fixture.ui.electronic_paths[fixture.ui.electronic_selected].data[0]='c';
+    return 0;
 }
 int host_basic_dictionary_prepare(uint32_t sid,uint32_t ordinal,uint32_t seq) {
     assert(sid==7&&ordinal==1&&seq);++calls;selected=0;publish();
@@ -92,6 +113,7 @@ static void base_reset(void) {
     logical_empty_path[0]=logical_empty_path[1]=0;
     logical_enabled[0]=logical_enabled[1]=1;
     recover_titles=0;recovery_reads=0;
+    search_word=NULL;search_calls=search_fault=0;reply_type=0;
 }
 static void expect_only_second(void) {
     assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
@@ -201,6 +223,51 @@ int main(void) {
     assert(dictionary_reply(&fixture,1)==0);
     assert(select_calls==1&&ensure_calls==1);
     expect_only_second();
+    /* A click traverses without prepare/collection resetting the headword.
+       Stable public ids follow path identity through metadata reordering. */
+    base_reset();assert(dictionary_reply(&fixture,1)==0);
+    UTFCHAR target_units[]={0x7d00,0x3000};atok_text target={target_units,2};
+    search_word=&target;reply_size=0;
+    int previous_calls=calls,previous_ensure=ensure_calls;
+    assert(dictionary_search_reply(&fixture,1,"electronic:0",&target)==0);
+    assert(search_calls==1&&reply_type==109&&calls==previous_calls&&ensure_calls==previous_ensure);
+    assert(wire_u32(reply_data)==1&&wire_u32(reply_data+4)==1);
+    size_t search_offset=8;
+    assert(wire_u32(reply_data+search_offset)==2);search_offset+=4;
+    assert(reply_data[search_offset]==0x7d&&reply_data[search_offset+1]==0&&
+           reply_data[search_offset+2]==0x30&&reply_data[search_offset+3]==0);search_offset+=4;
+    expect_text(&search_offset,"electronic:1");expect_text(&search_offset,"B");expect_text(&search_offset,"bodyB");
+    assert(search_offset==reply_size);
+    /* Chained traversal accepts the previously resolved dictionary id. */
+    assert(dictionary_search_reply(&fixture,1,"electronic:1",&target)==0&&search_calls==2);
+    for(int mode=1;mode<=3;++mode) {
+        base_reset();assert(dictionary_reply(&fixture,1)==0);search_word=&target;
+        search_fault=mode;reply_size=0;
+        assert(dictionary_search_reply(&fixture,1,"electronic:0",&target)<0&&reply_size==0);
+    }
+    for(int mode=5;mode<=8;++mode) {
+        base_reset();assert(dictionary_reply(&fixture,1)==0);search_word=&target;
+        search_fault=mode;reply_size=0;
+        assert(dictionary_search_reply(&fixture,1,"electronic:0",&target)<0&&reply_size==0);
+    }
+    base_reset();assert(dictionary_reply(&fixture,1)==0);search_word=&target;search_fault=4;reply_size=0;
+    assert(dictionary_search_reply(&fixture,1,"electronic:0",&target)==0&&reply_type==109);
+    search_offset=16;expect_text(&search_offset,"");expect_text(&search_offset,"");expect_text(&search_offset,"");
+    assert(search_offset==reply_size);
+    base_reset();assert(dictionary_reply(&fixture,1)==0);search_word=&target;reply_size=0;
+    assert(dictionary_search_reply(&fixture,2,"electronic:0",&target)<0&&search_calls==0&&reply_size==0);
+    assert(dictionary_search_reply(&fixture,1,"electronic:9",&target)<0&&search_calls==0);
+    UTFCHAR invalid_units[]={0xd800,0,':','/','\\',' ',0x7f};
+    for(size_t i=0;i<sizeof(invalid_units)/sizeof(invalid_units[0]);++i) {
+        atok_text invalid={&invalid_units[i],1};search_word=&invalid;
+        assert(dictionary_search_reply(&fixture,1,"electronic:0",&invalid)<0&&search_calls==0);
+    }
+    /* Capturing disabled metadata for stable provider routing does not publish
+       that slot as a clickable source. Never alias a new path onto a known id. */
+    base_reset();logical_enabled[0]=0;assert(dictionary_reply(&fixture,1)==0);
+    search_word=&target;reply_size=0;
+    assert(dictionary_search_reply(&fixture,1,"electronic:0",&target)<0&&search_calls==0);
+    assert(dictionary_search_reply(&fixture,1,"electronic:1",&target)==0&&search_calls==1);
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

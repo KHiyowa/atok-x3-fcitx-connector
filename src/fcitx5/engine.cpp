@@ -8,12 +8,15 @@
 #include <fcitx-utils/misc.h>
 #include <fcitx/statusarea.h>
 #include <fcitx-config/iniparser.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <string_view>
+#include <vector>
 
 #ifndef ATOK_DEFAULT_GUI_LAUNCHER
 #define ATOK_DEFAULT_GUI_LAUNCHER "/usr/lib/atokx3/atokx3-tool.py"
@@ -64,6 +67,68 @@ bool ipcDiagnostic() {
 // Accuracy 1 us keeps the deadline exact; the unit fixtures measure the same
 // native cadence instead of a shorter test-only delay.
 constexpr uint64_t kNativeSelectionDelayUsec=1500000;
+// Canonical exported electronic-dictionary identity: "electronic:" followed by
+// one decimal slot digit (the worker currently assigns 0..9 from the
+// dictionary path, never from a slot index).
+bool canonicalElectronicDictionaryId(const std::string &id) {
+    static const std::string prefix="electronic:";
+    if(id.size()!=prefix.size()+1 || id.rfind(prefix,0)!=0) return false;
+    const char digit=id.back();
+    return digit>='0' && digit<='9';
+}
+// Verbatim internal-link target: 1..256 UTF-16 code units with no C0 ASCII,
+// space, DEL, backslash, colon or slash. A trailing U+3000 is data, not
+// padding, so nothing is trimmed or normalized.
+bool navigationWordUnits(const std::string &word,uint32_t &units) {
+    units=0;
+    for(std::size_t i=0;i<word.size();) {
+        const unsigned char c=static_cast<unsigned char>(word[i]);
+        uint32_t cp=0; int n=0;
+        if(c<0x80){cp=c;n=1;} else if(c>=0xc2&&c<=0xdf){cp=c&0x1f;n=2;}
+        else if(c>=0xe0&&c<=0xef){cp=c&0x0f;n=3;} else if(c>=0xf0&&c<=0xf4){cp=c&0x07;n=4;}
+        else return false;
+        if(i+std::size_t(n)>word.size()) return false;
+        for(int j=1;j<n;++j) {
+            const unsigned char cc=static_cast<unsigned char>(word[i+std::size_t(j)]);
+            if((cc&0xc0)!=0x80) return false;
+            cp=(cp<<6)|(cc&0x3f);
+        }
+        i+=std::size_t(n);
+        if(cp<=0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
+        units+=cp>=0x10000 ? 2u : 1u;
+        if(units>256) return false;
+    }
+    return units>=1;
+}
+bool appendUtf16Text(Bytes &out,const std::string &utf8) {
+    std::vector<uint16_t> codeUnits;
+    for(std::size_t i=0;i<utf8.size();) {
+        const unsigned char c=static_cast<unsigned char>(utf8[i]);
+        uint32_t cp=0; int n=0;
+        if(c<0x80){cp=c;n=1;} else if(c>=0xc2&&c<=0xdf){cp=c&0x1f;n=2;}
+        else if(c>=0xe0&&c<=0xef){cp=c&0x0f;n=3;} else if(c>=0xf0&&c<=0xf4){cp=c&0x07;n=4;}
+        else return false;
+        if(i+std::size_t(n)>utf8.size()) return false;
+        for(int j=1;j<n;++j) {
+            const unsigned char cc=static_cast<unsigned char>(utf8[i+std::size_t(j)]);
+            if((cc&0xc0)!=0x80) return false;
+            cp=(cp<<6)|(cc&0x3f);
+        }
+        i+=std::size_t(n);
+        if(cp==0) return false;
+        if(cp<0x10000) codeUnits.push_back(static_cast<uint16_t>(cp));
+        else {
+            cp-=0x10000;
+            codeUnits.push_back(static_cast<uint16_t>(0xd800+(cp>>10)));
+            codeUnits.push_back(static_cast<uint16_t>(0xdc00+(cp&0x3ff)));
+        }
+        if(codeUnits.size()>32768) return false;
+    }
+    if(codeUnits.empty()) return false;
+    put(out,uint32_t(codeUnits.size()));
+    for(auto unit:codeUnits) { out.push_back(uint8_t(unit>>8)); out.push_back(uint8_t(unit)); }
+    return true;
+}
 std::string snapshotPageKey(const SnapshotData &state) {
     std::string key=std::to_string(state.pageStart)+":"+std::to_string(state.total)+":"+
         std::to_string(state.candidates.size())+":";
@@ -227,7 +292,10 @@ Engine::Engine(fcitx::Instance *instance)
             detailBridge_.reset();
             traceDetail("helper",DetailReason::HelperUnavailable);
             FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled";
-        } else traceDetail("helper",DetailReason::HelperStarted);
+        } else {
+            detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
+            traceDetail("helper",DetailReason::HelperStarted);
+        }
     }
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
@@ -458,6 +526,9 @@ void Engine::clearDetailFetch() {
     detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
     pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
     dictionaryRequestId_=0;
+    // Any accepted input/lookup/hide/focus boundary abandons an in-flight
+    // traversal too. Its late reply must never resurrect or replace content.
+    clearDictionarySearch();
     detailEnsuring_=false; detailEnsureSnapshotSeen_=false;
     latestSnapshotValid_=false;
     detailQueryPending_=false; detailQueryRetries_=0;
@@ -475,6 +546,7 @@ void Engine::hideDetail(DetailReason reason) {
     dictionaryAvailabilityLastPage_.clear();
     detailEnsureSent_=false;
     detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym";
+    detailDisplayDictionaryIds_.clear();
 }
 void Engine::failDetailClosed(DetailReason reason) {
     traceDetail("fail_closed",reason);
@@ -490,6 +562,7 @@ void Engine::failDetailClosed(DetailReason reason) {
     clearDetailFetch();
     detailEnsureSent_=false;
     detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym";
+    detailDisplayDictionaryIds_.clear();
 }
 void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
                          uint32_t ordinal, uint64_t generation, uint64_t ticket) {
@@ -545,6 +618,7 @@ void Engine::syncDetailFeature() {
         return;
     }
     detailBridge_=std::move(bridge);
+    detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
     traceDetail("helper",DetailReason::HelperStarted);
 }
 void Engine::scheduleDetailRetry() {
@@ -669,6 +743,106 @@ void Engine::requestDictionaryAvailability() {
         dictionaryAvailabilityPending_=false;
         dictionaryAvailabilityPendingPage_.clear();
         dictionaryAvailabilityLastPage_.clear();
+    }
+}
+void Engine::clearDictionarySearch() {
+    dictionarySearchPending_=false;
+    dictionarySearchTicket_=0;
+    dictionarySearchEpoch_=0;
+    dictionarySearchContextGeneration_=0;
+    dictionarySearchGeneration_=0;
+    dictionarySearchSession_=0;
+    dictionarySearchOrdinal_=0;
+    dictionarySearchRequestId_=0;
+    dictionarySearchReplyOrdinal_=0;
+    dictionarySearchReplySeen_=false;
+    dictionarySearchMiss_=false;
+    dictionarySearchWord_.clear();
+    dictionarySearchSourceId_.clear();
+    dictionarySearchToken_.clear();
+    dictionarySearchRequestToken_.clear();
+    pendingDictionarySearchEntry_=DictionaryEntry{};
+    pendingDictionarySearchHeadword_=Text{};
+}
+void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
+    detailDisplayDictionaryIds_.clear();
+    for(const auto &entry:entries) detailDisplayDictionaryIds_.push_back(entry.id.utf8);
+    if(includeHomonym) detailDisplayDictionaryIds_.push_back("homonym");
+}
+void Engine::sendNavigationCancel() {
+    // An engine-side rejection is not a miss: tell the waiting viewer to clear
+    // its pending action without substituting or re-showing old content.
+    if(!dictionarySearchPending_ || !detailBridge_ || !detailBridge_->enabled()) return;
+    DetailNavigationResult result;
+    result.token=dictionarySearchToken_;
+    result.requestToken=dictionarySearchRequestToken_;
+    result.session=dictionarySearchSession_;
+    result.contextGeneration=dictionarySearchContextGeneration_;
+    result.compositionGeneration=dictionarySearchGeneration_;
+    result.ordinal=dictionarySearchOrdinal_;
+    result.dictionaryId=dictionarySearchSourceId_;
+    result.word=dictionarySearchWord_;
+    result.miss=false;
+    result.cancel=true;
+    if(!detailBridge_->navigationResult(result))
+        traceDictionary("nav_cancel_write_failed",0,dictionarySearchOrdinal_,0,0,0,dictionarySearchTicket_);
+}
+void Engine::navigationAction(const DetailNavigationAction &action) {
+    // The optional detail feature may already be gone; a late click is ignored.
+    if(!detailBridge_ || !detailBridge_->enabled()) return;
+    // One explicit traversal at a time. A click while a request is in flight is
+    // ignored; the viewer's bounded timeout/supersede keeps future clicks live.
+    if(dictionarySearchPending_) return;
+    if(!detailDisplayed_ || !active_ || resetChecking_ || !created_ || !session_ ||
+       !context_.get() || !context_.get()->hasFocus()) return;
+    if(client_.busy()) return;
+    if(!latestSnapshotValid_ || !latestSnapshot_.visible || !latestSnapshot_.focused ||
+       !latestSnapshot_.ordinal) return;
+    // Complete identity: the source tab must belong to the display that is
+    // still shown, and the ordinal must still be the focused candidate. An
+    // obsolete ordinal or unrelated generation is ignored without disabling
+    // the helper.
+    if(action.session!=session_) return;
+    if(action.contextGeneration!=detailContextGeneration_) return;
+    if(action.compositionGeneration!=detailDisplayGeneration_) return;
+    if(action.token!=std::to_string(detailDisplayGeneration_)) return;
+    if(action.ordinal!=detailDisplayOrdinal_ || action.ordinal!=latestSnapshot_.ordinal) return;
+    if(action.ordinal>65535) return;
+    // Only canonical exported electronic ids are searchable sources.
+    if(!canonicalElectronicDictionaryId(action.dictionaryId)) return;
+    const bool known=std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),
+                               action.dictionaryId)!=detailDisplayDictionaryIds_.end();
+    if(!known) return;
+    uint32_t units=0;
+    if(!navigationWordUnits(action.word,units)) return;
+    Bytes payload=integers({1,action.ordinal});
+    if(!appendUtf16Text(payload,action.dictionaryId) || !appendUtf16Text(payload,action.word)) return;
+    if(payload.size()>MaxFrame-16) return;
+    const auto ticket=++navigationSerial_;
+    dictionarySearchPending_=true;
+    dictionarySearchTicket_=ticket;
+    dictionarySearchEpoch_=epoch_;
+    dictionarySearchContextGeneration_=action.contextGeneration;
+    dictionarySearchGeneration_=action.compositionGeneration;
+    dictionarySearchSession_=action.session;
+    dictionarySearchOrdinal_=action.ordinal;
+    dictionarySearchRequestId_=0;
+    dictionarySearchReplyOrdinal_=0;
+    dictionarySearchReplySeen_=false;
+    dictionarySearchMiss_=false;
+    dictionarySearchWord_=action.word;
+    dictionarySearchSourceId_=action.dictionaryId;
+    dictionarySearchToken_=action.token;
+    dictionarySearchRequestToken_=action.requestToken;
+    pendingDictionarySearchEntry_=DictionaryEntry{};
+    pendingDictionarySearchHeadword_=Text{};
+    Request search{SearchDictionary,session_,std::move(payload),epoch_};
+    search.internal=true;
+    search.auxTag=ticket;
+    traceDictionary("nav_issued",0,action.ordinal,0,0,0,ticket);
+    if(!client_.enqueue(std::move(search))) {
+        traceDictionary("nav_queue_failed",0,action.ordinal,0,0,0,ticket);
+        clearDictionarySearch();
     }
 }
 void Engine::maybeQueryDetail(const Request &q) {
@@ -1195,6 +1369,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                                                 pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
                         detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=pendingDetail_.ordinal;
                         detailDisplayDictionary_="homonym";
+                        retainDisplayedDictionaries({},true);
                     }
                     // Keep request identity until the optional dictionary transaction
                     // finishes; stale checks continue to use this ticket.
@@ -1247,6 +1422,9 @@ void Engine::reply(const Request &q, const Reply &r) {
                 detailDisplayDictionary_="homonym";
             }
             if(hasDetail && hasDictionaries) detailDisplayDictionary_="homonym";
+            if(hasDictionaries && hasDetail) retainDisplayedDictionaries(pendingDictionaries_.entries,true);
+            else if(hasDictionaries) retainDisplayedDictionaries(pendingDictionaries_.entries,false);
+            else retainDisplayedDictionaries({},true);
             detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=detailExpectedOrdinal_;
             traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
                         detailExpectedOrdinal_,detailTicket_,detailTicket_);
@@ -1297,6 +1475,100 @@ void Engine::reply(const Request &q, const Reply &r) {
                                 hasDictionaryEntries ? dictionaryEntries : 0,
                                 replySeen ? 1 : 0,r.code,ticket);
             if(!detailDisplayed_) { detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; pendingDictionaries_=DictionariesData{}; dictionaryQueryActive_=false; }
+            return;
+        }
+        return;
+    }
+    if(q.type==SearchDictionary) {
+        if(!detailBridge_ || !detailBridge_->enabled()) { clearDictionarySearch(); return; }
+        const bool ticketMatches=dictionarySearchPending_ && q.auxTag && q.auxTag==dictionarySearchTicket_ &&
+            q.epoch==dictionarySearchEpoch_ && q.session==dictionarySearchSession_;
+        if(r.type==Snapshot) {
+            // Only this transaction's own lifecycle snapshot may close the
+            // window; unrelated session snapshots are ignored.
+            if(ticketMatches && r.session==session_ && epoch_==dictionarySearchEpoch_ && active_ &&
+               !resetChecking_ && context_.get() && context_.get()->hasFocus()) {
+                if(!r.state.visible || r.state.candidates.empty()) hideDetail(DetailReason::SnapshotHidden);
+                else if(!r.state.focused) hideDetail(DetailReason::SnapshotUnfocused);
+            }
+            return;
+        }
+        if(!ticketMatches) {
+            // A newer input/lookup/hide/focus boundary already dropped this
+            // traversal. A late reply is metadata only and never resurrects.
+            traceDictionary("nav_stale",r.request,dictionarySearchOrdinal_,0,
+                            dictionarySearchReplySeen_?1:0,r.code,0);
+            return;
+        }
+        if(r.type==Commit || r.type==Forward) { failDetailClosed(DetailReason::ReplySideEffect); return; }
+        if(r.type==Error) {
+            traceDictionary("nav_error",r.request,dictionarySearchOrdinal_,0,
+                            dictionarySearchReplySeen_?1:0,r.code,dictionarySearchTicket_);
+            sendNavigationCancel();
+            clearDictionarySearch();
+            return;
+        }
+        if(r.type==DictionarySearchReply) {
+            if(dictionarySearchReplySeen_ || !r.request) { clearDictionarySearch(); return; }
+            dictionarySearchRequestId_=r.request;
+            dictionarySearchReplyOrdinal_=r.dictionarySearch.ordinal;
+            dictionarySearchReplySeen_=true;
+            pendingDictionarySearchHeadword_=r.dictionarySearch.headword;
+            pendingDictionarySearchEntry_=r.dictionarySearch.entry;
+            traceDictionary("nav_reply",r.request,r.dictionarySearch.ordinal,1,1,0,dictionarySearchTicket_);
+            return;
+        }
+        if(r.type==Done) {
+            const bool ok=dictionarySearchReplySeen_ && r.request==dictionarySearchRequestId_ && r.code==0;
+            // Re-validate the displayed identity after the worker transaction;
+            // input/focus changes during the round trip drop the result.
+            const bool current=session_==dictionarySearchSession_ && epoch_==dictionarySearchEpoch_ &&
+                detailContextGeneration_==dictionarySearchContextGeneration_ &&
+                detailDisplayGeneration_==dictionarySearchGeneration_ &&
+                detailDisplayed_ && active_ && !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
+                latestSnapshotValid_ && latestSnapshot_.visible && latestSnapshot_.focused &&
+                latestSnapshot_.ordinal==dictionarySearchOrdinal_;
+            if(!ok || !current) {
+                traceDictionary("nav_drop",r.request,dictionarySearchOrdinal_,0,ok?1:0,r.code,dictionarySearchTicket_);
+                if(!ok) sendNavigationCancel();
+                clearDictionarySearch();
+                return;
+            }
+            const auto &entry=pendingDictionarySearchEntry_;
+            const bool miss=entry.id.utf8.empty();
+            const bool echo=pendingDictionarySearchHeadword_.utf8==dictionarySearchWord_;
+            const bool ordinalOk=dictionarySearchReplyOrdinal_==dictionarySearchOrdinal_;
+            const bool entryOk=miss ? (entry.name.utf8.empty() && entry.body.utf8.empty()) :
+                canonicalElectronicDictionaryId(entry.id.utf8);
+            if(!echo || !ordinalOk || !entryOk) {
+                traceDictionary("nav_invalid",r.request,dictionarySearchOrdinal_,0,1,0,dictionarySearchTicket_);
+                sendNavigationCancel();
+                clearDictionarySearch();
+                return;
+            }
+            DetailNavigationResult result;
+            result.token=dictionarySearchToken_;
+            result.requestToken=dictionarySearchRequestToken_;
+            result.session=dictionarySearchSession_;
+            result.contextGeneration=dictionarySearchContextGeneration_;
+            result.compositionGeneration=dictionarySearchGeneration_;
+            result.ordinal=dictionarySearchOrdinal_;
+            result.dictionaryId=dictionarySearchSourceId_;
+            result.word=dictionarySearchWord_;
+            result.miss=miss;
+            if(!miss) { result.id=entry.id.utf8; result.name=entry.name.utf8; result.body=entry.body.utf8; }
+            const bool sent=detailBridge_->navigationResult(result);
+            traceDictionary(miss?"nav_miss":"nav_hit",r.request,dictionarySearchOrdinal_,
+                            miss?0:1,1,0,dictionarySearchTicket_);
+            if(sent && !miss) {
+                // The resolved tab becomes selectable for a further traversal;
+                // the engine never re-queries by itself.
+                detailDisplayDictionary_=entry.id.utf8;
+                if(std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),entry.id.utf8)==
+                   detailDisplayDictionaryIds_.end())
+                    detailDisplayDictionaryIds_.push_back(entry.id.utf8);
+            }
+            clearDictionarySearch();
             return;
         }
         return;
@@ -1439,7 +1711,14 @@ void Engine::reply(const Request &q, const Reply &r) {
             hideDetail(DetailReason::Commit);
         }
     } else if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && ic && active_ && ic->hasFocus() && r.state.focused) {
-        if (q.type!=State) { latestSnapshot_=r.state; latestSnapshotValid_=true; }
+        if (q.type!=State) {
+            latestSnapshot_=r.state; latestSnapshotValid_=true;
+            // A schema-1/flagless snapshot rebuilds the candidate list without
+            // the electronic marker. Do not let the page dedupe suppress the
+            // fresh availability read that restores it.
+            if (r.state.detailFlags.empty() && !r.state.candidates.empty())
+                dictionaryAvailabilityLastPage_.clear();
+        }
         fcitx::Text text;
         if (!r.state.preedit.utf8.empty()) {
             auto &state=r.state;

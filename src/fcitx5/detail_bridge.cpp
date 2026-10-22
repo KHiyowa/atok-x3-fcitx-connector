@@ -2,7 +2,9 @@
 #include "detail_bridge.h"
 #include "trace_flags.h"
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -16,11 +18,13 @@
 #include <thread>
 #include <chrono>
 #include <unistd.h>
+#include <utility>
 
 extern char **environ;
 namespace atok {
 namespace {
 constexpr size_t MaxQueued = 512 * 1024;
+constexpr size_t MaxReverseFrame = 262144;
 // Opt-in, metadata-only transport diagnostics.  This is independent of the
 // engine's display/reason trace and never includes frame JSON, title, body,
 // paths or queued payload.
@@ -92,9 +96,318 @@ std::string frame(const std::string &json) {
     out.push_back(char(n>>24)); out.push_back(char(n>>16)); out.push_back(char(n>>8)); out.push_back(char(n));
     out+=json; return out;
 }
+
+// ---- Bounded strict JSON reader for viewer->engine navigation requests ----
+// fcitx-utils does not ship a JSON parser and the addon must not depend on Qt.
+// This reader supports exactly the JSON grammar needed by the flat navigate
+// object (including one nested identity object), rejects invalid UTF-8,
+// duplicate keys, trailing data, excessive nesting and NUL; every failure is
+// fail-closed by the caller.
+struct JsonValue {
+    enum class Type { Null, Bool, Number, String, Object, Array } type=Type::Null;
+    bool boolean=false;
+    double number=0;
+    // Original numeric lexeme. Identity fields must be exact nonnegative
+    // integer digits, never a fraction/exponent rounded to an integer.
+    std::string lexeme;
+    std::string text;
+    std::vector<std::pair<std::string,JsonValue>> members;
+    std::vector<JsonValue> elements;
+    const JsonValue *find(const std::string &key) const {
+        for (const auto &member : members) if (member.first==key) return &member.second;
+        return nullptr;
+    }
+};
+bool validUtf8(const std::string &s) {
+    for (std::size_t i=0;i<s.size();) {
+        const unsigned char c=static_cast<unsigned char>(s[i]);
+        const int n = c<0x80 ? 1 : (c>=0xc2&&c<=0xdf ? 2 : (c>=0xe0&&c<=0xef ? 3 : (c>=0xf0&&c<=0xf4 ? 4 : 0)));
+        if (!n || i+std::size_t(n)>s.size()) return false;
+        if (n>1) {
+            const unsigned char c1=static_cast<unsigned char>(s[i+1]);
+            if ((c1&0xc0)!=0x80) return false;
+            if (n==3 && c==0xe0 && c1<0xa0) return false;
+            if (n==3 && c==0xed && c1>=0xa0) return false;
+            if (n==4 && c==0xf0 && c1<0x90) return false;
+            if (n==4 && c==0xf4 && c1>=0x90) return false;
+            for (int j=2;j<n;++j)
+                if ((static_cast<unsigned char>(s[i+j])&0xc0)!=0x80) return false;
+        }
+        i+=std::size_t(n);
+    }
+    return true;
+}
+class JsonParser {
+public:
+    explicit JsonParser(const std::string &input) : in_(input) {}
+    bool parse(JsonValue &out) {
+        skip();
+        if (!value(out,0)) return false;
+        skip();
+        return pos_==in_.size();
+    }
+private:
+    // Work is bounded before any schema check: the navigate request needs only
+    // two small objects, strings and exact integers, so unknown fields cannot
+    // buy an unbounded tree or a quadratic duplicate-key scan inside a valid
+    // 262 KiB frame.
+    static constexpr std::size_t maxNodes=128;
+    static constexpr std::size_t maxMembers=16;
+    static constexpr std::size_t maxArrayElements=32;
+    std::size_t nodes_=0;
+    void skip() {
+        while (pos_<in_.size()) {
+            const char c=in_[pos_];
+            if (c==' '||c=='\t'||c=='\r'||c=='\n') ++pos_;
+            else break;
+        }
+    }
+    static void appendUtf8(std::string &out,std::uint32_t cp) {
+        if (cp<0x80) out.push_back(char(cp));
+        else if (cp<0x800) { out.push_back(char(0xc0|(cp>>6))); out.push_back(char(0x80|(cp&0x3f))); }
+        else if (cp<0x10000) { out.push_back(char(0xe0|(cp>>12))); out.push_back(char(0x80|((cp>>6)&0x3f))); out.push_back(char(0x80|(cp&0x3f))); }
+        else { out.push_back(char(0xf0|(cp>>18))); out.push_back(char(0x80|((cp>>12)&0x3f))); out.push_back(char(0x80|((cp>>6)&0x3f))); out.push_back(char(0x80|(cp&0x3f))); }
+    }
+    bool hex4(std::uint32_t &value) {
+        if (pos_+4>in_.size()) return false;
+        value=0;
+        for (int i=0;i<4;++i) {
+            const char c=in_[pos_++];
+            value<<=4;
+            if (c>='0'&&c<='9') value|=std::uint32_t(c-'0');
+            else if (c>='a'&&c<='f') value|=std::uint32_t(c-'a'+10);
+            else if (c>='A'&&c<='F') value|=std::uint32_t(c-'A'+10);
+            else return false;
+        }
+        return true;
+    }
+    bool string(std::string &out) {
+        if (pos_>=in_.size() || in_[pos_]!='"') return false;
+        ++pos_; out.clear();
+        while (pos_<in_.size()) {
+            const unsigned char c=static_cast<unsigned char>(in_[pos_]);
+            if (c=='"') { ++pos_; return true; }
+            if (c<0x20) return false;
+            if (c=='\\') {
+                ++pos_;
+                if (pos_>=in_.size()) return false;
+                const char e=in_[pos_++];
+                switch (e) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/': out.push_back('/'); break;
+                case 'b': out.push_back('\b'); break;
+                case 'f': out.push_back('\f'); break;
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                case 'u': {
+                    std::uint32_t cp=0;
+                    if (!hex4(cp)) return false;
+                    if (cp>=0xd800 && cp<=0xdbff) {
+                        if (pos_+6>in_.size() || in_[pos_]!='\\' || in_[pos_+1]!='u') return false;
+                        pos_+=2;
+                        std::uint32_t low=0;
+                        if (!hex4(low) || low<0xdc00 || low>0xdfff) return false;
+                        cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+                    } else if (cp>=0xdc00 && cp<=0xdfff) return false;
+                    if (cp==0) return false;
+                    appendUtf8(out,cp);
+                    break;
+                }
+                default: return false;
+                }
+                continue;
+            }
+            const int n = c<0x80 ? 1 : (c>=0xc2&&c<=0xdf ? 2 : (c>=0xe0&&c<=0xef ? 3 : (c>=0xf0&&c<=0xf4 ? 4 : 0)));
+            if (!n || pos_+std::size_t(n)>in_.size()) return false;
+            if (n>1) {
+                const unsigned char c1=static_cast<unsigned char>(in_[pos_+1]);
+                if ((c1&0xc0)!=0x80) return false;
+                if (n==3 && c==0xe0 && c1<0xa0) return false;
+                if (n==3 && c==0xed && c1>=0xa0) return false;
+                if (n==4 && c==0xf0 && c1<0x90) return false;
+                if (n==4 && c==0xf4 && c1>=0x90) return false;
+                for (int j=2;j<n;++j)
+                    if ((static_cast<unsigned char>(in_[pos_+j])&0xc0)!=0x80) return false;
+            }
+            out.append(in_,pos_,std::size_t(n));
+            pos_+=std::size_t(n);
+        }
+        return false;
+    }
+    bool number(JsonValue &out) {
+        const auto start=pos_;
+        if (pos_<in_.size() && in_[pos_]=='-') ++pos_;
+        if (pos_>=in_.size()) return false;
+        if (in_[pos_]=='0') ++pos_;
+        else if (in_[pos_]>='1' && in_[pos_]<='9') { while (pos_<in_.size() && std::isdigit(static_cast<unsigned char>(in_[pos_]))) ++pos_; }
+        else return false;
+        if (pos_<in_.size() && in_[pos_]=='.') {
+            ++pos_;
+            if (pos_>=in_.size() || !std::isdigit(static_cast<unsigned char>(in_[pos_]))) return false;
+            while (pos_<in_.size() && std::isdigit(static_cast<unsigned char>(in_[pos_]))) ++pos_;
+        }
+        if (pos_<in_.size() && (in_[pos_]=='e' || in_[pos_]=='E')) {
+            ++pos_;
+            if (pos_<in_.size() && (in_[pos_]=='+' || in_[pos_]=='-')) ++pos_;
+            if (pos_>=in_.size() || !std::isdigit(static_cast<unsigned char>(in_[pos_]))) return false;
+            while (pos_<in_.size() && std::isdigit(static_cast<unsigned char>(in_[pos_]))) ++pos_;
+        }
+        if (pos_-start>32) return false;
+        const auto token=in_.substr(start,pos_-start);
+        char *end=nullptr;
+        const double parsed=std::strtod(token.c_str(),&end);
+        if (!end || *end!='\0' || !std::isfinite(parsed)) return false;
+        out.type=JsonValue::Type::Number; out.number=parsed; out.lexeme=token;
+        return true;
+    }
+    bool array(JsonValue &out,int depth) {
+        out.type=JsonValue::Type::Array; ++pos_; skip();
+        if (pos_<in_.size() && in_[pos_]==']') { ++pos_; return true; }
+        for (;;) {
+            if (out.elements.size()>=maxArrayElements) return false;
+            JsonValue element;
+            if (!value(element,depth+1)) return false;
+            out.elements.push_back(std::move(element));
+            skip();
+            if (pos_>=in_.size()) return false;
+            if (in_[pos_]==',') { ++pos_; continue; }
+            if (in_[pos_]==']') { ++pos_; return true; }
+            return false;
+        }
+    }
+    bool object(JsonValue &out,int depth) {
+        out.type=JsonValue::Type::Object; ++pos_; skip();
+        if (pos_<in_.size() && in_[pos_]=='}') { ++pos_; return true; }
+        for (;;) {
+            if (out.members.size()>=maxMembers) return false;
+            skip();
+            std::string key;
+            if (!string(key)) return false;
+            for (const auto &member : out.members) if (member.first==key) return false;
+            skip();
+            if (pos_>=in_.size() || in_[pos_]!=':') return false;
+            ++pos_;
+            JsonValue member;
+            if (!value(member,depth+1)) return false;
+            out.members.emplace_back(std::move(key),std::move(member));
+            skip();
+            if (pos_>=in_.size()) return false;
+            if (in_[pos_]==',') { ++pos_; continue; }
+            if (in_[pos_]=='}') { ++pos_; return true; }
+            return false;
+        }
+    }
+    bool value(JsonValue &out,int depth) {
+        if (depth>8 || ++nodes_>maxNodes) return false;
+        skip();
+        if (pos_>=in_.size()) return false;
+        const char c=in_[pos_];
+        if (c=='{') return object(out,depth);
+        if (c=='[') return array(out,depth);
+        if (c=='"') { out.type=JsonValue::Type::String; return string(out.text); }
+        if (in_.compare(pos_,4,"true")==0) { pos_+=4; out.type=JsonValue::Type::Bool; out.boolean=true; return true; }
+        if (in_.compare(pos_,5,"false")==0) { pos_+=5; out.type=JsonValue::Type::Bool; out.boolean=false; return true; }
+        if (in_.compare(pos_,4,"null")==0) { pos_+=4; out.type=JsonValue::Type::Null; return true; }
+        return number(out);
+    }
+    const std::string &in_;
+    std::size_t pos_=0;
+};
+
+constexpr std::uint64_t exactJsonIntegerMax=9007199254740991ULL; // 2^53-1
+// Identity numbers must be exact nonnegative integer lexemes. A fraction or
+// exponent is never rounded to an integer; a sign or leading zero is not
+// canonical. Overflow is rejected before conversion.
+bool jsonInteger(const JsonValue &object,const char *key,std::uint64_t maximum,std::uint64_t &out) {
+    const auto *member=object.find(key);
+    if (!member || member->type!=JsonValue::Type::Number) return false;
+    const auto &text=member->lexeme;
+    if (text.empty() || text.size()>16) return false;
+    if (text.size()>1 && text.front()=='0') return false;
+    std::uint64_t value=0;
+    for(char c:text) {
+        if (c<'0' || c>'9') return false;
+        const auto digit=std::uint64_t(c-'0');
+        if (value>(maximum-digit)/10) return false;
+        value=value*10+digit;
+    }
+    out=value;
+    return true;
+}
+bool jsonStringField(const JsonValue &object,const char *key,std::size_t maxBytes,std::string &out) {
+    const auto *member=object.find(key);
+    if (!member || member->type!=JsonValue::Type::String || member->text.size()>maxBytes) return false;
+    out=member->text; return true;
+}
+// The target is the href payload verbatim: 1..256 UTF-16 code units, no trim,
+// but no C0 ASCII, space, DEL, backslash, colon or slash (the same narrowed
+// constraints already applied to internal dictionary anchors).
+bool navigationWord(const std::string &word,std::uint32_t &units) {
+    units=0;
+    for (std::size_t i=0;i<word.size();) {
+        const unsigned char c=static_cast<unsigned char>(word[i]);
+        std::uint32_t cp=0; int n=0;
+        if (c<0x80) { cp=c; n=1; }
+        else if (c>=0xc2&&c<=0xdf) { cp=c&0x1f; n=2; }
+        else if (c>=0xe0&&c<=0xef) { cp=c&0x0f; n=3; }
+        else if (c>=0xf0&&c<=0xf4) { cp=c&0x07; n=4; }
+        else return false;
+        if (i+std::size_t(n)>word.size()) return false;
+        for (int j=1;j<n;++j) {
+            const unsigned char cc=static_cast<unsigned char>(word[i+std::size_t(j)]);
+            if ((cc&0xc0)!=0x80) return false;
+            cp=(cp<<6)|(cc&0x3f);
+        }
+        i+=std::size_t(n);
+        if (cp<=0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
+        units+=cp>=0x10000 ? 2u : 1u;
+        if (units>256) return false;
+    }
+    return units>=1;
+}
+bool canonicalElectronicDictionaryId(const std::string &id) {
+    static const std::string prefix="electronic:";
+    if (id.size()!=prefix.size()+1 || id.rfind(prefix,0)!=0) return false;
+    const char digit=id.back();
+    return digit>='0' && digit<='9';
+}
+bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
+    if (root.type!=JsonValue::Type::Object) return false;
+    const auto *version=root.find("version");
+    const auto *action=root.find("action");
+    if (!version || version->type!=JsonValue::Type::Number || version->number!=1) return false;
+    if (!action || action->type!=JsonValue::Type::String || action->text!="navigate") return false;
+    if (!jsonStringField(root,"token",1024,out.token) || out.token.empty()) return false;
+    if (!jsonStringField(root,"requestToken",1024,out.requestToken) || out.requestToken.empty()) return false;
+    if (!jsonStringField(root,"word",16384,out.word) || out.word.empty()) return false;
+    std::uint32_t units=0;
+    if (!navigationWord(out.word,units)) return false;
+    const auto *identity=root.find("identity");
+    if (!identity || identity->type!=JsonValue::Type::Object) return false;
+    std::uint64_t session=0,context=0,generation=0,ordinal=0;
+    if (!jsonInteger(*identity,"session",std::numeric_limits<std::uint32_t>::max(),session) ||
+        !jsonInteger(*identity,"contextGeneration",exactJsonIntegerMax,context) ||
+        !jsonInteger(*identity,"compositionGeneration",exactJsonIntegerMax,generation) ||
+        !jsonInteger(*identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return false;
+    if (!jsonStringField(*identity,"dictionaryId",1024,out.dictionaryId) || out.dictionaryId.empty()) return false;
+    if (!canonicalElectronicDictionaryId(out.dictionaryId)) return false;
+    // A zero session/ordinal or an out-of-range ordinal cannot address a real
+    // displayed candidate. Ordinal 2 stays valid here so the engine can ignore
+    // an obsolete traversal without the bridge disabling the helper.
+    if (session==0 || ordinal==0 || ordinal>65535) return false;
+    out.session=static_cast<std::uint32_t>(session);
+    out.contextGeneration=static_cast<std::uint64_t>(context);
+    out.compositionGeneration=static_cast<std::uint64_t>(generation);
+    out.ordinal=static_cast<std::uint32_t>(ordinal);
+    return true;
+}
 }
 struct DetailBridge::Impl {
     fcitx::EventLoop &loop; int fd=-1; pid_t pid=-1; size_t sent=0; std::string pending;
+    std::string readPending;
+    NavigationHandler navigationHandler;
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
     bool start(const std::string &path) {
@@ -118,23 +431,28 @@ struct DetailBridge::Impl {
             traceBridge("launch","nonblock_failed",errno);
             close(pair[0]); pid=child; disable("nonblock_failed",errno); return false;
         }
-        fd=pair[0]; pid=child;
-        io=loop.addIOEvent(fd,{fcitx::IOEventFlag::Out,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err},
+        fd=pair[0]; pid=child; readPending.clear();
+        io=loop.addIOEvent(fd,{fcitx::IOEventFlag::In,fcitx::IOEventFlag::Out,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err},
             [this](fcitx::EventSourceIO *,int,fcitx::IOEventFlags flags) {
+                const bool in=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::In});
                 const bool hup=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::Hup});
                 const bool err=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::Err});
+                if (in && !readAvailable()) return true;
+                if (fd<0) return true;
                 if (hup || err) {
                     disable(err ? "err" : "hup",0,(hup ? 1 : 0)|(err ? 2 : 0));
                     return true;
                 }
                 flush(); return true;
             });
+        refresh();
         traceBridge("launch","started");
         return true;
     }
     void refresh() {
         if (!io || fd<0) return;
-        auto flags=fcitx::IOEventFlags{fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err};
+        // The socket is duplex: the parent always mirrors the child's stdin.
+        auto flags=fcitx::IOEventFlags{fcitx::IOEventFlag::In,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err};
         if (!pending.empty()) flags|=fcitx::IOEventFlag::Out;
         io->setEvents(flags);
     }
@@ -163,6 +481,75 @@ struct DetailBridge::Impl {
         }
         if (sent==pending.size()) { pending.clear(); sent=0; }
         refresh();
+    }
+    // Read bounded reverse frames from the same duplex socket. The caller (the
+    // parent) is the only writer of display frames; the child writes at most
+    // one small navigate request per display. Each frame is strictly validated
+    // before the handler runs. Any malformed or oversized input disables only
+    // the optional detail feature.
+    bool readAvailable() {
+        std::size_t budget=65536;
+        char buffer[4096];
+        while (fd>=0 && budget) {
+            const auto n=::read(fd,buffer,sizeof buffer);
+            if (n>0) {
+                if (readPending.size()+std::size_t(n)>MaxReverseFrame+4) {
+                    disable("read_overflow"); return false;
+                }
+                readPending.append(buffer,std::size_t(n));
+                budget-=std::min<std::size_t>(budget,std::size_t(n));
+                if (!drainFrames()) return false;
+                continue;
+            }
+            if (n==0) {
+                if (!readPending.empty()) { disable("read_eof_partial"); return false; }
+                disable("read_eof"); return false;
+            }
+            if (errno==EINTR) continue;
+            if (errno==EAGAIN || errno==EWOULDBLOCK) break;
+            disable("read_failed",errno); return false;
+        }
+        return fd>=0;
+    }
+    bool drainFrames() {
+        while (readPending.size()>=4) {
+            const auto *p=reinterpret_cast<const unsigned char *>(readPending.data());
+            const std::uint32_t length=(std::uint32_t(p[0])<<24)|(std::uint32_t(p[1])<<16)|
+                (std::uint32_t(p[2])<<8)|p[3];
+            if (length==0 || length>MaxReverseFrame) { disable("read_frame_length"); return false; }
+            if (readPending.size()<std::size_t(length)+4) break;
+            const auto payload=readPending.substr(4,length);
+            readPending.erase(0,std::size_t(length)+4);
+            if (!validUtf8(payload)) { disable("read_utf8"); return false; }
+            JsonValue root;
+            JsonParser parser(payload);
+            if (!parser.parse(root)) { disable("read_json"); return false; }
+            DetailNavigationAction action;
+            if (!decodeNavigation(root,action)) { disable("read_schema"); return false; }
+            if (navigationHandler) navigationHandler(action);
+            if (fd<0) return false;
+        }
+        return true;
+    }
+    bool navigationResult(const DetailNavigationResult &result) {
+        if (fd<0) return false;
+        const auto token=jsonString(result.token), request=jsonString(result.requestToken);
+        const auto word=jsonString(result.word), dictionaryId=jsonString(result.dictionaryId);
+        const auto id=jsonString(result.id), name=jsonString(result.name), body=jsonString(result.body);
+        if (token.empty() || request.empty() || word.empty() || dictionaryId.empty() ||
+            id.empty() || name.empty() || body.empty()) { traceBridge("frame","invalid"); return false; }
+        std::string json="{\"version\":1,\"action\":\"navigation\",\"token\":"+token+
+            ",\"requestToken\":"+request+",\"identity\":{\"session\":"+std::to_string(result.session)+
+            ",\"contextGeneration\":"+std::to_string(result.contextGeneration)+
+            ",\"compositionGeneration\":"+std::to_string(result.compositionGeneration)+
+            ",\"ordinal\":"+std::to_string(result.ordinal)+",\"dictionaryId\":"+dictionaryId+
+            "},\"word\":"+word+",\"miss\":"+(result.miss ? "true" : "false")+
+            (result.cancel ? ",\"cancel\":true" : "")+
+            ",\"dictionary\":{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+body+"}}";
+        auto framed=frame(json);
+        if (framed.empty()) { traceBridge("frame","invalid"); return false; }
+        send(std::move(framed));
+        return fd>=0;
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,const std::string &body) {
         auto t=jsonString(title), b=jsonString(body);
@@ -219,7 +606,7 @@ struct DetailBridge::Impl {
         traceBridge("stop",reason,error,flags);
         if (io) io->setEnabled(false);
         if (fd>=0) close(fd);
-        fd=-1; pending.clear(); sent=0;
+        fd=-1; pending.clear(); sent=0; readPending.clear();
         if (pid>0) { auto child=pid; pid=-1; reapLater(child); }
     }
     ~Impl() {
@@ -230,6 +617,8 @@ DetailBridge::DetailBridge(fcitx::EventLoop &loop):impl_(std::make_unique<Impl>(
 DetailBridge::~DetailBridge()=default;
 bool DetailBridge::start(const std::string &path) { return impl_->start(path); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
+void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navigationHandler=std::move(handler); }
+bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v) { impl_->display(s,c,g,o,t,b,d,h,v); }

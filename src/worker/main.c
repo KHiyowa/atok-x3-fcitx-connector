@@ -422,6 +422,9 @@ static const char *type_name(uint32_t type)
     case W_GET_DETAIL: return "GET_DETAIL";
     case W_ENSURE_DETAIL: return "ENSURE_DETAIL";
     case W_QUERY_DICTIONARIES: return "QUERY_DICTIONARIES";
+    case W_SEARCH_DICTIONARY: return "SEARCH_DICTIONARY";
+    case W_DICTIONARIES_REPLY: return "DICTIONARIES_REPLY";
+    case W_DICTIONARY_SEARCH_REPLY: return "DICTIONARY_SEARCH_REPLY";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -556,6 +559,87 @@ static int text_equal(const atok_text *a,const atok_text *b)
     return a&&b&&a->length==b->length&&(!a->length||
            (a->data&&b->data&&!memcmp(a->data,b->data,a->length*sizeof(UTFCHAR))));
 }
+/* Explicit-link words are one visible word: ASCII space and controls are
+ * rejected, and no path/markup delimiter may cross. U+3000 is data. */
+static int valid_search_word(const atok_text *t)
+{
+    if(!t||t->length<1||t->length>256||!t->data||!valid_wire_text(t)) return 0;
+    for(size_t i=0;i<t->length;i++) {
+        uint32_t c=t->data[i];
+        if(c<=0x20||c==0x7f||c=='\\'||c==':'||c=='/') return 0;
+    }
+    return 1;
+}
+/* Stable public dictionary ids for explicit link traversal. A successful
+ * Query19 records the initial metadata paths (including disabled slots) so a
+ * later notification reorder cannot renumber the public electronic:N ids. The
+ * candidate hash pins the snapshot to the page it was captured for. */
+#define DICTIONARY_IDENTITY_MAX 10
+static atok_text dictionary_identity[HOST_SESSIONS][DICTIONARY_IDENTITY_MAX];
+static uint64_t dictionary_identity_hash[HOST_SESSIONS];
+static int dictionary_identity_count[HOST_SESSIONS];
+/* Bit i is set only for ids actually exported by the last successful Query19
+ * or resolved by a successful 109 hit. Disabled metadata paths are captured
+ * for provider routing but are never clickable sources. */
+static uint32_t dictionary_identity_published[HOST_SESSIONS];
+static int dictionary_identity_slot(const host_session *s)
+{
+    if(!s) return -1;
+    for(int i=0;i<HOST_SESSIONS;i++) if(host_slot(i)==s) return i;
+    return -1;
+}
+static void dictionary_identity_clear(int slot)
+{
+    if(slot<0||slot>=HOST_SESSIONS) return;
+    for(int i=0;i<DICTIONARY_IDENTITY_MAX;i++) {
+        free(dictionary_identity[slot][i].data);
+        dictionary_identity[slot][i]=(atok_text){0};
+    }
+    dictionary_identity_count[slot]=0;
+    dictionary_identity_hash[slot]=0;
+    dictionary_identity_published[slot]=0;
+}
+static void dictionary_identity_capture(int slot,const atok_text *paths,int count,uint64_t hash,
+                                        uint32_t published)
+{
+    if(slot<0||slot>=HOST_SESSIONS) return;
+    for(int i=0;i<DICTIONARY_IDENTITY_MAX;i++) {
+        free(dictionary_identity[slot][i].data);
+        dictionary_identity[slot][i]=(atok_text){0};
+    }
+    dictionary_identity_count[slot]=count<DICTIONARY_IDENTITY_MAX?count:DICTIONARY_IDENTITY_MAX;
+    for(int i=0;i<dictionary_identity_count[slot];i++) {
+        if(!paths[i].length||!valid_wire_text(&paths[i])) continue;
+        dictionary_identity[slot][i].data=malloc(paths[i].length*sizeof(UTFCHAR));
+        if(!dictionary_identity[slot][i].data) { dictionary_identity_clear(slot); return; }
+        memcpy(dictionary_identity[slot][i].data,paths[i].data,paths[i].length*sizeof(UTFCHAR));
+        dictionary_identity[slot][i].length=paths[i].length;
+    }
+    dictionary_identity_hash[slot]=hash;
+    dictionary_identity_published[slot]=published&((1u<<DICTIONARY_IDENTITY_MAX)-1u);
+}
+static uint32_t dictionary_identity_published_mask(int slot)
+{
+    return slot>=0&&slot<HOST_SESSIONS?dictionary_identity_published[slot]:0;
+}
+static const atok_text *dictionary_identity_path(int slot,int index)
+{
+    if(slot<0||slot>=HOST_SESSIONS||index<0||index>=dictionary_identity_count[slot]) return NULL;
+    return dictionary_identity[slot][index].length?&dictionary_identity[slot][index]:NULL;
+}
+static int dictionary_identity_index(int slot,const atok_text *path)
+{
+    if(slot<0||slot>=HOST_SESSIONS) return -1;
+    for(int i=0;i<dictionary_identity_count[slot];i++)
+        if(dictionary_identity[slot][i].length&&text_equal(&dictionary_identity[slot][i],path)) return i;
+    return -1;
+}
+static int parse_electronic_id(const char *id,int *index)
+{
+    if(!id||strncmp(id,"electronic:",11)||id[11]<'0'||id[11]>'9'||id[12]) return 0;
+    *index=id[11]-'0';
+    return 1;
+}
 static void dictionary_diag_error(const atok_adapter *a,const char *stage,uint32_t emitted)
 {
     if(!electronic_diag_enabled()) return;
@@ -607,7 +691,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
     unsigned char *payload=NULL;
     int failure=-1;
     int detail_restore_needed=0;
-    uint32_t emitted=0;
+    uint32_t emitted=0,emitted_mask=0;
     int count=atok_adapter_electronic_count(a);
     if(count<0||count>10) {
         dictionary_diag_error(a,"count",0);
@@ -708,6 +792,7 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
         n+=put_text(payload+n,ident.data,ident.length);
         n+=put_text(payload+n,name->data,name->length);
         n+=put_text(payload+n,body->data,body->length);
+        emitted_mask|=1u<<i;
         ++emitted;
     }
     if(original_path.length) {
@@ -745,6 +830,9 @@ static int dictionary_reply(host_session *s,uint32_t ordinal)
     /* The engine interaction is intentionally ephemeral; the IPC exposes only
        copied title/name/body text and never the raw product path. */
     wire_put(payload+count_offset,emitted);
+    /* Pin public ids to the initial metadata paths, not the post-restore
+       ordering. A later candidate change invalidates them through the hash. */
+    dictionary_identity_capture(dictionary_identity_slot(s),paths,count,before,emitted_mask);
     send_message(W_DICTIONARIES_REPLY,s->id,payload,(uint32_t)n);
     dictionary_diag_ok(a->electronic_count,emitted);
     free(payload);
@@ -757,6 +845,91 @@ bad:
     free(payload);
     free(original_path.data);
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return failure;
+}
+/* Explicit internal-link traversal. The LE resolves the word itself; this
+ * worker only forwards the fixed BasicAux search shape, proves that the
+ * candidate state and both revisions are fresh, and maps the resolving path
+ * back to its previously published stable id. It never prepares, selects or
+ * ensures a detail on its own, and any COMMIT/FORWARD is suppressed. */
+static int dictionary_search_reply(host_session *s,uint32_t ordinal,const char *sourceId,const atok_text *word)
+{
+    if(!s) return -2;
+    atok_adapter *a=&s->ui;
+    if(!ordinary_session(s->id)||!a->focused||!a->visible||a->total<=0||
+       a->ordinal!=(int)ordinal||a->page_count<=0||a->page_count>9||
+       a->page_start<0||a->page_start>a->total||a->page_count>a->total-a->page_start||
+       a->page_ordinal<=0||a->page_ordinal>a->page_count||
+       a->ordinal!=a->page_start+a->page_ordinal) return -2;
+    if(!valid_search_word(word)) return -2;
+    int source_index=-1;
+    int slot=dictionary_identity_slot(s);
+    if(slot<0||!parse_electronic_id(sourceId,&source_index)) return -2;
+    /* Disabled/never-exported metadata paths are routing identities only and
+       must not become clickable sources. */
+    if(!(dictionary_identity_published_mask(slot)&(1u<<source_index))||
+       !dictionary_identity_path(slot,source_index)) return -2;
+    const uint64_t before=detail_state_hash(a);
+    if(dictionary_identity_hash[slot]!=before) return -2;
+    unsigned mr=a->electronic_metadata_revision,br=a->electronic_body_revision;
+    uint32_t seq=(uint32_t)(request_id?request_id:1);
+    IMText text={.encoding=UTF16_CODESET,.char_length=word->length};
+    text.text.utf_chars=word->data;
+    dictionary_query_in_progress=1;dictionary_query_output_seen=0;
+    int rc=host_basic_dictionary_search(s->id,ordinal,seq,&text);
+    dictionary_query_in_progress=0;
+    if(dictionary_query_output_seen) return -2;
+    if(rc<0) return -1;
+    if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||a->ordinal!=(int)ordinal) return -2;
+    if(a->electronic_metadata_revision==mr||a->electronic_body_revision==br) return -1;
+    if(!text_equal(&a->electronic_heading,word)) return -1;
+    const atok_text *body=atok_adapter_electronic_body(a);
+    if(!body||!valid_wire_text(body)) return -1;
+    atok_text recovered_name={0};
+    const atok_text *name=NULL;
+    int resolved=-1;
+    if(body->length) {
+        int selected=a->electronic_selected;
+        if(selected<0||selected>=a->electronic_count) return -1;
+        /* A hit may only come from a provider the LE currently reports as raw
+           enabled; a cached non-empty name/body must not hide a disabled slot. */
+        if(!atok_adapter_electronic_raw_enabled(a,selected)) return -1;
+        const atok_text *resolved_path=atok_adapter_electronic_path(a,selected);
+        if(!resolved_path||!resolved_path->length||!valid_wire_text(resolved_path)) return -1;
+        name=atok_adapter_electronic_name(a,selected);
+        if(!name||!name->length) {
+            if(recover_electronic_title(&recovered_name,resolved_path)) name=&recovered_name;
+        }
+        if(!name||!name->length||!valid_wire_text(name)) { free(recovered_name.data); return -1; }
+        /* Initial metadata captures every configured path. A resolved path
+           outside that set is unknown: fail closed instead of aliasing another
+           dictionary's stable id onto it. */
+        resolved=dictionary_identity_index(slot,resolved_path);
+        if(resolved<0) { free(recovered_name.data); return -1; }
+    }
+    unsigned char payload[WIRE_MAX-16];
+    size_t n=0;
+    wire_put(payload+n,1);n+=4;
+    wire_put(payload+n,ordinal);n+=4;
+    n+=put_text(payload+n,word->data,word->length);
+    if(body->length) {
+        char idbuf[32]; int idn=snprintf(idbuf,sizeof(idbuf),"electronic:%d",resolved);
+        if(idn<=0||(size_t)idn>=sizeof(idbuf)) { free(recovered_name.data); return -1; }
+        UTFCHAR idunits[32]; for(int i=0;i<idn;i++) idunits[i]=(unsigned char)idbuf[i];
+        n+=put_text(payload+n,idunits,(size_t)idn);
+        n+=put_text(payload+n,name->data,name->length);
+        n+=put_text(payload+n,body->data,body->length);
+    } else {
+        n+=put_text(payload+n,NULL,0);
+        n+=put_text(payload+n,NULL,0);
+        n+=put_text(payload+n,NULL,0);
+    }
+    send_message(W_DICTIONARY_SEARCH_REPLY,s->id,payload,(uint32_t)n);
+    /* Only a successful hit publishes the resolved provider as a future
+       clickable source. A miss leaves prior published ids untouched so old
+       body links remain valid after a failed traversal. */
+    if(body->length) dictionary_identity_published[slot]|=1u<<resolved;
+    free(recovered_name.data);
+    return 0;
 }
 static int detail_reply(host_session *s)
 {
@@ -1267,6 +1440,40 @@ done:
     free(storage); free(texts); free(integers); aux_wire_values_free(values,ns);
     return result;
 }
+/* Wire-level shape of an explicit traversal request. This is validated here
+ * as well as in the client encoder; the worker never trusts a payload that
+ * could carry an AUX command, index or raw path. */
+static int search_request_parse(const unsigned char *p,uint32_t n,uint32_t *ordinal,
+                                char *source,size_t source_cap,atok_text *word,
+                                UTFCHAR *units,size_t unit_cap)
+{
+    if(!p||n<8||wire_u32(p)!=1) return -1;
+    uint32_t ord=wire_u32(p+4);
+    if(ord<1||ord>65535) return -1;
+    size_t off=8;
+    if(n-off<4) return -1;
+    uint32_t sl=wire_u32(p+off);off+=4;
+    if(sl!=12||sl+1>source_cap||(size_t)sl*2>n-off) return -1;
+    for(uint32_t i=0;i<sl;i++) {
+        uint32_t c=((uint32_t)p[off]<<8)|p[off+1];off+=2;
+        if(c<0x21||c>0x7e) return -1;
+        source[i]=(char)c;
+    }
+    source[sl]=0;
+    int index=0;
+    if(!parse_electronic_id(source,&index)) return -1;
+    if(n-off<4) return -1;
+    uint32_t wl=wire_u32(p+off);off+=4;
+    if(wl<1||wl>256||wl>unit_cap||(size_t)wl*2>n-off) return -1;
+    for(uint32_t i=0;i<wl;i++) {
+        units[i]=(UTFCHAR)(((uint32_t)p[off]<<8)|p[off+1]);off+=2;
+    }
+    if(off!=n) return -1;
+    word->data=units;word->length=wl;
+    if(!valid_search_word(word)) return -1;
+    *ordinal=ord;
+    return 0;
+}
 static int dispatch(const wire_message *m)
 {
     uint32_t err=0; int stop=0;
@@ -1292,7 +1499,10 @@ static int dispatch(const wire_message *m)
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
-            else { for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : m->type==W_CREATE_NATIVE_DICUT ? ROLE_NATIVE_DICUT : ROLE_NORMAL); } }
+            else {
+                dictionary_identity_clear(dictionary_identity_slot(host_find(m->session)));
+                for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : m->type==W_CREATE_NATIVE_DICUT ? ROLE_NATIVE_DICUT : ROLE_NORMAL); }
+            }
         }
     } else if (!s) err=E_SESSION;
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
@@ -1300,28 +1510,46 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_ENSURE_DETAIL && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_DICTIONARIES && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_DICTIONARY_AVAILABILITY && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_SEARCH_DICTIONARY && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
     case W_FOCUS:
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
         else if (host_focus(m->session,(int)wire_u32(p))<0) err=E_ENGINE;
+        else {
+            /* Any session that is no longer focused loses its published id
+               snapshot; focus loss/reset invalidates even an identical hash. */
+            for(int i=0;i<HOST_SESSIONS;i++) {
+                host_session *item=host_slot(i);
+                if(item&&!item->ui.focused) dictionary_identity_clear(i);
+            }
+        }
         break;
     case W_KEY:
         if (n!=12 || wire_u32(p)>0xffff || wire_u32(p+4)>0xffff ||
             (wire_u32(p+4)>=0xd800 && wire_u32(p+4)<=0xdfff) || wire_u32(p+8)>0xffff)
             err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
-        else if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
+        else {
+            dictionary_identity_clear(dictionary_identity_slot(s));
+            if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
+        }
         break;
     case W_LOOKUP:
         if (n!=8 || wire_u32(p)>7 || wire_u32(p+4)>65535) err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
-        else if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
+        else {
+            dictionary_identity_clear(dictionary_identity_slot(s));
+            if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
+        }
         break;
     case W_DESTROY:
         if (n) err=E_REQUEST;
-        else if (host_destroy(m->session)<0) err=E_ENGINE;
+        else {
+            dictionary_identity_clear(dictionary_identity_slot(s));
+            if (host_destroy(m->session)<0) err=E_ENGINE;
+        }
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
     case W_GET_DETAIL:
@@ -1340,6 +1568,12 @@ static int dispatch(const wire_message *m)
         if(n!=8||wire_u32(p)!=1||wire_u32(p+4)<1||wire_u32(p+4)>65535) err=E_REQUEST;
         else {int rc=query_availability(s,wire_u32(p+4));if(rc<0)err=rc==-2?E_STATE:E_ENGINE;}
         break;
+    case W_SEARCH_DICTIONARY: {
+        uint32_t ordinal=0; char source[16]; atok_text word={0}; UTFCHAR units[256];
+        if(search_request_parse(p,n,&ordinal,source,sizeof(source),&word,units,256)<0) err=E_REQUEST;
+        else { int rc=dictionary_search_reply(s,ordinal,source,&word); if(rc<0) err=rc==-2?E_STATE:E_ENGINE; }
+        break;
+    }
     case W_DICUT_INITIAL:
         { int native=native_dicut_session(m->session);
           int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}
@@ -1476,6 +1710,7 @@ int main(int argc,char **argv)
     errno=close_errno;
     diag("peer_close_end",close_rc);
     diag("store_close_begin",status);
+    for(int i=0;i<HOST_SESSIONS;i++) dictionary_identity_clear(i);
     host_close();
     diag("store_close_end",status);
     errno=0;

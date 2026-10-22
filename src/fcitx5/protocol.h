@@ -10,7 +10,10 @@ namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
                        NativeAuxSave=11, CreateDicut=12, DicutInitial=13, DicutSet=14, CreateNativeGui=15,
                        CreateNativeDicut=16,
-                        GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20, Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108 };
+                        GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
+                        SearchDictionary=21,
+                        Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
+                        DictionarySearchReply=109 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -35,6 +38,9 @@ struct HomonymEntry { Text title, body; };
 struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; std::vector<HomonymEntry> homonyms; };
 struct DictionaryEntry { Text id, name, body; };
 struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<DictionaryEntry> entries; };
+// Explicit internal-link traversal. The headword is the request word echoed
+// verbatim; a miss carries empty id/name/body, never a manufactured entry.
+struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
 struct Request {
     uint32_t type, session;
     Bytes payload;
@@ -52,6 +58,7 @@ struct Reply {
     Bytes opaqueBytes; // Validated AUX schema bytes; item semantics remain opaque.
     DetailData detail;
     DictionariesData dictionaries;
+    DictionarySearchData dictionarySearch;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

@@ -57,7 +57,7 @@ int main(int argc,char **argv)
             assert(label->font().bold());
             assert(label->textFormat()==Qt::PlainText);
         }
-        if(label->text()==QStringLiteral("同音語用例")) assert(!label->font().bold());
+        if(label->text()==QStringLiteral("用例")) assert(!label->font().bold());
     }
     assert(headingSeen);
     assert(!tabs->isVisible()); // one dictionary: no selection needed
@@ -78,7 +78,7 @@ int main(int argc,char **argv)
     viewer.message(display(3,true));
     assert(viewer.isVisible());
     assert(viewer.size()==shownSize);
-    assert(viewer.windowTitle().contains(QStringLiteral("ATOK")));
+    assert(viewer.windowTitle()==QStringLiteral("用例"));
     auto longContent=display(4,true);
     longContent["heading"]=QString(900,QChar(u'長'));
     auto dictionaries=longContent["dictionaries"].toArray();

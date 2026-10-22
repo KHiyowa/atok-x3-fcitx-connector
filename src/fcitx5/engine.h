@@ -80,6 +80,13 @@ private:
     void issueDetailEnsure();
     void issueDetailQuery();
     void requestDictionaryAvailability();
+    // Explicit internal-link traversal. The viewer's authenticated click is
+    // the only trigger; an obsolete/stale action is ignored without disabling
+    // the optional detail feature.
+    void navigationAction(const DetailNavigationAction &);
+    void clearDictionarySearch();
+    void sendNavigationCancel();
+    void retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries, bool includeHomonym);
     void syncDetailFeature();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
@@ -152,6 +159,26 @@ private:
     uint32_t dictionaryAvailabilityPendingSession_=0, dictionaryAvailabilityPendingOrdinal_=0;
     bool dictionaryAvailabilityPending_=false;
     std::string dictionaryAvailabilityPendingPage_, dictionaryAvailabilityLastPage_;
+    // Narrow SearchDictionary transaction. It is internal (never an AUX
+    // command) and is issued only from a viewer click. The displayed
+    // dictionary cache retains just the ids needed to validate the source tab
+    // identity, including the combined homonym identity.
+    bool dictionarySearchPending_=false;
+    uint64_t dictionarySearchTicket_=0;
+    uint64_t dictionarySearchEpoch_=0;
+    uint64_t dictionarySearchContextGeneration_=0;
+    uint64_t dictionarySearchGeneration_=0;
+    uint32_t dictionarySearchSession_=0;
+    uint32_t dictionarySearchOrdinal_=0;
+    uint32_t dictionarySearchRequestId_=0;
+    uint32_t dictionarySearchReplyOrdinal_=0;
+    bool dictionarySearchReplySeen_=false, dictionarySearchMiss_=false;
+    std::string dictionarySearchWord_, dictionarySearchSourceId_;
+    std::string dictionarySearchToken_, dictionarySearchRequestToken_;
+    DictionaryEntry pendingDictionarySearchEntry_;
+    Text pendingDictionarySearchHeadword_;
+    std::vector<std::string> detailDisplayDictionaryIds_;
+    uint64_t navigationSerial_=0;
     // A completed press may still have local pass-through work (its key
     // release) queued.  Defer one query until that work has drained instead
     // of losing the description or refreshing an older snapshot.
