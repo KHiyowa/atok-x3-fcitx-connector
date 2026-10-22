@@ -302,7 +302,10 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
         (string_count && !strings) || !reply) return -1;
     if (index==1) {
         host_session *authorized=NULL;
-        if (basic_dictionary_session(id,1,&authorized)<0 || authorized!=s ||
+        /* Authorize against the current candidate, not the first candidate.
+           basic_dictionary_session() still enforces focused/visible and the
+           valid 1..65535 ordinal/page relationship. */
+        if (basic_dictionary_session(id,(uint32_t)s->ui.ordinal,&authorized)<0 || authorized!=s ||
             integer_count<7 || integers[0]!=integer_count || integers[1]!=string_count ||
             (uint32_t)integers[2]!=0x8c200011u || !integers[3] || integers[4]<1 ||
             integers[4]>(4096-5)/2 || integer_count!=5+2*integers[4] ||

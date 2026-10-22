@@ -32,5 +32,23 @@ int main(void)
     values[5]=9;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);values[5]=4;
     assert(host_aux_get(7,1,11,values,0,NULL,&reply)<0);
     assert(sent==1);
+    /* Resource authorization is for the current candidate, not ordinal one.
+       Exercise both an in-page selection and a selection on a later page. */
+    s->ui.total=24;s->ui.page_count=9;
+    s->ui.ordinal=s->ui.page_ordinal=3;
+    assert(host_aux_get(7,1,11,values,1,&text,&reply)==0&&reply==&response&&sent==2);
+    host_aux_get_done(7);assert(cleaned==2);
+    s->ui.page_start=9;s->ui.page_ordinal=5;s->ui.ordinal=14;
+    assert(host_aux_get(7,1,11,values,1,&text,&reply)==0&&reply==&response&&sent==3);
+    host_aux_get_done(7);assert(cleaned==3);
+    /* Fixing the ordinal must not weaken the focused, visible, valid-page
+       checks or the narrow rawdic envelope admission. */
+    s->ui.focused=0;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.focused=1;
+    s->ui.visible=0;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.visible=1;
+    s->ui.ordinal=13;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.ordinal=14;
+    s->ui.page_ordinal=10;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.page_ordinal=5;
+    s->ui.total=13;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.total=24;
+    values[2]=(int)0x8c200012u;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);
+    assert(sent==3&&cleaned==3);
     return 0;
 }

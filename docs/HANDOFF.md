@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 先頭以外の候補で電子辞典本文が出ない問題
+
+- マークアップ対応は `44767f8` でコミット済み。利用者は図版表示を確認したが、柘・大勝・大正の本文欠落を報告。これらは誤マークではなく、hostのrawdic認可がordinal=1固定で、書式付きschema2だけ失敗する不具合だった。
+- `src/host/le_host.c` の認可へ現在ordinalを渡す最小修正と、`test_rawdic_host.c` のordinal3／次ページ14・不正状態拒否の回帰を追加。期待ordinal、focus／page、readonly、応答照合の安全検査は維持。今回の追修正は未コミット・未導入・未push。
+- 親の独立workerは `/tmp/opencode/atok-markup-20261022-01/parent-marker-worker-20261023-01/atok-worker`。`parent-marker-backend-20261023-01.log` はfull readonly C32、host ASan/UBSan・LSan、Python220件2skipをPASS。`parent-marker-fixed-{tsuge,win,era,tsu,target}-20261023-01/` は実LEでschema2→1→2の本文一致・入力不変と、隔離Qtの全タブ描画・警告0をPASS。大正の駅名本文649 UTF-16 units・赤字16ptを確認。実Wayland／XWaylandの確認は利用者手動で別途必要。詳細はREPORT末尾。
+- 最終全体CTest `parent-marker-ctest-20261023-01.log` は62/62・90.84秒PASS。
+
 ## 2026-10-22 辞典マークアップの共通描画（作業中・未コミット）
 
 2026-10-23更新: 以下の途中記録よりこの更新を優先。共通書式・画像・図版・表・KWIC・DLU字下げは実装済み。最終レビューのreply解放中COMMIT漏れもcoder修正済みで、親 `parent-cleanup-backend-20261023-01.log` のfull C32／64bit ASan・UBSan・LSan／Python220件2skipがPASS。修正後workerは `parent-worker-cleanup-20261023-01/atok-worker`。実LE再試験 `parent-cleanup-real-{tsu,igeta}-20261023-01/` とQt再描画もPASS（48pt、赤字16pt、514×158図版、対象警告0）。最新全体CTest `parent-cleanup-ctest-20261023-01.log` は62/62・91.24秒PASS。fold/turn/vsourceの視覚効果など未確定項目は解析レポート参照。未知タグ警告は維持し、実デスクトップ受入・導入・commit/pushは未実施。
