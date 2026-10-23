@@ -45,6 +45,7 @@ private:
     // heading, key text, path or user data.
     enum class DetailReason {
         HelperStarted, HelperUnavailable, FeatureOff,
+        SettingsChanged,
         KeyPress, Lookup,
         SnapshotHidden, SnapshotUnfocused, Commit, Reset, Deactivate, Destroy, ContextChange,
         WorkerFailure,
@@ -88,6 +89,10 @@ private:
     void sendNavigationCancel();
     void retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries, bool includeHomonym);
     void syncDetailFeature();
+    void refreshDetailSettings();
+    void queueDetailSettingsProbe();
+    void finishDetailSettingsReadback(bool valid);
+    void drainDeferredKeysIfReady();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
     void openDicUT();
@@ -99,9 +104,11 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
-    // An explicit ATOK_FCITX_DETAIL_HELPER remains a test/opt-in override, so
-    // the persisted addon option must not silently replace or disable it.
+    // An explicit helper path selects the executable only; ATOK's detail mode
+    // readback remains authoritative and may still disable the feature.
     bool detailEnvExplicit_=false;
+    bool detailSettingsAvailable_=false;
+    std::string detailHelperPath_;
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
     bool workerStarting_=false;
@@ -122,6 +129,14 @@ private:
     bool modeReplySeen_=false;
     int queriedMode_=-1;
     Bytes modeReplyBytes_;
+    enum class DetailMode { Unknown, Disabled, Manual, Automatic, Failed };
+    DetailMode detailMode_=DetailMode::Unknown;
+    bool detailSettingsPending_=false, detailSettingsAttempted_=false;
+    bool detailSettingsProbeSeen_=false, detailSettingsProbeIdle_=false, detailSettingsProbeError_=false;
+    bool detailSettingsReplySeen_=false, detailSettingsQueryError_=false;
+    bool detailSettingsQuerySnapshotSeen_=false, detailSettingsQuerySnapshotIdle_=false;
+    uint64_t detailSettingsGeneration_=1;
+    Bytes detailSettingsReplyBytes_;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;

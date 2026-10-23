@@ -6719,3 +6719,35 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 純正はSOUND type属性の値を形式選択に使用せず、wire fmtKindで選択する。親の追加回帰に基づきfree coderがMP3限定を撤回、任意type値を許容し形式overrideなしへ変更。type="MP3"でもwire16＋valid WAVはWAVとして表示し、不正bytes・誤wire形式・未知の他属性・欠落資源の拒否を維持。coderの通常／ASan・UBSanはPASS、親の再度の全体試験は `/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log` へ実行中。
 - 親が「音声は残件／有限上限を再設計し転送も対応」の選択を確認し、利用者は「一旦残件」と決定。上限見直し・worker側再生案等については設計相談であり、追加実装は行わない。広辞苑観測77音声の最大384576bytes、JPEG最大226221bytesで512KiBは候補であって全辞典の保証ではない。実GUI受入・音声再生・新規commit／install／pushなし。
 - 任意type値の許容を含む親独立最終Qt有効Debug build／CTestは `/tmp/opencode/atok-kyoto-parent-type-final-build-01.log` と `/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log`、**61/61 PASS・90.83秒**。書式／画像30警告の実資源描画解消、音声1警告の残件化までを今回の完了範囲とする。実GUI受入とcommit／install／pushは未実施。
+# 2026-10-23 補助窓3モード設定連動の作業開始
+
+- 利用者は京都についてSOUND以外の修正を実環境で確認し、残件①ATOK設定連動を実装、②候補窓非表示時EndをDisassemblerで並行調査するよう依頼。Fcitx独自の有効／無効項目は廃止し、ローマ字／かな入力と同様の読み取り・保存後再取得に統合する。初期設定「する（自動）」は欠落時の基本方針であり、通信失敗や不正応答を自動扱いして隠さない。
+- 開始HEAD `3b9914f664b90bdc98af67755362b2c4cc7b2075`、既存のAGENTS削除・swapは保持。親REDのmanual fixtureは単一key AUX_GETへsection/key/tokenをechoし、手動設定にもかかわらず約1.5秒後に自動表示される現挙動を再現。Docker Debug build成功後、`/tmp/opencode/atok-detail-settings-manual-red-01.log` に `manual mode must not display automatically after selection delay` で失敗。buildログは同prefixのred-build-01.log。
+- free coderへ実装を委譲。disabled/manual/auto、missing／不正値の区別、保存後の古い表示・予約取消し、context lifecycle、相関とreadonly制約維持を要求。Disassemblerは②の安全な現在候補特定を調査、親はバイナリ解析を代行しない。製品資産・実ホーム・ホスト設定へ変更なし、commit／push／installなし。
+
+### 2026-10-23 候補非表示Endの調査完了・KWin依存の明記
+
+- Disassembler成果 `/tmp/opencode/atok-end-hidden-window-20261023-01/FINDINGS.md`。本調査は既存実測の参照と静的解析であり、新規製品実行によるproduction経路の受入ではない。nativeは候補非表示でも本文更新可能だがshow通知を伴わない場合があり、FE／worker／hostのvisible前提とadapter hide時のcache消去との不整合を確認。
+- 安全な拡張案はfocus・preedit・page／ordinalの整合・現在候補語全文照合、明示Endに伴う新規取得と既存世代guardを併用するもの。preedit非空単独では変換状態やcache鮮度の証明にならない。物理Endとevt14の二重注入を避け、設定は取得済みcacheを使用し、入力中にlive getterを挿入しない。IPC仕様整理・RED・非表示実LE経路の検証が必要であり、②は未実装。
+- 設定欠落時はnative有効・自動相当という解析結果を得た。純正GUI radioの欠落store描画は未観測。別途利用者依頼によりREADMEへ現行Wayland横配置のKWin依存とGNOME/Mutterでそのまま使えない旨を記載。本文取得・Qt描画、KWin座標取得・通知、LayerShell表示を区分し、固定配置fallbackとbackend利用不可を混同しない説明とした。
+
+### 2026-10-23 設定連動初版の親レビュー・追加RED
+
+- free coder初版はDocker Debug CTest71/71・関連ASan/UBSan13/13成功と報告（`/tmp/opencode/atok-detail-settings-20261023-01/`）。workerコード変更なし、実GUI未試験、未コミット・未導入。
+- 親レビューで、正常取引に含まれる別sessionのSNAPSHOTを新設定probe/queryハンドラがエラー扱いする不整合を検出。`test_detail_engine.cpp` のState/AuxGetへsession99の通知を追加し、Docker build成功後 `/tmp/opencode/atok-detail-settings-multisession-red-01.log` で詳細が届かずRED。設定GUI等のsessionが存続する場合を想定し、別sessionは無視しつつ対象sessionのidle通知を必須にする修正を要求。
+- AsyncClientの新分岐がcurrent_有無の検査より前にoptionalを参照する点も指摘。親は `test_client.cpp` に正常DONE直後の余分なAuxReplyを同一writeで送り、接続をfail closedにする回帰を追加（この時点では未実行）。通常／sanitizer検証と修正を依頼。
+- 元coderは継続依頼時にcontext上限エラーとなったため新しいfree coderへ引き継ぎ。実LEの2key getter形状・3モードの隔離確認も依頼。初版の合成試験成功を最終完了／実GUI成功と扱わない。既存変更・製品資産・ユーザーデータは保持、commit／push／installなし。
+
+### 2026-10-23 複数session修正後の親独立試験（途中）
+
+- 新coderは別session SNAPSHOTを無視し、対象sessionのidle通知必須を維持。AsyncClientのcurrent_検査も参照より前へ移動した。coderの追加回帰は通常／ASan・UBSan15/15成功と報告。一方、全74件のうち4件はworker／LE不在に伴い失敗したと報告しており、除外後70/70と全件成功は区別する。
+- 親の独立クリーンbuildと全体CTestを実行中。追加15回帰の独立実行は `/tmp/opencode/atok-detail-settings-parent-asan-ctest-01.log` で15/15・16.08秒PASS。ただしこの01はCMakeに存在しない `ATOK_ENABLE_SANITIZERS` を指定していたため**通常試験**でありsanitizer成功とは扱わない。正しい `ATOK_SANITIZE=ON` の02を別途実行中。
+- coderのEngine＋実worker試行はSTATE／AUX_GET完了を記録したが辞典fixture不一致でtimeoutし、総合受入にはならない。辞典に依存しない2key getterの3モード・欠落値確認を追加依頼し、実測結果待ち。②候補非表示Endと音声は未実装、commit／push／installなし。
+
+- 親独立の正しい `ATOK_SANITIZE=ON` による追加回帰は `/tmp/opencode/atok-detail-settings-parent-asan-ctest-02.log`、**15/15 PASS・18.43秒**（ASan／UBSan、detect_leaks=1）。さらにクリーンDocker Debug全体CTestは `/tmp/opencode/atok-detail-settings-parent-final-ctest-01.log`、**74/74 PASS・104.18秒**。coder環境で報告された4件の失敗はこの親実行では再現せず、除外なしで全件成功した。実LE読み戻しの限定試験はまだ結果待ちであり、実GUI受入とは区別する。
+
+### 2026-10-23 実LEの補助窓2key読戻し・今回の完了範囲
+
+- 限定試験 `/tmp/opencode/atok-detail-settings-worker-get-20261023-01/FINDINGS.md` を親が確認。Engineとbyte-for-byte同一の90-byte `AUX_GET`、整数 `[5,3,0x04200003,1,2]` とsection／2keyを使用し、実normal worker＋製品LEで4/4PASS。応答は全ケース `[7,5,0x04300003,1,1,0,2]`、文字列はsection・key・value・key・valueの5件で、実装のparserと一致。
+- 独立したfresh store4件の結果: 欠落=(空,空)、無効=(しない,しない)、手動=(する,しない)、自動=(する,する)。全ケース入力state不変、normal worker exit0、設定seedもexit0。非default値は各コピー内への既存native Save/Finishで保存し、別起動workerで読み戻した。network none・製品／runtime ro・UID1000／passwd・同一UID peer・実home非接続を維持。
+- 今回は①設定連動の実装・回帰とREADMEのKWin依存整理を完了範囲とする。実GUIの保存後反映や入力経路別受入は利用者の手動確認が必要。限定getter成功を、辞典fixture不一致で終了した別Engine試行の成功へ読み替えない。②は調査のみ、音声は残件、commit／push／installなし。

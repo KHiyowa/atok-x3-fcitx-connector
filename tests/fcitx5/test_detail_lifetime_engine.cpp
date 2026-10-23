@@ -14,6 +14,11 @@ static void asciiText(Bytes &out, const std::string &s)
     put(out, s.size());
     for (unsigned char c : s) { out.push_back(0); out.push_back(c); }
 }
+static void utf16Text(Bytes &out,const std::u16string &s)
+{
+    put(out,s.size());
+    for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
+}
 static Bytes selectedDetailState(bool shown)
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
@@ -110,6 +115,19 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                if(type==AuxGet) {
+                    check(u32(q.data()+40)==0x04200003&&u32(q.data()+24)==5&&u32(q.data()+28)==3&&
+                          u32(q.data()+48)==2,"detail setting getter shape");
+                    const auto token=u32(q.data()+44);
+                    auto aux=integers({4,7,5,7,5,0x04300003,token,1,0,2});
+                    utf16Text(aux,u"入力・変換");
+                    utf16Text(aux,u"同音語用例の表示");utf16Text(aux,u"する");
+                    utf16Text(aux,u"同音語用例の遅延表示");utf16Text(aux,u"する");
+                    writeBytes(fd,response(q,AuxReply,aux));
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                    writeBytes(fd,response(q,Done,integers({0})));
+                    prevType=type;continue;
+                }
                 if (type == Key) {
                     ++keyCount;
                     auto code = u32(q.data()+20);

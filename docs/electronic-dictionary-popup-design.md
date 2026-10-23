@@ -2,10 +2,18 @@
 
 設計経緯は後段に履歴として保持する。現行実装の範囲と受入状況は次のとおり。
 
+## 2026-10-23 ATOKの3値表示設定との連動
+
+- `[入力・変換] 同音語用例の表示` と `同音語用例の遅延表示` を、通常sessionのBasicAux index 4 `0x04200003` read-only GetPropertyで取得する。要求と応答のtoken・section・key・件数・UTF-16を検査し、書込み拒否scopeとCOMMIT/FORWARD出力抑止を維持する。
+- 値は「しない」＋任意の遅延値=無効、「する」＋「しない」=手動、「する」＋「する」=自動。空の保存値はschema既定の「する」を補い、自動候補にする。不正ラベル、相関不一致、Get失敗は詳細表示だけをfail closedにし、入力を停止しない。
+- 初回は自動モードが1500ms、手動モードはEndまで表示しない。手動の初回Endは即時要求し、表示後の候補追従とEndのタブ巡回は維持する。無効モードは詳細取得・表示・End奪取を行わない。
+- Fcitxの旧 `ShowExampleWindow` optionは廃止し、その保存値は無視する。`ATOK_FCITX_DETAIL_HELPER` は実行ファイルの選択だけに使い、ATOKの無効設定を上書きしない。
+- 初期化・再有効化・context切替・設定保存後に詳細予約／古い応答を破棄し、アイドル確認後に再取得する。プロパティ保存後は入力モードreadbackに加え、この2項目も再取得する。
+
 ## 2026-10-23 Endによる初回表示の即時要求
 
 - 候補窓が表示中で、現在候補のdetail metadataに用例または電子辞典が示されている場合、初回表示前のEndは1500ms静止待ちを短絡し、既存の取得処理を即時化する。Ensureが進行中ならその完了後に続行し、要求を重複させない。
-- 自動初回表示は従来どおり1500ms。詳細窓の表示後に押したEndも従来どおり次タブへ進む。Endのpress/releaseはworkerや入力先へ転送しない。候補窓非表示時の動作、ATOK 3値設定との連動、音声再生は対象外。
+- 自動初回表示は自動モードで1500ms。手動モードでは初回Endで即時表示する。詳細窓の表示後に押したEndは次タブへ進み、Endのpress/releaseはworkerや入力先へ転送しない。音声再生は対象外。
 - Docker full CTest 50/50 PASS。実Wayland／KWin／XWaylandのGUI受入は未確認。
 
 ## 2026-10-22 タブ名・CONTENTS・辞典内参照（下記のリンク据え置き記述に優先）
@@ -50,8 +58,7 @@
   同音語本文はplain text、電子辞典本文は明示した `atok` 形式として区別し、通常コメントをHTMLへ読み替えない。
 - workerに任意AUX操作を公開せず、通常role専用の読み取り要求17／応答107で選択中の同音語用例だけを取得する。
   既存IPC v3のsnapshotとcommentsは変更しない。旧workerは要求17を拒否する。
-- Fcitx側の接続は既定無効。viewerを含む配布物では標準アドオン設定 `ShowExampleWindow` から有効化できる。
-  `ATOK_FCITX_DETAIL_HELPER` の明示指定は開発試験向けに残す。ホスト導入・設定変更は行わない。
+- 旧記録: 当時はFcitx側の接続に `ShowExampleWindow` を使っていた。2026-10-23にATOKの3値設定へ置き換え、このoptionは廃止した。`ATOK_FCITX_DETAIL_HELPER` は開発試験で実行先を指定するだけで、ATOK設定を迂回しない。
   詳細なviewer通信は [detail-viewer-protocol.md](detail-viewer-protocol.md)。
 - 電子辞典の実本文2件は管理外の取得証跡を使って描画を検証する段階。本番workerからの電子辞典本文転送・
   辞典切り替えは未実装。静止判定のモデル試験を、実LEからの1秒自動取得成功と扱わない。

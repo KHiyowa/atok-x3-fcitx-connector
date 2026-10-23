@@ -179,6 +179,73 @@ Bytes modeQueryPayload() {
     append({0x5165,0x529b,0x30fb,0x5909,0x63db}); append({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9});
     return b;
 }
+void appendAuxText(Bytes &b,std::initializer_list<uint16_t> text) {
+    put(b,text.size());
+    for (auto c:text) { b.push_back(c>>8); b.push_back(c); }
+}
+Bytes detailSettingsQueryPayload() {
+    // Get the two PropertyAux radio fields together. Token 1 is nonzero and
+    // outside the reserved token range used by the dictionary-set overlay.
+    Bytes b=integers({4,5,3,5,3,0x04200003,1,2});
+    appendAuxText(b,{0x5165,0x529b,0x30fb,0x5909,0x63db});
+    appendAuxText(b,{0x540c,0x97f3,0x8a9e,0x7528,0x4f8b,0x306e,0x8868,0x793a});
+    appendAuxText(b,{0x540c,0x97f3,0x8a9e,0x7528,0x4f8b,0x306e,0x9045,0x5ef6,0x8868,0x793a});
+    return b;
+}
+bool parseDetailSettingsReply(const Bytes &b,int &mode) {
+    // Return false for every acquisition/shape/label failure. The getter
+    // returns requested keys in its envelope; an absent stored value is an
+    // empty label and uses the schema default "する".
+    if (b.size()<12 || u32(b.data())!=4) return false;
+    const uint32_t ni=u32(b.data()+4), ns=u32(b.data()+8);
+    if (ni!=7 || ns!=5 || uint64_t(ni)*4>b.size()-12) return false;
+    const uint32_t rows=2;
+    uint32_t ints[7]{};
+    size_t off=12;
+    for(uint32_t i=0;i<ni;++i) { ints[i]=u32(b.data()+off); off+=4; }
+    if(ints[0]!=ni || ints[1]!=ns || ints[2]!=0x04300003 || ints[3]!=1 ||
+       ints[4]!=1 || ints[5]!=0 || ints[6]!=rows) return false;
+    auto readText=[&](std::u16string &out)->bool {
+        if(off+4>b.size()) return false;
+        uint32_t n=u32(b.data()+off); off+=4;
+        if(n>32768 || uint64_t(n)*2>b.size()-off) return false;
+        bool high=false;
+        out.clear(); out.reserve(n);
+        for(uint32_t i=0;i<n;++i) {
+            uint16_t c=uint16_t(b[off])<<8|b[off+1]; off+=2;
+            if(!c || (c>=0xdc00 && c<=0xdfff && !high) || (high && (c<0xdc00 || c>0xdfff))) return false;
+            high=c>=0xd800 && c<=0xdbff;
+            out.push_back(char16_t(c));
+        }
+        return !high;
+    };
+    std::u16string section;
+    if(!readText(section) || section!=u"入力・変換") return false;
+    bool displaySeen=false,delaySeen=false;
+    std::u16string display,delay;
+    for(uint32_t i=0;i<rows;++i) {
+        std::u16string key,value;
+        if(!readText(key) || !readText(value)) return false;
+        if(key==u"同音語用例の表示") {
+            if(displaySeen) return false;
+            displaySeen=true; display=std::move(value);
+        } else if(key==u"同音語用例の遅延表示") {
+            if(delaySeen) return false;
+            delaySeen=true; delay=std::move(value);
+        } else return false;
+    }
+    if(off!=b.size()) return false;
+    auto enabled=[](const std::u16string &value,bool present,bool &result)->bool {
+        if(!present || value.empty()) { result=true; return true; }
+        if(value==u"する") { result=true; return true; }
+        if(value==u"しない") { result=false; return true; }
+        return false;
+    };
+    bool displayEnabled=false,delayEnabled=false;
+    if(!enabled(display,displaySeen,displayEnabled) || !enabled(delay,delaySeen,delayEnabled)) return false;
+    mode=!displayEnabled ? 0 : delayEnabled ? 2 : 1;
+    return true;
+}
 using LookupCallback = std::function<void(uint32_t, uint32_t)>;
 class LookupWord : public fcitx::CandidateWord {
 public:
@@ -238,6 +305,7 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::HelperStarted: return "helper_started";
     case DetailReason::HelperUnavailable: return "helper_unavailable";
     case DetailReason::FeatureOff: return "feature_off";
+    case DetailReason::SettingsChanged: return "settings_changed";
     case DetailReason::KeyPress: return "key_press";
     case DetailReason::Lookup: return "lookup";
     case DetailReason::SnapshotHidden: return "snapshot_hidden";
@@ -284,19 +352,12 @@ Engine::Engine(fcitx::Instance *instance)
     traceLifecycle_ = traces.lifecycle;
     traceDetail_ = traces.detail;
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
-        // The environment override is the existing isolated-test opt-in.  It
-        // is intentionally independent of the persisted addon option.
+        // This selects the executable only. The ATOK property readback below
+        // remains authoritative and can disable the detail feature.
         detailEnvExplicit_=true;
-        detailBridge_=std::make_unique<DetailBridge>(instance_->eventLoop());
-        if (!detailBridge_->start(helper)) {
-            detailBridge_.reset();
-            traceDetail("helper",DetailReason::HelperUnavailable);
-            FCITX_WARN()<<"ATOK detail helper unavailable or unsafe; detail view disabled";
-        } else {
-            detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
-            traceDetail("helper",DetailReason::HelperStarted);
-        }
+        detailHelperPath_=helper;
     }
+    detailSettingsAvailable_=detailEnvExplicit_ || access(ATOK_DEFAULT_DETAIL_VIEWER,X_OK)==0;
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
     propertyModeOptIn_=modeSave && std::string_view(modeSave)=="1";
@@ -426,11 +487,16 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
         [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, allowKanaSave,
         [this](bool ok) {
             if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
+            // The previous presentation and all of its scheduled/queued reads
+            // belong to the pre-save settings. The settings refresh below
+            // closes them before its probe/GetProperty transactions can run.
             modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
-            if (!active_ || resetChecking_) return;
-            Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-            modeQueryPending_=client_.enqueue(std::move(q));
-            if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
+            if (active_ && !resetChecking_) {
+                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+                modeQueryPending_=client_.enqueue(std::move(q));
+                if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
+            }
+            refreshDetailSettings();
         }, allowNativeSave, allowDicut, installed);
     if (!service->start(path)) return false;
     auxService_=std::move(service);
@@ -543,6 +609,13 @@ void Engine::hideDetail(DetailReason reason) {
     if (sent) detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
     traceDetail("hide",reason,-1,0,detailDisplayOrdinal_,compositionGeneration_,0);
     clearDetailFetch();
+    ++dictionaryAvailabilitySerial_; if (!dictionaryAvailabilitySerial_) ++dictionaryAvailabilitySerial_;
+    dictionaryAvailabilityPending_=false;
+    dictionaryAvailabilityPendingPage_.clear();
+    dictionaryAvailabilityPendingInputGeneration_=0;
+    dictionaryAvailabilityPendingEpoch_=0;
+    dictionaryAvailabilityPendingSession_=0;
+    dictionaryAvailabilityPendingOrdinal_=0;
     dictionaryAvailabilityLastPage_.clear();
     detailEnsureSent_=false;
     detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym";
@@ -595,9 +668,7 @@ void Engine::traceDictionary(const char *state, uint32_t request, uint32_t ordin
     std::fflush(stderr);
 }
 void Engine::syncDetailFeature() {
-    // The explicit environment helper owns the lifecycle in isolated trials.
-    if (detailEnvExplicit_) return;
-    if (!config_.showExampleWindow.value()) {
+    if (detailMode_!=DetailMode::Automatic && detailMode_!=DetailMode::Manual) {
         if (detailBridge_) {
             // Send the last hide before closing the helper's stdin.  The
             // bridge performs a non-blocking fd close and a bounded detached
@@ -610,7 +681,8 @@ void Engine::syncDetailFeature() {
     if (detailBridge_ && detailBridge_->enabled()) return;
     detailBridge_.reset();
     auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
-    if (!bridge->start(ATOK_DEFAULT_DETAIL_VIEWER)) {
+    const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
+    if (!bridge->start(path)) {
         // A missing, unsafe or otherwise unstartable helper disables only the
         // optional detail window; normal input remains untouched.
         traceDetail("helper",DetailReason::HelperUnavailable);
@@ -621,8 +693,68 @@ void Engine::syncDetailFeature() {
     detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
     traceDetail("helper",DetailReason::HelperStarted);
 }
+void Engine::refreshDetailSettings() {
+    hideDetail(DetailReason::SettingsChanged);
+    ++detailSettingsGeneration_;
+    if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
+    detailMode_=DetailMode::Unknown;
+    detailSettingsPending_=false; detailSettingsAttempted_=false;
+    detailSettingsProbeSeen_=false; detailSettingsProbeIdle_=false;
+    detailSettingsProbeError_=false; detailSettingsQueryError_=false;
+    detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+    detailSettingsQuerySnapshotSeen_=false; detailSettingsQuerySnapshotIdle_=false;
+    if (!detailSettingsAvailable_) {
+        // A build without the optional viewer has no detail feature to gate;
+        // avoid delaying ordinary input for settings that cannot be used.
+        detailSettingsAttempted_=true;
+        detailMode_=DetailMode::Failed;
+        syncDetailFeature();
+        return;
+    }
+    syncDetailFeature();
+    queueDetailSettingsProbe();
+}
+void Engine::queueDetailSettingsProbe() {
+    if (detailSettingsAttempted_ || detailSettingsPending_ ||
+        detailMode_==DetailMode::Automatic || detailMode_==DetailMode::Manual ||
+        detailMode_==DetailMode::Disabled || detailMode_==DetailMode::Failed ||
+        !active_ || resetChecking_ || !session_ || !client_.alive() ||
+        !context_.get() || !context_.get()->hasFocus()) return;
+    detailSettingsPending_=true;
+    detailSettingsProbeSeen_=false; detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
+    Request probe{State,session_,{},epoch_};
+    probe.detailSettingsProbe=true;
+    probe.detailSettingsGeneration=detailSettingsGeneration_;
+    if (!client_.enqueue(std::move(probe))) finishDetailSettingsReadback(false);
+}
+void Engine::finishDetailSettingsReadback(bool valid) {
+    detailSettingsPending_=false;
+    detailSettingsAttempted_=true;
+    if (valid) {
+        int mode=-1;
+        if (!parseDetailSettingsReply(detailSettingsReplyBytes_,mode)) valid=false;
+        else detailMode_=mode==0 ? DetailMode::Disabled : mode==1 ? DetailMode::Manual : DetailMode::Automatic;
+    }
+    if (!valid) detailMode_=DetailMode::Failed;
+    detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+    detailSettingsProbeSeen_=false; detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
+    detailSettingsQueryError_=false; detailSettingsQuerySnapshotSeen_=false; detailSettingsQuerySnapshotIdle_=false;
+    syncDetailFeature();
+    drainDeferredKeysIfReady();
+}
+void Engine::drainDeferredKeysIfReady() {
+    if (modeQueryPending_ || detailSettingsPending_ || resetChecking_ ||
+        (auxService_ && auxService_->savePending())) return;
+    auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
+    auto *ic=context_.get();
+    for (const auto &key:deferred) {
+        if (!client_.alive()) break;
+        if (key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+    }
+}
 void Engine::scheduleDetailRetry() {
     if (detailQueryPending_) return;
+    if (detailMode_==DetailMode::Manual && !detailDisplayed_ && !detailImmediateRequested_) return;
     detailQueryPending_=true;
     detailPendingEpoch_=epoch_;
     detailPendingSession_=session_;
@@ -852,6 +984,9 @@ void Engine::maybeQueryDetail(const Request &q) {
         !latestSnapshot_.visible || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>latestSnapshot_.total ||
         latestSnapshot_.ordinal>65535 || latestSnapshot_.ordinal>latestSnapshot_.pageStart+latestSnapshot_.candidates.size() ||
         !context_.get() || !context_.get()->hasFocus()) return;
+    // Manual mode does not even arm the automatic first-display path. Once a
+    // detail window has been explicitly opened, candidate updates remain live.
+    if (detailMode_==DetailMode::Manual && !detailDisplayed_) return;
     // The fixed BasicAux ensure must reach the LE before the read-only cache
     // read, so CAtokSessionMng stores the homonym status for the whole
     // conversion.  It is issued at the same moment the quiet reservation is
@@ -954,7 +1089,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         // Rebind the single LE context only after the old frontend has gone
         // idle and its FOCUS=0 barrier has completed. Never multiplex sessions.
         if (active_ || !handoffReady_ || !created_ || client_.busy() || resetChecking_ ||
-            compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ ||
+            compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ || detailSettingsPending_ ||
             (auxService_ && auxService_->savePending())) {
             if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
             // Snapshot every gate before any cancellation is queued, so the
@@ -968,6 +1103,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             const int gateCompositionActive=compositionActive_ ? 1 : 0;
             const std::size_t gateDeferredKeys=deferredKeys_.size();
             const int gateModeQueryPending=modeQueryPending_ ? 1 : 0;
+            const int gateDetailSettingsPending=detailSettingsPending_ ? 1 : 0;
             const int gateAuxSavePending=(auxService_ && auxService_->savePending()) ? 1 : 0;
             if (compositionActive_ && !resetChecking_ && client_.alive()) {
                 handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
@@ -983,6 +1119,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                          << " compositionActive=" << gateCompositionActive
                          << " deferredKeys=" << gateDeferredKeys
                          << " modeQueryPending=" << gateModeQueryPending
+                         << " detailSettingsPending=" << gateDetailSettingsPending
                          << " auxSavePending=" << gateAuxSavePending;
             return;
         }
@@ -1031,9 +1168,10 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
                                 for (const auto &key:queued) if (key.epoch==epoch_ && focused) {
-                                    if (modeQueryPending_) deferredKeys_.push_back(key);
+                                    if (modeQueryPending_ || detailSettingsPending_) deferredKeys_.push_back(key);
                                     else submitKey(key);
                                 }
+                                if (focused && queued.empty()) refreshDetailSettings();
                                 if (auto *ic=context_.get()) {
                                     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
@@ -1069,6 +1207,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
         }
+        refreshDetailSettings();
     }
     if (workerStarting_) return;
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
@@ -1084,6 +1223,10 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
+    detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
+    detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+    syncDetailFeature();
     handoffReady_=false;
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
@@ -1101,6 +1244,10 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
     hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
+    ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
+    detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
+    detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+    syncDetailFeature();
     if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
@@ -1116,6 +1263,10 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
     hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
+    ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
+    detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
+    detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+    syncDetailFeature();
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
@@ -1143,7 +1294,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || (modeReadbackEnabled() && !modeKnown_) ||
+    if (modeQueryPending_ || detailSettingsPending_ || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
         if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -1158,15 +1309,15 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if(plainEnd && detailBridge_ && detailBridge_->enabled() && candidatesVisible_ &&
        latestSnapshotValid_ && latestSnapshot_.visible && latestSnapshot_.focused &&
        context_.get() && context_.get()->hasFocus()) {
-        if(!event.isRelease()) {
+        const auto selected=latestSnapshot_.ordinal>latestSnapshot_.pageStart
+            ? latestSnapshot_.ordinal-latestSnapshot_.pageStart-1 : latestSnapshot_.detailFlags.size();
+        const bool hasDetail=selected<latestSnapshot_.detailFlags.size() &&
+            (latestSnapshot_.detailFlags[selected]&3u)!=0;
+        if((detailDisplayed_ || hasDetail) && !event.isRelease()) {
             endCycleReleasePending_=true;
             if(detailDisplayed_) {
                 detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_);
             } else {
-                const auto selected=latestSnapshot_.ordinal>latestSnapshot_.pageStart
-                    ? latestSnapshot_.ordinal-latestSnapshot_.pageStart-1 : latestSnapshot_.detailFlags.size();
-                const bool hasDetail=selected<latestSnapshot_.detailFlags.size() &&
-                    (latestSnapshot_.detailFlags[selected]&3u)!=0;
                 // End explicitly opens only a candidate advertised as having
                 // homonym or electronic-dictionary content. It shortens the
                 // pending first-display reservation, without manufacturing a
@@ -1190,6 +1341,9 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
                 }
             }
             event.filterAndAccept(); return;
+        } else if((detailDisplayed_ || hasDetail) && event.isRelease()) {
+            // A release is consumed only when the matching press was consumed.
+            if(endCycleReleasePending_) { endCycleReleasePending_=false; event.filterAndAccept(); return; }
         }
     }
     // A real key release is pass-through only.  It must not discard a
@@ -1243,6 +1397,87 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.detailSettingsProbe) {
+        if (!detailSettingsPending_ || q.detailSettingsGeneration!=detailSettingsGeneration_ ||
+            q.session!=session_ || q.epoch!=epoch_ || !active_ || resetChecking_) return;
+        if (r.type==Snapshot) {
+            // A STATE transaction broadcasts snapshots for every surviving
+            // session. Only the queried input session can establish that its
+            // state is idle; notifications from other live GUI sessions are
+            // unrelated and must not poison this readback.
+            if (r.session!=q.session) return;
+            if (!context_.get() || !context_.get()->hasFocus()) {
+                detailSettingsProbeError_=true; return;
+            }
+            detailSettingsProbeSeen_=true;
+            detailSettingsProbeIdle_=r.state.focused && !r.state.visible &&
+                r.state.preedit.utf8.empty();
+            compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
+            return;
+        }
+        if (r.type==Error || r.type==Commit || r.type==Forward ||
+            (r.type==Done && r.code) || (r.type!=Done && r.type!=Snapshot)) {
+            detailSettingsProbeError_=true;
+            if (r.type!=Done) return;
+        }
+        if (r.type==Done) {
+            if (detailSettingsProbeError_ || !detailSettingsProbeSeen_) {
+                finishDetailSettingsReadback(false); return;
+            }
+            if (!detailSettingsProbeIdle_) {
+                // An active composition is not a readback opportunity. Keep
+                // the setting unknown and retry after a later idle snapshot.
+                detailSettingsPending_=false; detailSettingsProbeSeen_=false;
+                detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
+                drainDeferredKeysIfReady(); return;
+            }
+            if (client_.busy() || !context_.get() || !context_.get()->hasFocus()) {
+                detailSettingsPending_=false; detailSettingsProbeSeen_=false;
+                detailSettingsProbeIdle_=false; drainDeferredKeysIfReady(); return;
+            }
+            detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
+            detailSettingsQueryError_=false; detailSettingsQuerySnapshotSeen_=false;
+            detailSettingsQuerySnapshotIdle_=false;
+            Request query{AuxGet,session_,detailSettingsQueryPayload(),epoch_};
+            query.detailSettingsQuery=true;
+            query.detailSettingsGeneration=detailSettingsGeneration_;
+            if (!client_.enqueue(std::move(query))) finishDetailSettingsReadback(false);
+            return;
+        }
+        return;
+    }
+    if (q.detailSettingsQuery) {
+        if (!detailSettingsPending_ || q.detailSettingsGeneration!=detailSettingsGeneration_ ||
+            q.session!=session_ || q.epoch!=epoch_ || !active_ || resetChecking_) return;
+        if (r.type==AuxReply) {
+            if (r.session!=q.session || !r.request || detailSettingsReplySeen_) {
+                detailSettingsQueryError_=true; return;
+            }
+            detailSettingsReplyBytes_=r.opaqueBytes; detailSettingsReplySeen_=true; return;
+        }
+        if (r.type==Snapshot) {
+            // GetProperty likewise fans out state for all live sessions.
+            // Ignore other sessions, but require a valid idle snapshot from
+            // this request's session before accepting the property values.
+            if (r.session!=q.session) return;
+            detailSettingsQuerySnapshotSeen_=true;
+            detailSettingsQuerySnapshotIdle_=r.state.focused && !r.state.visible &&
+                r.state.preedit.utf8.empty();
+            if (!detailSettingsQuerySnapshotIdle_) detailSettingsQueryError_=true;
+            return;
+        }
+        if (r.type==Error || r.type==Commit || r.type==Forward ||
+            (r.type!=Done && r.type!=Snapshot)) detailSettingsQueryError_=true;
+        if (r.type==Done) {
+            const bool current=context_.get() && context_.get()->hasFocus() &&
+                !compositionActive_ && !detailSettingsQueryError_ && !r.code &&
+                detailSettingsReplySeen_ && detailSettingsQuerySnapshotSeen_ &&
+                detailSettingsQuerySnapshotIdle_;
+            finishDetailSettingsReadback(current);
+            return;
+        }
+        return;
+    }
     if(q.type==QueryDictionaryAvailability) {
         const bool ticketMatches=dictionaryAvailabilityPending_ && q.auxTag &&
             q.auxTag==dictionaryAvailabilitySerial_ && q.epoch==dictionaryAvailabilityPendingEpoch_ &&
@@ -1664,9 +1899,10 @@ void Engine::reply(const Request &q, const Reply &r) {
                 modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
                 if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
             }
+            if (active_) refreshDetailSettings();
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
-            if (modeQueryPending_ || (auxService_ && auxService_->savePending())) return;
+            if (modeQueryPending_ || detailSettingsPending_ || (auxService_ && auxService_->savePending())) return;
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
             for (const auto &key:deferred) {
                 if (!client_.alive()) break;
@@ -1705,6 +1941,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 handoffReady_=false; keys_.clear(); compositionActive_=false;
                 active_=true;
                 client_.enqueue({Focus,session_,integers({1}),epoch_});
+                refreshDetailSettings();
             } else pendingHandoffTarget_.unwatch();
         }
         if (q.type==Create) created_=true;
@@ -1716,10 +1953,11 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (!modeReplySeen_ || !decodeInputMode(modeReplyBytes_,queriedMode_)) { client_.abort("input mode query missing valid LE AUX reply"); return; }
             modeReplyBytes_.clear();
             kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false;
-            auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-            for (const auto &key:deferred) if (client_.alive() && key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+            drainDeferredKeysIfReady();
         }
         maybeQueryDetail(q);
+        if (!detailSettingsAttempted_ && !detailSettingsPending_ && !compositionActive_)
+            queueDetailSettingsProbe();
         return;
     }
     if (r.type==Forward) {

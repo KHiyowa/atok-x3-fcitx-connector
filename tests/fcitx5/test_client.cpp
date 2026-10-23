@@ -317,6 +317,23 @@ void failureTest(const std::string &mode) {
     check(commits==(mode=="commit-eof" ? 1u : 0u),"partial commit must not replay");
     std::cout << "PASS fail-closed " << mode << '\n';
 }
+void unsolicitedAfterDoneTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        auto bytes=response(q,Done,integers({0}));
+        auto extra=response(q,AuxReply,integers({4,0,0}));
+        bytes.insert(bytes.end(),extra.begin(),extra.end());
+        writeBytes(fd,bytes);
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unsolicited reply must close connection");
+    });
+    fcitx::EventLoop loop;unsigned done=0,failures=0;
+    AsyncClient client(loop,[&](const Request &,const Reply &r){done+=r.type==Done;},
+        [&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"unsolicited fixture connect");
+    client.enqueue({State,1,{}});
+    run(loop);mock.wait();
+    check(done==1&&failures==1&&!client.alive(),"extra reply after DONE must fail closed, not dereference absent request");
+}
 void queueTest() {
     Mock mock([](int fd) { uint8_t b; while (recv(fd,&b,1,0)>0) {} });
     fcitx::EventLoop loop; unsigned failures=0;
@@ -2083,9 +2100,11 @@ int main(int argc, char **argv) {
         if (argc==5 && std::string(argv[1])=="--real-aux-gui-only") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"gui-only"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
+        if (argc==2 && std::string(argv[1])=="--unsolicited-after-done") { unsolicitedAfterDoneTest(); return 0; }
         propertyAuxMenuTest(); propertyAuxMenuTest(true);
         nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
+        unsolicitedAfterDoneTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);

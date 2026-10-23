@@ -1,5 +1,26 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 補助窓3モード連動・検証結果
+
+- ①の実装とコンテナ試験を完了。Fcitxの `ShowExampleWindow` を廃止し、ATOKの表示／遅延表示2keyでdisabled・manual・automaticを制御する。空値は自動、取得失敗／不正応答は補助窓のみ停止。保存後・再有効化・context切替で再取得し、古い表示・取得世代を無効化する。READMEのKWin依存・GNOME制限の追記も保持。
+- 親独立の全体CTest74/74・104.18秒、ASan/UBSan追加回帰15/15・18.43秒PASS。実LEの限定getter試験も4/4PASS（`/tmp/opencode/atok-detail-settings-worker-get-20261023-01/FINDINGS.md`）。Engineと同一の90-byte/2key要求に対し、独立fresh storeの欠落=(空,空)、無効=(しない,しない)、手動=(する,しない)、自動=(する,する)を実測。各state不変・worker exit0。非defaultのseedは各独立storeへのnative Save/Finishのみ。
+- これは実GUI受入ではない。別途Engine＋実workerの辞典試行はfixture期待不一致で完走しておらず、その結果は保持する。利用者手動で同一版bundleのfresh profileを使い、自動1500ms／手動End／無効と、保存後の反映をnative Wayland／XWaylandそれぞれ確認する必要がある。
+- ②候補非表示Endは調査完了・未実装。音声も残件。今回の変更は未コミット・未導入・未push。既存 `D AGENTS.md` とswapは保持。
+
+## 2026-10-23 ATOK補助窓3モード連動の着手
+
+- 親独立のクリーンDocker全体CTestは **74/74 PASS・104.18秒**（`/tmp/opencode/atok-detail-settings-parent-final-ctest-01.log`）。正しい `ATOK_SANITIZE=ON` の追加回帰も **15/15 PASS・18.43秒**（`/tmp/opencode/atok-detail-settings-parent-asan-ctest-02.log`）。coder環境の4失敗は親のこの実行では再現せず、除外なしで成功。実LEの3モード読み戻し結果は引き続き待ち、実GUI受入・commit／install／pushは未実施。
+
+- ①初版到着: coder報告のDocker CTest71/71、関連ASan/UBSan13/13はPASS。ただし親レビューで、全存続sessionへのSNAPSHOTのうち別sessionを設定取得失敗扱いする不具合を検出。親のState/AuxGetにsession99通知を混在させるREDが `/tmp/opencode/atok-detail-settings-multisession-red-01.log` で失敗。加えてAsyncClientのcurrent_不存在検査前参照を発見し、DONE直後の余分なreplyをfail closedにする親回帰を追加。まだ最終完了ではない。
+- 旧coderがcontext上限で継続不能となり、新しいfree coderへ上記修正、対象session通知必須の維持、実LEの2key getter形状・3モード確認、全体再試験を委譲中。②と音声は未実装のまま。commit／push／installなし。
+
+- ②の調査完了: `/tmp/opencode/atok-end-hidden-window-20261023-01/FINDINGS.md`。nativeの非表示時End対応は既存実測で確認済みだが、connectorのFE／worker／hostの可視性検査とadapterのhide時cache消去が障害。単純なvisible検査撤去では不整合となる。focused・preedit・page／ordinal整合・候補語全文照合と、End後の新規取得・世代検査を組み合わせる設計候補。preedit非空だけで変換中とは認定しない。production経路の非表示end-to-endは未検証。①の完了後にREDとIPC仕様整理から着手する。今回新規の製品実行はなく、既存実測と静的解析による調査。
+- 設定欠落時のnative既定は有効・自動相当という解析結果。欠落storeの純正GUI radio描画は未観測。利用者の追加依頼でREADMEに横配置のKWin依存、GNOME/Mutter非対応、LayerShell要件と固定配置fallbackの限界を明記済み。
+
+- 起点HEAD `3b9914f`。利用者が京都のSOUND以外の修正を実環境で確認。今回、①ATOK側の3モード連動を実装し、Fcitxの `ShowExampleWindow` 有効／無効設定は廃止することを依頼。ローマ字／かな入力と同様に取得・保存後再取得へ統合する。未設定時は「する（自動）」を基本とし、取得失敗／不正値とは区別する。
+- ②候補窓非表示時のEndはDisassemblerへ並行調査のみ依頼。現在候補の安全な特定・stale cache区別・native準備イベントと認可の整合が主題。結果待ちであり、visible gateだけを取り除く実装はしない。
+- 親は `tests/fcitx5/test_detail_engine.cpp` にATOK manual／disabledのsingle-key getter fixtureと、Fcitx option不存在の検査を追加。Dockerの `--atok-manual` は約1.5秒で自動表示されて失敗し、機能REDを確認（`/tmp/opencode/atok-detail-settings-manual-red-01.log`）。free coderに実装と追加回帰を委譲中。実装完了・実GUI受入・commit／install／pushは未実施。既存の `D AGENTS.md` とswapは保持。
+
 ## 2026-10-23 京都修正の最終範囲（利用者決定）
 
 - 利用者は音声1件の大容量転送を一旦残件とすることを選択。今回の修正は書式／画像30警告の巻き添え省略解消とSOUND typeの共通構文対応まで。音声の上限・再生は変更せず、京都のSOUND1警告は可視のまま残す。未コミット・未導入。
