@@ -834,88 +834,150 @@ static int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *
     free(td_styles);
     return 0;
 }
-static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_text *body,
-                                unsigned char *payload,size_t *length,size_t *budget,
-                                atok_adapter *adapter,uint64_t state_before)
+#define RAWDIC_BATCH_KEYS 8u
+#define RAWDIC_MAX_BATCH_CALLS 64u
+/* A raw reply is borrowed until host_aux_get_done. Decode and copy it entirely
+ * inside one readonly/output-suppressed scope, then hand only owned data back. */
+static int fetch_raw_resource_batch(uint32_t sid,const atok_text *path,
+                                    const rawdic_key *keys,size_t count,
+                                    atok_adapter *adapter,uint64_t state_before,
+                                    rawdic_result *decoded)
 {
-    rawdic_key keys[(AUX_WIRE_MAX_VALUES-5u)/2u];size_t count=0;
-    if(collect_resource_keys(body,keys,&count)<0||!count||count>(AUX_WIRE_MAX_VALUES-5)/2)return -1;
-    if(count>(INT_MAX-5)/2)return -1;
+    if(!path||!path->data||!path->length||path->length>INT_MAX||
+       path->length>SIZE_MAX/sizeof(UTFCHAR)||!keys||!count||
+       count>RAWDIC_BATCH_KEYS||count>(AUX_WIRE_MAX_VALUES-5u)/2u||
+       count>(INT_MAX-5)/2)return -1;
+    memset(decoded,0,sizeof(*decoded));
     int *ints=calloc(5+2*count,sizeof(*ints));if(!ints)return -1;
-    ints[0]=(int)(5+2*count);ints[1]=1;ints[2]=(int)0x8c200011u;ints[3]=(int)(request_id?request_id:1);ints[4]=(int)count;
-    for(size_t i=0;i<count;i++){ints[5+2*i]=(int)keys[i].type;ints[6+2*i]=(int)keys[i].key;}
-    UTFCHAR *path_copy=malloc((path->length?path->length:1)*sizeof(*path_copy));
-    if(!path_copy){free(ints);return -1;}memcpy(path_copy,path->data,path->length*sizeof(*path_copy));
-    IMText native_path={.encoding=UTF16_CODESET,.char_length=(int)path->length};native_path.text.utf_chars=path_copy;
-    IMAuxDrawCallbackStruct *reply=NULL;int result=-1,scope=0,called=0;
-    if(host_readonly_begin(0x8c200011u)<0) goto done;
-    scope=1;
-    called=1;
+    ints[0]=(int)(5+2*count);ints[1]=1;ints[2]=(int)0x8c200011u;
+    ints[3]=(int)(request_id?request_id:1);ints[4]=(int)count;
+    for(size_t i=0;i<count;i++){
+        ints[5+2*i]=(int)keys[i].type;ints[6+2*i]=(int)keys[i].key;
+    }
+    UTFCHAR *path_copy=malloc(path->length*sizeof(*path_copy));
+    if(!path_copy){free(ints);return -1;}
+    memcpy(path_copy,path->data,path->length*sizeof(*path_copy));
+    IMText native_path={.encoding=UTF16_CODESET,.char_length=(int)path->length};
+    native_path.text.utf_chars=path_copy;
+    IMAuxDrawCallbackStruct *reply=NULL;
+    int result=-1,scope=0,called=0;
+    if(detail_state_hash(adapter)!=state_before||host_readonly_begin(0x8c200011u)<0)goto done;
+    scope=1;called=1;
     dictionary_query_in_progress=1;dictionary_query_output_seen=0;
     if(host_aux_get(sid,1,(int)(5+2*count),ints,1,&native_path,&reply)<0||!reply||
        reply->aux_index!=1||!reply->aux_name||strcmp(reply->aux_name,"jp.co.justsystem.atokx3.BasicAux")||
        !reply->integer_values||reply->count_integer_values<5||reply->count_string_values<0||
        reply->count_string_values>(int)AUX_WIRE_MAX_VALUES||
-       (size_t)reply->count_integer_values>5+4*count||
-       !reply->string_values)goto done;
+       (size_t)reply->count_integer_values>5+4*count||!reply->string_values)goto done;
     if(dictionary_query_output_seen||detail_state_hash(adapter)!=state_before)goto done;
     size_t ni=(size_t)reply->count_integer_values,ns=(size_t)reply->count_string_values;
     aux_value *values=calloc(ns?ns:1,sizeof(*values));if(!values)goto done;
     for(size_t i=0;i<ns;i++){
-        IMText *t=&reply->string_values[i];if(t->encoding!=UTF16_CODESET||
-            (t->char_length&&!t->text.utf_chars)){free(values);goto done;}
-        values[i].length=(uint32_t)t->char_length;values[i].units=(uint16_t *)t->text.utf_chars;
+        IMText *t=&reply->string_values[i];
+        if(t->encoding!=UTF16_CODESET||
+           (t->char_length&&!t->text.utf_chars)){free(values);goto done;}
+        values[i].length=(uint32_t)t->char_length;
+        values[i].units=(uint16_t *)t->text.utf_chars;
     }
-    rawdic_result decoded={0};
     int dr=rawdic_decode_reply((const uint32_t *)reply->integer_values,ni,values,ns,
-        (const uint16_t *)path_copy,path->length,keys,count,128u*1024u,&decoded);
-    if(dr==RAWDIC_LIMIT) {
-        free(values);
-        if(*length+4>WIRE_MAX-16)goto done;
-        wire_put(payload+*length,0);*length+=4;
-        if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=decoded-resource-cap\n");
-        result=0;goto done;
-    }
+        (const uint16_t *)path_copy,path->length,keys,count,128u*1024u,decoded);
     free(values);
-    if(dr<0)goto done;
-    size_t consumed=0;
-    for(size_t i=0;i<decoded.count;i++) {
-        if(decoded.items[i].text_length>(SIZE_MAX-consumed)/sizeof(uint16_t)) {rawdic_result_free(&decoded);goto done;}
-        consumed+=decoded.items[i].text_length*sizeof(uint16_t);
-        if(decoded.items[i].data_length>SIZE_MAX-consumed) {rawdic_result_free(&decoded);goto done;}
-        consumed+=decoded.items[i].data_length;
-    }
-    if(consumed>*budget) {
-        /* Keep the valid body and explicitly return an empty asset list rather
-         * than turning an aggregate viewer-budget hit into a failed query. */
-        if(*length+4>WIRE_MAX-16){rawdic_result_free(&decoded);goto done;}
-        wire_put(payload+*length,0);*length+=4;
-        if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=aggregate-budget\n");
-        rawdic_result_free(&decoded);result=0;goto done;
-    }
-    if(*length+4>WIRE_MAX-16){rawdic_result_free(&decoded);goto done;}
-    size_t pos=*length;wire_put(payload+pos,(uint32_t)decoded.count);pos+=4;
-    for(size_t i=0;i<decoded.count;i++){
-        rawdic_item *it=&decoded.items[i];size_t txtbytes=4+2*it->text_length;
-        if(pos+12+txtbytes+4+it->data_length>WIRE_MAX-16){rawdic_result_free(&decoded);goto done;}
-        wire_put(payload+pos,it->key.type);pos+=4;wire_put(payload+pos,it->key.key);pos+=4;
-        wire_put(payload+pos,it->format);pos+=4;
-        pos+=put_text(payload+pos,(UTFCHAR *)it->text,it->text_length);
-        wire_put(payload+pos,(uint32_t)it->data_length);pos+=4;
-        if(it->data_length) memcpy(payload+pos,it->data,it->data_length);
-        pos+=it->data_length;
-    }
-    *length=pos;*budget-=consumed;rawdic_result_free(&decoded);result=0;
+    if(dr==RAWDIC_LIMIT)result=1;
+    else if(dr==0)result=0;
 done:
-    /* Keep the borrowed reply and its cleanup under the same suppression and
-     * read-only scope: host_aux_get_done may emit COMMIT/FORWARD or mutate
-     * adapter state, and that must fail this query closed instead of leaking
-     * to the application after a successful reply. */
+    /* Cleanup itself is part of the transaction: it may emit output or mutate
+     * adapter state, so never leave suppression or readonly scope early. */
     if(called)host_aux_get_done(sid);
     if(scope&&host_readonly_end()<0)result=-1;
     if(dictionary_query_output_seen||detail_state_hash(adapter)!=state_before)result=-1;
     dictionary_query_in_progress=0;dictionary_query_output_seen=0;
+    if(result<0)rawdic_result_free(decoded);
     free(path_copy);free(ints);return result;
+}
+static int append_decoded_resource_items(const rawdic_result *decoded,
+                                         unsigned char *payload,size_t *length,
+                                         size_t *budget,uint32_t *resource_count)
+{
+    for(size_t i=0;i<decoded->count;i++){
+        const rawdic_item *it=&decoded->items[i];
+        if(it->text_length>SIZE_MAX/sizeof(uint16_t))return -1;
+        size_t consumed=it->text_length*sizeof(uint16_t);
+        if(it->data_length>SIZE_MAX-consumed)return -1;
+        consumed+=it->data_length;
+        if(consumed>*budget){
+            if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=aggregate-budget\n");
+            continue;
+        }
+        if(it->data_length>SIZE_MAX-20||
+           it->text_length>(SIZE_MAX-20-it->data_length)/2)return -1;
+        size_t needed=20+2*it->text_length+it->data_length;
+        if(*length>WIRE_MAX-16||needed>WIRE_MAX-16-*length||
+           it->data_length>UINT32_MAX||*resource_count==UINT32_MAX)return -1;
+        size_t pos=*length;
+        wire_put(payload+pos,it->key.type);pos+=4;
+        wire_put(payload+pos,it->key.key);pos+=4;
+        wire_put(payload+pos,it->format);pos+=4;
+        pos+=put_text(payload+pos,(UTFCHAR *)it->text,it->text_length);
+        wire_put(payload+pos,(uint32_t)it->data_length);pos+=4;
+        if(it->data_length)memcpy(payload+pos,it->data,it->data_length);
+        pos+=it->data_length;*length=pos;*budget-=consumed;++*resource_count;
+    }
+    return 0;
+}
+/* Return 1 when the query-wide bounded-call budget is exhausted, 0 on success,
+ * and -1 for malformed data or any side effect. Limit hits narrow the requested
+ * key set at the same decode cap; a single over-cap key is omitted. */
+static int append_raw_resource_range(uint32_t sid,const atok_text *path,
+                                     const rawdic_key *keys,size_t count,
+                                     unsigned char *payload,size_t *length,
+                                     size_t *budget,atok_adapter *adapter,
+                                     uint64_t state_before,size_t *batch_calls,
+                                     uint32_t *resource_count)
+{
+    if(*batch_calls>=RAWDIC_MAX_BATCH_CALLS)return 1;
+    ++*batch_calls;
+    rawdic_result decoded={0};
+    int fetched=fetch_raw_resource_batch(sid,path,keys,count,adapter,state_before,&decoded);
+    if(fetched<0)return -1;
+    if(fetched==1){
+        rawdic_result_free(&decoded);
+        if(count==1){
+            if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=decoded-resource-cap\n");
+            return 0;
+        }
+        size_t left=count/2;
+        int rc=append_raw_resource_range(sid,path,keys,left,payload,length,budget,
+                                         adapter,state_before,batch_calls,resource_count);
+        if(rc!=0)return rc;
+        return append_raw_resource_range(sid,path,keys+left,count-left,payload,length,
+                                         budget,adapter,state_before,batch_calls,resource_count);
+    }
+    int rc=append_decoded_resource_items(&decoded,payload,length,budget,resource_count);
+    rawdic_result_free(&decoded);return rc;
+}
+static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_text *body,
+                                unsigned char *payload,size_t *length,size_t *budget,
+                                atok_adapter *adapter,uint64_t state_before,
+                                size_t *batch_calls)
+{
+    rawdic_key keys[(AUX_WIRE_MAX_VALUES-5u)/2u];size_t count=0;
+    if(collect_resource_keys(body,keys,&count)<0||!count||count>(AUX_WIRE_MAX_VALUES-5)/2)return -1;
+    if(*length>WIRE_MAX-16||WIRE_MAX-16-*length<4)return -1;
+    size_t count_offset=*length;wire_put(payload+*length,0);*length+=4;
+    uint32_t resource_count=0;
+    for(size_t start=0;start<count;start+=RAWDIC_BATCH_KEYS){
+        size_t batch=count-start;
+        if(batch>RAWDIC_BATCH_KEYS)batch=RAWDIC_BATCH_KEYS;
+        int rc=append_raw_resource_range(sid,path,keys+start,batch,payload,length,budget,
+                                         adapter,state_before,batch_calls,&resource_count);
+        if(rc<0)return -1;
+        if(rc>0){
+            if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=batch-call-cap\n");
+            break;
+        }
+    }
+    wire_put(payload+count_offset,resource_count);
+    return 0;
 }
 /* The saved [辞書引き] numeric slot order is configuration metadata only. It
  * orders the providers the LE actually reports; it never enables or authorizes
@@ -1014,7 +1076,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
     int failure=-1;
     int detail_restore_needed=0;
     uint32_t emitted=0,emitted_mask=0;
-    size_t resource_budget=96u*1024u;
+    size_t resource_budget=96u*1024u,raw_batch_calls=0;
     int count=atok_adapter_electronic_count(a);
     if(count<0||count>10) {
         dictionary_diag_error(a,"count",0);
@@ -1139,7 +1201,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
             if(!body_copy.data)goto bad;
             memcpy(body_copy.data,body->data,body->length*sizeof(UTFCHAR));
             size_t raw_start=n;
-            if(append_raw_resources(s->id,path,&body_copy,payload,&n,&resource_budget,a,before)<0) {
+            if(append_raw_resources(s->id,path,&body_copy,payload,&n,&resource_budget,a,before,&raw_batch_calls)<0) {
                 free(body_copy.data);n=raw_start;goto bad;
             }
             free(body_copy.data);
@@ -1297,8 +1359,8 @@ static int dictionary_search_reply_version(host_session *s,uint32_t ordinal,cons
             if(n+4>WIRE_MAX-16){free(recovered_name.data);free(copied_name.data);free(copied_path.data);free(copied_body.data);return -1;}
             wire_put(payload+n,0);n+=4;
         } else {
-            size_t resource_budget=96u*1024u;
-            if(append_raw_resources(s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before)<0) {
+            size_t resource_budget=96u*1024u,raw_batch_calls=0;
+            if(append_raw_resources(s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before,&raw_batch_calls)<0) {
                 free(recovered_name.data);free(copied_name.data);free(copied_path.data);free(copied_body.data);return -1;
             }
             const atok_text *current_body=atok_adapter_electronic_body(a);

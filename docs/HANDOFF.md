@@ -1,5 +1,28 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 京都修正の最終範囲（利用者決定）
+
+- 利用者は音声1件の大容量転送を一旦残件とすることを選択。今回の修正は書式／画像30警告の巻き添え省略解消とSOUND typeの共通構文対応まで。音声の上限・再生は変更せず、京都のSOUND1警告は可視のまま残す。未コミット・未導入。
+- Disassembler結果 `/tmp/opencode/atok-koujien-kyoto-20261023-02/FINDINGS.md` により、音声3621は376704bytes・26segmentsで単独128KiB超と確定。SOUND type属性はnativeが値を解釈せず、wire fmtが権威。free coderでMP3限定値制約を撤回し任意type値を許容、未知の他属性／不正bytes／欠落資源の警告は維持。最終全体試験は `atok-kyoto-parent-type-final-ctest-01.log` へ実行中。
+- 将来の上限／再生方式は利用者から相談あり。まだ実装依頼・上限変更の承認とは扱わない。広辞苑の観測最大MP3は384576bytes、JPEG226221bytesで512KiB/資源が候補だが、他辞典・全資源の上限保証ではない。worker→addonのIPC上限1MiBに加え、bridge/viewerの256KiB JSON／base64等の上限・合算予算も整合させる必要がある。
+- 任意のSOUND type値を許容する最終版の親独立全体CTestは61/61・90.83秒PASS（`/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log`）。今回の修正は完了、実GUI確認待ち。音声1警告は利用者指定の残件。commit／install／pushなし。
+
+## 2026-10-23 広辞苑「京都」資源一括省略の修正作業中
+
+- 実normal workerの京都Query19 schema2は3回同一・入力不変で本文取得成功、KOUJIEN資源0件。`decoded-resource-cap` により全資源が省略され、EXT30×4／EXT20×1／I1×23／IMG×2の警告。別にSOUND type="MP3"属性も未対応。診断は `/tmp/opencode/atok-koujien-kyoto-20261023-01/FINDINGS.md`。
+- 親は超過binaryで無関係のBASE／EXTを捨てないREDを `test_electronic_collection.c` に追加し、C32 `/tmp/opencode/atok-kyoto-parent-style-retention-red-02.log` でresources==2失敗を確認。01のQt imageでは32bitヘッダ不足でbuildできず、RED根拠は02のみ。
+- free coderへ安全上限を緩めない分割取得・書式保持を委譲。DisassemblerはSOUND typeのnative意味と個別資源サイズを別途調査中。警告の非表示化・上限拡大retryは行わない。実装・試験・実GUIは未完了、commit／install／pushなし。
+- 続報: free coderのbatch最大8キー・同一128KiB capの分割取得実装が到着。query-wide64回・合算96KiB予算を維持。親の実取得 `/tmp/opencode/atok-kyoto-parent-capture-20261023-01/capture/query.json` は3回一致・入力不変でKOUJIEN10資源を取得、SOUND3621は未添付。実資源Qt再描画と親独立試験を実行中。coderが役割を誤解し再帰委譲で停止した初回は未実装、その後coder本人へ委譲済みと明確化して実装再開した。
+- 親独立検証: Qt有効Debug CTest61/61・90.62秒（`/tmp/opencode/atok-kyoto-parent-batch-ctest-01.log`）、full readonly C32（`atok-kyoto-parent-readonly-c32-01.log`）、collection C32／ASan・UBSan・LSan（`atok-kyoto-parent-collection-{c32,asan}-01.log`）PASS。実資源再描画・SOUND解析は引き続き結果待ち。
+- 実資源Qt再描画 `/tmp/opencode/atok-kyoto-batched-render-20261023-01/FINDINGS.md` で京都のEXT/I/IMG警告30件が解消、リンク19件・画像2件、他3タブ警告0を確認。SOUND1件は残る。親RED後free coderが観測済みtype="MP3"を受理する最小修正を追加、資源欠落／不正bytes／未知属性の警告を維持。親の最終全体試験を再実行中、個別音声資源サイズのDisassembler解析待ちで全警告解消とはしない。
+- SOUND type修正後の親最終全体CTestは61/61・90.24秒PASS（`/tmp/opencode/atok-kyoto-parent-final-ctest-01.log`）。未コミット・未導入、Disassemblerの音声資源解析は継続中。
+
+## 2026-10-23 ATOK補助窓3値設定の取得方法調査
+
+- Disassemblerの成果物はGit外 `/tmp/opencode/atok-douon-window-setting-20261023-01/FINDINGS.md`。`[入力・変換] 同音語用例の表示`／`同音語用例の遅延表示` の2つのラベル値で、しない=(しない,しない)、する=(する,しない)、する（自動）=(する,する)。解説表示は別設定。
+- 既存のBasicAux index4 GetProperty `0x04200003`（idle通常roleまたはnative GUI role）を利用できる見込み。既存matrixは各keyの保存・再読・worker再起動後の保持を確認しているが、3値組合せの動的試験・欠落値のGUI既定・実入力への効果は未確認。今回の解析では製品実行なし。設定連動の実装はまだ行っていない。
+- 利用者は `ebfd576` のEnd即時表示修正を実環境で確認済み。新たな依頼の広辞苑「京都」Unsupported多発を、free coderで実本文・資源の取得から調査中。既存D AGENTS.md・swapは維持する。
+
 ## 2026-10-23 詳細窓の初回表示前Endを即時表示要求へ
 
 - 候補窓が表示中で、選択候補のmetadataに用例または電子辞典がある場合、初回表示前のEndで既存の詳細取得を即時化する。進行中のEnsureは完了を待ち、その後も1500msへ戻さない。表示済みEndは従来どおり次タブへ進む。

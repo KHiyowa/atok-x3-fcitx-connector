@@ -28,4 +28,23 @@ int main()
     expect_sound(17,{'n','o','t',' ','a','u','d','i','o'},false);
     expect_sound(16,{'R','I','F','F'},false);
     expect_sound(1,wav,false);
+    // Reported native markup declares an audio type in addition to source.
+    const std::vector<unsigned char> mp3={0xff,0xf3,0x80,0};
+    const std::vector<MarkupResource> audio={{3,17,17,"",mp3}};
+    auto typed=renderMarkup("<SOUND source=17 type=\"MP3\" />",audio);
+    assert(!typed.unsupported&&typed.html.find("[音声")!=std::string::npos);
+    assert(typed.html.find("autoplay")==std::string::npos);
+    assert(typed.html.find("file://")==std::string::npos);
+    auto missing=renderMarkup("<SOUND source=17 type=\"MP3\" />");
+    assert(missing.unsupported); // Declaring MP3 cannot invent missing bytes.
+    auto badAttribute=renderMarkup("<SOUND source=17 type=\"MP3\" unknown=1 />",audio);
+    assert(badAttribute.unsupported);
+    auto unknownType=renderMarkup("<SOUND source=17 type=\"unrecognized\" />",audio);
+    assert(!unknownType.unsupported); // Native ignores this informational label.
+    auto differingLabel=renderMarkup("<SOUND source=17 type=\"MP3\" />",{{3,17,16,"",wav}});
+    assert(!differingLabel.unsupported&&differingLabel.html.find("WAV")!=std::string::npos);
+    auto invalid=renderMarkup("<SOUND source=17 type=\"MP3\" />",{{3,17,17,"",{'I','D','3'}}});
+    assert(invalid.unsupported);
+    auto wrongWire=renderMarkup("<SOUND source=17 type=\"MP3\" />",{{3,17,1,"",mp3}});
+    assert(wrongWire.unsupported);
 }

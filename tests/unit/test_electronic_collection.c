@@ -21,7 +21,7 @@ static int fixture_rawdic_decode_reply(const uint32_t *ints,size_t ni,const aux_
 }
 
 static host_session fixture;
-static unsigned char reply_data[2048];
+static unsigned char reply_data[WIRE_MAX];
 static uint32_t reply_size;
 static uint32_t reply_type;
 static const atok_text *search_word;
@@ -35,7 +35,21 @@ static IMAuxDrawCallbackStruct raw_reply;
 static int raw_ints[128];
 static IMText raw_texts[32];
 static UTFCHAR raw_style[128];
-static UTFCHAR large_cmw[26669];
+static UTFCHAR large_cmw[8][32002];
+static void make_zero_cmw(UTFCHAR *units,size_t bytes)
+{
+    size_t payload=(bytes*8+14)/15;
+    assert(payload+2<=32002);
+    units[0]=(UTFCHAR)(0x1000+(bytes>>15));
+    units[1]=(UTFCHAR)(0x1000+(bytes&0x7fff));
+    for(size_t i=2;i<payload+2;++i)units[i]=0x1000;
+}
+static void make_one_byte_cmw(UTFCHAR *units,unsigned char byte)
+{
+    units[0]=0x1000;units[1]=0x1001;units[2]=0x1000;
+    for(unsigned bit=0;bit<8;++bit)
+        if((byte>>(7-bit))&1u)units[2]|=(UTFCHAR)(1u<<(14-bit));
+}
 int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *texts,
                  IMAuxDrawCallbackStruct **out) {
     assert(sid==7&&index==1&&ni>=7&&ns==1&&texts);
@@ -51,17 +65,30 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
     int cursor=1;
     for(int i=0;i<count;++i){
         int type=ints[5+2*i],key=ints[6+2*i];
-        assert((type==1&&key==10)||(type==4&&key==0)||(type==3&&key==99));
+        assert((type==1&&key==10)||(type==4&&key==0)||
+               (type==3&&(key==97||key==98||key==99)));
         raw_ints[5+4*i]=type;raw_ints[6+4*i]=key;
         raw_ints[7+4*i]=0;raw_ints[8+4*i]=1;
         if(type==3){
-            /* Three independent 50,000-byte zero-filled CMW segments. */
-            for(size_t j=0;j<26669;++j)large_cmw[j]=0x1000;
-            large_cmw[0]=0x1001;large_cmw[1]=(UTFCHAR)(0x1000+(50000&0x7fff));
-            raw_ints[7+4*i]=1;raw_ints[8+4*i]=3;
-            for(int j=0;j<3;++j){
-                raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=26669};
-                raw_texts[cursor++].text.utf_chars=large_cmw;
+            UTFCHAR *cmw=large_cmw[i];
+            if(key==99){
+                /* Three independent 50,000-byte segments exceed the decoder cap. */
+                make_zero_cmw(cmw,50000);
+                raw_ints[7+4*i]=1;raw_ints[8+4*i]=3;
+                for(int j=0;j<3;++j){
+                    raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=26669};
+                    raw_texts[cursor++].text.utf_chars=cmw;
+                }
+            }else if(key==98){
+                make_one_byte_cmw(cmw,0x42);
+                raw_ints[7+4*i]=1;raw_ints[8+4*i]=1;
+                raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=3};
+                raw_texts[cursor++].text.utf_chars=cmw;
+            }else{
+                make_zero_cmw(cmw,60000);
+                raw_ints[7+4*i]=1;raw_ints[8+4*i]=1;
+                raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=32002};
+                raw_texts[cursor++].text.utf_chars=cmw;
             }
             continue;
         }
@@ -71,7 +98,7 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
         raw_texts[cursor++].text.utf_chars=raw_style;
     }
     raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET};raw_ints[1]=cursor+1;
-    if(raw_fault==1)raw_ints[6]^=1;
+    if(raw_fault==1||(raw_fault==5&&raw_calls>=3))raw_ints[6]^=1;
     if(raw_fault==2)raw_texts[0].char_length=0;
     if(raw_fault==3)++fixture.ui.ordinal;
     raw_reply=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,
@@ -81,7 +108,7 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
 void host_aux_get_done(uint32_t sid) {
     assert(sid==7);
     assert(host_readonly_begin(0xdeadbeefu)<0); /* And borrowed-reply cleanup. */
-    if(raw_fault==4){
+    if(raw_fault==4||(raw_fault==6&&raw_calls>=3)){
         UTFCHAR word[]={'x'};IMText text={.encoding=UTF16_CODESET,.char_length=1,.text.utf_chars=word};
         output(&fixture,ATOK_COMMIT,&text);
     }
@@ -118,8 +145,12 @@ static void publish(void) {
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,8,values,5,strings};
     assert(atok_adapter_instruction(&fixture.ui,IMM_AUX_DRAW_2,&aux)==1);
     UTFCHAR body[]={'b','o','d','y',(UTFCHAR)('A'+selected)};
-    UTFCHAR markup[128];const char *ascii=rich_markup==2?
+    UTFCHAR markup[192];const char *ascii=rich_markup==2?
         "<EXT0A>synthetic rich text</EXT0A><IMG source=99 subst=\"fallback\" />":
+        rich_markup==3?
+        "<EXT0A>synthetic rich text</EXT0A><IMG source=98 /><IMG source=99 />":
+        rich_markup==4?
+        "<EXT0A>synthetic rich text</EXT0A><IMG source=97 /><IMG source=98 />":
         "<EXT0A>synthetic rich text</EXT0A>";
     size_t markup_length=strlen(ascii);
     for(size_t i=0;i<markup_length;++i)markup[i]=(unsigned char)ascii[i];
@@ -173,6 +204,34 @@ int host_ensure_detail(uint32_t sid,uint32_t ordinal) {
 static void expect_text(size_t *offset,const char *s) {
     size_t n=strlen(s);assert(wire_u32(reply_data+*offset)==n);*offset+=4;
     for(size_t i=0;i<n;i++){assert(reply_data[*offset]==0&&reply_data[*offset+1]==(unsigned char)s[i]);*offset+=2;}
+}
+static void expect_retained_resources(size_t *offset,int include_large,int include_small)
+{
+    assert(wire_u32(reply_data+*offset)==(uint32_t)(2+include_large+include_small));*offset+=4;
+    int items=2+include_large+include_small;
+    for(int i=0;i<items;++i){
+        uint32_t type=wire_u32(reply_data+*offset),key=wire_u32(reply_data+*offset+4);
+        uint32_t format=wire_u32(reply_data+*offset+8);*offset+=12;
+        size_t image_size=0;unsigned char first_byte=0;
+        if(i==0){
+            assert(type==4&&key==0&&format==0);expect_text(offset,"");
+        }else if(i==1){
+            assert(type==1&&key==10&&format==0);expect_text(offset,"<EXT0A color=blue />");
+        }else{
+            uint32_t image_key=include_large&&i==2?97:98;
+            image_size=image_key==97?60000:1;
+            first_byte=image_key==97?0:0x42;
+            assert(type==3&&key==image_key&&format==1);
+            expect_text(offset,"");
+        }
+        uint32_t data_length=wire_u32(reply_data+*offset);*offset+=4;
+        if(type==3){
+            assert(data_length==image_size&&data_length>0&&reply_data[*offset]==first_byte);
+            if(key==97)for(uint32_t b=0;b<data_length;++b)assert(reply_data[*offset+b]==0);
+            *offset+=data_length;
+        }
+        else assert(data_length==0);
+    }
 }
 static void base_reset(void) {
     atok_adapter_destroy(&fixture.ui);
@@ -429,7 +488,62 @@ int main(void) {
     base_reset();rich_markup=2;before=detail_state_hash(&fixture.ui);
     assert(dictionary_reply_version(&fixture,1,2)==0&&raw_calls>0&&reply_size>0);
     assert(detail_state_hash(&fixture.ui)==before);
+    /* A binary limit must not discard unrelated formatting definitions.
+       Keep the decoder cap above: no retry with an expanded allocation limit. */
+    offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==2);offset+=4;
+    for(int entry=0;entry<2;++entry){
+        expect_text(&offset,entry?"electronic:1":"electronic:0");
+        expect_text(&offset,entry?"B":"A");
+        expect_text(&offset,"<EXT0A>synthetic rich text</EXT0A><IMG source=99 subst=\"fallback\" />");
+        uint32_t resources=wire_u32(reply_data+offset);offset+=4;
+        assert(resources==2);
+        int style_seen=0,base_seen=0;
+        for(uint32_t i=0;i<resources;++i){
+            uint32_t type=wire_u32(reply_data+offset),key=wire_u32(reply_data+offset+4);
+            assert(wire_u32(reply_data+offset+8)==0);offset+=12;
+            if(type==1){assert(key==10);expect_text(&offset,"<EXT0A color=blue />");++style_seen;}
+            else{assert(type==4&&key==0);expect_text(&offset,"");++base_seen;}
+            assert(wire_u32(reply_data+offset)==0);offset+=4;
+        }
+        assert(style_seen==1&&base_seen==1);
+    }
+    assert(offset==reply_size);
     assert(host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
+    /* Keep a small image from the same body when a different image exceeds
+       the per-decode cap. The larger resource is omitted, not retried larger. */
+    base_reset();rich_markup=3;before=detail_state_hash(&fixture.ui);
+    int retained_rc=dictionary_reply_version(&fixture,1,2);
+    assert(retained_rc==0&&raw_calls>=3&&reply_size>0);
+    assert(detail_state_hash(&fixture.ui)==before);
+    offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==2);offset+=4;
+    for(int entry=0;entry<2;++entry){
+        expect_text(&offset,entry?"electronic:1":"electronic:0");
+        expect_text(&offset,entry?"B":"A");
+        expect_text(&offset,"<EXT0A>synthetic rich text</EXT0A><IMG source=98 /><IMG source=99 />");
+        expect_retained_resources(&offset,0,1);
+    }
+    assert(offset==reply_size&&host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
+    /* Each individual image decodes within 128 KiB, but the aggregate exceeds
+       the existing 96 KiB budget. Retain formatting and the first fitting image. */
+    base_reset();rich_markup=4;before=detail_state_hash(&fixture.ui);
+    assert(dictionary_reply_version(&fixture,1,2)==0&&raw_calls>=2&&reply_size>0);
+    assert(detail_state_hash(&fixture.ui)==before);
+    offset=8;expect_text(&offset,"w");assert(wire_u32(reply_data+offset)==2);offset+=4;
+    for(int entry=0;entry<2;++entry){
+        expect_text(&offset,entry?"electronic:1":"electronic:0");
+        expect_text(&offset,entry?"B":"A");
+        expect_text(&offset,"<EXT0A>synthetic rich text</EXT0A><IMG source=97 /><IMG source=98 />");
+        if(entry==0)expect_retained_resources(&offset,1,1);
+        else expect_retained_resources(&offset,0,1);
+    }
+    assert(offset==reply_size&&host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
+    /* After a prior batch decoded successfully, a malformed reply and a
+       cleanup-time output in a later batch fail the whole schema-2 query. */
+    for(int mode=5;mode<=6;++mode){
+        base_reset();rich_markup=3;raw_fault=mode;
+        assert(dictionary_reply_version(&fixture,1,2)<0&&raw_calls>=3&&reply_size==0);
+        assert(leaked_commits==0&&host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
+    }
     /* Rich navigation must carry the resolved provider's own resources too,
        not just change the schema number on a legacy response. */
     base_reset();rich_markup=1;assert(dictionary_reply_version(&fixture,1,2)==0);

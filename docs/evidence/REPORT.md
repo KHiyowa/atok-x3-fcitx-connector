@@ -6686,3 +6686,36 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - `atok-x3-fcitx5:detail-qt6-cjk`、network none、repo ro、exec tmpfs内の独立Debug buildで `ATOK_BUILD_DETAIL_VIEWER=ON`。`/tmp/opencode/atok-end-parent-final-build-01.log` と `/tmp/opencode/atok-end-parent-final-ctest-01.log` は **61/61 PASS・90.01秒**。これは当該構成の全登録テストであり、過去の別構成64件と同一件数ではない。
 - 先行baselineは48/48・87.34秒の完了ログが残ったがshell全体が120秒制限に達したため、最終受入根拠は上記の正常終了した独立実行とする。最初のRED／RED-02はscratchディレクトリ不足／noexec上のhelper起動失敗があり、機能REDの根拠には使わない。
 - 手動確認手順を「取消しで詳細窓を閉じ、新たな変換で初回Endを試す」へ明確化。実デスクトップ受入、設定連動、候補窓非表示時のEnd、音声は未確認／対象外のまま。設定取得解析はDisassemblerで継続中。commit／push／installなし。
+
+### 2026-10-23 ATOK補助窓表示設定・Disassembler調査結果
+
+- 調査成果物はGit外 `/tmp/opencode/atok-douon-window-setting-20261023-01/FINDINGS.md`。製品実行なし、既存解析・既存matrix証跡とDocker内のread-only解析による報告である。今回新規に保存／取得を実測したものではない。
+- GUIの3値は `[入力・変換] 同音語用例の表示`／`同音語用例の遅延表示` の2ラベル値へ対応。しない=(しない,しない)、する=(する,しない)、する（自動）=(する,する)。item id 0x2bf/0x2c0、codec2。1500msはBasicAux側既定値であり、このプロファイルの数値ではない。解説表示は別key。
+- 取得候補は既存BasicAux index4 GetProperty `0x04200003`、single-key envelope `[5,2,cmd,token,1]`＋section/key。通常roleはidle時の既存gateを維持し、FOP書込拒否を緩めない。既存matrixが確認したのは各key独立の保存・再読・worker再起動保持であり、3値組合せの動的round-tripやGUI・入力効果ではない。欠落値の扱いと保存後FE再取得も実装時の確認事項。
+- 設定連動は未実装。利用者は `ebfd576` のEnd即時表示について「OK直ってる」と報告し、広辞苑「京都」のUnsupported多発修正を新たに依頼。free coderで診断を開始した。ホスト導入／設定変更／新規commitは行っていない。
+
+### 2026-10-23 広辞苑「京都」Unsupported診断・書式保持RED
+
+- free coderの実API診断は `/tmp/opencode/atok-koujien-kyoto-20261023-01/FINDINGS.md`。通常workerによる京都Query19 schema2を3回反復して本文・応答資源同一、入力不変、worker exit0。KOUJIEN本文は取得できるが資源は0件で、workerのdecoded-resource-capによる全資源省略が原因。Qt modelでEXT30×4／EXT20×1／I1×23／IMG×2、別途SOUND×1警告を確認。書式と画像を合成補完するとSOUND type="MP3"拒否だけが残る。個別資源のサイズとnative属性意味は未確定。
+- 親は `test_electronic_collection.c` の既存150000-byte binary超過fixtureに、本文だけでなくBASE／EXT定義2件を維持する検査を追加。decoder budget<=128KiB検査は維持。Docker bookworm C32で `/tmp/opencode/atok-kyoto-parent-style-retention-red-02.log` がresources==2でRED。最初のQt imageは32bit開発ヘッダ不足でコンパイル不能、機能REDとしては扱わない。
+- safe bounded batchingによる無関係の書式保持をfree coderへ委譲。DisassemblerへSOUND typeの消費側と京都の個別資源サイズ調査を依頼。上限拡大retry・未知警告抑制・実home接続・製品資産のGit追加は禁止を維持。まだ修正完了・実GUI受入とはしない。
+
+### 2026-10-23 京都資源batch実装・親の実取得
+
+- free coder本人が実装。最大8キーのbatchが同一128KiB decode上限へ達したときだけ小さいキー集合へ分割し、単一超過資源を省略。query全体最大64回・合算96KiB予算を維持し、各batchとborrowed reply cleanupまでreadonly／state hash／出力抑止を検査。後段異常時に先行batchの部分応答を送らない。初回coderは親の役割分担を誤解し再帰coder起動を試みて停止したが、委譲済みcoder本人として実装するよう明確化後に再開。
+- coder追加fixtureのwire parserと予算期待を親がレビュー指摘し修正。元の親REDとbudget<=128KiB検査を維持し、巨大資源と小さい資源の共存・合算予算・後段malformed／cleanup副作用を検証。coderのC32 full readonlyおよびcollection ASan/UBSan/LSanはPASS（`/tmp/opencode/atok-kyoto-resources-readonly-c32-final-01.log`、`/tmp/opencode/atok-kyoto-resources-collection-asan-final-01.log`）。関連fixture結合試行のASan DEADLYSIGNALは個別再実行PASSと区別する。
+- 親は通常worker `/tmp/opencode/atok-kyoto-resources-worker-20261023-01/atok-worker` を既存隔離runnerで実行。network none・製品ro・元fresh storeの新コピー・UID1000・passwd ro・実home非接続。`/tmp/opencode/atok-kyoto-parent-capture-20261023-01/capture/query.json` はstatus ok、3回一致・入力不変。KOUJIENは10資源（BASE、EXT48/32、I1、画像0..5）を取得、音声3621は省略されたまま。これはまだ実GUI受入や全警告解消の根拠ではない。実資源Qt再描画、親独立試験とSOUND解析を継続中。
+- 親独立再検証も完了。Qt viewer有効のDebug全CTest61/61・90.62秒（`/tmp/opencode/atok-kyoto-parent-batch-ctest-01.log`）、full readonly C32（`/tmp/opencode/atok-kyoto-parent-readonly-c32-01.log`）、collection C32とASan/UBSan/LSan（`/tmp/opencode/atok-kyoto-parent-collection-c32-01.log`、`/tmp/opencode/atok-kyoto-parent-collection-asan-01.log`）をPASS。実GUI受入ではなく、SOUND対応はまだ未実装。
+
+### 2026-10-23 京都の実資源Qt再描画・SOUND type回帰
+
+- `/tmp/opencode/atok-kyoto-batched-render-20261023-01/FINDINGS.md` は親の実capture全4タブをQt offscreen再描画。広辞苑のEXT30／EXT20／I1／IMG警告30件は解消、辞典内リンク19件・画像2件、他3タブ警告0を確認。全10資源のbase64・長さ・SHA256を照合、画像6件の合計1234bytes。合成資源で補完していない。残るSOUND警告は1件。workerの各回decoded-resource-capは1件で、aggregate／batch-call上限ではない。logにkeyがないため音声3621との対応は応答差分による判断。
+- 親は `test_detail_sound.cpp` へsource＋type="MP3"と実MP3 fixtureの受理、missing bytes／未知属性の拒否を追加。C++20による `/tmp/opencode/atok-kyoto-parent-sound-type-red-02.log` でRED（01はC++17指定ミス）。free coderが観測済みのMP3表記だけを許可する最小model修正。wire format／payload検査は上書きしない。親は未知type、不正MP3、誤wire formatの拒否も追加し、最終全体試験を再実行中。音声データ自体が省略されている実京都の残り1警告は、このgrammar修正だけでは消えない。native意味・個別サイズはDisassembler結果待ち。
+- SOUND type修正・追加の拒否回帰を含む親独立最終build／CTestは `/tmp/opencode/atok-kyoto-parent-final-build-01.log` と `/tmp/opencode/atok-kyoto-parent-final-ctest-01.log`、全61/61・90.24秒PASS。実GUI・残る音声1件は未解決、commit／install／pushなし。
+
+### 2026-10-23 京都SOUND解析確定・利用者による範囲決定
+
+- Disassembler成果 `/tmp/opencode/atok-koujien-kyoto-20261023-02/FINDINGS.md`。Docker network none・製品ro・fresh storeで京都音声3621はfmt17 MP3、26segments、decoded376704bytes。単一資源の範囲取得はなく、キー分割でも現行128KiBへ収まらない。音声以外の小資源を保持する今回のbatch修正で30警告を解消する一方、音声1警告は残る。
+- 純正はSOUND type属性の値を形式選択に使用せず、wire fmtKindで選択する。親の追加回帰に基づきfree coderがMP3限定を撤回、任意type値を許容し形式overrideなしへ変更。type="MP3"でもwire16＋valid WAVはWAVとして表示し、不正bytes・誤wire形式・未知の他属性・欠落資源の拒否を維持。coderの通常／ASan・UBSanはPASS、親の再度の全体試験は `/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log` へ実行中。
+- 親が「音声は残件／有限上限を再設計し転送も対応」の選択を確認し、利用者は「一旦残件」と決定。上限見直し・worker側再生案等については設計相談であり、追加実装は行わない。広辞苑観測77音声の最大384576bytes、JPEG最大226221bytesで512KiBは候補であって全辞典の保証ではない。実GUI受入・音声再生・新規commit／install／pushなし。
+- 任意type値の許容を含む親独立最終Qt有効Debug build／CTestは `/tmp/opencode/atok-kyoto-parent-type-final-build-01.log` と `/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log`、**61/61 PASS・90.83秒**。書式／画像30警告の実資源描画解消、音声1警告の残件化までを今回の完了範囲とする。実GUI受入とcommit／install／pushは未実施。
