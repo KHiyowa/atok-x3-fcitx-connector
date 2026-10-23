@@ -12,6 +12,47 @@ SPEC.loader.exec_module(REPORT)
 
 
 class ElectronicDetailReportTest(unittest.TestCase):
+    def test_settings_state_diagnostics_are_strict_and_content_private(self):
+        common = (
+            "session=1 request=23 generation=7 epoch=2 active=1 focus=1 busy=0 "
+            "created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 "
+            "settings_pending=1 settings_attempted=0 detail_ready=0 deferred_keys=2 helper_available=1"
+        )
+        for event, reason in (
+            ("save_callback", "ok"), ("refresh", "none"),
+            ("probe_queued", "ok"), ("probe_done", "not_idle"),
+            ("query_queued", "ok"), ("query_done", "invalid_reply"),
+            ("gui_open", "ok"), ("gui_blocked", "input_busy"),
+            ("client_failure", "worker_failed"),
+        ):
+            raw = (f"ATOK detail component=settings event={event} reason={reason} {common} "
+                   "value=SECRET mode=SECRET path=/SECRET title=SECRET")
+            text = "\n".join(REPORT.sanitize_journal(raw))
+            self.assertIn(f"component=settings event={event} reason={reason}", text)
+            self.assertIn("deferred_keys=2", text)
+            self.assertNotIn("SECRET", text)
+            self.assertNotIn("mode=", text)
+        for invalid in (
+            "event=SECRET reason=ok", "event=query_done reason=SECRET",
+            "event=query_done reason=ok active=2",
+            "event=query_done reason=ok session=-1",
+            "event=query_done reason=ok settings_pending=1 settings_pending=0",
+        ):
+            self.assertEqual(REPORT.sanitize_journal("ATOK detail component=settings " + invalid), [])
+
+    def test_settings_refresh_reason_survives_without_settings_values(self):
+        raw = (
+            "ATOK detail component=engine event=hide reason=settings_changed "
+            "kind=-1 request=0 session=1 generation=2 ordinal=0 ticket=0 "
+            "snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 "
+            "context_generation=1 displayed=0 value=SECRET path=/SECRET"
+        )
+        text = "\n".join(REPORT.sanitize_journal(raw))
+        self.assertIn("reason=settings_changed", text)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("value=", text)
+        self.assertNotIn("path=", text)
+
     def test_only_content_private_diagnostics_survive(self):
         raw = "\n".join([
             "journal prefix ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=113 session=1 title=SECRET",

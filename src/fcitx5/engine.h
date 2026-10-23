@@ -58,6 +58,10 @@ private:
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
                      uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
+    // Fixed, content-private settings readback/GUI diagnostics.  Event and
+    // reason are caller-selected fixed literals/enums; no dynamic error text,
+    // mode value, profile label, path or user setting is emitted.
+    void traceSettings(const char *event, const char *reason, uint32_t request=0);
     // Separate fixed schema for the optional electronic-dictionary transaction.
     // The homonym `kind` field is never reused as a dictionary entry count.
     void traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
@@ -91,7 +95,8 @@ private:
     void syncDetailFeature();
     void refreshDetailSettings();
     void queueDetailSettingsProbe();
-    void finishDetailSettingsReadback(bool valid);
+    void completeDetailReadback(bool valid, const char *queryDoneReason=nullptr,
+                                uint32_t request=0);
     void drainDeferredKeysIfReady();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();

@@ -486,6 +486,7 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
         },
         [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, allowKanaSave,
         [this](bool ok) {
+            traceSettings("save_callback", ok ? "ok" : "save_failed", 0);
             if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
             // The previous presentation and all of its scheduled/queued reads
             // belong to the pre-save settings. The settings refresh below
@@ -505,9 +506,18 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
 void Engine::openPropertyAux() {
     if (!propertyAuxAction_ || failed_ || !created_ || !session_ || !client_.alive() ||
         client_.busy() || resetChecking_ || compositionActive_) {
+        if (client_.busy()) traceSettings("gui_blocked", "input_busy", 0);
+        else if (failed_) traceSettings("gui_blocked", "worker_failed", 0);
+        else if (resetChecking_) traceSettings("gui_blocked", "reset_pending", 0);
+        else if (compositionActive_) traceSettings("gui_blocked", "composition_active", 0);
+        else if (!created_ || !session_) traceSettings("gui_blocked", "not_ready", 0);
+        else if (!client_.alive()) traceSettings("gui_blocked", "unavailable", 0);
+        else if (!propertyAuxAction_) traceSettings("gui_blocked", "unavailable", 0);
+        else traceSettings("gui_blocked", "unavailable", 0);
         FCITX_WARN() << "ATOK PropertyAux requires initialized idle input session";
         return;
     }
+    traceSettings("gui_open", "ok", 0);
     if (installedGui_) {
         // The installed launcher owns its own private runtime, home and
         // endpoint validation; no fresh trial session argument is passed.
@@ -652,6 +662,25 @@ void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint3
         (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0);
     std::fflush(stderr);
 }
+void Engine::traceSettings(const char *event, const char *reason, uint32_t request) {
+    if (!traceDetail_) return;
+    const bool detailReady = detailMode_==DetailMode::Manual || detailMode_==DetailMode::Automatic ||
+        detailMode_==DetailMode::Disabled;
+    const bool focus = context_.get() && context_.get()->hasFocus();
+    std::fprintf(stderr,
+        "ATOK detail component=settings event=%s reason=%s session=%u request=%u "
+        "generation=%llu epoch=%llu active=%d focus=%d busy=%d created=%d failed=%d "
+        "reset_pending=%d composition_active=%d mode_pending=%d settings_pending=%d "
+        "settings_attempted=%d detail_ready=%d helper_available=%d deferred_keys=%zu\n",
+        event ? event : "unknown", reason ? reason : "unknown", session_, request,
+        (unsigned long long)detailSettingsGeneration_, (unsigned long long)epoch_,
+        active_ ? 1 : 0, focus ? 1 : 0, client_.busy() ? 1 : 0, created_ ? 1 : 0,
+        failed_ ? 1 : 0, resetChecking_ ? 1 : 0, compositionActive_ ? 1 : 0,
+        modeQueryPending_ ? 1 : 0, detailSettingsPending_ ? 1 : 0,
+        detailSettingsAttempted_ ? 1 : 0, detailReady ? 1 : 0,
+        detailSettingsAvailable_ ? 1 : 0, deferredKeys_.size());
+    std::fflush(stderr);
+}
 void Engine::traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
                              size_t entries, int replySeen, uint32_t code, uint64_t ticket) {
     if (!traceDetail_) return;
@@ -694,6 +723,7 @@ void Engine::syncDetailFeature() {
     traceDetail("helper",DetailReason::HelperStarted);
 }
 void Engine::refreshDetailSettings() {
+    traceSettings("refresh", "none", 0);
     hideDetail(DetailReason::SettingsChanged);
     ++detailSettingsGeneration_;
     if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
@@ -725,21 +755,33 @@ void Engine::queueDetailSettingsProbe() {
     Request probe{State,session_,{},epoch_};
     probe.detailSettingsProbe=true;
     probe.detailSettingsGeneration=detailSettingsGeneration_;
-    if (!client_.enqueue(std::move(probe))) finishDetailSettingsReadback(false);
+    const bool probeQueued=client_.enqueue(std::move(probe));
+    if (probeQueued) {
+        traceSettings("probe_queued", "ok", 0);
+    } else {
+        completeDetailReadback(false);
+        traceSettings("probe_queued", "enqueue_failed", 0);
+    }
 }
-void Engine::finishDetailSettingsReadback(bool valid) {
+void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uint32_t request) {
     detailSettingsPending_=false;
     detailSettingsAttempted_=true;
     if (valid) {
         int mode=-1;
-        if (!parseDetailSettingsReply(detailSettingsReplyBytes_,mode)) valid=false;
-        else detailMode_=mode==0 ? DetailMode::Disabled : mode==1 ? DetailMode::Manual : DetailMode::Automatic;
+        if (!parseDetailSettingsReply(detailSettingsReplyBytes_,mode)) {
+            valid=false;
+            if (queryDoneReason && std::string_view(queryDoneReason)=="ok")
+                queryDoneReason="invalid_reply";
+        } else {
+            detailMode_=mode==0 ? DetailMode::Disabled : mode==1 ? DetailMode::Manual : DetailMode::Automatic;
+        }
     }
     if (!valid) detailMode_=DetailMode::Failed;
     detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
     detailSettingsProbeSeen_=false; detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
     detailSettingsQueryError_=false; detailSettingsQuerySnapshotSeen_=false; detailSettingsQuerySnapshotIdle_=false;
     syncDetailFeature();
+    if (queryDoneReason) traceSettings("query_done", queryDoneReason, request);
     drainDeferredKeysIfReady();
 }
 void Engine::drainDeferredKeysIfReady() {
@@ -1054,6 +1096,7 @@ void Engine::observeNativeWorkerExit(const char *context) {
 void Engine::failure(const std::string &reason) {
     // This runs on real socket EOF/deadline failures, so waitpid records the
     // supervised worker's exit code or terminating signal here.
+    traceSettings("client_failure", "worker_failed", 0);
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
     hideDetail(DetailReason::WorkerFailure);
@@ -1422,26 +1465,40 @@ void Engine::reply(const Request &q, const Reply &r) {
         }
         if (r.type==Done) {
             if (detailSettingsProbeError_ || !detailSettingsProbeSeen_) {
-                finishDetailSettingsReadback(false); return;
+                traceSettings("probe_done", "worker_failed", 0);
+                completeDetailReadback(false); return;
             }
             if (!detailSettingsProbeIdle_) {
                 // An active composition is not a readback opportunity. Keep
                 // the setting unknown and retry after a later idle snapshot.
+                traceSettings("probe_done", "not_idle", 0);
                 detailSettingsPending_=false; detailSettingsProbeSeen_=false;
                 detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
                 drainDeferredKeysIfReady(); return;
             }
-            if (client_.busy() || !context_.get() || !context_.get()->hasFocus()) {
+            if (!context_.get() || !context_.get()->hasFocus()) {
+                // Only a real focus loss cancels this readback.  Queued
+                // transport work (for example the GUI peer's session cleanup)
+                // is not a reason to abandon it: enqueue behind it and keep
+                // the deferred input queued until the readback completes.
+                traceSettings("probe_done", "focus_lost", 0);
                 detailSettingsPending_=false; detailSettingsProbeSeen_=false;
                 detailSettingsProbeIdle_=false; drainDeferredKeysIfReady(); return;
             }
+            traceSettings("probe_done", "ok", 0);
             detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
             detailSettingsQueryError_=false; detailSettingsQuerySnapshotSeen_=false;
             detailSettingsQuerySnapshotIdle_=false;
             Request query{AuxGet,session_,detailSettingsQueryPayload(),epoch_};
             query.detailSettingsQuery=true;
             query.detailSettingsGeneration=detailSettingsGeneration_;
-            if (!client_.enqueue(std::move(query))) finishDetailSettingsReadback(false);
+            const bool queryQueued=client_.enqueue(std::move(query));
+            if (queryQueued) {
+                traceSettings("query_queued", "ok", 0);
+            } else {
+                completeDetailReadback(false);
+                traceSettings("query_queued", "enqueue_failed", 0);
+            }
             return;
         }
         return;
@@ -1473,7 +1530,12 @@ void Engine::reply(const Request &q, const Reply &r) {
                 !compositionActive_ && !detailSettingsQueryError_ && !r.code &&
                 detailSettingsReplySeen_ && detailSettingsQuerySnapshotSeen_ &&
                 detailSettingsQuerySnapshotIdle_;
-            finishDetailSettingsReadback(current);
+            const char *queryDoneReason="invalid_reply";
+            if (current) queryDoneReason="ok";
+            else if (r.code) queryDoneReason="worker_failed";
+            else if (!detailSettingsQuerySnapshotIdle_) queryDoneReason="not_idle";
+            else if (detailSettingsQueryError_) queryDoneReason="invalid_reply";
+            completeDetailReadback(current, queryDoneReason, r.request);
             return;
         }
         return;

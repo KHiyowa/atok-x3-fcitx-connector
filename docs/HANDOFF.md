@@ -1,5 +1,42 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 診断拡充の最終レビュー（以下の途中記録より優先）
+
+- 親の独立最終検証も完了。Debug CTest **79/79・137.39秒**、Python **222件（2 skip）・38.596秒**、ASan/UBSan・LSan保存回帰 **5/5・32.98秒** が成功。証跡は `/tmp/opencode/atok-settings-diagnostics-parent-final-ctest-02.log`、`atok-settings-diagnostics-parent-python-02.log`、`atok-settings-diagnostics-parent-asan-ctest-02.log`。本項の保存後queue修正・診断・回帰・文書を利用者依頼に基づき一括コミット対象とした。未導入・未pushで、GUI再起動不能の解消確認は引き続き利用者の手動試験待ち。
+- free coderの実装が完了。保存後queue競合の修正、固定 `component=settings` 診断、collectorの厳格な許可表、保存5回帰を一括コミットする利用者承認あり。内部helperは `completeDetailReadback` に改名し退役API guardとの衝突を回避。query_doneは解析1回・完了後flags・実request IDを記録し、enqueue成功前のok出力を廃止。
+- coderの最終Docker試験はPython222件（2 skip）、Debug CTest79/79、ASan/UBSan保存5/5が成功。コマンドと証跡は `/tmp/opencode/atok-settings-diagnostics-final-20261023-01/FINDINGS.md`。親の独立最終試験を実行中。実GUI起動不能の解消は未確認であり、コンテナ試験を実GUI受入と扱わない。
+- `docs/electronic-detail-report.md` に新診断・flagsと利用者による再採取手順を記載。設定値・mode値・入力・本文・path・生エラー文字列は記録しない。既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` はコミット対象外。push／install／ホスト設定変更は行わない。
+
+## 2026-10-23 診断拡充と修正の一括コミット依頼
+
+- 3連続失敗でcoderを停止して親レビュー。残る26abortはASan/PIEではなく、ホストbuild dirの775権限／所有者がhelperのsafeExecutable親directory検査に抵触していた。親が同一ASan binaryを危険path mountで実行するとunsafe拒否、container内700 dirへのコピーでPASSを実測（`/tmp/opencode/atok-settings-review-{unsafe,safe}-path-01.log`）。安全検査は変更せず、コンテナ内private buildへ戻す。ホストの既存build証跡はchmod／削除しない。
+- 差分レビューでquery_doneが完了前のpending状態・request0を出す問題も検出。親追加RED `/tmp/opencode/atok-settings-review-completion-red-01.log` に基づき、完了後flagsと実request ID、parse一度のみ、queued成功前okを出さない診断へ修正するよう指示して再開。未使用queryDoneReason引数も整理する。最終commitは再検証後。
+
+- 利用者追加方針: 同じ目的の回帰試験が3回連続で失敗したらcoderの修正反復を止め、親が差分・直近3回のログ・実行command・失敗箇所・テスト前提をレビューする。ビルド失敗／実行失敗／環境不備を区別し、期待値を弱めて通さない。稼働中coderへ伝達済み。親レビュー後に修正方針を明示して再開する。
+
+- 利用者が診断ツール拡充を依頼し、完了後は保存後queue修正と合わせてコミットするよう承認。commitは親が最終検証後に行い、push／installは承認対象外。
+- 固定の `component=settings` イベントでsave callback、refresh、probe/query開始・完了、設定GUI起動要求／拒否、client failureを追跡する。bool／整数の待機・focus・世代等だけを収集し、設定ラベルやmode値、本文、入力、path、生エラー文字列は収集しない。
+- 親はcollectorの厳格schema／プライバシー回帰と実Engineの保存・probe・queryイベント出力回帰を追加。両方Docker build／実行でイベント不足RED（`/tmp/opencode/atok-settings-diagnostics-{collector,engine}-red-01.log`）。free coderへ実装と関連回帰・説明更新を委譲中。既存queue修正・collector settings_changed・親の全test/docs変更を保持。
+
+## 2026-10-23 3モード連動の実GUI不具合報告（最優先・調査中）
+
+- collectorの採取漏れは固定enum `settings_changed` 1件の追加だけで修正済み。親独立Dockerのreport／report_commit関連5tests PASS（`/tmp/opencode/atok-detail-settings-report-parent-green-01.log`）。設定値・path・生ログの収集は増やしていない。queue競合修正と合わせて未コミット・未導入。既存の収集済みreportから欠落行を復元することはできない。
+
+- queue修正後の親独立Debug全体CTestは79/79 PASS・136.95秒（`/tmp/opencode/atok-detail-save-parent-final-ctest-01.log`）、保存5回帰のASan/UBSan・LSanは5/5 PASS・33.29秒（`/tmp/opencode/atok-detail-save-parent-asan-ctest-01.log`）。連続保存／inactive／次キー先行／取得エラー後の入力と再接続／遅いDestroyを検証。これは実GUIの設定画面起動不能の解消確認ではなく、診断採取漏れのcoder修正は引き続き結果待ち。未commit／install／push。
+
+- 再現済みの原因: idle probeのDONE時、GUI Destroy等がqueueに残るだけで `client_.busy()` により設定getterを破棄していた。coder最小修正はfocus喪失検査を維持しbusyによる破棄だけを除去、queue末尾へgetterを予約しreadbackまでdeferred keysを保持。親の保存後active/inactive2回帰はcoderのsanitizer試験でPASS報告。
+- 親は追加で次キー先行（getterを200ms遅延しreadback追越し禁止）、probe/getterエラー後の通常入力・GUI再接続、遅いGUI Destroyの3ケースを追加。全体Debugと保存回帰ASan/UBSanをDockerで独立再実行中。設定画面起動不能・自動→手動でも自動の全症状が解消したとはまだ主張しない。
+- collectorの `settings_changed` 採取漏れも親REDで確認し、固定enum1件のみを追加する最小修正を別coderへ委譲。設定値・path・生ログを収集する変更はしない。未コミット・未導入。
+
+- 利用者report `origin/report/electric-dict-20261021` の `e8b8aa7` をfetchのみで照合（mergeなし）。978行に辞典prepareエラー5件はあるが、保存callback／設定取得／GUI起動拒否は採取されておらず原因同定不可。collectorが `settings_changed` を許可していないため、その行の欠落はrefresh不発の証拠にならない。report HEAD3b9914fは収集元repoの版で稼働binary証明ではない。詳細はREPORT末尾。親REDの修正はfree coderで継続中。
+
+- 親が同一Engine＋実AuxServiceのGUI socket経由でnative Save2key→MainFinish→Destroy→新入力を連続する恒久回帰 `test_detail_save_engine.cpp` を追加。active caseは手動保存後のEnd表示が来ずRED、inactive→activate caseはPASS（`/tmp/opencode/atok-detail-save-parent-tests-01.log`、build成功）。free coderへこのREDの修正を委譲。GUI cleanup等がqueueに残る際のidle probe再試行／キー解放順を重点確認するが原因確定前に断定しない。
+- もう一つの診断は純正GUI送信順・callback・GUI再起動不可を継続調査中。SaveCallback失敗時abortやstyleFinish非完了はコード上の経路候補にとどまり、利用者症状と結び付く実測はまだない。安全検査を推測で緩めない。
+
+- `a18895c` 後、利用者が「自動→するでも自動表示、しない→するでは表示されず、設定画面も開かなくなった」と報告。①の実GUI受入は失敗であり、前項のコンテナ試験成功を実環境成功とは扱わない。ホストの設定・プロセスへエージェントから変更しない。
+- free coderへ診断のみ委譲。保存callback・フォーカス復帰・deferredKeys・probe待機と再試行・GUI起動gateを調査。親は同worker／同入力sessionのnative Save→2key getterを5遷移（auto→manual→disabled→manual→auto）検査しPASS、state不変・exit0。証跡 `/tmp/opencode/atok-detail-settings-live-parent-20261023-01/`。これはEngine/AuxService/GUI経路の受入ではなく、その層の問題を除外しない。
+- 設定画面起動試行時のFcitxログを利用者へ依頼済み。原因未確定・修正未実装。既存AGENTS削除・swap保持、commit／install／pushなし。
+
 ## 2026-10-23 補助窓3モード連動・検証結果
 
 - ①の実装とコンテナ試験を完了。Fcitxの `ShowExampleWindow` を廃止し、ATOKの表示／遅延表示2keyでdisabled・manual・automaticを制御する。空値は自動、取得失敗／不正応答は補助窓のみ停止。保存後・再有効化・context切替で再取得し、古い表示・取得世代を無効化する。READMEのKWin依存・GNOME制限の追記も保持。
