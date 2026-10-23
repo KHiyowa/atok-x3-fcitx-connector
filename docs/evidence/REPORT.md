@@ -6671,3 +6671,18 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者の停止・continue依頼に従い、診断coderのcancel通知を確認後に同セッションへcontinueを送信したが、context上限で再開に失敗。同じ `opencode/deepseek-v4.1-flash-free` の新規セッションへ短い引継ぎと保存証跡を渡し、実本文の診断を完了した。有料モデルへの手動切替はしていない。
 - `/tmp/opencode/atok-geniusej-tail-20261023-01/tail-actual-render-20261023-01/FINDINGS.md` は実GENIUSEJ tail本文のA警告原因を確認。空白付きの6参照はtail end／tail finと、角括弧付きsense識別子を含む4参照。旧modelでは空白なし4件だけを認識し、修正modelでは10件すべてを認識してA／閉じAの警告が0。本文はEnglish-direct rawdic GETで取得しstate_same=1、readonly mutations=0を記録しているが、probeは応答保存後のdlcloseで異常終了した。実GUI・公開workerによるheadword取得／参照先検索の成功とは区別する。製品本文・タグの詳細はGit外の証跡に限定する。
 - 親も最新リポジトリのmodelをDockerで新規compileして、保存済みtail本文・資源manifestを再描画。`/tmp/opencode/atok-tail-parent-actual-render-20261023-02.log` は内部リンク10件・画像28件、A／閉じA警告0を確認。ただしIMG警告1・SOUND警告4は残り、全警告0とはしない。01はmanifestの相対pathを誤った作業directoryから解決して資源を読めなかった試行であり、資源描画の根拠には使わない。02はmanifestに合わせた作業directoryから実行した。今回の変更は未コミット・未導入・未push。
+
+### 2026-10-23 詳細窓の初回表示前Endを即時表示要求へ
+
+- 候補窓が表示され、現在候補のdetail availability metadataに用例または電子辞典が示されているとき、初回表示前に押されたEndで既存の1500ms予約を即時化する。ENSURE_DETAILがin-flightならその要求を重複させず、完了後のGET_DETAIL／辞典取得へ同じ即時意図を引き継ぐ。detail queryが既にin-flightなら重複要求しない。Endのpressと対応releaseは従来どおりworker／入力先へ転送しない。表示済み状態でのEndは従来のviewer next-tab操作を維持する。
+- 通常の自動初回表示1500msと既存のepoch/session/ordinal/context/focus/lifecycle guardを維持する。Endの即時要求状態はfetch invalidation／hide時に消去し、候補窓非表示時のEnd動作、ATOK 3値設定との連動、音声再生は対象外。仕様と手動確認手順を `docs/electronic-dictionary-popup-design.md`、`docs/detail-window-desktop-test.md` に追記。
+- 親RED `/tmp/opencode/atok-end-immediate-red-03.log` の2件は修正前にそれぞれ1秒deadlineで失敗。homonym-onlyのfixtureはavailability bitと候補marker `▶` を追加して、実装対象を正しく表すよう調整した（失敗期待の緩和ではない）。最初の統合CTestでは同fixtureの旧comment期待だけが不一致で1件失敗したため、marker metadataに即した期待値へ更新。
+- Docker開発image `atok-x3-fcitx5:detail-qt6-cjk`、`--network none`、repo read-only mount、`/tmp:exec`でDebug構成・build・full CTestを実行。最終buildは `/tmp/opencode/atok-end-immediate-final-build.log`、full CTest `/tmp/opencode/atok-end-immediate-final-ctest.log` は **50/50 PASS・89.10秒**。End-immediate同音語のみ／辞典＋同音語の両回帰、既存detail engine、automatic delay／heartbeatを含む。初回1500ms自動表示の維持はfull CTestで確認。
+- 実GUI試験はしていないため、Wayland／KWin／XWaylandでの表示・Endの受入は未確認。ホスト設定／実ホーム／製品データは変更せず、install／commit／pushも未実施。`D AGENTS.md` と `docs/.gui-trial.md.swp` は作業開始時からの状態を維持。
+
+### 2026-10-23 End即時表示・親の独立最終検証
+
+- 親が回帰を追加し、Ensure応答を250ms遅延、その途中でEndを再押下。用例のみ／用例＋辞典の両経路で初回1秒以内の本文到達、Ensure／GET_DETAIL／辞典照会の重複なし、初回next未送信、End releaseの消費を確認。
+- `atok-x3-fcitx5:detail-qt6-cjk`、network none、repo ro、exec tmpfs内の独立Debug buildで `ATOK_BUILD_DETAIL_VIEWER=ON`。`/tmp/opencode/atok-end-parent-final-build-01.log` と `/tmp/opencode/atok-end-parent-final-ctest-01.log` は **61/61 PASS・90.01秒**。これは当該構成の全登録テストであり、過去の別構成64件と同一件数ではない。
+- 先行baselineは48/48・87.34秒の完了ログが残ったがshell全体が120秒制限に達したため、最終受入根拠は上記の正常終了した独立実行とする。最初のRED／RED-02はscratchディレクトリ不足／noexec上のhelper起動失敗があり、機能REDの根拠には使わない。
+- 手動確認手順を「取消しで詳細窓を閉じ、新たな変換で初回Endを試す」へ明確化。実デスクトップ受入、設定連動、候補窓非表示時のEnd、音声は未確認／対象外のまま。設定取得解析はDisassemblerで継続中。commit／push／installなし。

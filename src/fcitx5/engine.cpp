@@ -531,7 +531,7 @@ void Engine::clearDetailFetch() {
     clearDictionarySearch();
     detailEnsuring_=false; detailEnsureSnapshotSeen_=false;
     latestSnapshotValid_=false;
-    detailQueryPending_=false; detailQueryRetries_=0;
+    detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0;
     if (detailQueryTimer_) detailQueryTimer_->setEnabled(false);
 }
 void Engine::hideDetail(DetailReason reason) {
@@ -632,7 +632,7 @@ void Engine::scheduleDetailRetry() {
     // Recreate a completed one-shot source instead of relying on re-enabling
     // it while it is being removed from the event loop.
     detailQueryTimer_.reset();
-    const auto delay=detailDisplayed_ ? 0 : kNativeSelectionDelayUsec;
+    const auto delay=(detailDisplayed_ || detailImmediateRequested_) ? 0 : kNativeSelectionDelayUsec;
     detailQueryTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
         fcitx::now(CLOCK_MONOTONIC)+delay,1,[this](fcitx::EventSourceTime *event,uint64_t) {
             if (!detailQueryPending_) return false;
@@ -642,7 +642,7 @@ void Engine::scheduleDetailRetry() {
                 latestSnapshot_.ordinal!=detailPendingOrdinal_ ||
                 compositionGeneration_!=detailPendingGeneration_ ||
                 !context_.get() || !context_.get()->hasFocus()) {
-                detailQueryPending_=false; detailQueryRetries_=0; return false;
+                detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0; return false;
             }
             if (client_.busy()) {
                 // Local pass-through work may remain queued behind the press,
@@ -650,7 +650,7 @@ void Engine::scheduleDetailRetry() {
                 // without restarting the quiet interval; any newly accepted
                 // key/lookup cancels this reservation.
                 if (++detailQueryRetries_>512) {
-                    detailQueryPending_=false; detailQueryRetries_=0; return false;
+                    detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0; return false;
                 }
                 event->setTime(fcitx::now(CLOCK_MONOTONIC)+1000); event->setOneShot(); return true;
             }
@@ -659,11 +659,11 @@ void Engine::scheduleDetailRetry() {
             if (!detailEnsureSent_) issueDetailEnsure();
             if (!detailEnsureSent_) {
                 if (++detailQueryRetries_>512) {
-                    detailQueryPending_=false; detailQueryRetries_=0; return false;
+                    detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0; return false;
                 }
                 event->setTime(fcitx::now(CLOCK_MONOTONIC)+1000); event->setOneShot(); return true;
             }
-            detailQueryPending_=false; detailQueryRetries_=0;
+            detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0;
             issueDetailQuery();
             return false;
         });
@@ -1160,7 +1160,35 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
        context_.get() && context_.get()->hasFocus()) {
         if(!event.isRelease()) {
             endCycleReleasePending_=true;
-            if(detailDisplayed_) detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_);
+            if(detailDisplayed_) {
+                detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_);
+            } else {
+                const auto selected=latestSnapshot_.ordinal>latestSnapshot_.pageStart
+                    ? latestSnapshot_.ordinal-latestSnapshot_.pageStart-1 : latestSnapshot_.detailFlags.size();
+                const bool hasDetail=selected<latestSnapshot_.detailFlags.size() &&
+                    (latestSnapshot_.detailFlags[selected]&3u)!=0;
+                // End explicitly opens only a candidate advertised as having
+                // homonym or electronic-dictionary content. It shortens the
+                // pending first-display reservation, without manufacturing a
+                // second request when ensure/query work is already in flight.
+                if(hasDetail && !detailTicket_) {
+                    detailImmediateRequested_=true;
+                    if(!detailQueryPending_) scheduleDetailRetry();
+                    if(detailQueryTimer_) {
+                        detailQueryTimer_->setTime(fcitx::now(CLOCK_MONOTONIC));
+                        detailQueryTimer_->setOneShot();
+                    }
+                } else if(hasDetail && detailEnsuring_) {
+                    // The first timer may already have issued ENSURE_DETAIL.
+                    // Keep its immediate intent through the ensure reply.
+                    detailImmediateRequested_=true;
+                    if(!detailQueryPending_) scheduleDetailRetry();
+                    if(detailQueryTimer_) {
+                        detailQueryTimer_->setTime(fcitx::now(CLOCK_MONOTONIC));
+                        detailQueryTimer_->setOneShot();
+                    }
+                }
+            }
             event.filterAndAccept(); return;
         }
     }

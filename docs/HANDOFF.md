@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 詳細窓の初回表示前Endを即時表示要求へ
+
+- 候補窓が表示中で、選択候補のmetadataに用例または電子辞典がある場合、初回表示前のEndで既存の詳細取得を即時化する。進行中のEnsureは完了を待ち、その後も1500msへ戻さない。表示済みEndは従来どおり次タブへ進む。
+- Endのpress/release転送、通常の自動初回1500ms、候補／世代／lifecycle stale guardを維持。候補窓非表示時の挙動、ATOK 3値設定との連動、音声は対象外。
+- Docker Debug full CTestは50/50 PASS（`/tmp/opencode/atok-end-immediate-final-ctest.log`）。同音語のみ・辞典＋同音語の初回End即時回帰を含む。実Wayland／KWin／XWayland GUIは未確認。
+- 親の独立再buildではQt viewerを有効化し61/61・90.01秒PASS（`/tmp/opencode/atok-end-parent-final-ctest-01.log`）。Ensureを250ms遅延させた間のEnd再押下で、Ensure／本文／辞典要求が各1回であることと初回next未送信も確認。ATOK表示設定の取得方法はDisassemblerが調査中で、設定連動は未実装。
+- commit／install／pushなし。作業開始時からの `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持。
+
 ## 2026-10-23 英和tailのA警告（修正・実本文比較完了、実GUI未確認）
 
 - 実本文確認完了: free版coderのコンテキスト上限で新規セッションへ引き継いだ後、GENIUSEJのtailに空白を含む6つのA参照があると確認。現在ソースを親が再buildして保存済み実本文に適用し、内部リンク10件・Aおよび閉じAの警告0を確認（`/tmp/opencode/atok-tail-parent-actual-render-20261023-02.log`）。本文全体にはIMG1件・SOUND4件の警告が残り、全警告解消ではない。本文取得probeは状態不変・readonly書込0を記録した後、終了時dlcloseで異常終了しており、公開worker経由の検索・実GUI受入は未確認。詳細はREPORT末尾。未コミット・未導入。
