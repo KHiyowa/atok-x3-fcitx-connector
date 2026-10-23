@@ -6,11 +6,11 @@
 static void saveText(Bytes &out,const std::u16string &s) {
     put(out,s.size());for(auto c:s){out.push_back(c>>8);out.push_back(c);}
 }
-static Bytes saveState(bool shown) {
+static Bytes saveState(bool shown,bool dictionaryEnabled=true) {
     auto b=integers({1,shown?1u:0u,shown?1u:0u,shown?1u:0u,
         shown?1u:0u,shown?1u:0u,0,shown?1u:0u});
     saveText(b,shown?u"a":u"");if(shown)saveText(b,u"a");
-    put(b,shown?1:0);if(shown){put(b,0);saveText(b,u"");put(b,2);put(b,1);put(b,1);}
+    put(b,shown?1:0);if(shown){put(b,0);saveText(b,u"ordinary-short-comment");put(b,2);put(b,1);put(b,dictionaryEnabled?3:1);}
     return b;
 }
 int main(int argc,char **argv) {
@@ -25,9 +25,13 @@ int main(int argc,char **argv) {
     const bool earlyKey=argc>1&&std::string(argv[1])=="--early-key";
     const bool probeFailure=argc>1&&std::string(argv[1])=="--probe-failure";
     const bool lateDestroy=argc>1&&std::string(argv[1])=="--late-destroy";
+    const bool disabledStaleDictionary=argc>1&&std::string(argv[1])=="--disabled-stale-dictionary";
+    const bool dictionaryToggle=disabledStaleDictionary||(argc>1&&std::string(argv[1])=="--dictionary-toggle");
     try {
-        Mock mock([earlyKey,probeFailure](int fd) {
+        Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary](int fd) {
             bool shown=false;std::u16string display=u"する",delay=u"する";
+            bool dictionaryEnabled=true;
+            bool cachedDictionaryEnabled=true;
             bool readbackOwed=false;
             unsigned saves=0;
             for(;;) {
@@ -49,7 +53,10 @@ int main(int argc,char **argv) {
                     if(command==0x0420000a){readbackOwed=true;++saves;}
                     if(command==0x04200004) {
                         auto values=texts();check(values.size()==3,"save key shape");
-                        if(values[1]==u"同音語用例の表示")display=values[2];
+                        if(values[0]==u"辞書引き") {
+                            check(values[1]==u"検索","dictionary search save key");
+                            dictionaryEnabled=values[2]==u"する";
+                        } else if(values[1]==u"同音語用例の表示")display=values[2];
                         else {check(values[1]==u"同音語用例の遅延表示","save delay key");delay=values[2];}
                     }
                     writeBytes(fd,response(q,AuxReply,integers({4,6,0,6,0,command+0x100000,token,1,0})));
@@ -77,11 +84,26 @@ int main(int argc,char **argv) {
                     auto body=integers({2,1,1});saveText(body,u"a");saveText(body,u"");
                     saveText(body,u"save-transition-body");put(body,1);saveText(body,u"a");saveText(body,u"save-transition-body");
                     writeBytes(fd,response(q,DetailReply,body));
+                } else if(type==QueryDictionaryAvailability) {
+                    // Real LE keeps the previous availability until type20,
+                    // even after search=off was saved while input was idle.
+                    cachedDictionaryEnabled=dictionaryEnabled;
                 } else if(type==QueryDictionaries) {
-                    auto body=integers({2,1});saveText(body,u"a");put(body,0);writeBytes(fd,response(q,108,body));
+                    if(dictionaryToggle&&!dictionaryEnabled) {
+                        writeBytes(fd,response(q,Error,integers({5})));
+                        writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,false)));
+                        writeBytes(fd,response(q,Done,integers({5})));continue;
+                    }
+                    auto body=integers({2,1});saveText(body,u"a");put(body,dictionaryToggle?1:0);
+                    if(dictionaryToggle) {
+                        saveText(body,u"electronic:0");saveText(body,u"Dictionary");
+                        saveText(body,u"saved-dictionary-body");put(body,0);
+                    }
+                    writeBytes(fd,response(q,108,body));
                 }
                 if(type!=Destroy) {
-                    writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown)));
+                    writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,
+                        disabledStaleDictionary?cachedDictionaryEnabled:dictionaryEnabled)));
                     if(sid!=1)writeBytes(fd,responseSession(q,Snapshot,sid,saveState(false)));
                 }
                 writeBytes(fd,response(q,Done,integers({0})));
@@ -132,8 +154,14 @@ int main(int argc,char **argv) {
                                 request(Create);
                                 for(auto name:{u"同音語用例の表示",u"同音語用例の遅延表示"}) {
                                     auto b=integers({4,5,3,5,3,0x04200004,17,1});saveText(b,u"入力・変換");saveText(b,name);
-                                    saveText(b,name==std::u16string(u"同音語用例の表示")&&cycle!=1?u"する":u"しない");
+                                    saveText(b,name==std::u16string(u"同音語用例の表示")&&
+                                        (cycle!=1||(dictionaryToggle&&!disabledStaleDictionary))?u"する":u"しない");
                                     request(NativeAuxSave,b);
+                                }
+                                if(dictionaryToggle) {
+                                    auto b=integers({4,5,3,5,3,0x04200004,18,1});
+                                    saveText(b,u"辞書引き");saveText(b,u"検索");
+                                    saveText(b,cycle==1?u"しない":u"する");request(NativeAuxSave,b);
                                 }
                                 request(NativeAuxSave,integers({4,4,0,4,0,0x0420000a,0}));
                                 if(lateDestroy)usleep(200000);
@@ -153,13 +181,24 @@ int main(int argc,char **argv) {
                     } else if(stage==2&&!engine.busy()) {
                         captureStart=std::filesystem::file_size(capture);key(FcitxKey_a);stage=3;since=now;
                     } else if(stage==3&&now-since>1800000&&!engine.busy()) {
+                        check(ic.inputPanel().candidateList()!=nullptr,"saved mode keeps candidate list");
+                        check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
+                            (disabledStaleDictionary&&cycle==1 ? "ordinary-short-comment" :
+                             dictionaryToggle&&cycle==1 ? "ordinary-short-comment ▶" :
+                             cycle==1&&!probeFailure ? "ordinary-short-comment ＞" : "ordinary-short-comment ▶＞"),
+                            "disabled mode hides only homonym marker; dictionary metadata remains independent");
                         std::ifstream input(capture,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(input)),{});
                         check(bytes.find("save-transition-body",captureStart)==std::string::npos,"saved manual/disabled mode must not auto-display");
-                        if(cycle!=1&&!probeFailure){key(FcitxKey_End);stage=4;since=now;}
+                        if((cycle!=1||(dictionaryToggle&&!disabledStaleDictionary))&&!probeFailure){key(FcitxKey_End);stage=4;since=now;}
                         else {key(FcitxKey_Return);++cycle;stage=0;}
                     } else if(stage==4) {
                         std::ifstream input(capture,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(input)),{});
-                        if(bytes.find("save-transition-body",captureStart)!=std::string::npos){key(FcitxKey_Return);++cycle;stage=0;}
+                        if(bytes.find("save-transition-body",captureStart)!=std::string::npos){
+                            if(dictionaryToggle)check(
+                                (bytes.find("saved-dictionary-body",captureStart)!=std::string::npos)==(cycle!=1),
+                                "search ON/OFF/ON must restore/remove dictionary tabs without losing homonyms");
+                            key(FcitxKey_Return);++cycle;stage=0;
+                        }
                         else check(now-since<1500000,"manual End must work after save/reenable");
                     }
                     event->setTime(now+5000);event->setOneShot();return true;

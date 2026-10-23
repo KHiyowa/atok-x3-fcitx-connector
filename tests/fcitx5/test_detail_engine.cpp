@@ -85,7 +85,10 @@ int main(int argc, char **argv)
     const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
     const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
     const bool atokDisabled = argc > 1 && std::string(argv[1]) == "--atok-disabled";
-    const bool atokManual = argc > 1 && std::string(argv[1]) == "--atok-manual";
+    const bool dictionaryOff = argc > 1 && (std::string(argv[1]) == "--dictionary-off" ||
+        std::string(argv[1]) == "--dictionary-off-manual");
+    const bool atokManual = argc > 1 && (std::string(argv[1]) == "--atok-manual" ||
+        std::string(argv[1]) == "--dictionary-off-manual");
     const bool settingsInvalid=argc>1&&std::string(argv[1])=="--settings-invalid";
     const bool settingsError=argc>1&&std::string(argv[1])=="--settings-error";
     const bool settingsNoReply=argc>1&&std::string(argv[1])=="--settings-no-reply";
@@ -117,11 +120,12 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
+            uint32_t disabledCachedFlags=3;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -237,6 +241,13 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
+                    if(dictionaryOff) {
+                        // Real LE search=off: availability has no dictionary
+                        // bit and the optional body query returns E_ENGINE.
+                        writeBytes(fd,response(q,Error,integers({5})));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,1)));
+                        writeBytes(fd,response(q,Done,integers({5})));continue;
+                    }
                     if(endImmediate) check(++dictionaryCount==1,"repeated opening End must not duplicate dictionary queries");
                     check(u32(q.data()+20)==2,"rich dictionary request schema");
                     auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
@@ -254,7 +265,10 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,108,b));
                 }
                 if(type==QueryDictionaryAvailability) {
-                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:endImmediate?1u:0u)));
+                    // Native availability refresh updates the cache used by
+                    // later ordinary KEY snapshots; it must not revert on End.
+                    if(disabledMode)disabledCachedFlags=0;
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:(endImmediate||dictionaryOff)?1u:0u)));
                     writeBytes(fd,response(q,Done,integers({0})));
                     continue;
                 }
@@ -277,7 +291,7 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if (type != Destroy && !(multisessionOnly && type==State))
-                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?1u:0u)));
+                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:0u)));
                 if (multisessionAfter && type==State)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
@@ -429,10 +443,16 @@ int main(int argc, char **argv)
                              if(dictionaryMode && displayed)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
                                       "all homonym entries survive combined display");
-                             if(!dictionaryMode && displayed)
+                              if(!dictionaryMode && displayed)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\""+
                                       std::string(stale ? "detail-only-new" : "detail-only <not-html>")+"\"}")!=std::string::npos,
-                                      "homonym group survives dictionary-query fallback");
+                                       "homonym group survives dictionary-query fallback");
+                              if(dictionaryOff && displayed) {
+                                  check(bytes.find("electronic:")==std::string::npos,
+                                      "search off must not publish electronic dictionary tabs");
+                                  check(bytes.find("dictionary-body")==std::string::npos,
+                                      "search off must keep only the homonym body");
+                              }
                               if (!unsupported && !crash && !expectNoDetail && !displayed) {
                                   check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
                               } else if (now-ready>(disabledMode||atokManual?1800000u:100000u)) {
@@ -448,10 +468,9 @@ int main(int argc, char **argv)
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
                                    check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
                                           (dictionaryMode ? "ordinary-short-comment ▶＞" :
-                                           endImmediate ? "ordinary-short-comment ▶" :
-                                           disabledMode ? "ordinary-short-comment ▶" : "ordinary-short-comment"),
-                                         "existing candidate comment preserved");
-                                  if(lifetime) {
+                                            (endImmediate||dictionaryOff) ? "ordinary-short-comment ▶" :
+                                             "ordinary-short-comment"),
+                                         "existing candidate comment preserved");                                  if(lifetime) {
                                      retainedFrames=bytes;
                                      fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
                                      engine.keyEvent(entry,next);check(next.accepted(),"candidate without detail accepted");

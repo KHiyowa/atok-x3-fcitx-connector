@@ -1,5 +1,40 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 候補マーク修正の最終検証完了（以下の途中記録より優先）
+
+- 親の独立Docker検証はDebug全体 **83/83 PASS・155.25秒**、ASan/UBSan・LSan関連 **14/14 PASS・75.36秒**。ログは `/tmp/opencode/atok-marker-final-parent-{debug,asan}-ctest-20261024-01.log`。設定保存、検索ON→OFF→ON、表示disabled時の古い辞典マーク、用例だけの自動／手動表示、既存IPC／AuxService共存を確認した。
+- 最終実装は確定Disabled時に `▶` のみ抑止し、`＞` は更新済みmetadataに従う。従来のbridge有効時に加え、`detailMode_==DetailMode::Disabled && detailSettingsAvailable_` の場合だけavailability更新を許可する。本文取得・窓表示を復活させず、追加getterやGUI側の設定連動も追加しない。通常snapshotのflags合成は除去し従来代入へ戻した。一時QDA診断も除去済み。
+- 実LEの設定反映・古いcacheは隔離診断で確認済みだが、今回の最終Engineを実デスクトップで受け入れた結果ではない。native Wayland／XWaylandでの入力・マーク・窓表示、設定GUI再表示は利用者の手動確認待ち。
+- HEADは `7a68aae`、今回のマーク修正は未commit／install／push。既存の `D AGENTS.md` とswapは保持し対象外。承認済みtmp清掃では旧object約653MiBだけを削除し、証跡・runtime・store・進行中buildは保持した。
+
+## 2026-10-23 電子辞典検索設定への対応依頼（最優先）
+
+- 2026-10-24 利用者の「coder困ってそう」で親レビュー介入。coderへ停止と報告を依頼し、差分・`/tmp/opencode/debug-ctest.log`（79/83）・コンテナ内LastTestを確認した。新stale回帰はPASS。fcitx_ipc／aux coexistはviewer非使用時までmetadata queryを増やしたことによる要求順序不一致、disabled/configuredは親fixtureがtype20でflags0を返した後にEndでflags3を再注入する不整合と判断。
+- 親はfixtureを持続cacheへ修正（type20で0へ更新、後続Keyにも保持）、期待値は元注釈のみを維持。coderには追加のmetadata query許可を確定Disabledの必要範囲に限定し、Unknown／Failed／helper利用不可等への無関係な範囲拡大を避けるよう指示して再開。unconditionalな一時QDAデバッグ出力は除去する。まず失敗4件＋stale回帰、次に全体／sanitizerを検証し、再度3連続失敗で停止。未commit／install／push。
+- 追加実測で残留原因を確認: 独立OFF storeはtype20前後mask0x2が0、独立ONはtype20後に1。同workerでON→OFF保存後は新Key snapshotに古い辞典flagが残り、type20で0へ更新。入力中SaveはE_STATE、Escapeで非表示後Saveは成功。Engineが表示disabled時にtype20を止めていることと整合する。検索getter追加ではなく、辞典availability更新を別窓の有効／無効から分離する方針。
+- 親は同Engine/AuxServiceで表示manual+検索ON→表示disabled+検索OFF→manual+検索ONを保存し、type20まで古い辞典flagを維持する恒久回帰を追加。`/tmp/opencode/atok-dictionary-stale-red-01.log` でRED（build成功、4.41秒）。別fresh coderへ最小実装を委譲（`ses_e96f2399dffeW0eFkparTvlXEq`）。本文query／検索／窓のdisabled制御は維持し、metadata更新だけ切り離す。focus/ordinal/epoch/generation/peer等の安全検査は維持。
+- 表示ON固定の検索ON→OFF→ON保存回帰は既存実装でPASS（`/tmp/opencode/atok-dictionary-toggle-ctest-01.log`、6.38秒）。既存standalone disabled fixtureはtype20がflag0を返すので元注釈のみを期待するよう更新。表示設定だけで両マークを一括消すのではなく、更新済みmetadataに追従することを検査する。最終全体試験・commit／install／pushは未実施。
+- 検索ON/OFFの隔離実測が到着（`/tmp/opencode/atok-electronic-search-live-20261023-01/FINDINGS.md`）。表示auto固定・同一「津」候補でONは辞典flag mask2がtrue／4辞典、OFFはfalse／type19 E_ENGINE、両者入力不変。検索設定はLEの既存availabilityへ反映されるため、当該経路に追加getterは不要。same-worker Save/FinishのON→OFF→ON ordinary Getも成功。ただし保存後のavailability再取得まで同一workerで検証した結果ではない。
+- 親は実測どおり検索OFFのmetadataとtype19 E_ENGINEを模したEngine回帰を追加。auto／manualの両方で `▶` のみ・用例本文維持・辞典タブなしが2/2 PASS（`/tmp/opencode/atok-dictionary-off-engine-ctest-01.log`）。さらに同じEngineで検索設定だけをON→OFF→ON保存する恒久回帰を追加して実行中。現時点で辞典側の製品コード追加変更はしていない。
+- 元の「表示OFF後＞が残る」症状について、type20の明示refresh前にKey snapshotへ古い辞典flagが残る可能性を診断coderへ追加確認依頼。Engineは表示disabled時にavailability queryを発行しないため、初回実測だけで元症状解消を断定しない。結果待ち。用例のみ差分は保持。
+- 利用者が「辞典側対応して」と依頼。まず既存LEの検索ON/OFF反映を隔離実測し、必要な制御を親RED→free coderで実装する。表示ON・検索OFFでは用例だけ、検索ONで辞典マーク／タブを復帰できる独立性を確認する。GUI側の強制連動は変更しない。用例のみの検証済み差分は保持。
+- 診断専用coderへ、表示auto固定・検索ON/OFFの独立fresh storeと通常workerでmetadata／本文結果を比較するよう委譲（`ses_e96fa19b7ffeIlQjoY6AXWqycq`）。ON側の辞典検出成功・設定読み戻し・入力状態不変を必須とし、両側0件／Errorは判定保留。実装は親REDができるまで行わない。逆解析は委譲対象外。
+- ホスト `/tmp` は残約22MB。既存証跡の清掃や別pathへの大容量コピーは行わず、ビルド・隔離runtimeはDockerの独立tmpfs、小さい新規log／FINDINGSだけ管理外へ出す。容量不足で進めない場合は停止して利用者へ必要操作を伝える。ホストGUI／実ホーム設定／install／push／commitは未実施。
+
+## 2026-10-23 無効設定時の候補マーク残留（最優先・修正中）
+
+- 限定再確認が完了し、初回結論を訂正（同成果directoryの `REVIEW.md` を優先）。検索設定からcoreの検索状態を経由して既存availabilityを抑止する経路が静的に見つかった。「反映されない／getter必須」は撤回・保留。connectorの実LE直結経路でprofile値がそのfieldへ渡るかは未実測。次の判断には、表示ON固定・検索ON/OFFだけを変えた独立fresh store比較が必要（network none・製品ro・既存runner、ON側の辞典検出成功も必須）。追加試験は未実施、容量不足下の大容量出力や清掃も行わない。用例のみ修正は検証済みで保持し、辞典制御実装を先行しない。
+- 電子辞典設定の初回解析結果が到着（`/tmp/opencode/atok-electronic-search-setting-20261023-01/FINDINGS.md`）。正確なkeyは `[辞書引き] 検索`、ラベルはする／しない。profitem/schemaと保存・再読の実測は過去の包括調査に含まれていた。GUI連動・消費側は今回新規。表示／遅延と別sectionのため取得するなら別Getになる。schema既定はするだが、既存fresh store Getは空で、ordinary role Get／実際の空値表示は未確認。
+- 初回報告の「検索OFFがavailabilityに反映されない／追加getter必須」は親レビューで確度留保。報告自身がcore初期化の `tag_DRMIFDATA_EX+0x1ec` で検索状態を無効化する経路と、当該fieldと設定keyの対応未確定を記載しているため、間接反映の可能性が未排除。disassemblerへ既存の小さい証跡だけで結論確度を再確認依頼、追加実装は先行しない。`/tmp`容量不足の報告があり、大容量dump・清掃・実LE追加実行は依頼していない。
+- 用例 `▶` のみの修正について親独立検証完了: sanitizerなしDebug全体 **79/79 PASS・136.57秒**（`/tmp/opencode/atok-homonym-marker-parent-debug-ctest-02.log`）、ASan/UBSan・LSan関連 **7/7 PASS・38.34秒**（`/tmp/opencode/atok-homonym-marker-parent-asan-ctest-02.log`）。無効時の用例マーク抑止、手動復帰、既存注釈／辞典マーク維持、設定取得失敗時の既存動作を確認。実GUI未確認・未commit／install／push。電子辞典設定の解析は引き続きdisassemblerの結果待ち。
+- 用例のみ抑止の実装が到着。LookupListで確定Disabled時だけ `▶` を抑止し、`＞` はmetadataのbit1に従う。取得完了時の既存候補再描画もfocus／stateガード付きで追加。coderのsanitizer有効CTestは78/79、唯一の失敗は親testが取得失敗（Failed）でもdisabled期待を要求していた不整合。親が `cycle==1 && !probeFailure` のときだけ `▶` 非表示を期待するよう訂正した。取得失敗時のマークpolicyを変更しないという今回の範囲に合わせるためであり、disabled成功の検査は維持。親のクリーンDebug全体／関連ASan・UBSan検証を実行中。未commit／install／push。
+- 最新の利用者指示で範囲を限定: coderは用例 `▶` だけをウインドウ表示OFF時に抑止し、`＞` は既存metadataによる付加を維持する。電子辞典検索設定の取得・検索制御は別調査待ち。親も回帰期待をdisabled時 `ordinary-short-comment ＞`、manual時 `ordinary-short-comment ▶＞` に変更し、両マーク一括抑止を通さないようにした。
+- 電子辞典検索ON/OFFの確定解析は既存docsと管理外FINDINGS検索で未発見（表示／遅延の2key解析は既存）。disassemblerへ既存成果確認と対象設定だけの解析をバックグラウンド委譲済み。正確なsection/key/値、GUI連動、metadata／検索への反映を調べ、既存解析と未解析を区別して報告する。製品逆解析を親やcoderが代行せず、調査成果は管理外unique pathへ保存する。
+- 利用者訂正を最優先: GUIでの強制連動は設定画面側の責務。マークは `▶` をウインドウ表示設定、`＞` を「電子辞典を検索する」にそれぞれ連動させる想定で調査する。「表示する＋電子辞典検索OFF（用例だけ表示）」の独立経路を落とさない。親の両マーク一括mode制御という初期方針は不十分で、coderへ実装確定を止めて既存metadata／設定取得経路の静的確認を依頼した。既存REDだけでは独立性を証明していない。キーを推測して取得項目を追加しない。
+- `7a68aae` 後の利用者確認: 「同音語用例・電子辞典ウインドウを表示: しない」は純正GUIの電子辞典検索tab「電子辞典を検索する」とも連動して無効になる。これは利用者の観測として記録し、今回connector側で連動自体を変更しない。
+- 自動→無効で詳細窓は停止するが、候補の `▶`・`＞` が残る。LookupListがmodeに関係なくsnapshotのdetailFlagsを注釈へ付加していることを親が確認。親は無効時に元注釈だけを保持し、手動へ戻すとマークが復帰するREDを追加、Dockerの2回帰が失敗（`/tmp/opencode/atok-disabled-markers-red-01.log`、build成功）。free coderへ最小修正を委譲中。Unknown／Failedなどの既存policyやworker metadataは今回変更しない。
+- 設定画面の再表示不能は利用者が今回は遭遇していない。再現なしと解消確認を区別する。ホストGUI・設定をエージェントから操作せず、修正後も実GUI受入は利用者が行う。今回追加のcommit／push／installは未実施。
+
 ## 2026-10-23 診断拡充の最終レビュー（以下の途中記録より優先）
 
 - 親の独立最終検証も完了。Debug CTest **79/79・137.39秒**、Python **222件（2 skip）・38.596秒**、ASan/UBSan・LSan保存回帰 **5/5・32.98秒** が成功。証跡は `/tmp/opencode/atok-settings-diagnostics-parent-final-ctest-02.log`、`atok-settings-diagnostics-parent-python-02.log`、`atok-settings-diagnostics-parent-asan-ctest-02.log`。本項の保存後queue修正・診断・回帰・文書を利用者依頼に基づき一括コミット対象とした。未導入・未pushで、GUI再起動不能の解消確認は引き続き利用者の手動試験待ち。

@@ -266,17 +266,21 @@ private:
 class LookupList : public fcitx::CandidateList, public fcitx::PageableCandidateList {
 public:
     LookupList(const SnapshotData &state, LookupCallback callback,
-               fcitx::TrackableObjectReference<fcitx::InputContext> context)
+               fcitx::TrackableObjectReference<fcitx::InputContext> context,
+               bool homonymMarkersEnabled=true)
         : cursor_(int(state.pageOrdinal)-1), previous_(state.pageStart>0),
           next_(state.pageStart+state.candidates.size()<state.total), callback_(std::move(callback)) {
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
             labels_.emplace_back(std::to_string(i+1));
             std::string comment=state.comments[i].utf8;
-            if (i<state.detailFlags.size() && state.detailFlags[i]) {
+            const uint32_t flags = (i<state.detailFlags.size()) ? state.detailFlags[i] : 0u;
+            const bool showHomonym = homonymMarkersEnabled && (flags & 1u);
+            const bool showDictionary = (flags & 2u) != 0u;
+            if (showHomonym || showDictionary) {
                 if (!comment.empty()) comment.push_back(' ');
-                if(state.detailFlags[i]&1u) comment += "▶";
-                if(state.detailFlags[i]&2u) comment += "＞";
+                if (showHomonym) comment += "▶";
+                if (showDictionary) comment += "＞";
             }
             words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,
                 state.pageStart+i+1, callback_, context));
@@ -766,6 +770,7 @@ void Engine::queueDetailSettingsProbe() {
 void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uint32_t request) {
     detailSettingsPending_=false;
     detailSettingsAttempted_=true;
+    const DetailMode previousMode=detailMode_;
     if (valid) {
         int mode=-1;
         if (!parseDetailSettingsReply(detailSettingsReplyBytes_,mode)) {
@@ -781,6 +786,16 @@ void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uin
     detailSettingsProbeSeen_=false; detailSettingsProbeIdle_=false; detailSettingsProbeError_=false;
     detailSettingsQueryError_=false; detailSettingsQuerySnapshotSeen_=false; detailSettingsQuerySnapshotIdle_=false;
     syncDetailFeature();
+    // A confirmed mode change can alter candidate annotations. Refresh the
+    // already visible candidate list without waiting for another snapshot,
+    // but only under the same focus/state guards as ordinary snapshot handling.
+    if (previousMode!=detailMode_ && latestSnapshotValid_ && latestSnapshot_.visible &&
+        !latestSnapshot_.candidates.empty() && latestSnapshot_.focused && active_ &&
+        !resetChecking_ && !failed_ && created_ && session_ && client_.alive() &&
+        context_.get() && context_.get()->hasFocus()) {
+        showCandidates(latestSnapshot_);
+        if (auto *ic=context_.get()) ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
     if (queryDoneReason) traceSettings("query_done", queryDoneReason, request);
     drainDeferredKeysIfReady();
 }
@@ -891,7 +906,14 @@ void Engine::issueDetailQuery() {
     traceDetail("query",DetailReason::QueryIssued,-1,0,detailExpectedOrdinal_,ticket,ticket);
 }
 void Engine::requestDictionaryAvailability() {
-    if(!detailBridge_ || !detailBridge_->enabled() || !client_.alive() ||
+    // Metadata refresh is part of the optional detail feature. Keep the normal
+    // query available whenever the viewer bridge is usable, and also allow the
+    // confirmed-disabled case to refresh stale worker availability without
+    // reviving the window. Unknown/Failed/unavailable configurations do not
+    // gain an extra query path.
+    const bool viewerAvailable = detailBridge_ && detailBridge_->enabled();
+    const bool disabledMetadataRefresh = detailMode_==DetailMode::Disabled && detailSettingsAvailable_;
+    if(!(viewerAvailable || disabledMetadataRefresh) || !client_.alive() ||
        !latestSnapshotValid_ || !latestSnapshot_.visible || !latestSnapshot_.focused ||
        latestSnapshot_.candidates.empty() || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>65535 ||
        !active_ || resetChecking_ || !created_ || !context_.get() || !context_.get()->hasFocus()) {
@@ -1054,7 +1076,7 @@ void Engine::showCandidates(const SnapshotData &state) {
     ic->inputPanel().setCandidateList(std::make_unique<LookupList>(state,
         [this, lifetime, generation](uint32_t action, uint32_t ordinal) {
             if (lifetime.lock()) lookup(generation, action, ordinal);
-        }, context_));
+        }, context_, detailMode_!=DetailMode::Disabled));
 }
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
