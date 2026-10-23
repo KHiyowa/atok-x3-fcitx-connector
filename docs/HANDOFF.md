@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 英和tailのA警告（修正・実本文比較完了、実GUI未確認）
+
+- 実本文確認完了: free版coderのコンテキスト上限で新規セッションへ引き継いだ後、GENIUSEJのtailに空白を含む6つのA参照があると確認。現在ソースを親が再buildして保存済み実本文に適用し、内部リンク10件・Aおよび閉じAの警告0を確認（`/tmp/opencode/atok-tail-parent-actual-render-20261023-02.log`）。本文全体にはIMG1件・SOUND4件の警告が残り、全警告解消ではない。本文取得probeは状態不変・readonly書込0を記録した後、終了時dlcloseで異常終了しており、公開worker経由の検索・実GUI受入は未確認。詳細はREPORT末尾。未コミット・未導入。
+- 続報: 内部検索語のASCII空白をmodel／viewer／bridge／engine／protocol／workerの全経路で保持する修正済み。親独立の全体CTestは64/64・91.30秒（`/tmp/opencode/atok-tail-parent-ctest-final-20261023-01.log`）、full readonly C32・collection ASan/UBSan・LSan・Python220件2skipもPASS。親通常workerは `/tmp/opencode/atok-tail-parent-worker-20261023-01/atok-worker`。実tailの本文照合は継続中で、報告された警告の解消はまだ未確認。未コミット・未導入。
+- 起点は追加辞典対応をコミット済みの `b54f827`。利用者がGENIUSEJのtailでA警告を報告。実本文の取得・照合はfree版coderで進行中。既存のAGENTS削除・swapは維持する。
+- 親の合成回帰で、辞典内Aの英語複合語と末尾ASCII空白をURL同様に拒否することを再現。model修正後の親ASan/UBSan・LSanはPASS（`/tmp/opencode/atok-tail-parent-model-asan-20261023-01.log`）。Qtのクリック経路にも同じ拒否が残り、恒久fixtureでREDとなったためviewer修正を同じfree版coderへ委譲中。実tailの警告解消と合成試験の成功は区別する。
+- 音声再生は実現見込みを説明したのみで、今回の実装対象には含めない。現状は検証済みMP3／WAVの表示まで。Qt開発イメージにはQt6Multimediaがなく、再生対応時にはDocker依存追加・明示クリックの再生設計・実デスクトップ手動確認が必要。ホストへの導入・設定変更・音声アクセスは行っていない。
+
 ## 2026-10-23 追加辞典の書式終端・タブ設定順（自動試験完了、未コミット）
 
 - 最終更新: 以下の途中記録より本項を優先。SOUND source収集漏れ、ID3付きMP3／WAVの音声表示、px・空値・BASE単位flag継承、IMG type／fold配置は修正済み。最終workerは `/tmp/opencode/atok-extra-responses-20261023-01/parent-sound-worker-01/atok-worker`。親full readonly C32・collection ASan/UBSan・LSan・Python220件2skip（20.534秒）PASS。最終Qt `parent-real-values-fold-final-03.log` は津／花各6辞典の全タブ警告0、日国の326×300図版、新明解の音声indicatorを確認。追加5辞典全256 EXT＋BASE／Iの定義を使った合成描画も警告0。英和の実headword本文と実Wayland／XWayland受入は未確認。turn=true・純正の細かな図版margin・音声再生は未対応／未確定として残す。コピー禁止と未知タグ警告は維持し、commit／push／導入は未実施。最終全体CTest `parent-fold-unit-ctest-final-01.log` は64/64・90.99秒PASS。既存井筒図版の再描画も `parent-igeta-regression-final-03.log` でPASS。

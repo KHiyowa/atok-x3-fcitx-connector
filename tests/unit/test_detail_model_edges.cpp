@@ -8,6 +8,25 @@ int main()
     assert(link.html.find("map</a>")!=std::string::npos);
     assert(link.html.find("ref</a>")!=std::string::npos);
     assert(!link.unsupported);
+    // A dictionary headword is literal search text, not an external URL.
+    // English phrases can contain ASCII spaces, including terminal spaces.
+    for(const auto &target:{"synthetic phrase","synthetic phrase ","synthetic &amp; phrase"}) {
+        auto phrase=renderMarkup(std::string("<A href=\"")+target+"\">reference</A>");
+        assert(!phrase.unsupported&&phrase.links.size()==1);
+        assert(phrase.links[0].kind==LinkKind::Dictionary);
+        const std::string expected=std::string(target)=="synthetic &amp; phrase"?"synthetic & phrase":target;
+        assert(phrase.links[0].target==expected);
+    }
+    for(const auto &target:{"bad\nword","bad\tword","file:///secret","https://example.invalid/"}) {
+        auto rejected=renderMarkup(std::string("<A href=\"")+target+"\">reference</A>");
+        assert(rejected.unsupported&&rejected.links.empty());
+    }
+    for(const auto &markup:{"<A href=\"synthetic\" unknown=\"value\">reference</A>",
+                            "<URL href=\"https://example.invalid/a b\">reference</URL>",
+                            "<URL href=\"https://example.invalid/\" unknown=\"value\">reference</URL>"}) {
+        auto rejected=renderMarkup(markup);
+        assert(rejected.unsupported&&rejected.links.empty());
+    }
     auto entity=renderMarkup("&amp;lt;literal&amp;gt;");
     assert(entity.html.find("&amp;lt;literal&amp;gt;")!=std::string::npos); // decode once only
     auto broken=renderMarkup("<KWIC>x</I1>"); assert(broken.unsupported);

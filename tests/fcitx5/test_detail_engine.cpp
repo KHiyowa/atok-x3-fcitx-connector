@@ -61,7 +61,7 @@ static int helperCapture()
                 identity.replace(id,24,"\"dictionaryId\":\"electronic:0\"");
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
                     json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"fixture-1\","+
-                    identity+",\"word\":\"紀　\"}";
+                    identity+",\"word\":\"紀　 \"}";
                 auto obsolete=action;auto ordinal=obsolete.find("\"ordinal\":1");
                 check(ordinal!=std::string::npos,"helper selected ordinal");
                 obsolete.replace(ordinal,11,"\"ordinal\":2");
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
                     auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
-                        std::u16string first=u"dictionary-body-A<A href=\"紀　\">reference</A>";
+                        std::u16string first=u"dictionary-body-A<A href=\"紀　 \">reference</A>";
                         if(resourceBudgetMode)first+=std::u16string(30000,u'字');
                         utf16Text(b,first);
                         syntheticResources(b,false);
@@ -177,13 +177,13 @@ int main(int argc, char **argv)
                 if(type==21) {
                     check(navigationMode,"search only after explicit helper action");
                     auto expected=integers({2,1});asciiText(expected,"electronic:0");
-                    put(expected,2);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00});
+                    put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
                     check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
                     if(navigationStale) {
                         char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
                     }
-                    auto b=integers({2,1});put(b,2);b.insert(b.end(),{0x7d,0x00,0x30,0x00});asciiText(b,"electronic:1");
+                    auto b=integers({2,1});put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});asciiText(b,"electronic:1");
                     asciiText(b,"Dictionary B");asciiText(b,"navigation-resolved-body");
                     syntheticResources(b,true);
                     writeBytes(fd,response(q,109,b),true);

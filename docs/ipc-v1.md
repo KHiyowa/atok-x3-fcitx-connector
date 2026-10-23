@@ -201,8 +201,9 @@ collection全体への配賦96KiB、既存wire/frame上限はいずれもconnect
 `SEARCH_DICTIONARY` (21) は明示クリック用の限定要求で、payloadは
 `schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。
 ordinalは1..65535、source IDは前の本文取得または参照で公開された `electronic:N`（N=0..9）。
-wordは1..256 UTF-16単位の厳密な文字列とし、NUL、ASCII空白・制御文字、DEL、backslash、colon、slashを拒否する。
-末尾U+3000を含めて逐語で送る。256はconnectorの安全上限であり、製品仕様の上限を意味しない。
+wordは1..256 UTF-16単位の厳密な文字列とし、NUL、ASCII制御文字、DEL、backslash、colon、slashを拒否する。
+英語複合語のASCII空白と末尾空白、末尾U+3000を含めて逐語で送る。外部URLの空白は引き続き拒否する。
+256はconnectorの安全上限であり、製品仕様の上限を意味しない。
 
 workerは通常入力session、focus、候補可視、有効page、現在ordinalと取得済み辞典identityを検査する。
 固定BasicAux index 1、整数 `[5,1,0x8c000003,nonzero_seq,2]` と語のUTF-16文字列1件だけを生成し、

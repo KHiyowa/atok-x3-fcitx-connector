@@ -864,7 +864,7 @@ private:
         if (word.isEmpty() || word.size()>256) return;
         for (const auto unit : word) {
             const auto c=unit.unicode();
-            if (c<=0x20 || c==0x7f || c=='\\' || c==':' || c=='/') return;
+            if (c<0x20 || c==0x7f || c=='\\' || c==':' || c=='/') return;
         }
         const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
             {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},

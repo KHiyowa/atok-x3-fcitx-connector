@@ -378,11 +378,18 @@ int main(void) {
     base_reset();assert(dictionary_reply(&fixture,1)==0);search_word=&target;reply_size=0;
     assert(dictionary_search_reply(&fixture,2,"electronic:0",&target)<0&&search_calls==0&&reply_size==0);
     assert(dictionary_search_reply(&fixture,1,"electronic:9",&target)<0&&search_calls==0);
-    UTFCHAR invalid_units[]={0xd800,0,':','/','\\',' ',0x7f};
+    UTFCHAR invalid_units[]={0xd800,0,':','/','\\','\t',0x7f};
     for(size_t i=0;i<sizeof(invalid_units)/sizeof(invalid_units[0]);++i) {
         atok_text invalid={&invalid_units[i],1};search_word=&invalid;
         assert(dictionary_search_reply(&fixture,1,"electronic:0",&invalid)<0&&search_calls==0);
     }
+    base_reset();assert(dictionary_reply(&fixture,1)==0);
+    UTFCHAR phrase_units[]={'s','y','n','t','h',' ','p','h','r','a','s','e',' '};
+    atok_text phrase={phrase_units,sizeof(phrase_units)/sizeof(phrase_units[0])};
+    search_word=&phrase;reply_size=0;
+    assert(dictionary_search_reply(&fixture,1,"electronic:0",&phrase)==0&&search_calls==1);
+    assert(reply_type==109);search_offset=8;
+    expect_text(&search_offset,"synth phrase ");
     /* Capturing disabled metadata for stable provider routing does not publish
        that slot as a clickable source. Never alias a new path onto a known id. */
     base_reset();logical_enabled[0]=0;assert(dictionary_reply(&fixture,1)==0);

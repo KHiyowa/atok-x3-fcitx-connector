@@ -579,7 +579,7 @@ static int valid_search_word(const atok_text *t)
     if(!t||t->length<1||t->length>256||!t->data||!valid_wire_text(t)) return 0;
     for(size_t i=0;i<t->length;i++) {
         uint32_t c=t->data[i];
-        if(c<=0x20||c==0x7f||c=='\\'||c==':'||c=='/') return 0;
+        if(c<0x20||c==0x7f||c=='\\'||c==':'||c=='/') return 0;
     }
     return 1;
 }

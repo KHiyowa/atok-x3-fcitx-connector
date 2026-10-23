@@ -19,7 +19,7 @@ namespace {
 // Internal-link words are a single visible word: no ASCII space/control and no
 // path/markup delimiter. U+3000 is data (field padding), so it must survive.
 bool dictionary_word_unit(uint32_t cp) {
-    return cp>0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
+    return cp>=0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
 }
 // Only the canonical electronic:N ids (N = single digit 0..9) cross this wire.
 bool dictionary_source_id(const std::string &value) {

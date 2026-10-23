@@ -514,15 +514,27 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
             else if(name=="url"||name=="a") {
                 std::string target;
                 // The only accepted attribute form is exactly href="..." or href='...'.
+                // Anything after the closing quote (an unknown attribute, for
+                // example) is malformed and must remain a visible warning.
                 const std::string attr=tag.substr(space==std::string::npos?tag.size():space+1);
+                bool attributesGood=false;
                 if(attr.rfind("href=\"",0)==0 || attr.rfind("href='",0)==0) {
                     const char quote=attr[5];
-                    if(attr.size()>=7 && attr.back()==quote) target=decodeEntitiesOnce(attr.substr(6,attr.size()-7));
+                    const auto valueEnd=attr.find(quote,6);
+                    if(valueEnd!=std::string::npos && valueEnd+1==attr.size()) {
+                        target=decodeEntitiesOnce(attr.substr(6,valueEnd-6));
+                        attributesGood=true;
+                    }
                 }
-                const bool hasControl=std::any_of(target.begin(),target.end(),[](unsigned char c){return c<=0x20||c==0x7f||c=='\\';});
-                bool good=!target.empty()&&!hasControl;
+                // A dictionary headword is literal search text, so it may keep
+                // ASCII spaces, including trailing ones. External URLs stay
+                // whitespace-free. Both reject C0 controls, DEL and backslash;
+                // colon/slash remain forbidden syntax for internal targets.
+                const bool hasControl=std::any_of(target.begin(),target.end(),[](unsigned char c){return c<0x20||c==0x7f||c=='\\';});
+                bool good=attributesGood&&!target.empty()&&!hasControl;
                 if(name=="url") {
-                    good=good&&(target.rfind("http://",0)==0||target.rfind("https://",0)==0);
+                    good=good&&std::none_of(target.begin(),target.end(),[](unsigned char c){return c==0x20;})&&
+                        (target.rfind("http://",0)==0||target.rfind("https://",0)==0);
                     if(good) {
                         const auto authorityStart=target.find("://")+3;
                         const auto authorityEnd=target.find_first_of("/?#",authorityStart);

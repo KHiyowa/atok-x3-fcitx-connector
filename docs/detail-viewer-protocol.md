@@ -83,6 +83,10 @@ BASE, and indent definitions come from the dictionary itself. Supported
 validated properties include colors, font family/size/weight/style,
 underline, and super/subscript. Native EXT opens OR the style index; closing
 an EXT resets it to BASE rather than restoring an outer HTML style.
+Internal `A` references retain literal ASCII spaces, including trailing spaces,
+as dictionary search text. External `URL` references still reject ASCII spaces.
+Control characters and internal URL/path delimiters remain rejected; unknown
+link attributes remain visibly unsupported.
 Definitions may end with either `>` or `/>`. Known empty property values retain
 BASE inheritance; unknown properties still produce diagnostics. BASE sizes
 without `pt` use pixels. EXT keeps BASE's unit flag: with a point-sized BASE,

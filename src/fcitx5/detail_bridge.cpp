@@ -388,7 +388,7 @@ bool navigationWord(const std::string &word,std::uint32_t &units) {
             cp=(cp<<6)|(cc&0x3f);
         }
         i+=std::size_t(n);
-        if (cp<=0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
+        if (cp<0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
         units+=cp>=0x10000 ? 2u : 1u;
         if (units>256) return false;
     }
