@@ -48,6 +48,18 @@ int main(void)
     a->focused=1;
     /* Legacy selected-only schema 1 remains available to old IPC probes. */
     assert(detail_reply(&s)==0&&wire_u32(captured)==1&&captured_size==28);
+    UTFCHAR preedit[]={'p'};a->focused=1;a->visible=0;a->homonym_visible=0;
+    a->preedit=(atok_text){preedit,1};a->preedit_feedback=calloc(1,sizeof(*a->preedit_feedback));
+    assert(a->preedit_feedback);a->homonym_revision=9;
+    s.hidden_detail_ensure_valid=1;s.hidden_detail_ensure_ordinal=2;
+    s.hidden_detail_ensure_state_hash=detail_state_hash(a);
+    s.hidden_detail_ensure_page_revision=a->page_revision;
+    s.hidden_detail_ensure_homonym_revision=8;s.hidden_detail_homonym_fresh=0;
+    assert(detail_group_reply(&s)==0&&wire_u32(captured+4)==0);
+    s.hidden_detail_homonym_fresh=1;
+    assert(detail_group_reply(&s)==0&&wire_u32(captured+4)==1&&wire_u32(captured+8)==2);
+    ++a->page_revision;assert(detail_group_reply(&s)==0&&wire_u32(captured+4)==0);--a->page_revision;
+    invalidate_hidden_detail_ensure(&s);a->visible=1;a->homonym_visible=1;a->preedit=(atok_text){0};
     a->homonym_notes[2]=(atok_text){NULL,1};captured_size=0;
     assert(detail_group_reply(&s)<0&&captured_size==0);
     UTFCHAR invalid[]={0xd800};

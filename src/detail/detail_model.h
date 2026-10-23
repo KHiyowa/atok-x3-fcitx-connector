@@ -30,6 +30,7 @@ struct Identity {
     std::uint64_t compositionGeneration;
     std::uint32_t ordinal;
     std::string dictionaryId;
+    bool currentSpan = false;
     bool operator==(const Identity &) const = default;
 };
 struct Ticket { Identity identity; std::uint64_t token; };

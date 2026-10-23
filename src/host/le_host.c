@@ -14,6 +14,14 @@ static iml_if_t interface;
 static iml_desktop_t desktop;
 static if_methods_t *methods;
 static host_session sessions[HOST_SESSIONS];
+static uint32_t current_span_scope_id;
+static int current_span_feedback_valid(const host_session *s)
+{
+    if (!s || !s->ui.preedit.length || !s->ui.preedit_feedback) return 0;
+    for (size_t i=0;i<s->ui.preedit.length;i++)
+        if (s->ui.preedit_feedback[i]!=1) return 0;
+    return 1;
+}
 static atok_output_fn output;
 static int opened, desktop_open;
 
@@ -204,13 +212,16 @@ int host_ensure_detail(uint32_t id,uint32_t ordinal)
     static unsigned sequence=0;
     host_session *s=host_find(id);
     int values[6]={6,0,(int)0x81001001u,0,0x0e,0};
-    if (!s || !s->ui.focused || !s->ui.visible || !s->ui.page_count ||
-        s->ui.page_count<1 || s->ui.page_count>9 || s->ui.total<1 ||
+    int page0=ordinal==0 && current_span_scope_id==id && s && s->ui.focused && !s->ui.visible &&
+        s->ui.preedit.length && !s->ui.total && !s->ui.ordinal && !s->ui.page_count &&
+        !s->ui.page_ordinal && !s->ui.page_start && current_span_feedback_valid(s);
+    if (!s || !s->ui.focused || (!s->ui.visible && !s->ui.preedit.length) || (!page0 && !s->ui.page_count) ||
+        (!page0 && (s->ui.page_count<1 || s->ui.page_count>9 || s->ui.total<1 ||
         s->ui.page_ordinal<1 || s->ui.page_ordinal>s->ui.page_count ||
         s->ui.page_start<0 || s->ui.page_start>s->ui.total ||
         s->ui.page_count>s->ui.total-s->ui.page_start ||
         ordinal<1 || ordinal>65535 || s->ui.ordinal!=(int)ordinal ||
-        (int)ordinal>s->ui.total || s->ui.page_start+s->ui.page_ordinal!=(int)ordinal)
+        (int)ordinal>s->ui.total || s->ui.page_start+s->ui.page_ordinal!=(int)ordinal)))
         return -1;
     if (!++sequence) sequence=1;
     values[3]=(int)sequence;
@@ -221,10 +232,18 @@ int host_ensure_detail(uint32_t id,uint32_t ordinal)
     callbacks.iml_delete(&s->le);
     return 0;
 }
-static int basic_dictionary_session(uint32_t id,uint32_t ordinal,host_session **out)
+void host_current_span_scope(uint32_t id,int active)
+{
+    current_span_scope_id=active?id:0;
+}
+static int basic_dictionary_session(uint32_t id,uint32_t ordinal,host_session **out,int allow_hidden_conversion)
 {
     host_session *s=host_find(id);
-    if (!s || !s->ui.focused || !s->ui.visible || s->ui.page_count<1 ||
+    int page0=ordinal==0 && current_span_scope_id==id && s && s->ui.focused && !s->ui.visible &&
+        s->ui.preedit.length && !s->ui.total && !s->ui.ordinal && !s->ui.page_count &&
+        !s->ui.page_ordinal && !s->ui.page_start && current_span_feedback_valid(s);
+    if(page0 && allow_hidden_conversion) { *out=s; return 0; }
+    if (!s || !s->ui.focused || (!s->ui.visible && !(allow_hidden_conversion && s->ui.preedit.length)) || s->ui.page_count<1 ||
         s->ui.page_count>9 || s->ui.total<1 || s->ui.page_ordinal<1 ||
         s->ui.page_ordinal>s->ui.page_count || s->ui.page_start<0 ||
         s->ui.page_start>s->ui.total || s->ui.page_count>s->ui.total-s->ui.page_start ||
@@ -244,7 +263,7 @@ static int basic_dictionary_event(host_session *s, IMAuxDrawCallbackStruct *aux)
 int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)
 {
     host_session *s;
-    if (!sequence || basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    if (!sequence || basic_dictionary_session(id,ordinal,&s,1)<0) return -1;
     int values[6]={6,0,(int)0x81001001u,(int)sequence,17,0};
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,6,values,0,NULL};
     return basic_dictionary_event(s,&aux);
@@ -255,7 +274,7 @@ int host_basic_dictionary_select(uint32_t id,uint32_t ordinal,uint32_t sequence,
     host_session *s;
     if (!sequence || dictionary_index<0 || !path || path->encoding!=UTF16_CODESET ||
         path->char_length<=0 || !path->text.utf_chars ||
-        basic_dictionary_session(id,ordinal,&s)<0) return -1;
+        basic_dictionary_session(id,ordinal,&s,1)<0) return -1;
     int values[5]={5,1,0x8c000002,(int)sequence,dictionary_index};
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,5,values,1,path};
     return basic_dictionary_event(s,&aux);
@@ -264,7 +283,7 @@ int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t seq
                                        IMAuxDrawCallbackStruct **reply)
 {
     host_session *s;
-    if (!sequence || !reply || basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    if (!sequence || !reply || basic_dictionary_session(id,ordinal,&s,0)<0) return -1;
     int values[5]={5,0,(int)0x81201002u,(int)sequence,-1};
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,5,values,0,NULL};
     IMInputEvent event={0};
@@ -278,7 +297,7 @@ int host_basic_dictionary_search(uint32_t id,uint32_t ordinal,uint32_t sequence,
     host_session *s;
     if (!sequence || !word || word->encoding!=UTF16_CODESET ||
         word->char_length<1 || word->char_length>256 || !word->text.utf_chars ||
-        basic_dictionary_session(id,ordinal,&s)<0) return -1;
+        basic_dictionary_session(id,ordinal,&s,0)<0) return -1;
     for (unsigned i=0;i<word->char_length;++i) {
         UTFCHAR c=word->text.utf_chars[i];
         if (!c || (c>=0xdc00 && c<=0xdfff)) return -1;
@@ -303,9 +322,9 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
     if (index==1) {
         host_session *authorized=NULL;
         /* Authorize against the current candidate, not the first candidate.
-           basic_dictionary_session() still enforces focused/visible and the
-           valid 1..65535 ordinal/page relationship. */
-        if (basic_dictionary_session(id,(uint32_t)s->ui.ordinal,&authorized)<0 || authorized!=s ||
+           basic_dictionary_session() still enforces focus and candidate/page integrity; hidden
+           conversion is accepted here only for the worker's fixed resource-fetch path. */
+        if (basic_dictionary_session(id,(uint32_t)s->ui.ordinal,&authorized,1)<0 || authorized!=s ||
             integer_count<7 || integers[0]!=integer_count || integers[1]!=string_count ||
             (uint32_t)integers[2]!=0x8c200011u || !integers[3] || integers[4]<1 ||
             integers[4]>(4096-5)/2 || integer_count!=5+2*integers[4] ||

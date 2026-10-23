@@ -22,6 +22,7 @@ typedef struct {
      * Opaque IDs are reduced to a boolean; 0 means no example entry. */
     int homonym_available[9];
     int homonym_visible, homonym_count;
+    uint64_t homonym_revision;
     atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;

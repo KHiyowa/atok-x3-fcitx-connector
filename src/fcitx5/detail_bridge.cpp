@@ -595,7 +595,7 @@ struct DetailBridge::Impl {
         send(std::move(framed));
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,
-                 const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={}) {
+                 const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={},bool currentSpan=false) {
         if(homonyms.size()>9) { traceBridge("frame","homonym_count"); disable("frame_invalid"); return; }
         auto t=jsonString(title),b=jsonString(body);
         if(t.empty()||b.empty()) { traceBridge("frame","invalid"); return; }
@@ -617,7 +617,8 @@ struct DetailBridge::Impl {
         return std::string("{\"version\":1,\"action\":\"display\",\"token\":\"")+std::to_string(gen)+
             "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
             ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
-            ",\"dictionaryId\":"+(includeHomonym?"\"homonym\"":jsonString(entries.front().id.utf8))+
+             ",\"dictionaryId\":"+(includeHomonym?"\"homonym\"":jsonString(entries.front().id.utf8))+
+             (currentSpan?",\"targetKind\":\"span\"":"")+
             "},\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
             ",\"dictionaries\":"+list+"}";
         };
@@ -625,18 +626,18 @@ struct DetailBridge::Impl {
         if(framed.empty()) { json=makeJson(true); framed=frame(json); }
         if(!framed.empty()) send(std::move(framed)); else { traceBridge("frame","invalid"); disable("frame_invalid"); }
     }
-    void hide(uint32_t session,uint64_t cg,uint64_t gen) {
+    void hide(uint32_t session,uint64_t cg,uint64_t gen,bool currentSpan=false) {
         auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
-            ",\"ordinal\":0,\"dictionaryId\":\"homonym\"}}");
+            ",\"ordinal\":0,\"dictionaryId\":\"homonym\""+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (framed.empty()) { traceBridge("frame","invalid"); return; }
         send(std::move(framed));
     }
-    void next(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &dictionaryId) {
+    void next(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &dictionaryId,bool currentSpan=false) {
         auto id=jsonString(dictionaryId); if(id.empty()) return;
         auto framed=frame("{\"version\":1,\"action\":\"next\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
-            ",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+"}}");
+            ",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (!framed.empty()) send(std::move(framed));
     }
     void disable(const char *reason, int error=0, int flags=0) {
@@ -658,8 +659,8 @@ void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navi
 bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
-void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v) { impl_->display(s,c,g,o,t,b,d,h,v); }
-void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g) { impl_->hide(s,c,g); }
-void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d) { impl_->next(s,c,g,o,d); }
+void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v,bool span) { impl_->display(s,c,g,o,t,b,d,h,v,span); }
+void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g,bool span) { impl_->hide(s,c,g,span); }
+void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d,bool span) { impl_->next(s,c,g,o,d,span); }
 void DetailBridge::disable() { impl_->disable("requested"); }
 }

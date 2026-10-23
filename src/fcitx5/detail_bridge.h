@@ -67,10 +67,10 @@ public:
     void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                  uint32_t ordinal, const std::string &title, const std::string &body,
                  const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym,
-                 const std::vector<HomonymEntry> &homonyms);
-    void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration);
+                  const std::vector<HomonymEntry> &homonyms, bool currentSpan=false);
+    void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration, bool currentSpan=false);
     void next(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
-              uint32_t ordinal, const std::string &dictionaryId="homonym");
+              uint32_t ordinal, const std::string &dictionaryId="homonym", bool currentSpan=false);
     void disable();
 private:
     struct Impl;

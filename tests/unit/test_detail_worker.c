@@ -64,7 +64,30 @@ int main(void)
     UTFCHAR other[]={'q'};a->homonym_words[0]=(atok_text){other,1};expect_none(&s);
     a->homonym_words[0]=(atok_text){word,1};
     a->homonym_notes[0]=(atok_text){NULL,0};expect_none(&s);
+    a->homonym_notes[0]=(atok_text){note,5};
+    /* A hidden cache is not readable merely because its word matches. It must
+       follow a successful hidden ensure for this exact candidate snapshot and
+       include a fresh homonym notification after the hide-cleared cache. */
+    UTFCHAR preedit[]={'p'};
+    a->focused=1;a->visible=0;a->homonym_visible=0;
+    a->preedit=(atok_text){preedit,1};a->preedit_feedback=calloc(1,sizeof(*a->preedit_feedback));
+    assert(a->preedit_feedback);a->homonym_revision=11;
+    s.hidden_detail_ensure_valid=1;s.hidden_detail_ensure_ordinal=2;
+    s.hidden_detail_ensure_state_hash=detail_state_hash(a);
+    s.hidden_detail_ensure_page_revision=a->page_revision;
+    s.hidden_detail_ensure_homonym_revision=10;
+    s.hidden_detail_homonym_fresh=0;
+    expect_none(&s); /* matching but stale same-word cache */
+    s.hidden_detail_homonym_fresh=1;
+    assert(detail_reply(&s)==0&&wire_u32(captured+4)==1&&wire_u32(captured+8)==2);
+    ++a->page_revision;expect_none(&s);--a->page_revision;
+    a->preedit.length=0;expect_none(&s);a->preedit.length=1;
+    a->focused=0;expect_none(&s);a->focused=1;
+    invalidate_hidden_detail_ensure(&s);
+    a->preedit=(atok_text){0};a->visible=1;a->homonym_visible=1;
     // Do not turn ordinary page comments into a homonym explanation.
+    // Restore the original no-note setup after the hidden freshness cases.
+    a->homonym_notes[0]=(atok_text){NULL,0};
     free(a->comments[0].data);
     a->comments[0]=(atok_text){note,5};expect_none(&s);
     puts("PASS readonly selected homonym detail export");

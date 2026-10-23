@@ -19,6 +19,15 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
+### 2026-10-24 追加: 候補ページのない現在変換語の明示取得
+
+- `QUERY_CURRENT_SPAN=22`: payloadは `schema:u32=1` のみ。通常roleの明示End用で、任意の語・AUX index／event・候補番号は受け取らない。既存17〜21の候補page認可とは別操作とする。
+- 対象はfocused、lookup非表示、total／ordinal／page_count／page_ordinal／page_startすべて0、preedit非空、全UTF-16単位のfeedbackがreverseのみ（1）の状態。FEはManual／Automatic設定のEndだけで要求し、raw・mixed decoration・不整合・設定無効では発行しない。workerも独立に対象条件を検査する。
+- workerが固定BasicAux evt14を発行してLEの現在spanを照会する。COMMIT／FORWARDを抑止し入力状態不変を確認する。今回の要求で得た電子辞典見出しが現在preedit全文と一致し、metadata／body revisionが新しく、session／入力世代が一致した場合だけ返す。dedupは同一状態として以前に検証したcacheのみ再利用でき、それ以外は空応答または局所エラーとし古い本文を出さない。曖昧な複数文節は全文一致を確認できなければ表示しない。
+- `CURRENT_SPAN_REPLY=110`: `schema:u32=1, headword:text, entry_count:u32, entries[entry_count]`。entryは108 schema2と同じ `id:text,name:text,body:text,resource_count:u32,resources[]`、上限・検証・辞典順序・読取専用資源取得の規則も同じ。見出しは現在preedit全文の正確なechoであり、候補番号は含めない。本文なしはentry_count=0。通常のSNAPSHOT／DONEを伴う。
+- FEは要求時のpreedit／feedback／世代と完了時を照合し、DONE成功前・古い応答で表示しない。viewerのidentityは明示的なspan種別とordinal0を使い、候補pageのordinal1以上と混同しない。既存page snapshotの番号や候補を捏造せず、snapshot schema2の候補別flagsへpage0用bitを追加しない。
+- これは状態作用を伴う取得であり、GET_DETAILのreadonly cache要求を拡張するものではない。GUI／DicUT roleは拒否する。製品storeや入力状態を変更して検索成功に見せることはしない。
+
 全整数は32bit unsigned big-endian。メッセージは次の順序。
 
 | field | bytes | 意味 |
@@ -138,7 +147,10 @@ bit0は候補別HomonymIDが非zero（同音語用例あり）。BasicAux ints[1
 DETAIL_REPLY: `schema:u32(1), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text`。
 現在kindは0（本文なし）か1（同音語用例）だけ。0はordinal=0・3文字列すべて空、1はordinal=1〜65535・
 titleとbodyが非空・dictionary_idは空。bodyは**plain text**でありHTMLとして解釈しない。
-focus・候補一覧・同音語用例の表示中だけ、選択候補と完全一致するcacheを取り出す。
+通常はfocus・候補一覧・同音語用例の表示中だけ、選択候補と完全一致するcacheを取り出す。
+明示的なEndによる詳細要求では、focused・preedit非空・有効page／ordinalが整合する
+候補窓非表示中の変換候補も対象にできる。workerは現在候補との用例語全文一致を引き続き要求し、
+hideで破棄された古いcacheだけを根拠に表示しない。preedit非空だけでは詳細取得を起動しない。
 通常の短い候補コメントを用例として流用しない。要求／応答のrequest IDとsession IDは通常どおり対応する。
 成功時は107の後に既存の全存続session SNAPSHOTとDONEを返す。GUI／DicUT roleからの17はE_STATE。
 電子辞典本文や任意AUX操作はこの要求では公開しない。Fcitx側は入力世代も照合し、DONE成功前や古い結果で窓を開かない。
@@ -153,15 +165,24 @@ kind 1が1〜9件の非空entryをLE cache順で返し、現在の候補page外�
 語数上限9はadapter配列のlocal capacityで製品仕様の上限ではない。電子辞典のlinkおよびunsupported CONTENTSは
 今回変更せず、明示的に据え置く。
 
-ENSURE_DETAIL: ordinalは1〜65535で現在の選択と一致し、focus・候補可視・有効なpageが必要。
+ENSURE_DETAIL (18) は状態操作であり、GET_DETAIL (17) のcache読取とは別で、readonly要求ではない。
+通常はordinalが現在選択と一致し、focus・候補可視・有効pageが必要。通常roleに限り、
+明示Endの非表示変換ではfocused・preedit非空・候補全文を含むpage／ordinal整合を確認して許可する。
+preedit非空だけでは許可せず、commit後・stale候補・focus外・不整合pageは引き続き拒否する。
 固定のBasicAux SET `0x81001001`、event14、arg0、非zero seqだけをworkerが生成する。
+hidden ENSURE成功をsession-localに記録し、現在のpreedit/page/ordinalとsnapshot state hashが一致する間だけ後続hidden要求に使う。
+hidden 17はENSURE後にadapterへ届いた新しいhomonym cache更新も要求する。hide時のcache clearを維持し、古い同一表記cacheをENSUREの代替にしない。
 clientから任意AUX index／event／文字列は渡せず、GUI／DicUT roleではE_STATE。GET_DETAILのreadonly仕様は変えない。
 実行中のCOMMIT／FORWARD callbackは転送せず、入力状態の前後比較に差異があればE_STATEとして用例機能を閉じる。
 Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。表示後の候補移動では17を待機なしで再発行する。
+Manual／Automatic設定時の候補窓非表示Endだけはpress/releaseをLEへ転送せず、18→17を即時要求する。
+この場合も新鮮な18後の17応答と同一ordinal／世代確認を必須とし、自動表示や通常キー操作の可視性条件は変えない。
 新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
 
 QUERY_DICTIONARIES (19) は`schema=1/2, expected_ordinal`の8-byte payloadを使う。
-選択中候補に一致するfocus・visible・有効pageと序数をengine呼出し前に検査する。
+通常は選択中候補に一致するfocus・visible・有効pageと序数をengine呼出し前に検査する。
+Manual／Automatic設定時の明示hidden-Endでは、18の成功markerが現session・同一focused/non-empty preedit・同一page/ordinalに一致するときだけ許可する。
+この限定要求では準備／選択／本文・resource取得と復元を行うが、一般のlookup/search/availabilityをhiddenで許可するものではない。
 workerが生成する固定BasicAux SETだけで辞典を切り替え、任意AUX payloadは受け取らない。
 応答108は`schema:u32=1, ordinal:u32, title:text, count:u32, (id:text,name:text,body:text)*`。
 `id`は`electronic:N`形式の不透明識別子で、製品パスを公開しない。各本文はUTF-16上限と

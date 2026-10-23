@@ -581,6 +581,9 @@ public:
             !integerField(identity,"contextGeneration",maxJsonInteger,context) ||
             !integerField(identity,"compositionGeneration",maxJsonInteger,generation) ||
             !integerField(identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return reject();
+        QString targetKind=QStringLiteral("candidate");
+        if(identity.contains("targetKind") && (!identity.value("targetKind").isString() ||
+            ((targetKind=identity.value("targetKind").toString())!="candidate" && targetKind!="span"))) return reject();
         QString identityDictionary;
         if (!boundedString(identity.value("dictionaryId"),256,256,identityDictionary)) return reject();
         if (action=="hide") {
@@ -599,13 +602,14 @@ public:
         }
         if(action=="next") {
             if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
-               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && isVisible() && tabs_->count()>0)
+               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0)
                 tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
             return true;
         }
         if(action=="navigation") return navigationResult(o);
         if (action!="display") return reject();
-        if(session==0 || ordinal==0 || identityDictionary.isEmpty()) return reject();
+        const bool currentSpan=targetKind==QStringLiteral("span");
+        if(session==0 || (!currentSpan && ordinal==0) || (currentSpan && ordinal!=0) || identityDictionary.isEmpty()) return reject();
         const auto tokenValue=o.value("token");
         if (!tokenValue.isString() || tokenValue.toString().isEmpty()) return reject();
         const auto displayToken=tokenValue.toString();
@@ -723,7 +727,7 @@ public:
         tabs_->setCurrentIndex(identityIndex);
         tabs_->setVisible(names.size()>1);
         displaySession_=session; displayContext_=context; displayGeneration_=generation;
-        displayOrdinal_=ordinal; displayDictionary_=identityDictionary;
+        displayOrdinal_=ordinal; displayDictionary_=identityDictionary; displayTargetKind_=targetKind;
         displayToken_=displayToken;
         pendingNavigation_=false;
         disarmNavigationTimeout();
@@ -1243,6 +1247,7 @@ private:
     double generation_=0;
     double displaySession_=0,displayContext_=0,displayGeneration_=0,displayOrdinal_=0;
     QString displayDictionary_;
+    QString displayTargetKind_;
     bool traceEnabled_=false;
     bool layerProtocol_=false;
     bool layerShell_=false;

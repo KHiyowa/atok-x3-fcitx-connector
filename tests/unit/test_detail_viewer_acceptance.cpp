@@ -66,5 +66,16 @@ int main(int argc,char **argv)
     viewer.message(display(11));
     invalid=display(12); invalid["dictionaries"]=QJsonArray{};
     viewer.message(invalid); assert(!viewer.isVisible());
+    auto span=display(13,QStringLiteral("span-body"));span["format"]="atok";
+    auto spanIdentity=span["identity"].toObject();
+    spanIdentity["targetKind"]="span";spanIdentity["ordinal"]=0;
+    spanIdentity["dictionaryId"]="electronic:0";span["identity"]=spanIdentity;
+    span["dictionaries"]=QJsonArray{QJsonObject{{"id","electronic:0"},{"name","Dictionary"},{"body","span-body"}}};
+    assert(viewer.message(span) && viewer.isVisible());
+    assert(browser->toPlainText().contains(QStringLiteral("span-body")));
+    auto badSpan=span;auto badIdentity=spanIdentity;
+    badIdentity["compositionGeneration"]=14;badIdentity["ordinal"]=1;
+    badSpan["identity"]=badIdentity;
+    assert(!viewer.message(badSpan) && !viewer.isVisible());
     return 0;
 }

@@ -6864,3 +6864,76 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - image `atok-x3-fcitx5:detail-qt6-cjk`、network none、repo読取専用、独立exec tmpfsのmode700 `/tmp/build`、`--ulimit core=0 --pids-limit 256`、build `-j2`、Debug／detail viewer有効。全体成功後に同private buildを `ATOK_SANITIZE=ON` で再構成し、保存全ケース・configured／disabled／manual・辞典OFF自動／手動・IPC／AuxService共存を `ASAN_OPTIONS=detect_leaks=1` で検査した。
 - 最終の追加許可はbridge有効の従来経路、または `detailMode_==DetailMode::Disabled && detailSettingsAvailable_` のときだけ。focus／page／epoch等の既存安全検査を維持し、本文queryや窓を有効化しない。`▶` だけ表示設定で抑止し、`＞` はLEの更新済みavailabilityに従う。検索ON→OFF→ON、表示OFF後の古い辞典flag更新、検索OFFでも用例のみ維持を回帰で確認。追加getter・GUI設定連動の再実装・通常snapshotのflags固定は行わない。
 - 上の途中記録の「全体／sanitizer未確認」は本結果で更新。実LE隔離診断と最終Engineのmock回帰を区別し、実Wayland／XWayland入力や設定GUI再表示の解消は未確認のままとする。HEAD `7a68aae`、今回の差分は未commit／install／push。無関係なAGENTS削除・swapは保持し対象外。
+
+### 2026-10-24 実環境のマーク確認と次の2件への着手
+
+- 利用者が `ff904ee` のマーク修正を「完了。問題なさそう」と確認。これはマーク修正の受入報告であり、設定GUI再表示問題など全残件の解消とはしない。
+- 利用者承認順は①候補窓非表示時のEnd対応→検証・コミット、②音声対応→検証・別コミット。音声は1件4MiB、MP3／WAV、純正同様クリック時のみ再生、Viewerとは別process、同時1件、別音声再生・候補変更・窓終了で停止。必要なパッケージはインストーラにも反映する。ホスト導入・音出しはエージェントでは行わず、利用者が実環境確認する。画像turn=trueはDisassemblerへ並行調査のみ委譲。
+- 親は既存Engine fixtureへ非表示・metadataなし・manual modeのEnd回帰を追加。候補窓を出さず、End press/releaseを二重転送せず、18/17各1回で本文を表示しcommitで閉じることを検査。Docker build成功、**RED・2.14秒**（`/tmp/opencode/atok-hidden-end-parent-red-ctest-20261024-01.log`）。最初の失敗は `hidden conversion End must use ensure, never also forward to LE`。設定manualで1700ms待ち、自動表示しないことも検査する。
+- REDをfree coderへ渡して①だけの実装を委譲。既存Disassemblerの非表示End調査を参照しつつ、preedit非空だけで変換中と判定せず、現在page／ordinal・候補全文・世代・新規取得を併用するよう指定。単純なvisible検査の一括撤去、非表示自動表示、readonly認可の拡大は行わない。親が独立検証後コミットし、②はその後に着手する。
+
+- ①の初版はcoder Debug84/84が成功したが、親レビューでhidden時のtype19を送らず電子辞典を省いている点、worker側のhidden cache鮮度／否定回帰不足、実LE・readonly C32未実測を確認。コミットせず、親が辞典ありの非表示End回帰 `detail_engine_end_hidden_dictionaries` を追加した。**RED・4.82秒**（`/tmp/opencode/atok-hidden-dictionary-parent-red-ctest-20261024-01.log`）、最初の失敗は本文未到着deadline。用例だけの成功を①全体の完了と扱わない。
+- coderへ辞典本文・tab循環、辞典のみ候補、hidden18後の新しいcache確認、stale／非変換／disabled／focus等の否定回帰、実LEでのinput不変検査を追加するよう指示。外部IIIMFは管理外 `/home/khiyowa/ATOK for Linux X3/source/trunk` に存在し、既存の実LErunnerとproduct root／storeも利用可能なことを案内した。依存未設定を資産不存在と扱わず、既存の安全なrunnerを再利用する。②は未着手。
+- turn=trueの初回調査は既存のparser bit0x8設定までの再整理で、子agent起動を試みdepth-limitに遭遇したためconsumer解析は未実施だった。Disassembler本人が再委譲せず限定解析するよう新規セッションで再依頼。初回証跡は `/tmp/opencode/atok-image-turn-20261024-01/FINDINGS.md`、再調査は別ファイルに保存し、既存証跡は上書きしない。回転角等はまだ確定していない。
+
+- hidden辞典追加後のcoder Debug85/85は成功したが、親がC32用imageで独立検証すると実workerのbuildは失敗した。`/tmp/opencode/atok-hidden-end-parent-worker-build-red-20261024-01.log` に `le_host.c:host_aux_get` 内コメントの閉じ忘れ（nested comment warning、unused authorized、EOF）を記録。Qt用imageの32bitヘッダ不足と実装の構文不良は区別した。
+- 親は既存の `atok-x3-test:bookworm`、外部IIIMF `investigation/source/trunk` ro mount、repo ro mount、container独立tmpfs privateworkで `tests/unit/test_readonly_fop.sh` を実行。**RED**（`/tmp/opencode/atok-hidden-end-parent-c32-red-20261024-01.log`）、最初の失敗は `test_detail_worker.c:22 expect_none captured_size==24`。既存readonly exportの否定回帰を壊しているため①は未commit、fresh coderへ両REDを渡し修正／実LE確認を委譲した。親は実装を代行せず、既存検査や期待値を弱めて通すことも認めない。
+
+- coderがhost_aux_getのコメントを閉じる修正を実施。親がC32 fixtureをレビューした結果、追加hidden試験が末尾comments-only回帰の前にhomonym_notesを非空のまま残していたことを確認。親はその直前で従来のNULL/0を復元し、期待値は変更しなかった。「最初のexpect_noneが現在語と一致」というcoderの説明は誤りで、最初はqページ／w用例の不一致を検査している。失敗行だけで呼出箇所を断定しない。
+- 修正後、親独立の **worker32bit build成功・readonly C32 runner成功**（`/tmp/opencode/atok-hidden-end-parent-worker-build-review-20261024-01.log`、`/tmp/opencode/atok-hidden-end-parent-c32-review-20261024-01.log`）。readonly selected homonym export、dispatch認可、FOP、辞典availability等を完走した。実LE確認はcoderへ優先して依頼し、親は別途Debug全体／ASan関連／非root Python全体を実行中。これだけで実LE hidden18→17/19成功とは扱わない。
+
+- 親のPython全体は初回にUID1000のpasswd entryがコンテナにない環境不備で3 failure／1 error（`/tmp/opencode/atok-hidden-end-parent-final-python-20261024-01.log`）。安全検査は変更せず、`/etc/passwd`・`/etc/group`をread-only mountし同じ非root UID1000／外部IIIMF roで再実行。**222件成功（2 skip）・26.423秒**（`/tmp/opencode/atok-hidden-end-parent-final-python-20261024-02.log`）。ホストのユーザー情報・設定は変更していない。
+
+- coderの実LE試験で、新worker（SHA256 `8a8f09c0409bffff389f487c11064e877c1c25ab76932f12b234b1b7129b4e2a`）の実キー `tsu`→Space後は `focused=1,visible=0,preedit=津,feedback=[1],total=ordinal=page_count=0` と確認。候補情報が残るhidden mockとnativeの初回変換が異なり、18ordinal1はE_STATEで17/19へ進めなかった。これは①未完了のblockerであり、mock85件やworker compileの成功から実機対応済みと主張しない。証跡は `/tmp/opencode/atok-hidden-end-coder-review-20261024-01/FINDINGS.md`。安全検査やpageデータを書き換えず、通常KEY Endのnative応答と生入力時との差を限定診断するよう追加依頼した。①未commit・②未着手。
+
+- 通常KEY Endの限定実測は生入力 `つ`（feedback2）と変換後 `津`（feedback1）の両方で、preedit／feedback／caret／visible／page不変・COMMIT/FORWARDなし。どちらもEnd後に4辞典metadata callbackが来たが、snapshotはpage0のまま。元store aen hashは両case不変。既存privacy限定ログからhomonym本文通知や本文のcurrent-word同一性は判断できない。`/tmp/opencode/atok-hidden-end-coder-review-20261024-01/NATIVE-END-OBSERVATION.md` と `native-end/{raw,conversion}/` に保存。rawもmetadataを生じるため、電子辞典通知があることだけを変換候補認証の代用にしない。次にはpage0用の安全なidentity／取得仕様の調査が必要。既存17/19のguardは緩めず、まだ成功と扱わない。
+
+- 親独立の最終回帰は **Debug85/85・158.53秒、ASan/UBSan・LSan関連48/48・150.62秒 PASS**（`/tmp/opencode/atok-hidden-end-parent-final-{debug,asan}-ctest-20261024-01.log`）。単独再試行なしで成功。これで現差分の回帰は確認できたが、実LE page0状態の未対応は別問題として残る。①を未完成のままコミットして②へ進むことはしない。
+- 主作業①のblockerを優先するため、進行中のDisassemblerへ画像turn解析を現時点の成果で区切り・終了するよう指示した。終了通知後にpage0/current candidateの限定解析を新規セッションで依頼する。Disassembler同時1の制約を維持し、親やcoderでのバイナリ解析代行は行わない。
+
+### 2026-10-24 画像turn解析の区切りとpage0調査への切替
+
+- Disassemblerが画像の解析結果を `/tmp/opencode/atok-image-turn-20261024-01/CONSUMER-REVIEW.md` と `consumer-disasm/` に保存して終了。`turn=true` はbit0x8、BasicAuxのresource取得へ渡すflagは縦組み時のみ合成される。`getValidRatioImage` の変種群選択はisVertical由来であり、従来のcolor由来という解釈を訂正。elem+0x28はIMG/SOUND kindで、turn既定flagではない。
+- BasicAux内の確認済み描画経路は拡縮のみだが、turnに由来するflagは外部RT providerへ渡る。provider側の消費と回転角・方向・視覚効果は未確定。importにrotate/flipがないだけで製品全体に効果がないと断定せず、今回描画実装や警告抑止を追加しない。既存成果は上書きしない。
+- 終了報告中の「親が別途commit済み」は事実ではない。Git HEADは引き続き `ff904ee`、画像調査／①は未commit。重複した終了通知は同一調査の報告であり追加の独立確認とは数えない。
+- 終了後、別の新規Disassembler `ses_e96605939ffeKvxzKhpOK3jAXE` へpage0の現在変換対象・native End／BasicAux固定操作・preeditfeedbackと多文節の認証根拠・最小の別identity仕様を限定調査として委譲。同時実行はしていない。①の完了・commit前に②を開始しない。
+
+### 2026-10-24 page0専用取得の仕様化と親RED
+
+- page0解析が完了（`/tmp/opencode/atok-hidden-page0-analysis-20261024-01/FINDINGS.md`）。物理End／固定evt14が電子辞典consultを実行し、`8c100004`見出しが現在span全文（津／日本等）と一致することをnative traceで確認。evt17の候補引数はpage0で意味を持たず、番号1を捏造して流用してはいけない。既存page-present経路とは状態族を分離する。
+- 親はIPC仕様へ要求22 `QUERY_CURRENT_SPAN`（payload schema1だけ）と応答110 `CURRENT_SPAN_REPLY`（schema1、headword、108schema2相当の辞典entry/resources配列）を先行定義。page0／全UTF16feedback1／focus／preedit非空をworkerも認証し、固定evt14のscope内のheadword全文一致・fresh revision・input不変・generation一致を要求。旧candidate番号は0のまま、viewerはspan identityで別扱いとする。snapshotの候補count0に状態bitを詰める案は採用しない。
+- 親は `detail_engine_end_hidden_span` を追加。本物と同じtotal／ordinal／page_count0、preeditとfeedback1だけのfixtureから明示Endで22を1回発行し、2辞典／資源／tab切替／候補窓非表示／commit時hideを要求。18/17/19の番号付き経路やEnd二重転送を拒否する。**RED・1.99秒**（`/tmp/opencode/atok-page0-parent-red-ctest-20261024-01.log`）、build成功、最初の失敗は既存End転送。
+- fresh coderへ上記REDと専用経路実装を委譲。既存page型85回帰とreadonly認可を維持し、通常workerのnative page0→22→110成功・input/aen不変まで検証する。一方、先行解析の「page0では原理的に同音語が出ない」は同音語語P-A未測定と矛盾する一般化なので、新規Disassemblerへ2語程度で限定実測し観測範囲を訂正するよう依頼した。ここでも①未commit・②未着手。
+
+- page0一括実装のcoderは完了できず、親は通信／Viewer、worker成功経路、FE／bridgeへファイル所有を分けて再委譲した。親が追加したprotocol／Viewer／dispatchのREDは `/tmp/opencode/atok-page0-modules-red-ctest-20261024-01.log` と `atok-page0-dispatch-positive-red-20261024-01.log`。通信110のordinal誤読、host predicate括弧、見出しの自己比較、ensure戻り値と最終resultの混同を親レビューで修正依頼。対象通信／Viewer2件とC32／worker buildはその後成功した。途中失敗を記録に残し、期待を弱めて通していない。
+- 選択中の辞典1件だけを返す成功骨格へ、親が全辞典2件＋BASE／EXT資源を要求するcollection回帰を追加。**RED**（`/tmp/opencode/atok-page0-multiple-resources-parent-red-20261024-01.log`、count2 assertion）。workerの1辞典成功を全辞典対応完了とは扱わず、別の小タスクとして共通collector再利用・選択復元をcoderへ委譲。
+
+### 2026-10-24 page0専用要求の親独立実LE試験（選択中1辞典の段階）
+
+- 親が管理外にnative回帰テスト `/tmp/opencode/atok-page0-parent-native-20261024-01/check_span.py` を作成。既存runnerの同じ32bit loader／mount／UID1000／socket経路を使い、新worker `d27ab016de050a323823d95088fe4940c01db1d864af1404b35d5aa97c2dad0f` に22 schema1を送信。110のschema／headword／辞典entry／resource構造をテスト側で検証した（既存Python Clientが110未対応のためspan要求のテスト実装だけ追加）。製品コードを親が実装したのではない。
+- **conversion PASS**: 実キーtsu→Space、preedit津・feedback1、total／ordinal／page_count0の状態で、110が見出し「津」・単漢字情報の本文266文字（Python文字数）を返した。**raw PASS**: tsuのみのpreeditつ・feedback2では22をE_STATE拒否。両方で全snapshot不変、COMMIT／FORWARDなし、worker exit0、隔離storeのaen hash不変。`conversion/result.json`・`raw/result.json` と各controller／worker.logを保持。
+- Dockerは `atok-x3-test:bookworm`、network none、read-only root、cap-drop ALL、no-new-privileges、UID/GID1000、core0／CPU120／pids32／memory256m。product・runtime overlay・通常worker・元storeをro mount、fresh storeはprivate tmpfsへcopy、実home非接続。これは最終FE／Viewerの実GUI試験ではない。現在の応答は選択中1辞典・資源0であり、全辞典と資源を追加した最終版を再検証する必要がある。
+
+### 2026-10-24 page0統合レビューの継続
+
+- FEのEnd転送失敗は、通常hidden snapshot処理が `hideDetail()` 後にpageあり候補だけを保存し、page0の最新snapshotを破棄していたことが原因。親が条件漏れを特定し、coderへ専用predicateに適合する状態の保存、caret一致、DONE前snapshot照合と遅延応答の否定回帰を依頼した。検査を外してEndを一律消費する修正ではない。
+- backendのdispatch positiveが失敗する理由は、追加collectorがBASE資源を取得するのにfixtureのhost_aux_getが常に失敗するため。coderがpositiveケースに限定して正規の空raw応答を追加し、成功110／別見出しERRORという期待を維持した。C32 runnerと後続の2辞典resources回帰が成功（`/tmp/opencode/atok-page0-collection-review-20261024-02c/readonly.log`）。collectorの失敗時選択復元は別の小タスクとして修正中。
+- 親はprotocol110へschema2拒否・見出し空拒否・件数上限・重複ID拒否・session0拒否を追加し、Viewer acceptanceとともに独立Docker再試験 **2/2 PASS**（`/tmp/opencode/atok-page0-protocol-parent-review-ctest-20261024-01.log`）。①は最終版の統合／実LE確認前で未commit、②音声は未着手。
+
+### 2026-10-24 全辞典版workerの親独立実LE・境界試験
+
+- 失敗時選択復元を含むworkerを親が再ビルド。SHA256 `8392bf2d1ac88f26895ff495c6b57ec37cd4136929d44d7ef5e814ba77d9de0a`、保存先 `/tmp/opencode/atok-page0-parent-final-native-20261024-01/build/atok-worker`。親独立readonly C32も成功（`/tmp/opencode/atok-page0-parent-c32-final-20261024-01.log`）。Python全体 **222件（2 skip）・26.517秒 PASS**（`/tmp/opencode/atok-page0-parent-python-review-20261024-01.log`）。
+- 同じhardened Docker条件で、page0「津」から **4辞典すべて**を取得。設定順に単漢字情報（本文266文字／資源3件）、乗換案内 駅名電子辞典（321／5）、広辞苑 第六版（566／12）、百科事典マイペディア（1317／5）。生入力「つ」はE_STATE拒否。両caseでsnapshot不変・COMMIT/FORWARDなし・aen不変・worker exit0。証跡は同directoryの `conversion/result.json`・`raw/result.json`。
+- 追加境界試験は、同一語の再取得が正常に同一結果を返すこと、続くSpaceで通常の候補page表示へ戻れること、pageあり状態では22が拒否されsnapshotが不変なことを確認（`boundaries-02/result.json`）。初回 `boundaries/` は「再要求は必ずE_STATE」と過剰に限定したテスト前提で失敗。全辞典の選択復元を挟むため新しい通知が得られる場合もあり、仕様どおり新規成功または局所E_STATEを受け入れ、成功時は4辞典の同一結果を要求するようテストを訂正した。製品の鮮度検査は変更していない。
+- native no-hitの追加試行は `nuruhoge`→Spaceでもfeedback1にならず、変換済みというテスト前提を満たさなかった（`nohit/controller.log`）。成功に数えず、nativeの変換済みno-hitは未確認。既存のraw拒否と混同しない。今回native回帰は通常workerであり、実GUIでの入力成功を意味しない。
+- FEではsnapshot保持条件だけでなく、要求開始・正常DONEの `clearDetailFetch()` が認証済みsnapshotを失効させる点を修正するようレビュー。親fixtureにも、待機中EndがDONE後に送られていた配置と、spanに存在しない用例文字列をhide順序検査に使う不整合があり訂正した。本文・caret不一致／snapshotなし応答を拒否する3回帰を追加し、最終Debug／sanitizerを実行中。
+
+- 親独立のFE hidden関連 **6/6 PASS・14.97秒**（`/tmp/opencode/atok-page0-parent-negative-review-ctest-20261024-01.log`）。page残留型の用例／辞典、page0表示、別見出し／caret変更／snapshot欠落の拒否を確認。negative初回3失敗は親が無表示確認を誤ってlifetime専用branch内に置いたfixture不備だったため、期待を変えず正しいstage1へ移して再検証した。誤ったテスト配置の失敗を製品不良の件数に数えない。
+- 親がC32 collectorを `-fsanitize=address,undefined -fno-omit-frame-pointer` と `ASAN_OPTIONS=detect_leaks=1` で独立ビルド・実行し成功（`/tmp/opencode/atok-page0-parent-c32-asan-{build,test}-20261024-01.log`）。失敗時選択復元／heap所有コピーを含む2辞典資源回帰で、sanitizer・leak診断なし。実デスクトップの受入は引き続き利用者が行う。
+
+- Disassemblerの限定調査が終了（`/tmp/opencode/atok-hidden-page0-analysis-20261024-01/PAGE0-HOMONYM-REVIEW.md`）。用例データを持つ漢字候補がprobe環境で構成できず、page0同音語用例の有無は**未確定**。従来の「page0では原理的に用例が出ない」は一般命題として撤回し、今回の専用経路は電子辞典のみという実装範囲と区別する。読み仮名spanでは固定evt14と物理Endの応答が異なる観測もあるため、常に同等とは主張しない。新規見出し／本文が得られない場合は古い結果を表示せず局所失敗とする。追加逆解析や試行は行わず、保存済み証跡は上書きしていない。
+
+### 2026-10-24 ①非表示Endの最終検証完了
+
+- 親独立の最終Docker回帰は **Debug89/89・170.50秒、ASan/UBSan・LSan関連70/70・165.32秒 PASS**（`/tmp/opencode/atok-page0-parent-final-{debug,asan}-ctest-20261024-01.log`）。C32／C32 collector sanitizer／Python222件（2 skip）／通常workerのpage0津4辞典と資源取得も上記のとおり成功。`git diff --check` 成功、一時診断traceは除去済み。
+- ①は「残留pageの非表示End＋page0現在変換語の電子辞典取得」という確認済み範囲でコミットする。page0同音語用例の一般的な可否、page0辞典内リンク、native変換済みno-hit、実GUI受入は未確認／対象外として明記。実GUI手順を `docs/detail-window-desktop-test.md` に追加した。②音声は①コミット後の別実装とする。ホスト導入・設定変更・pushはしていない。無関係なAGENTS削除・swapは保持しコミットから除外する。

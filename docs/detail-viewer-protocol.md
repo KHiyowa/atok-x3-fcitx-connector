@@ -29,7 +29,7 @@ The helper never displays content before it receives a valid `display` message.
    "sections":[{"heading":"同音語見出し","body":"plain entry"}]}]}
 ```
 
-Identity integer fields are JSON integers: session and ordinal are 1..2^32-1;
+Identity integer fields are JSON integers: session and candidate ordinal are 1..2^32-1;
 generations are 0..2^53-1. The JSON numeric limit is deliberate: values beyond
 2^53-1 cannot be represented exactly by Qt's double-backed JSON number type and
 are rejected. `token` is a
@@ -63,8 +63,8 @@ the selected entry's body as a compatibility fallback for clients that ignore
 
 Hide schema is `{"version":1,"action":"hide","identity":{...}}`; it carries
 the complete identity shape but uses `ordinal: 0` as the invalidation sentinel.
-`session: 0` is also valid for a global hide before a live session exists. These
-sentinels are accepted only for hide; display requires nonzero session and ordinal.
+`session: 0` is also valid for a global hide before a live session exists. This
+global session sentinel is accepted only for hide; ordinary candidate display requires nonzero session and ordinal. A display identity may instead include `targetKind:"span"` with ordinal 0 for the current-span electronic-dictionary view; omitted `targetKind` is the legacy candidate identity. Other target kinds and span identities with nonzero ordinal are rejected. Span content is electronic-dictionary-only and does not represent a homonym candidate. `next` must match the target kind as well as the other identity fields. Internal dictionary navigation is unavailable for span identities; ordinal 0 is not forwarded to the candidate search operation.
 `compositionGeneration` is a sender-global monotonic generation, including
 across session/context changes. Hide at generation G is a tombstone: every
 display at generation <=G is rejected, so delayed show messages cannot reopen

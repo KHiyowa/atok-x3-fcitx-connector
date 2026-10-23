@@ -11,9 +11,9 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                        NativeAuxSave=11, CreateDicut=12, DicutInitial=13, DicutSet=14, CreateNativeGui=15,
                        CreateNativeDicut=16,
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
-                        SearchDictionary=21,
+                        SearchDictionary=21, QueryCurrentSpan=22,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
-                        DictionarySearchReply=109 };
+                         DictionarySearchReply=109, CurrentSpanReply=110 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
