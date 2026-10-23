@@ -251,6 +251,19 @@ int main(void) {
             if(keys[i].type==3&&keys[i].key==(uint32_t)-17)signed_key=1;
         }
         assert(composed&&signed_key);free(body);
+        /* SOUND has its own source, but none of IMG's alternate source ids.
+           Quoted fallback text and similarly named tags are not resources. */
+        source="<SOUND source=61 /><SOUND source=\"61\" />"
+            "<sound source=-17 xsource1=62 vsource=63 subst=\"source=64\" />"
+            "<SOUNDXYZ source=65 /><A href=\"source=66\">text</A>";
+        body=utf8_to_units(source,&units);assert(body);text=(atok_text){body,units};
+        assert(collect_resource_keys(&text,keys,&count)==0&&count==3);
+        int first_sound=0,signed_sound=0;
+        for(size_t i=0;i<count;++i){
+            if(keys[i].type==3&&keys[i].key==61)first_sound=1;
+            if(keys[i].type==3&&keys[i].key==(uint32_t)-17)signed_sound=1;
+        }
+        assert(first_sound&&signed_sound);free(body);
     }
     base_reset();
     assert(dictionary_reply(&fixture,1)==0&&calls==3&&selected==0&&ensure_calls==1);

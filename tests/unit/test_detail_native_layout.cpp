@@ -10,9 +10,9 @@ static QJsonObject definition(int type,int key,const char *text){
 }
 int main(int argc,char **argv){
     QApplication app(argc,argv);Viewer viewer;
-    QJsonArray resources={definition(4,0,"<BASE color=black font-size=12 font-weight=normal />"),
-        definition(1,1,"<EXT01 color=red font-size=36 font-weight=bold />"),definition(1,2,"<EXT02 color=blue />"),
-        definition(1,3,"<EXT03 color=green font-size=11 font-weight=normal />"),definition(2,1,"<I1 text-indent=7 />")};
+    QJsonArray resources={definition(4,0,"<BASE color=black font-size=12pt font-weight=normal />"),
+        definition(1,1,"<EXT01 color=red font-size=36pt font-weight=bold />"),definition(1,2,"<EXT02 color=blue />"),
+        definition(1,3,"<EXT03 color=green font-size=11pt font-weight=normal />"),definition(2,1,"<I1 text-indent=7 />")};
     auto entry=QJsonObject{{"id","electronic:0"},{"name","Synthetic native layout"},{"format","atok"},
         {"body","<CONTENTS><EXT01>outer<EXT02>combined</EXT02>base-tail</EXT01> "
         "<KWIC subst=\"first copy\">same text</KWIC> then <KWIC subst=\"second copy\">same text</KWIC>"

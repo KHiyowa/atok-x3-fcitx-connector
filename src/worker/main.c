@@ -739,8 +739,10 @@ static void parse_resource_attributes(const atok_text *body,size_t pos,size_t en
         size_t name_start=pos;
         while(pos<end&&name_char(body->data[pos]))++pos;
         size_t name_length=pos-name_start;int ref=-1;
-        if(image)for(size_t a=0;a<sizeof(attrs)/sizeof(attrs[0]);a++)
-            if(word_equal(body,name_start,name_length,attrs[a])){ref=(int)a;break;}
+        if(image) {
+            for(size_t a=0;a<sizeof(attrs)/sizeof(attrs[0]);a++)
+                if(word_equal(body,name_start,name_length,attrs[a])){ref=(int)a;break;}
+        } else if(word_equal(body,name_start,name_length,"source"))ref=0;
         while(pos<end&&markup_space(body->data[pos]))++pos;
         if(pos>=end||body->data[pos]!='=')continue;
         ++pos;while(pos<end&&markup_space(body->data[pos]))++pos;
@@ -915,6 +917,79 @@ done:
     dictionary_query_in_progress=0;dictionary_query_output_seen=0;
     free(path_copy);free(ints);return result;
 }
+/* The saved [辞書引き] numeric slot order is configuration metadata only. It
+ * orders the providers the LE actually reports; it never enables or authorizes
+ * one. The profile is read through the same private ownership/mode/race-checked
+ * reader as the settings readback, from the pinned native store in native mode.
+ * A basename that matches more than one LE path is ambiguous and is left in LE
+ * order rather than assigned to the wrong provider. */
+#define EDICT_PROFILE_SLOTS 30
+static int edict_slot_key(char *out,size_t cap,const char *prefix,int slot)
+{
+    size_t n=strlen(prefix);
+    if(slot<1||slot>EDICT_PROFILE_SLOTS||n+7>cap)return -1;
+    memcpy(out,prefix,n);
+    size_t k=n;
+    if(slot>=10){out[k++]=(char)0xef;out[k++]=(char)0xbc;out[k++]=(char)(0x90+slot/10);}
+    out[k++]=(char)0xef;out[k++]=(char)0xbc;out[k++]=(char)(0x90+slot%10);
+    out[k]=0;return 0;
+}
+static int edict_path_basename(const atok_text *path,char **out)
+{
+    *out=NULL;
+    if(!path||!path->length||!path->data)return 0;
+    size_t start=0;
+    for(size_t i=0;i<path->length;i++)if(path->data[i]=='/')start=i+1;
+    if(start>=path->length)return 0;
+    char *name=utf8_from_units(path->data+start,path->length-start);
+    if(!name)return -1;
+    *out=name;return 0;
+}
+static void edict_identity_order(int *order,int count)
+{
+    for(int i=0;i<count;i++)order[i]=i;
+}
+static void build_edict_order(const atok_text *paths,int count,int order[10])
+{
+    edict_identity_order(order,count);
+    if(count<=1)return;
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,host_native_mode())<0){dicset_profile_free(profile);return;}
+    char *base[10]={0};
+    for(int i=0;i<count;i++){
+        if(edict_path_basename(&paths[i],&base[i])<0){
+            for(int j=0;j<count;j++)free(base[j]);
+            dicset_profile_free(profile);return;
+        }
+    }
+    const char *slots[EDICT_PROFILE_SLOTS*2];int slot_count=0;
+    static const char *prefixes[2]={"日本語辞書","英語辞書"};
+    for(int lang=0;lang<2;lang++)for(int slot=1;slot<=EDICT_PROFILE_SLOTS;slot++){
+        char key[64];
+        if(edict_slot_key(key,sizeof key,prefixes[lang],slot)<0)continue;
+        const char *flag=NULL,*name=NULL;
+        int found=dicset_profile_edict_value(profile,key,&flag,&name);
+        if(found<0){
+            for(int i=0;i<count;i++)free(base[i]);
+            dicset_profile_free(profile);return;
+        }
+        if(found>0||!name||!*name)continue;
+        int duplicate=0;
+        for(int i=0;i<slot_count;i++)if(!strcmp(slots[i],name)){duplicate=1;break;}
+        if(!duplicate)slots[slot_count++]=name;
+    }
+    int used[10]={0},next=0;
+    for(int s=0;s<slot_count;s++){
+        int match=-1,matches=0;
+        for(int i=0;i<count;i++)if(base[i]&&!strcmp(base[i],slots[s])){match=i;matches++;}
+        if(matches!=1||used[match])continue;
+        order[next++]=match;used[match]=1;
+    }
+    for(int i=0;i<count;i++)if(!used[i])order[next++]=i;
+    if(next!=count)edict_identity_order(order,count);
+    for(int i=0;i<count;i++)free(base[i]);
+    dicset_profile_free(profile);
+}
 static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t schema)
 {
     if(schema!=1&&schema!=2)return -2;
@@ -992,6 +1067,23 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
         original_path.data=malloc(original_path.length*sizeof(UTFCHAR));
         if(!original_path.data)goto bad;
         memcpy(original_path.data,paths[prepared_selected].data,original_path.length*sizeof(UTFCHAR));
+    }
+    /* original_path above must come from the LE metadata order. Only after it is
+       captured do we may permute the copied provider arrays into the saved
+       [辞書引き] slot order. IDs, emitted_mask and dictionary_identity_capture
+       all use that permuted order; LE selection still resolves each path in the
+       adapter's current metadata order. */
+    {
+        int order[10];
+        build_edict_order(paths,count,order);
+        atok_text name_order[10],path_order[10];int enabled_order[10];
+        for(int pos=0;pos<count;pos++){
+            int src=order[pos];
+            name_order[pos]=names[src];path_order[pos]=paths[src];enabled_order[pos]=raw_enabled[src];
+        }
+        for(int pos=0;pos<count;pos++){
+            names[pos]=name_order[pos];paths[pos]=path_order[pos];raw_enabled[pos]=enabled_order[pos];
+        }
     }
     stage="payload";
     payload=malloc(WIRE_MAX-16); if(!payload)goto bad;

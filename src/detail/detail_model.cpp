@@ -56,28 +56,47 @@ std::string decodeEntitiesOnce(const std::string &s) {
 std::string lower(std::string value) { for(char &c:value)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return value; }
 std::string unsupportedTag(const std::string &name) { return "<span style=\"color: #8b0000\">[unsupported: "+escape(name)+"]</span>"; }
 
+// Raw dictionary definitions are single tags. Native resources terminate them
+// with '>' or '/>'; a '>' inside a quoted value is data, not the terminator.
+std::size_t definitionTagEnd(const std::string &s, std::size_t start) {
+    char quote=0;
+    for(std::size_t i=start;i<s.size();++i) {
+        if(quote) { if(s[i]==quote) quote=0; }
+        else if(s[i]=='\''||s[i]=='"') quote=s[i];
+        else if(s[i]=='>') return i;
+    }
+    return std::string::npos;
+}
+
 using Attributes = std::map<std::string, std::string>;
-bool parseAttributes(const std::string &tag, std::size_t pos, Attributes &attrs) {
-    while (pos < tag.size()) {
-        while (pos < tag.size() && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
-        if (pos == tag.size() || tag[pos] == '/') return true;
+bool parseAttributes(const std::string &tag, std::size_t pos, Attributes &attrs, std::size_t end = std::string::npos) {
+    if (end > tag.size()) end = tag.size();
+    while (pos < end) {
+        while (pos < end && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
+        if (pos == end) return true;
+        if (tag[pos] == '/') {
+            // Only whitespace may follow a self-closing slash; attributes
+            // hidden after it are malformed, not ignorable.
+            while (pos < end && (std::isspace(static_cast<unsigned char>(tag[pos])) || tag[pos] == '/')) ++pos;
+            return pos == end;
+        }
         const auto start = pos;
-        while (pos < tag.size() && (std::isalnum(static_cast<unsigned char>(tag[pos])) || tag[pos]=='-' || tag[pos]=='_')) ++pos;
+        while (pos < end && (std::isalnum(static_cast<unsigned char>(tag[pos])) || tag[pos]=='-' || tag[pos]=='_')) ++pos;
         if (start == pos) return false;
         auto key = lower(tag.substr(start, pos-start));
-        while (pos < tag.size() && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
-        if (pos == tag.size() || tag[pos++] != '=') return false;
-        while (pos < tag.size() && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
-        if (pos == tag.size()) return false;
+        while (pos < end && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
+        if (pos == end || tag[pos++] != '=') return false;
+        while (pos < end && std::isspace(static_cast<unsigned char>(tag[pos]))) ++pos;
+        if (pos == end) return false;
         std::string value;
         if (tag[pos] == '\'' || tag[pos] == '"') {
             const char q = tag[pos++];
-            const auto end = tag.find(q, pos);
-            if (end == std::string::npos) return false;
-            value = tag.substr(pos, end-pos); pos = end+1;
+            const auto valueEnd = tag.find(q, pos);
+            if (valueEnd == std::string::npos || valueEnd >= end) return false;
+            value = tag.substr(pos, valueEnd-pos); pos = valueEnd+1;
         } else {
             const auto startValue=pos;
-            while (pos<tag.size()&&!std::isspace(static_cast<unsigned char>(tag[pos]))&&tag[pos]!='/') ++pos;
+            while (pos<end&&!std::isspace(static_cast<unsigned char>(tag[pos]))&&tag[pos]!='/') ++pos;
             if(startValue==pos)return false;
             value=tag.substr(startValue,pos-startValue);
         }
@@ -90,6 +109,61 @@ bool decimal(const std::string &s, unsigned &v) {
     unsigned n=0;
     for(unsigned char c:s) { if(c<'0'||c>'9'||n>(std::numeric_limits<unsigned>::max()-(c-'0'))/10)return false; n=n*10+(c-'0'); }
     v=n; return true;
+}
+bool styleKeyAllowed(const std::string &key) {
+    static const std::set<std::string> allowed={"color","background-color","font-size","font-weight","font-style","text-decoration","vertical-align","text-indent","font-family"};
+    return allowed.count(key)!=0;
+}
+// Native treats a bare or px-suffixed size as direct device units; only an
+// explicit pt suffix requests point conversion.
+bool fontSizeValue(const std::string &value, unsigned &size, bool &points) {
+    if(value.empty())return false;
+    auto text=lower(value);
+    points=false;
+    if(text.size()>2&&text.compare(text.size()-2,2,"pt")==0){points=true;text.resize(text.size()-2);}
+    else if(text.size()>2&&text.compare(text.size()-2,2,"px")==0){text.resize(text.size()-2);}
+    if(!decimal(text,size)||size==0||size>256)return false;
+    return true;
+}
+// An EXT entry starts as a copy of BASE. Known attributes with an empty value
+// are skipped by native, so they keep the inherited value. Unknown names are
+// diagnostics even when empty, never silently inherited.
+bool effectiveStyle(const Attributes &definition, const Attributes *base, Attributes &out) {
+    out=base?*base:Attributes{};
+    for(const auto &kv:definition) {
+        if(!styleKeyAllowed(kv.first))return false;
+        if(kv.second.empty())continue;
+        out[kv.first]=kv.second;
+    }
+    if(base) {
+        // EXT keeps BASE's point-unit flag. Bare/px values never clear it;
+        // only an explicit pt sets it. Normalise the effective value before
+        // the vertical-align block, which later replaces it unconditionally.
+        bool inheritedPoints=false;
+        auto inheritedSize=base->find("font-size");
+        if(inheritedSize!=base->end()) {
+            unsigned ignored=0; bool points=false;
+            if(fontSizeValue(inheritedSize->second,ignored,points)) inheritedPoints=points;
+        }
+        auto definedSize=definition.find("font-size");
+        if(definedSize!=definition.end()&&!definedSize->second.empty()) {
+            unsigned size=0; bool points=false;
+            if(fontSizeValue(definedSize->second,size,points))
+                out["font-size"]=std::to_string(size)+((points||inheritedPoints)?"pt":"px");
+        }
+        auto align=definition.find("vertical-align");
+        if(align!=definition.end()) {
+            const auto value=lower(align->second);
+            if(value=="super"||value=="sub") {
+                unsigned size=0; bool points=false;
+                // v-align discards the descendant's own size and copies
+                // half the inherited BASE size plus BASE's unit flag.
+                if(inheritedSize!=base->end()&&fontSizeValue(inheritedSize->second,size,points)&&size>=2)
+                    out["font-size"]=std::to_string(size/2)+(points?"pt":"px");
+            }
+        }
+    }
+    return true;
 }
 bool resourceDecimal(const std::string &s, std::uint32_t &v) {
     if (s.empty()) return false;
@@ -112,6 +186,65 @@ bool imageFormat(const std::vector<unsigned char> &data, std::string &format) {
     if(data.size()>=3 && data[0]==0xff && data[1]==0xd8 && data[2]==0xff) { format="JPEG"; return true; }
     return false;
 }
+std::uint32_t little32(const std::vector<unsigned char> &data, std::size_t pos) {
+    return static_cast<std::uint32_t>(data[pos]) |
+           (static_cast<std::uint32_t>(data[pos+1])<<8) |
+           (static_cast<std::uint32_t>(data[pos+2])<<16) |
+           (static_cast<std::uint32_t>(data[pos+3])<<24);
+}
+bool mpegHeader(const std::vector<unsigned char> &data, std::size_t pos) {
+    if(pos+4>data.size())return false;
+    if(data[pos]!=0xff||(data[pos+1]&0xe0)!=0xe0)return false;
+    const unsigned version=(data[pos+1]>>3)&3;
+    const unsigned layer=(data[pos+1]>>1)&3;
+    const unsigned bitrate=(data[pos+2]>>4)&0xf;
+    const unsigned sampleRate=(data[pos+2]>>2)&3;
+    // Reserved version/layer, free/bad bitrate, and reserved sample rate are
+    // not a recognizable MPEG audio frame.
+    return version!=1&&layer!=0&&bitrate!=0&&bitrate!=15&&sampleRate!=3;
+}
+bool mp3Payload(const std::vector<unsigned char> &data) {
+    if(data.size()>=3&&data[0]=='I'&&data[1]=='D'&&data[2]=='3') {
+        if(data.size()<10)return false;
+        // ID3v2 major 2..4; 0xff is reserved in the version/revision bytes.
+        if(data[3]<2||data[3]>4||data[4]==0xff)return false;
+        // v2.2: unsync/compression; v2.3: +extended header/experimental;
+        // v2.4: +footer. Lower bits are reserved and must be zero.
+        const unsigned char allowedFlags=data[3]==2?0xc0:(data[3]==3?0xe0:0xf0);
+        if((data[5]&static_cast<unsigned char>(~allowedFlags))!=0)return false;
+        if((data[6]|data[7]|data[8]|data[9])&0x80)return false;
+        const std::uint32_t size=(static_cast<std::uint32_t>(data[6])<<21)|
+                                 (static_cast<std::uint32_t>(data[7])<<14)|
+                                 (static_cast<std::uint32_t>(data[8])<<7)|
+                                 static_cast<std::uint32_t>(data[9]);
+        const std::uint64_t audio=10ULL+size;
+        if(audio>data.size())return false;
+        return mpegHeader(data,static_cast<std::size_t>(audio));
+    }
+    return mpegHeader(data,0);
+}
+bool wavPayload(const std::vector<unsigned char> &data) {
+    if(data.size()<12)return false;
+    if(data[0]!='R'||data[1]!='I'||data[2]!='F'||data[3]!='F'||
+       data[8]!='W'||data[9]!='A'||data[10]!='V'||data[11]!='E')return false;
+    const std::uint64_t end=8ULL+little32(data,4);
+    if(little32(data,4)<4||end>data.size())return false;
+    bool format=false,audio=false;
+    std::size_t pos=12;
+    while(pos+8<=end) {
+        const std::uint32_t size=little32(data,pos+4);
+        const std::uint64_t payload=pos+8ULL;
+        if(payload+size>end)return false;
+        const bool isFormat=data[pos]=='f'&&data[pos+1]=='m'&&data[pos+2]=='t'&&data[pos+3]==' ';
+        const bool isData=data[pos]=='d'&&data[pos+1]=='a'&&data[pos+2]=='t'&&data[pos+3]=='a';
+        if(isFormat) {if(size<16)return false;format=true;}
+        else if(isData) {if(size==0)return false;audio=true;}
+        const std::uint64_t next=payload+size+(size&1U);
+        if(next>end)return false;
+        pos=static_cast<std::size_t>(next);
+    }
+    return pos==end&&format&&audio;
+}
 bool cssColor(std::string value, std::string &out) {
     value=lower(value);
     static const std::set<std::string> colors={"black","silver","gray","white","maroon","red","purple","fuchsia","green","lime","olive","yellow","navy","blue","teal","aqua"};
@@ -120,19 +253,19 @@ bool cssColor(std::string value, std::string &out) {
     return false;
 }
 bool styleCss(const Attributes &a, std::string &css) {
-    static const std::set<std::string> allowed={"color","background-color","font-size","font-weight","font-style","text-decoration","vertical-align","text-indent","font-family"};
-    for(const auto &kv:a) if(!allowed.count(kv.first))return false;
+    for(const auto &kv:a) if(!styleKeyAllowed(kv.first))return false;
     for(const auto &kv:a) {
         const auto &k=kv.first; const auto &v=kv.second; std::string val;
+        if(v.empty())continue;
         if(k=="color"||k=="background-color") {if(!cssColor(v,val))return false;}
-        else if(k=="font-size") {auto size=v; if(size.size()>2&&size.substr(size.size()-2)=="pt")size.resize(size.size()-2); unsigned n;if(!decimal(size,n)||n==0||n>256)return false;val=std::to_string(n)+"pt";}
-        else if(k=="font-weight") {auto l=lower(v); if(l=="normal")val="400";else if(l=="bold")val="700";else {unsigned n;if(!decimal(v,n)||n<100||n>900||n%100)return false;val=std::to_string(n);}}
+        else if(k=="font-size") {unsigned n=0;bool points=false;if(!fontSizeValue(v,n,points))return false;val=std::to_string(n)+(points?"pt":"px");}
+        else if(k=="font-weight") {auto l=lower(v); if(l=="normal")val="400";else if(l=="bold")val="700";else {unsigned n;if(!decimal(v,n)||n<1||n>1000)return false;val=std::to_string(n);}}
         else if(k=="font-style") {val=lower(v);if(val!="italic"&&val!="normal")return false;}
         else if(k=="text-decoration") {val=lower(v);if(val!="underline"&&val!="none")return false;}
         else if(k=="vertical-align") {val=lower(v);if(val!="super"&&val!="sub")return false;}
         else if(k=="text-indent") {unsigned n;if(!decimal(v,n)||n>256)return false;val=std::to_string(n)+"px";}
         else if(k=="font-family") {
-            if(v.empty()||v.size()>128)return false;
+            if(v.size()>128)return false;
             validateUtf8(v);
             for(unsigned char c:v) if(c<0x80&&!(std::isalnum(c)||c==' '||c=='-'||c=='_'||c==','||c=='.'))return false;
             val=v;
@@ -157,11 +290,12 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
         if(resource.text.size()>4096 || resource.data.size()>16*1024*1024) { r.unsupported=true; continue; }
         if(!resourceMap.emplace(std::make_pair(resource.type,resource.key),&resource).second) r.unsupported=true;
     }
+    Attributes baseAttrs;
     auto base=resourceMap.find({4,0});
     if(base!=resourceMap.end()&&!base->second->text.empty()) {
         Attributes a; std::string css;
-        auto t=lower(base->second->text); auto p=t.find("<base"); auto q=base->second->text.find('>',p);
-        if(p==std::string::npos||q==std::string::npos||!parseAttributes(base->second->text,p+5,a)||!styleCss(a,css)){r.unsupported=true;r.html+=unsupportedTag("BASE");}
+        auto t=lower(base->second->text); auto p=t.find("<base"); auto q=definitionTagEnd(base->second->text,p);
+        if(p==std::string::npos||q==std::string::npos||!parseAttributes(base->second->text,p+5,a,q)||!effectiveStyle(a,nullptr,baseAttrs)||!styleCss(baseAttrs,css)){r.unsupported=true;r.html+=unsupportedTag("BASE");baseAttrs.clear();}
         else if(!css.empty())r.html="<div style=\"white-space: pre-wrap;"+escape(css)+"\">";
     }
     struct OpenTag { std::string name; std::string close; };
@@ -244,11 +378,11 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                  if(extStyle==0) it=resourceMap.find({4,0});
                  if(it==resourceMap.end()){r.unsupported=true;opening=unsupportedTag(rawName);ending="</span>";}
                 else if(!it->second->text.empty()) {
-                    Attributes a;std::string css; auto def=lower(it->second->text); auto bp=def.find('<');auto ep=def.find('>',bp);
+                    Attributes a,effective;std::string css; auto def=lower(it->second->text); auto bp=def.find('<');auto ep=definitionTagEnd(it->second->text,bp);
                     const auto defNameEnd=def.find_first_of(" \t\r\n/>",bp+1);
                     const char hexDigits[]="0123456789abcdef";
                     const auto expected=extStyle==0?std::string("base"):std::string("ext")+hexDigits[(extStyle>>4)&15]+hexDigits[extStyle&15];
-                    if(bp==std::string::npos||ep==std::string::npos||defNameEnd==std::string::npos||def.substr(bp+1,defNameEnd-bp-1)!=expected||!parseAttributes(it->second->text,defNameEnd+1,a)||!styleCss(a,css)){r.unsupported=true;opening=unsupportedTag(rawName);ending="</span>";}
+                    if(bp==std::string::npos||ep==std::string::npos||defNameEnd==std::string::npos||def.substr(bp+1,defNameEnd-bp-1)!=expected||!parseAttributes(it->second->text,defNameEnd+1,a,ep)||!effectiveStyle(a,extStyle==0?nullptr:&baseAttrs,effective)||!styleCss(effective,css)){r.unsupported=true;opening=unsupportedTag(rawName);ending="</span>";}
                     else {activeCss=css; opening="<span>";ending="</span>";}
                 } else {activeCss.clear(); opening="<span>";ending="</span>";}
             }
@@ -264,17 +398,21 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                     r.unsupported=true; valid=false;
                 } else if(!it->second->text.empty()) {
                     const auto d=lower(it->second->text);
-                    const auto bp=d.find_first_of(" \t\r\n"),ep=d.find('>');
+                    const auto bp=d.find_first_of(" \t\r\n"),ep=definitionTagEnd(it->second->text,0);
                     Attributes attrs;
-                    if(bp==std::string::npos||ep==std::string::npos||d.substr(1,bp-1)!=name||!parseAttributes(it->second->text,bp+1,attrs)) valid=false;
+                    if(bp==std::string::npos||ep==std::string::npos||d.substr(1,bp-1)!=name||!parseAttributes(it->second->text,bp+1,attrs,ep)) valid=false;
                     else {
                         auto indent=attrs.find("text-indent");
                         if(indent!=attrs.end()) {
-                            unsigned n=0;
-                            // Native truncates the parsed value into u16 storage.
-                            if(!decimal(indent->second,n)) valid=false;
-                            else raw=n&0xffffu;
+                            const auto value=indent->second;
                             attrs.erase(indent);
+                            if(value.empty()) raw=0;
+                            else {
+                                unsigned n=0;
+                                // Native truncates the parsed value into u16 storage.
+                                if(!decimal(value,n)) valid=false;
+                                else raw=n&0xffffu;
+                            }
                         } else raw=0;
                         if(valid&&!styleCss(attrs,css)) valid=false;
                     }
@@ -303,8 +441,11 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                 Attributes a;
                  std::uint32_t source=0;
                  bool good=parseAttributes(tag,space+1,a) && a.count("source") && resourceDecimal(a["source"],source);
-                bool copyRestricted=false,copyControlUnknown=false;
-                static const std::set<std::string> known={"source","xsource1","xsource2","vsource","xvsource1","xvsource2","fold","color","turn","subst","copycontrol"};
+                bool copyRestricted=false,copyControlUnknown=false,blockImage=true;
+                // "type" is authoring metadata Native never reads; wire format
+                // and payload magic remain authoritative. fold is exact and
+                // case-sensitive: only "false" selects inline flow.
+                static const std::set<std::string> known={"source","xsource1","xsource2","vsource","xvsource1","xvsource2","fold","color","turn","subst","copycontrol","type"};
                 if(good) for(const auto &attribute:a) {
                     if(!known.count(attribute.first)) { good=false; break; }
                     if(attribute.first=="source"||attribute.first=="xsource1"||attribute.first=="xsource2"||
@@ -318,12 +459,18 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                         // instead of being treated as an explicit permission.
                         if(attribute.second=="true") copyRestricted=true;
                         else if(attribute.second!="false") { copyRestricted=true; copyControlUnknown=true; }
-                    } else if(attribute.first=="fold"||attribute.first=="color"||attribute.first=="turn") {
+                    } else if(attribute.first=="fold") {
+                        // Any value other than exact "false" (including true,
+                        // TRUE, absent, or garbage) is the standalone state.
+                        if(attribute.second=="false") blockImage=false;
+                    } else if(attribute.first=="turn") {
                         if(attribute.second!="true"&&attribute.second!="false") { good=false; break; }
-                        // The baseline asset is safe to render only when these
-                        // flags do not request a transformation we implement.
-                        if((attribute.first=="fold"||attribute.first=="turn")&&attribute.second=="true") { good=false; break; }
-                        if(attribute.first=="color"&&attribute.second!="true") { good=false; break; }
+                        // Rotation is not implemented; keep the warning for the
+                        // active state instead of silently dropping the image.
+                        if(attribute.second=="true") { good=false; break; }
+                    } else if(attribute.first=="color") {
+                        if(attribute.second!="true"&&attribute.second!="false") { good=false; break; }
+                        if(attribute.second!="true") { good=false; break; }
                     }
                 }
                 auto it=good?resourceMap.find({3,source}):resourceMap.end();
@@ -334,8 +481,10 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                      if(copyControlUnknown) r.unsupported=true;
                      r.images.push_back({format,it->second->data,copyRestricted});
                      const auto subst=a.find("subst");
-                     opening=(copyControlUnknown?unsupportedTag(rawName):std::string())+"<img src=\"atok-image:"+std::to_string(r.images.size())+"\" alt=\""+
+                     const auto image="<img src=\"atok-image:"+std::to_string(r.images.size())+"\" alt=\""+
                         (subst==a.end()?std::string():escape(subst->second))+"\">";
+                     opening=(copyControlUnknown?unsupportedTag(rawName):std::string())+
+                        (blockImage?"<div>"+image+"</div>":image);
                 } else {
                     r.unsupported=true;
                     const auto subst=a.find("subst");
@@ -347,7 +496,11 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                  Attributes a; std::uint32_t source=0; bool good=parseAttributes(tag,space+1,a)&&a.count("source")&&resourceDecimal(a["source"],source);
                  for(const auto &kv:a) if(kv.first!="source"&&kv.first!="subst") good=false;
                  auto it=good?resourceMap.find({3,source}):resourceMap.end();
-                 good=good&&it!=resourceMap.end()&&it->second->format==17&&it->second->data.size()>=3&&it->second->data[0]==0xff&&(it->second->data[1]&0xe0)==0xe0;
+                 if(good&&it!=resourceMap.end()) {
+                     const auto &resource=*it->second;
+                     good=(resource.format==17&&mp3Payload(resource.data))||
+                          (resource.format==16&&wavPayload(resource.data));
+                 } else good=false;
                  if(!good){r.unsupported=true;auto sub=a.find("subst");if(sub!=a.end())emitText(decodeEntitiesOnce(sub->second));opening=unsupportedTag(rawName);}
                  else {auto sub=a.find("subst");opening="<span>[音声"+(sub==a.end()?std::string():" "+escape(decodeEntitiesOnce(sub->second)))+"]</span>";}
              }

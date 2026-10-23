@@ -169,6 +169,12 @@ wire frame上限内に収める。本文のない辞典は省略し、辞典な�
 操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
 この問い合わせを送らないclientには108を送らない。
 
+2026-10-23: 電子辞典の表示順は、検証済みの現在storeの`[辞書引き]`にある日本語・英語各30枠の
+数値順を優先する。日本語枠、英語枠の順に照合し、同じbasenameの重複登録は一度だけ扱う。
+設定は順序だけに用い、LEが無効とした辞典を有効化しない。basenameと通知pathを一意に照合できない
+辞典や未登録辞典は元の通知順で末尾へ追加する。設定が読めない／不正なら通知順へ戻る。
+公開IDとリンク検索のpath対応も同じ並べ替えを使い、LE内部の一時的なslot変更から切り離す。
+
 2026-10-22追加のschema2はheaderと各entryのid/name/bodyを維持し、各bodyの直後に
 `resource_count:u32, (type:u32,key:u32,format:u32,text:text,byte_length:u32,bytes)*`
 を付ける。schema1のwire形式と取得範囲は変更しない。要求schemaと応答schemaは一致する。

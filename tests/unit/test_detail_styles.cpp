@@ -8,7 +8,7 @@ using namespace atok::detail;
 int main()
 {
     std::vector<MarkupResource> first={
-        {1,0x0a,0,"<EXT0A color='#1267ab' font-size=36 font-weight=600 />",{}},
+        {1,0x0a,0,"<EXT0A color='#1267ab' font-size=36pt font-weight=600 />",{}},
         {1,0x30,0,"<EXT30 font-style=italic text-decoration=underline vertical-align=super />",{}},
         {2,3,0,"<I3 text-indent=5 />",{}},
         {4,0,0,"",{}}};
@@ -25,7 +25,7 @@ int main()
     assert(rendered.html.find("40px")!=std::string::npos); // Native DLU: 5 * 8 pixels.
     assert(rendered.html.find("unsupported:")==std::string::npos);
     auto second=first;
-    second[0].text="<EXT0A color=green font-size=11 />";
+    second[0].text="<EXT0A color=green font-size=11pt />";
     auto changed=renderMarkup(body,second);
     assert(changed.html!=rendered.html);
     assert(changed.html.find("36pt")==std::string::npos);
@@ -55,6 +55,33 @@ int main()
     assert(base.html.find("blue")!=std::string::npos);
     assert(base.html.find("color:red")==std::string::npos);
     assert(!base.unsupported);
+    // Native dictionary definitions may end with '>', not XML-style '/>'.
+    // Exercise BASE and hexadecimal EXT identities without product content.
+    auto openDefinitions=renderMarkup("<EXT0A>synthetic text</EXT0A>",{
+        {4,0,0,"<BASE font-size=\"19\">",{}},
+        {1,10,0,"<EXT0A color=\"green\" font-size=\"13\">",{}}});
+    assert(!openDefinitions.unsupported);
+    assert(openDefinitions.html.find("19px")!=std::string::npos);
+    assert(openDefinitions.html.find("13px")!=std::string::npos);
+    assert(openDefinitions.html.find("green")!=std::string::npos);
+    for(unsigned level=1;level<=3;++level) {
+        const auto tag="I"+std::to_string(level);
+        auto indentDefinition=renderMarkup("<"+tag+">indented</"+tag+">",{
+            {2,level,0,"<"+tag+" text-indent=\"7\">",{}}});
+        assert(!indentDefinition.unsupported);
+        assert(indentDefinition.html.find("56px")!=std::string::npos);
+    }
+    for(const auto &definition:{"<BASE font-size=\"999\">","<BASE unknown=\"x\">"}) {
+        auto rejected=renderMarkup("readable",{{4,0,0,definition,{}}});
+        assert(rejected.unsupported);
+        assert(rejected.html.find("[unsupported: BASE]")!=std::string::npos);
+        assert(rejected.html.find("readable")!=std::string::npos);
+    }
+    for(const auto &definition:{"<BASE font-size=\"19>",
+                               "<BASE font-size=\"19\" / unknown=\"x\">"}) {
+        auto malformed=renderMarkup("readable",{{4,0,0,definition,{}}});
+        assert(malformed.unsupported);
+    }
     auto unicode=renderMarkup("<EXT0A>Unicode font family</EXT0A>",{
         {1,10,0,"<EXT0A font-family='合成書体' font-size=12pt />",{}}});
     assert(!unicode.unsupported);

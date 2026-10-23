@@ -12,7 +12,7 @@ int main(int argc,char **argv){
     QApplication app(argc,argv);Viewer viewer;
     auto entry=QJsonObject{{"id","electronic:0"},{"name","Synthetic arbitrary dictionary"},{"format","atok"},
         {"body","<EXT0A>large blue text</EXT0A> plain <IMG source=99 xsource1=100 xsource2=101 color=\"true\" fold=\"false\" turn=\"false\" subst=\"fallback\" />"},
-        {"resources",QJsonArray{style(10,"<EXT0A color=blue font-size=36 />"),
+         {"resources",QJsonArray{style(10,"<EXT0A color=blue font-size=36pt />"),
             QJsonObject{{"type",3},{"key",99},{"format",1},{"text",""},
                 {"data","R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"}}}}};
     auto message=QJsonObject{{"version",1},{"action","display"},{"token","resources"},
@@ -49,18 +49,52 @@ int main(int argc,char **argv){
     const auto *copied=QApplication::clipboard()->mimeData();assert(copied);
     assert(!copied->hasImage()&&!copied->html().contains("atok-image:"));
     assert(copied->text().contains("before")&&copied->text().contains("after"));
+    // Only exact fold="false" is inline. Other/native-default values put
+    // the image on its own line. Authoring 'type' never overrides wire format.
+    for(const auto &fold:{QString("false"),QString("true"),QString("TRUE"),QString()}) {
+        auto folded=entry;
+        folded["body"]="before<IMG source=99 type=\"JPEG\" copycontrol=\"true\""+
+            (fold.isEmpty()?QString():" fold=\""+fold+"\"")+" />after";
+        auto foldMessage=message;foldMessage["dictionaries"]=QJsonArray{folded};
+        Viewer foldViewer;assert(foldViewer.message(foldMessage));
+        auto *foldBrowser=foldViewer.findChild<QTextBrowser*>();assert(foldBrowser);
+        assert(!foldBrowser->toPlainText().contains("unsupported:"));
+        auto before=foldBrowser->document()->find("before"),after=foldBrowser->document()->find("after");
+        assert(!before.isNull()&&!after.isNull());
+        QTextBlock imageBlock;int imageCount=0;
+        for(auto block=foldBrowser->document()->begin();block.isValid();block=block.next())
+            for(auto it=block.begin();!it.atEnd();++it){auto f=it.fragment();if(f.isValid()&&f.charFormat().isImageFormat()){
+                imageBlock=block;++imageCount;
+                assert(foldBrowser->document()->resource(QTextDocument::ImageResource,QUrl(f.charFormat().toImageFormat().name())).isValid());
+            }}
+        assert(imageCount==1);
+        if(fold=="false")assert(before.block()==imageBlock&&after.block()==imageBlock);
+        else assert(before.block().position()<imageBlock.position()&&imageBlock.position()<after.block().position());
+        foldBrowser->selectAll();foldBrowser->copy();
+        const auto *mime=QApplication::clipboard()->mimeData();assert(mime);
+        assert(!mime->hasImage()&&!mime->html().contains("atok-image:"));
+        assert(mime->text().contains("before")&&mime->text().contains("after"));
+    }
     // No resource lookup may escape the delivered dictionary resource set.
     assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("file:///etc/passwd")).isValid());
     assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("https://example.invalid/image")).isValid());
     auto other=entry;other["id"]="electronic:1";other["name"]="Another arbitrary dictionary";
     other["body"]="<EXT0A>large blue text</EXT0A>";
-    other["resources"]=QJsonArray{style(10,"<EXT0A color=red font-size=11 />")};
+    other["resources"]=QJsonArray{style(10,"<EXT0A color=red font-size=11pt />")};
     auto switched=message;switched["dictionaries"]=QJsonArray{entry,other};
     auto identity=message["identity"].toObject();identity["compositionGeneration"]=2;switched["identity"]=identity;
     assert(viewer.message(switched));auto *tabs=viewer.findChild<QTabBar*>();assert(tabs);tabs->setCurrentIndex(1);
     auto red=browser->document()->find("large blue text");assert(!red.isNull());
     assert(red.charFormat().foreground().color()==QColor(Qt::red)&&red.charFormat().fontPointSize()==11);
     assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl(firstImage)).isValid());
+    auto pixels=entry;pixels["body"]="<EXT0A>pixel-sized text</EXT0A>";
+    pixels["resources"]=QJsonArray{style(10,"<EXT0A font-size=18px />")};
+    auto pixelMessage=message;pixelMessage["dictionaries"]=QJsonArray{pixels};
+    Viewer pixelViewer;assert(pixelViewer.message(pixelMessage));
+    auto *pixelBrowser=pixelViewer.findChild<QTextBrowser*>();assert(pixelBrowser);
+    auto pixelText=pixelBrowser->document()->find("pixel-sized text");assert(!pixelText.isNull());
+    assert(pixelText.charFormat().font().pixelSize()==18);
+    assert(!pixelBrowser->toPlainText().contains("unsupported:"));
     auto bad=entry;bad["resources"]=QJsonArray{QJsonObject{{"type",3},{"key",99},{"format",1},{"text",""},{"data","%%%not-base64%%%"}}};
     auto rejected=message;rejected["dictionaries"]=QJsonArray{bad};Viewer invalid;assert(!invalid.message(rejected));
     // Numeric identifiers are not capabilities for unrelated file/URL loading.

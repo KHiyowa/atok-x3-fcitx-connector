@@ -1,5 +1,15 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 追加辞典の書式終端・タブ設定順（自動試験完了、未コミット）
+
+- 最終更新: 以下の途中記録より本項を優先。SOUND source収集漏れ、ID3付きMP3／WAVの音声表示、px・空値・BASE単位flag継承、IMG type／fold配置は修正済み。最終workerは `/tmp/opencode/atok-extra-responses-20261023-01/parent-sound-worker-01/atok-worker`。親full readonly C32・collection ASan/UBSan・LSan・Python220件2skip（20.534秒）PASS。最終Qt `parent-real-values-fold-final-03.log` は津／花各6辞典の全タブ警告0、日国の326×300図版、新明解の音声indicatorを確認。追加5辞典全256 EXT＋BASE／Iの定義を使った合成描画も警告0。英和の実headword本文と実Wayland／XWayland受入は未確認。turn=true・純正の細かな図版margin・音声再生は未対応／未確定として残す。コピー禁止と未知タグ警告は維持し、commit／push／導入は未実施。最終全体CTest `parent-fold-unit-ctest-final-01.log` は64/64・90.99秒PASS。既存井筒図版の再描画も `parent-igeta-regression-final-03.log` でPASS。
+- 続報: 追加辞典のpx／空値／BASE継承とID3付きMP3・WAVの音声表示をmodelへ実装。音声再生・外部コマンド起動は追加しない。未知属性・不正値の警告、画像copycontrolは維持。新native_values／sound fixtureを含む `parent-values-sound-ctest-01.log` は64/64・90.68秒、5つのモデルfixtureの親ASan/UBSan・LSanもPASS。workerのSOUND source収集漏れの修正・実辞書最終描画は進行中。mixed-frame疑惑はprobe抽出ファイルの別path試験による上書きと判明し、production codecの変更は不要。裸font-sizeをptとした過去の描画説明は撤回し、単位flagの継承条件を追加解析中。詳細はREPORT末尾。
+- `6ec7798` 後の追修正。MYPAEDIAの正常なBASE定義末尾 `>` を拒否する問題をBASE／EXT／I1〜I3で修正。styleの許可表・未知タグ警告は維持する。親の実LE＋最新Qt描画で「津」の4辞典を確認し、MYPAEDIAは20pt・警告0。
+- タブ順は一時的なLE通知順ではなく、現storeの保存済み日本語・英語各30枠の数値順に一意のbasenameで対応付ける。同名basenameの異なるpathは曖昧として未対応付け、未登録辞典はLE順で末尾へ。設定不正／読取不能時はLE順へ戻る。設定によるprovider有効化はせず、本文IDとリンクpath対応も同じ順序へそろえる。
+- 親独立worker `/tmp/opencode/atok-mypaedia-order-20261023-01/parent-order-worker-01/atok-worker`。`parent-order-green-01/` は「津」8回連続で単漢字→駅名→広辞苑→MYPAEDIA、入力不変をPASS。`parent-order-navigation-green-02/` は2回収集後の駅名リンクが同じID・辞典へ解決してPASS。同応答の最新Qt描画も4辞典警告0。
+- `parent-order-backend-01.log` はfull readonly C32、新しい数値slot／重複／Unicode／不正設定／権限拒否fixture、ASan/UBSan・LSan、Python220件2skipをPASS。collection sanitizerも `parent-order-collection-asan-01.log` でPASS。最新全体CTestは62/62・89.88秒（`parent-order-ctest-01.log`）。
+- SINMEIKAI／GENIUSJE／NIKKOKU／GENIUSEJのEXT・SOUNDはdisassemblerで解析中。全辞典対応完了とはしない。実Wayland／XWayland確認・ホスト導入・commit/pushは未実施。製品資産・本文・設定はGit外、既存AGENTS削除・swapは維持。詳細はREPORT末尾。
+
 ## 2026-10-23 先頭以外の候補で電子辞典本文が出ない問題
 
 - マークアップ対応は `44767f8` でコミット済み。利用者は図版表示を確認したが、柘・大勝・大正の本文欠落を報告。これらは誤マークではなく、hostのrawdic認可がordinal=1固定で、書式付きschema2だけ失敗する不具合だった。

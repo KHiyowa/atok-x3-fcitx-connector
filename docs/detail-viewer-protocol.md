@@ -83,6 +83,13 @@ BASE, and indent definitions come from the dictionary itself. Supported
 validated properties include colors, font family/size/weight/style,
 underline, and super/subscript. Native EXT opens OR the style index; closing
 an EXT resets it to BASE rather than restoring an outer HTML style.
+Definitions may end with either `>` or `/>`. Known empty property values retain
+BASE inheritance; unknown properties still produce diagnostics. BASE sizes
+without `pt` use pixels. EXT keeps BASE's unit flag: with a point-sized BASE,
+even a bare/`px` EXT override stays in points; explicit `pt` selects points.
+Otherwise bare/`px` EXT sizes use pixels. Numeric
+font weights are bounded to 1..1000 and font sizes to 1..256. Super/subscript
+definitions halve an available BASE size once.
 
 Native indent values are DLU, multiplied by eight pixels in this X11 product.
 Missing definitions use 32/64/96-pixel defaults for I1/I2/I3. Active overlapping
@@ -120,12 +127,16 @@ then exposed through per-render opaque `atok-image:` handles. All other
 resource URLs, including file, HTTP(S), and data URLs, remain blocked. Handles,
 decoded image caches, and KWIC regions are bound to the current tab/revision;
 switching/replacing content cannot reuse a stale image handle.
+Only exact `fold="false"` keeps an image inline; other/absent fold values place
+it in a standalone block. Informational IMG `type` never overrides the supplied
+resource format or byte validation. `turn="true"` remains visibly unsupported.
 `copycontrol="true"` retains image display but excludes the image from copy/
 drag MIME extraction while keeping text selection and surrounding text.
 Rendering never changes the clipboard. Unknown copy-control values remain
 conservatively restricted and visibly diagnosed.
 
-SOUND renders a non-autoplay audio indicator for supplied MP3 resources; it
+SOUND renders a non-autoplay audio indicator for supplied MP3 (format 17,
+including bounded ID3v2-prefixed payloads) and RIFF/WAVE (format 16) resources; it
 does not invoke an external player. Missing/unsupported resources retain their
 `subst` text and a visible diagnostic. Unproven image transformations and
 unsupported binary formats are not treated as fully implemented merely because

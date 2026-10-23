@@ -69,9 +69,14 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
 build/unit/test_electronic_empty_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_electronic_collection.c src/host/atok_adapter.c src/host/electronic_title.c src/host/local_fop.c src/ipc/rawdic_data.c \
+    tests/unit/test_electronic_collection.c src/host/atok_adapter.c src/host/electronic_title.c src/host/local_fop.c src/host/native_store.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_electronic_collection
 build/unit/test_electronic_collection
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I"$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_electronic_order.c src/host/native_store.c src/ipc/dicset_profile.c \
+    -o build/unit/test_electronic_order
+TMPDIR="$(pwd)/build/unit" build/unit/test_electronic_order
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
     tests/unit/test_electronic_title.c src/host/electronic_title.c -o build/unit/test_electronic_title
 build/unit/test_electronic_title
