@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 初回表示の端へのちらつき（追加修正）
+
+- `08bce5c` 導入後、利用者から「一瞬端に出てからカーソル追従する」と報告。viewerは位置leaseなしでも固定位置へshowし、非同期geometry到着後に移動していた。
+- 初回mapのみ、表示境界後の認証済geometry受理→配置適用→showの順にする。event loopは止めず最大1000msで固定位置fallback。表示済みの内容更新はremapしない。待機中のhide／close／不正messageは取消し、更新で期限を延長しない。詳細は `docs/detail-window-kwin-placement.md` とdesktop-testの初回表示確認項目。
+- ホストへの導入・GUI操作・設定変更・pushは行わない。画面上のちらつきが解消したかは利用者のKate／Konsole別の目視確認が必要。
+- 最終freeze後の親独立Docker検証は **Debug112/112・228.26秒、ASan/UBSan112/112・239.49秒 PASS**。機能OFFのaddon／viewer build＋対象3/3、待機・取消し・期限・再表示の10回反復、Python239件（2 skip）、製品なし実KWin2/2も成功。詳細ログと制約はREPORT末尾。次は同一版bundleへ更新後、desktop-testの「初回表示の順序」を利用者が確認する。
+
 ## 2026-10-24 hidden Wayland anchor実装・隔離検証完了、実機受入待ち（最新）
 
 - 利用者が「動く、もしくは実機確認を要するところまで走ってコミット」を承認。先行調査の差分と今回の実装・試験・文書を同じfeatureコミットの対象とする。ホスト導入・設定変更・GUI操作・pushはしない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持・対象外。

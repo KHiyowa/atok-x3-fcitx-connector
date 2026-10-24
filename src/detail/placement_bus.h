@@ -38,6 +38,12 @@ public:
     bool start(QString *error=nullptr);
     void stop();
     void setChangeHandler(ChangeHandler handler);
+    // Separate from deduplicated changes: fires once for each authenticated,
+    // valid active lease acceptance, including an unchanged-geometry heartbeat.
+    void setAcceptedHandler(ChangeHandler handler);
+    // Monotonic accepted-update revision; unauthenticated, malformed, and
+    // inactive updates do not advance it. Used to fence first-show placement.
+    std::uint64_t acceptedRevision() const { return acceptedRevision_; }
 
     // Freshness is evaluated against the receiver's monotonic clock.
     std::optional<QRectF> current() const;
@@ -68,6 +74,8 @@ private:
     GeometryLease lease_;
     QElapsedTimer clock_;
     ChangeHandler handler_;
+    ChangeHandler acceptedHandler_;
+    std::uint64_t acceptedRevision_=0;
     QString kwinOwner_;
     bool serviceRegistered_=false;
     bool objectRegistered_=false;

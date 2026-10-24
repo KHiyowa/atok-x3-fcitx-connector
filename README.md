@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-24追加: KWin配置ONの詳細窓は、初回表示前に新しい位置情報を待ってから配置・表示します。取得不能時は最大1秒で固定位置へ戻します。実機での初回ちらつき解消は目視確認待ちです。
+
 2026-10-24: 非表示Endの詳細窓が定期STATEで閉じる問題を修正。KWin配置ONのbuildでは、候補窓がないnative Wayland v1／classicui経路に透明anchorを追加しました。実KWin 6.6.6の隔離試験でcaret／窓移動への追従と候補相当窓への復帰、Debug／ASan各110件・Python239件（2 skip）の成功を確認。実製品＋Kate／KonsoleのGUI受入は利用者確認待ちです。[手動受入](docs/detail-window-desktop-test.md#非表示endのwayland-anchorを実機確認する際の手順) と [配置診断](docs/electronic-detail-report.md#native-waylandの配置非表示endを調べる) を参照してください。
 
 辞典entryに含まれるMP3／WAVは、1件4MiBまで、利用者の明示クリックで別プロセス再生します。同時1件とし、候補変更・タブ変更・窓終了で停止します。親独立Docker試験はDebug95/95・ASan/UBSan95/95成功。2026-10-24に利用者から実音声再生の成功報告がありました。入力経路・形式別や全停止境界の実GUI受入は引き続き別途確認します。再生にはUbuntu／Debianの `ffmpeg` パッケージが提供する64bit x86-64 `/usr/bin/ffplay` が必要です。installerはsystem rootへの適用前に存在と形式を確認しますが、パッケージの自動導入は行いません。製品試験用Docker runtimeの依存取得はイメージ作成時のみです。

@@ -5,6 +5,12 @@
 
 ## 2026-10-24 候補なしのnative Wayland配置: anchor実装、実機受入待ち
 
+### 初回表示前の位置待ち
+
+利用者から「一瞬端に出てからカーソル追従する」と報告があった。従来は表示要求を受けた時点でleaseがなくても固定位置へmapし、非同期でgeometryが届いてから隣接位置へ移していた。初回表示は、表示境界後の認証済geometryを受けて配置を適用するまで保留する。表示済みの内容更新ではhide／再mapしない。
+
+待機はevent loopを止めず、最大1000ms。取得不能・隣接配置不能では固定位置へfallbackする。hide／close／不正messageは待機も取り消すため、遅い応答で窓が復活しない。同一待機中の内容更新では最初の期限を延長しない。位置情報が1000msより遅い場合まで初回隣接表示を保証するものではない。実機でのちらつき解消は別途目視確認が必要。
+
 `ATOK_DETAIL_KWIN_PLACEMENT=ON` のbuildで、非表示Endの詳細を表示している間だけ、Fcitxの既存Wayland接続上に透明1×1のinput-panel v1 overlayを作る。これは画面絶対caret座標をFcitxから取得する方式ではない。**KWinがcaret基準で配置した窓のgeometry**を、既存の認証済KWin script／lease経由でviewerへ渡す。viewerの配置計算やleaseの認証・期限・曖昧時拒否は変更しない。
 
 - 対象はfrontend `wayland`、current UI `classicui`、focusとsnapshotが有効で候補が非表示、詳細が実際に表示中、同じFocusGroupの接続が一意、候補・aux・server-side preeditが空の場合だけ。client preeditは入力先で描くため除外しない。ClientSideInputPanel／custom UI／v2／XWayland／不明経路ではanchorを作らない。

@@ -96,7 +96,10 @@ int main(int argc, char **argv)
 
     PlacementBus receiver(bus);
     int changes=0;
+    int accepted=0;
     receiver.setChangeHandler([&changes] { ++changes; });
+    receiver.setAcceptedHandler([&] { assert(receiver.current()); ++accepted; });
+    assert(receiver.acceptedRevision()==0);
     QString error;
     assert(receiver.start(&error));
     assert(receiver.started());
@@ -133,7 +136,9 @@ int main(int argc, char **argv)
     // Same UID but not the current KWin owner: no update, no clear, no refresh.
     assert(sendUpdate(untrusted, kInactive));
     assert(!receiver.current());
+    assert(receiver.acceptedRevision()==0 && accepted==0);
     assert(sendUpdate(bus, kActive));
+    assert(receiver.acceptedRevision()==1 && accepted==1);
     const auto armed=receiver.current();
     assert(armed && *armed==QRectF(100,200,80,270));
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(2));
@@ -143,6 +148,7 @@ int main(int argc, char **argv)
     assert(receiver.current()==armed);
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(2));
     assert(changes==armedChanges);
+    assert(receiver.acceptedRevision()==1 && accepted==1);
 
     // A second receiver on the very same connection must not unregister the
     // first instance's name or object while failing to register its own.
@@ -166,8 +172,11 @@ int main(int argc, char **argv)
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(3));
     assert(changes==beforeIdChange+1);
     const int afterIdChange=changes;
+    const auto beforeHeartbeat=receiver.acceptedRevision();
+    const int beforeAccepted=accepted;
     assert(sendUpdate(bus, kActiveSameRectNewId));
     assert(changes==afterIdChange);
+    assert(receiver.acceptedRevision()==beforeHeartbeat+1 && accepted==beforeAccepted+1);
 
     // A receiver on another connection is a normal well-known-name conflict.
     {
@@ -178,7 +187,10 @@ int main(int argc, char **argv)
     assert(receiver.current()==QRectF(600,10,80,200));
 
     // Direct local invocation must not bypass the D-Bus sender checks.
+    const auto beforeLocal=receiver.acceptedRevision();
+    receiver.UpdateGeometry(QString::fromLatin1(kActive));
     receiver.UpdateGeometry(QString::fromLatin1(kInactive));
+    assert(receiver.acceptedRevision()==beforeLocal);
     assert(receiver.current()==QRectF(600,10,80,200));
 
     // The untrusted update above must not have renewed the lease: expiry is
@@ -193,9 +205,13 @@ int main(int argc, char **argv)
     assert(sendUpdate(bus, kActive));
     assert(receiver.current());
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(2));
+    const auto beforeMalformed=receiver.acceptedRevision();
     assert(sendUpdate(bus, QByteArrayLiteral(R"({"version":1,"active":true})")));
     assert(!receiver.current());
     assert(!receiver.currentWindowId());
+    assert(receiver.acceptedRevision()==beforeMalformed);
+    assert(sendUpdate(bus, kInactive));
+    assert(receiver.acceptedRevision()==beforeMalformed);
 
     // Owner loss or replacement invalidates the trusted lease through the
     // watcher, even though the replacement may keep the same UID.

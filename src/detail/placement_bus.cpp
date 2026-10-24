@@ -123,6 +123,11 @@ void PlacementBus::setChangeHandler(ChangeHandler handler)
     handler_=std::move(handler);
 }
 
+void PlacementBus::setAcceptedHandler(ChangeHandler handler)
+{
+    acceptedHandler_=std::move(handler);
+}
+
 std::optional<QRectF> PlacementBus::current() const
 {
     if (!clock_.isValid()) return std::nullopt;
@@ -150,6 +155,13 @@ void PlacementBus::UpdateGeometry(const QString &payload)
     }
     const QByteArray utf8=payload.toUtf8();
     lease_.update(utf8, clock_.elapsed());
+    const auto now=clock_.elapsed();
+    if(lease_.geometry(now) && lease_.windowId(now)) {
+        ++acceptedRevision_;
+        notifyIfChanged();
+        if(acceptedHandler_) acceptedHandler_();
+        return;
+    }
     // A fresh-but-unchanged heartbeat does not need a GUI callback; a changed
     // or invalid update (which clears the lease) does.
     notifyIfChanged();
