@@ -3,6 +3,27 @@
 座標取得の実機確認には [一時probeの実行・停止手順](kwin-candidate-geometry-probe.md) を使用する。
 これは矩形を観測するためのprobeであり、横配置やカーソル回避を実装するものではない。
 
+## 2026-10-24 候補窓なしのEndの配置は未対応
+
+利用者の追加確認: 症状はKateとKonsoleで発生し、いずれもnative Wayland。配置対応はnative Waylandを対象とし、現状未対応のXWayland候補窓横配置は今回の対応範囲から外す。これは配置の範囲指定であり、XWaylandでの通常入力や音声を無効化する方針ではない。なお、アプリがnative WaylandであることだけでFcitxのfrontend種別や有効な座標系までは確定しない。
+
+利用者から、候補窓がない状態のEndで詳細がカーソル位置に出ないとの報告を受けた。現在のviewerは表示中のinputMethod窓のgeometry leaseを使うため、候補窓がなければ固定位置へ戻る。定期STATEによる詳細消失とは別問題であり、寿命の修正だけで配置も直ったとは扱わない。
+
+公開ソースで確認した制約:
+
+- Fcitxの `InputContext::cursorRect()` は全frontendで有効な画面絶対座標ではない。`RelativeRect` を持つ経路もある。Wayland v1の `waylandimserver.cpp` には入力カーソル矩形の受信処理がなく、flagがないことだけで有効な座標と判断してはならない。
+- KWin Plasma/6.6の内部 `InputMethod::cursorRectangle()` は存在するが、`VirtualKeyboardDBus` の公開propertyにも `WorkspaceWrapper` のscript APIにも公開されていない。`workspace.cursorPos` はマウスポインタであって文字入力のカーソルではない。
+- 非表示になった最後の候補窓矩形を無期限に再利用すると、入力先の移動・変更後に誤配置する。既存leaseの期限・曖昧時の拒否を緩める解決策は採らない。
+
+今後は入力経路別に有効な座標またはcompositorによる入力カーソル基準のpopup配置経路を確認する必要がある。全Wayland方式で不可能と結論したわけではないが、現在の候補矩形通知だけでは解決しない。ホストのFcitx／KWin設定や既存UIの表示状態を変更する回避策は実施していない。
+
+確認した公開ソース（2026-10-24）:
+
+- https://github.com/fcitx/fcitx5/blob/master/src/frontend/waylandim/waylandimserver.cpp
+- https://github.com/KDE/kwin/blob/Plasma/6.6/src/inputmethod.h
+- https://github.com/KDE/kwin/blob/Plasma/6.6/src/virtualkeyboard_dbus.h
+- https://github.com/KDE/kwin/blob/Plasma/6.6/src/scripting/workspace_wrapper.h
+
 ## 2026-10-20 実機報告と追加probeの目的
 
 `report/kwin-candidate-geometry-20261020`（`36ec2ac`）の報告を取り込んだ。

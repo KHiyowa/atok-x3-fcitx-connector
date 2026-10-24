@@ -25,6 +25,7 @@ Safety properties:
 import argparse
 from datetime import datetime, timezone
 import os
+import math
 from pathlib import Path
 import re
 import secrets
@@ -50,6 +51,19 @@ ENGINE_EVENTS = frozenset({
     "retain",
     "stale_discard",
 })
+CURSOR_FRONTENDS = frozenset({"wayland", "wayland_v2", "dbus", "xim", "ibus", "other", "unknown"})
+CURSOR_REASONS = frozenset({"end", "cursor_changed", "activate", "display"})
+PLACEMENT_STATUSES = frozenset({"adjacent", "fixed"})
+PLACEMENT_REASONS = frozenset({"lease", "no-lease", "no-fit", "multiple-screens"})
+PLACEMENT_BACKENDS = frozenset({"offscreen", "xcb", "layer", "qt-toplevel", "layer-unavailable"})
+VIEWER_EVENTS = frozenset({"startup", "show", "hidden", "display", "hide", "WindowActivate", "WindowDeactivate", "FocusIn", "FocusOut", "activeChanged"})
+PLACEMENT_STEPS = """\
+対象: Kate／Konsoleのnative Waylandのみ。XWaylandの横配置は範囲外です。
+同じ版を導入し、遅延なし設定で「つ」→Spaceを1回（津、候補窓なし）→End。
+位置を記録し5秒以上静止、Endでタブ移動、Enter／Escape／focus終了を確認。
+別ケースとして候補窓を一度表示してから同じ操作を行い、入力位置と窓移動前後を比較。
+GUI操作・設定変更は自動化しません。観察は固定選択のみです。
+"""
 
 DICTIONARY_QUERY_STATES = frozenset({
     "issued", "fallback", "stale", "reply", "error", "done",
@@ -89,6 +103,7 @@ ENGINE_REASONS = frozenset({
     "unexpected_reply",
     "ensure_issued",
     "ensure_complete",
+    "hidden_heartbeat",
     "unknown",
 })
 
@@ -162,7 +177,8 @@ def _int_value(minimum, maximum):
     def validate(text):
         if not pattern.fullmatch(text):
             return None
-        value = int(text)
+        try: value = int(text)
+        except (ValueError, OverflowError): return None
         return value if minimum <= value <= maximum else None
 
     return validate
@@ -194,6 +210,19 @@ _bool = _bool_value
 _event_code = _uint32
 _queue = _int_value(0, 1000000)
 _preedit = _int_value(0, 32768)
+_coord = _int_value(-10000000, 10000000)
+_positive_coord = _int_value(0, 10000000)
+def _finite_float(minimum, maximum):
+    def validate(text):
+        try:
+            value = float(text)
+        except (ValueError, OverflowError):
+            return None
+        return value if math.isfinite(value) and minimum <= value <= maximum else None
+    return validate
+_scale = _finite_float(0.0000001, 16.0)
+_geometry = _finite_float(-10000000.0, 10000000.0)
+_nonnegative_geometry = _finite_float(0.0, 10000000.0)
 
 _ENGINE_FIELDS = (
     ("event", _enum_value(ENGINE_EVENTS)),
@@ -214,6 +243,7 @@ _ENGINE_FIELDS = (
     ("reply", _bool),
     ("code", _uint32),
     ("current_valid", _bool),
+    ("time_us", _uint64),
 )
 
 _SETTINGS_FIELDS = (
@@ -251,7 +281,72 @@ _LIFECYCLE_FIELDS = (
     ("deferredKeys", _queue),
     ("clientUnfocusCommit", _bool),
     ("preeditBytes", _preedit),
+    ("time_us", _uint64),
+    ("frontend", _enum_value(CURSOR_FRONTENDS)),
 )
+
+_CURSOR_FIELDS = (
+    ("event", _enum_value(frozenset({"sample"}))),
+    ("reason", _enum_value(CURSOR_REASONS)),
+    ("frontend", _enum_value(CURSOR_FRONTENDS)),
+    ("coordinate_space", _enum_value(frozenset({"relative", "unspecified"}))),
+    ("relative_rect", _bool),
+    ("scale", _scale),
+    ("rect_valid", _bool),
+    ("rect_x", _coord),
+    ("rect_y", _coord),
+    ("rect_width", _positive_coord),
+    ("rect_height", _positive_coord),
+    ("session", _uint32),
+    ("focus", _bool),
+    ("displayed", _bool),
+    ("snapshot_valid", _bool),
+    ("snapshot_visible", _bool),
+    ("time_us", _uint64),
+)
+_PLACEMENT_FIELDS = (
+    ("event", _enum_value(frozenset({"placement"}))),
+    ("status", _enum_value(PLACEMENT_STATUSES)),
+    ("reason", _enum_value(PLACEMENT_REASONS)),
+    ("backend", _enum_value(PLACEMENT_BACKENDS)),
+    ("source", _enum_value(frozenset({"kwin"}))),
+    ("window_id", _uint32),
+) + tuple(
+    (name, _geometry if name in {"candidate_x", "candidate_y", "work_x", "work_y"}
+     else _nonnegative_geometry)
+    for name in (
+        "candidate_x", "candidate_y", "candidate_width", "candidate_height",
+        "work_x", "work_y", "work_width", "work_height", "viewer_width",
+        "viewer_height", "margin_x", "margin_y",
+    )
+)
+_VIEWER_FIELD_VALIDATORS = {
+    "event": _enum_value(VIEWER_EVENTS),
+    "reason": _enum_value(PLACEMENT_REASONS | frozenset({"action", "displayable", "layer_unavailable"})),
+    "backend": _enum_value(PLACEMENT_BACKENDS),
+    "visible": _bool,
+    "active": _bool,
+    "self": _bool,
+    "layer_protocol": _bool,
+    "layer_shell": _bool,
+    "session": _geometry,
+    "context": _geometry,
+    "generation": _geometry,
+    "ordinal": _geometry,
+    "shown": _bool,
+}
+_VIEWER_ORDERS = {
+    "startup": ("event", "backend", "layer_protocol", "layer_shell"),
+    "show": ("event", "backend", "visible", "active"),
+    "hidden": ("event", "backend", "visible", "active"),
+    "WindowActivate": ("event", "backend", "visible", "active"),
+    "WindowDeactivate": ("event", "backend", "visible", "active"),
+    "FocusIn": ("event", "backend", "visible", "active"),
+    "FocusOut": ("event", "backend", "visible", "active"),
+    "activeChanged": ("event", "active", "self", "backend"),
+    "display": ("event", "reason", "backend", "session", "context", "generation", "ordinal", "visible", "shown"),
+    "hide": ("event", "reason", "backend", "session", "context", "generation", "ordinal", "visible", "shown"),
+}
 
 _ADAPTER_SLOT_FIELDS = (
     ("slot", _slot),
@@ -329,6 +424,30 @@ def _sanitize_line(raw):
         return None
     if not line.strip():
         return None
+
+    if "ATOK detail component=cursor" in line:
+        parsed = _parse_fields(line.split("ATOK detail component=cursor", 1)[1], _CURSOR_FIELDS)
+        if not parsed or len(parsed) != len(_CURSOR_FIELDS): return None
+        if parsed["coordinate_space"] != ("relative" if parsed["relative_rect"] else "unspecified"): return None
+        if parsed["rect_valid"] and parsed["rect_height"] <= 0: return None
+        return _format_fields("ATOK detail component=cursor", [n for n,_ in _CURSOR_FIELDS], parsed)
+
+    if "ATOK detail component=viewer" in line:
+        segment = line.split("ATOK detail component=viewer", 1)[1]
+        is_placement = "event=placement" in segment
+        if is_placement:
+            parsed = _parse_fields(segment, _PLACEMENT_FIELDS)
+            if not parsed or len(parsed) != len(_PLACEMENT_FIELDS): return None
+            order = [n for n,_ in _PLACEMENT_FIELDS]
+        else:
+            raw_event = re.search(r"(?<!\S)event=(\S+)", segment)
+            if not raw_event or raw_event.group(1) not in VIEWER_EVENTS: return None
+            event = raw_event.group(1)
+            spec = tuple((name, _VIEWER_FIELD_VALIDATORS[name]) for name in _VIEWER_ORDERS[event])
+            parsed = _parse_fields(segment, spec)
+            if not parsed or len(parsed) != len(spec): return None
+            order = [n for n,_ in spec]
+        return _format_fields("ATOK detail component=viewer", order, parsed)
 
     if "ATOK detail component=settings" in line:
         segment = line.split("ATOK detail component=settings", 1)[1]
@@ -796,6 +915,20 @@ def _interactive_window():
     return "@%.6f" % started, "@%.6f" % finished, started, finished
 
 
+def _interactive_placement_window():
+    print(PLACEMENT_STEPS)
+    if not _prompt_enter("採取開始前にEnter（journal収集を開始）: "):
+        return None
+    started = time.time()
+    print("収集開始: %s" % _utc_iso(started))
+    print("上記の配置試験を手動で実施してください。")
+    if not _prompt_enter("試験終了後にEnter（journal収集を終了）: "):
+        return None
+    finished = time.time()
+    print("収集終了: %s" % _utc_iso(finished))
+    return "@%.6f" % started, "@%.6f" % finished, started, finished
+
+
 def _default_output_dir(repo):
     return Path(repo) / "docs" / "evidence" / "electronic-detail-runs"
 
@@ -804,6 +937,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Collect allowlisted electronic-detail diagnostics from a manual GUI trial.")
     parser.add_argument("--since", help="journalctl --since value; enables non-interactive collection")
+    parser.add_argument("--placement", action="store_true", help="use the native Wayland cursor-placement manual profile")
     parser.add_argument("--until", help="journalctl --until value (with --since)")
     parser.add_argument("--output-dir", help="report parent directory "
                         "(default: <repo>/docs/evidence/electronic-detail-runs)")
@@ -842,7 +976,15 @@ def main(argv=None):
     include_observations = False
     mode = "since (existing journal logs)"
 
-    if args.since is None:
+    if args.placement:
+        mode = "native Wayland placement manual profile"
+    if args.since is None and args.placement:
+        window = _interactive_placement_window()
+        if window is None:
+            print("収集中止: レポートは作成していません。", file=sys.stderr)
+            return 1
+        since_label, until_label, started_at, finished_at = window
+    elif args.since is None:
         window = _interactive_window()
         if window is None:
             print("収集中止: レポートは作成していません。", file=sys.stderr)
@@ -861,7 +1003,7 @@ def main(argv=None):
         print("収集した診断行: %d" % len(sanitized))
         if error_label:
             print("journalctl: %s" % error_label, file=sys.stderr)
-    else:
+    elif args.since is None and not args.placement:
         answers = []
         for label, _key in OBSERVATIONS:
             answers.append((label, _ask_observation(label)))

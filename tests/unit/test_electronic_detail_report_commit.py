@@ -27,7 +27,7 @@ class ReportCommitTest(unittest.TestCase):
         git("commit", "-qm", "fixture")
         return repo, git
 
-    def run_collector(self, repo, output_dir, root):
+    def run_collector(self, repo, output_dir, root, extra=()):
         bindir = root / "bin"
         bindir.mkdir(exist_ok=True)
         journal = bindir / "journalctl"
@@ -38,7 +38,23 @@ class ReportCommitTest(unittest.TestCase):
         return subprocess.run([
             "python3", str(script), "--since", "2026-10-21 18:00:00",
             "--output-dir", str(output_dir), "--commit",
-        ], cwd=repo, env=env, text=True, capture_output=True, timeout=20)
+        ] + list(extra), cwd=repo, env=env, text=True, capture_output=True, timeout=20)
+
+    def test_placement_since_collection_commits_only_new_sanitized_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, git = self.make_repo(root)
+            (repo / "unrelated.txt").write_text("staged user change\n")
+            git("add", "unrelated.txt")
+            result = self.run_collector(repo, repo / "docs/evidence/runs", root,
+                                        extra=("--placement",))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            names = git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").splitlines()
+            self.assertEqual(len(names), 2)
+            self.assertTrue(all(p.startswith("docs/evidence/runs/") for p in names))
+            self.assertEqual(git("diff", "--cached", "--name-only"), "unrelated.txt")
+            for name in names:
+                self.assertNotIn("SECRET", (repo / name).read_text())
 
     def test_report_commit_preserves_preexisting_index(self):
         with tempfile.TemporaryDirectory() as tmp:

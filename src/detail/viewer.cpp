@@ -35,6 +35,7 @@
 #include <QRegularExpression>
 #include <QTextCursor>
 #include <QWidget>
+#include <QWindow>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -806,7 +807,13 @@ public:
         // reconsider focus; the first display or a re-show after close is the
         // only path that maps the window.
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        if(!wasVisible) updateAdjacentPlacement();
+        if(!wasVisible) {
+            // A new display boundary is a deliberate diagnostic sample, even
+            // when the same placement was last observed earlier in this
+            // helper's lifetime. Subsequent unchanged geometry remains deduped.
+            lastPlacementTrace_.clear();
+            updateAdjacentPlacement();
+        }
 #endif
         if(!wasVisible) show();
         traceIdentity("display","displayable",session,context,generation,ordinal,wasVisible?1:0,wasVisible?0:1);

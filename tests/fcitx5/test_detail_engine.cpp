@@ -35,6 +35,39 @@ static void syntheticResources(Bytes &out,bool image,bool large=false)
 static bool hiddenEndFixture=false;
 static bool hiddenSpanFixture=false;
 static int hiddenSpanFailure=0;
+static std::string hiddenIdentityMutation;
+static Bytes hiddenCandidateSnapshot(uint32_t total,uint32_t ordinal,
+                                    uint32_t pageCount,uint32_t pageOrdinal,
+                                    uint32_t pageStart,
+                                    const std::vector<std::string> &candidates,
+                                    const std::vector<std::string> &comments)
+{
+    check(candidates.size()==pageCount && comments.size()==pageCount,
+          "hidden candidate fixture dimensions");
+    auto state=integers({1,0,total,ordinal,pageCount,pageOrdinal,pageStart,1});
+    asciiText(state,"a");
+    for(const auto &candidate:candidates) asciiText(state,candidate);
+    put(state,1);put(state,0);
+    for(const auto &comment:comments) asciiText(state,comment);
+    return state;
+}
+static void mutateHiddenIdentity(Bytes &state)
+{
+    auto set=[&](size_t offset,uint32_t value) {
+        check(offset+4<=state.size(),"hidden identity field bounds");
+        state[offset]=uint8_t(value>>24);state[offset+1]=uint8_t(value>>16);
+        state[offset+2]=uint8_t(value>>8);state[offset+3]=uint8_t(value);
+    };
+    if(hiddenIdentityMutation=="focus") set(0,0);
+    else if(hiddenIdentityMutation=="ordinal")
+        state=hiddenCandidateSnapshot(2,2,2,2,0,{"a","b"},
+                                      {"ordinary-short-comment","second-comment"});
+    else if(hiddenIdentityMutation=="page")
+        state=hiddenCandidateSnapshot(2,2,1,1,1,{"b"},{"second-comment"});
+    else if(hiddenIdentityMutation=="caret") set(28,0);
+    else if(hiddenIdentityMutation=="preedit") { check(state.size()>37,"preedit bounds");state[37]='b'; }
+    else if(hiddenIdentityMutation=="feedback") set(48,2);
+}
 static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
     if(hiddenSpanFixture && shown) {
@@ -103,12 +136,17 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
+    const bool cursorDiagnostics=mode=="--cursor-diagnostics" || mode=="--cursor-diagnostics-off";
+    const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
-    hiddenSpanFixture=mode.rfind("--end-hidden-span",0)==0;
+    hiddenSpanFixture=cursorDiagnostics || mode.rfind("--end-hidden-span",0)==0;
     hiddenSpanFailure=mode=="--end-hidden-span-headword"?1:
         mode=="--end-hidden-span-caret"?2:mode=="--end-hidden-span-no-snapshot"?3:0;
-    hiddenEndFixture=hiddenSpanFixture || (argc>1&&(std::string(argv[1])=="--end-hidden" ||
+    hiddenEndFixture=hiddenSpanFixture || (argc>1&&(std::string(argv[1]).rfind("--end-hidden-change-",0)==0 ||
+        std::string(argv[1])=="--end-hidden" ||
         std::string(argv[1])=="--end-hidden-dictionaries"));
+    if(argc>1 && std::string(argv[1]).rfind("--end-hidden-change-",0)==0)
+        hiddenIdentityMutation=std::string(argv[1]).substr(std::string("--end-hidden-change-").size());
     const bool unsupported = argc > 1 && std::string(argv[1]) == "--unsupported";
     const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
     const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
@@ -357,8 +395,11 @@ int main(int argc, char **argv)
                     syntheticResources(b,!audioFixture);
                     writeBytes(fd,response(q,109,b),true);
                 }
-                if (type != Destroy && !(multisessionOnly && type==State))
-                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags)));
+                if (type != Destroy && !(multisessionOnly && type==State)) {
+                    auto state=selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags);
+                    if(type==State && detailCount && !hiddenIdentityMutation.empty()) mutateHiddenIdentity(state);
+                    writeBytes(fd, response(q, Snapshot, state));
+                }
                 if (multisessionAfter && type==State)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
@@ -368,7 +409,7 @@ int main(int argc, char **argv)
         // Audio has a bounded 4MiB stream in addition to the native delay.
         // Keep the behaviour deadlines below unchanged; only the child's hang
         // guard must outlive the test so it cannot masquerade as IPC EOF.
-        }, lifetime ? 20u : audioFixture ? 12u : 5u);
+        }, lifetime ? 20u : (audioFixture || hiddenEndFixture) ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
@@ -388,11 +429,25 @@ int main(int argc, char **argv)
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
         if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
+        const std::string cursorLog=mock.directory+"/cursor.log";
+        int savedStderr=-1;
+        if(cursorDiagnostics) {
+            setenv("ATOK_FCITX_TRACE_DETAIL",cursorDiagnosticsEnabled?"1":"0",1);
+            int logFd=open(cursorLog.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+            check(logFd>=0,"cursor diagnostics log");
+            savedStderr=dup(STDERR_FILENO);
+            check(savedStderr>=0 && dup2(logFd,STDERR_FILENO)>=0,"capture diagnostic stderr");
+            close(logFd);
+        }
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
             fcitx::Instance instance(2,args); instance.initialize();
             TestContext ic(instance.inputContextManager()); ic.focusIn();
+            if(cursorDiagnostics) {
+                ic.setCapabilityFlags(fcitx::CapabilityFlag::RelativeRect);
+                ic.setCursorRect(fcitx::Rect().setPosition(120,240).setSize(2,18),1.25);
+            }
             auto expectedForwards=[&] {
                 return releaseTest ? ic.forwards.size()==1 && ic.releases.size()==1 && ic.releases[0] &&
                     ic.forwards[0].sym()==FcitxKey_a : ic.forwards.empty();
@@ -413,6 +468,9 @@ int main(int argc, char **argv)
             bool disabledEndSent=false;
             bool disabledEndObserved=false;
             bool openingEndRepeated=false;
+            uint64_t hiddenDisplayReady=0;
+            bool cursorRectMoved=false;
+            bool cursorScaleChanged=false;
             std::string retainedFrames;
             std::ifstream captureInput(capture,std::ios::binary);
             std::string captureCache;
@@ -547,7 +605,36 @@ int main(int argc, char **argv)
                                  if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
                                  else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
                              }
-                             if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
+                              if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
+                               if(hiddenEndFixture && !hiddenSpanFailure && displayed) {
+                                   if(cursorDiagnostics && !cursorRectMoved) {
+                                       ic.setCursorRect(fcitx::Rect().setPosition(121,240).setSize(0,18),1.25);
+                                       cursorRectMoved=true;
+                                   }
+                                   if(cursorDiagnostics && cursorRectMoved && !cursorScaleChanged &&
+                                      hiddenDisplayReady && now-hiddenDisplayReady>100000u) {
+                                       ic.setCursorRect(fcitx::Rect().setPosition(121,240).setSize(0,18),2.0);
+                                       cursorScaleChanged=true;
+                                   }
+                                   if(!hiddenDisplayReady)hiddenDisplayReady=now;
+                                   const auto body=bytes.rfind(dictionaryMode?"dictionary-body-B":"detail-only");
+                                   if(!hiddenIdentityMutation.empty()) {
+                                       const auto hidden=bytes.rfind("\"action\":\"hide\"");
+                                       check(now-ready<4500000u || (hidden!=std::string::npos && hidden>body),
+                                           "changed hidden detail identity must close displayed window");
+                                       if(hidden==std::string::npos || hidden<body) {
+                                           event->setTime(now+10000);event->setOneShot();return true;
+                                       }
+                                   } else {
+                                   check(bytes.find("\"action\":\"hide\"",body)==std::string::npos,
+                                       "unchanged hidden End detail must survive ordinary heartbeat snapshots");
+                                  // Cover at least one complete two-second STATE interval after
+                                  // opening, rather than committing before the first heartbeat.
+                                  if(now-hiddenDisplayReady<2500000u) {
+                                       event->setTime(now+10000);event->setOneShot();return true;
+                                   }
+                                   }
+                               }
                               if(navigationStale) {
                                  check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
                                   displayed=displayed&&injected;
@@ -663,6 +750,37 @@ int main(int argc, char **argv)
                 });
             run(instance.eventLoop(),10000000);
             check(stage==2,"detail lifecycle incomplete");
+        }
+        if(cursorDiagnostics) {
+            check(dup2(savedStderr,STDERR_FILENO)>=0,"restore diagnostic stderr");
+            close(savedStderr);
+            std::ifstream stream(cursorLog);
+            const std::string text((std::istreambuf_iterator<char>(stream)),{});
+            if(cursorDiagnosticsEnabled) {
+                check(text.find("component=cursor event=sample reason=end")!=std::string::npos,
+                    "End must sample frontend cursor metadata");
+                check(text.find("component=cursor event=sample reason=activate")!=std::string::npos,
+                    "activation must sample metadata after tracking the active context");
+                check(text.find("reason=end frontend=other")!=std::string::npos,
+                    "unknown frontend names must be reduced to a fixed category");
+                check(text.find("coordinate_space=relative")!=std::string::npos,
+                    "relative rect must not be reported as global coordinates");
+                check(text.find("scale=1.25")!=std::string::npos,
+                    "cursor diagnostics must sample the actual frontend scale factor");
+                check(text.find("rect_x=120 rect_y=240 rect_width=2 rect_height=18")!=std::string::npos,
+                    "cursor diagnostics preserve numeric rectangle");
+                check(text.find("reason=cursor_changed")!=std::string::npos,
+                    "cursor rect changes while detail displayed must be sampled");
+                check(text.find("rect_x=121 rect_y=240 rect_width=0 rect_height=18")!=std::string::npos,
+                    "zero-width insertion carets must retain their numeric geometry");
+                check(text.find("scale=2 ")!=std::string::npos,
+                    "scale-only cursor updates must not be lost by duplicate suppression");
+                check(text.find("event=retain reason=hidden_heartbeat")!=std::string::npos,
+                    "matching hidden heartbeat retention must be observable");
+            } else check(text.find("component=cursor")==std::string::npos,
+                "disabled diagnostics must not emit cursor metadata");
+            unsetenv("ATOK_FCITX_TRACE_DETAIL");
+            unlink(cursorLog.c_str());
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_TEST_DETAIL_NAVIGATION");

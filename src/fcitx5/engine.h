@@ -53,11 +53,12 @@ private:
         Displayable, KindEmpty, InvalidOrdinal, SnapshotNotCurrent, NoReply,
         StaleTicket, StaleEpoch,
         DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply,
-        EnsureIssued, EnsureComplete
+        EnsureIssued, EnsureComplete, HiddenHeartbeat
     };
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
                      uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
+    void traceCursor(const char *reason, fcitx::InputContext *ic);
     // Fixed, content-private settings readback/GUI diagnostics.  Event and
     // reason are caller-selected fixed literals/enums; no dynamic error text,
     // mode value, profile label, path or user setting is emitted.
@@ -175,6 +176,8 @@ private:
     // The body currently shown by the helper is retained independently of the
     // in-flight request.  An empty/invalid reply never tears it down.
     bool detailDisplayed_=false;
+    SnapshotData detailDisplaySnapshot_;
+    bool detailDisplaySnapshotValid_=false;
     bool endCycleReleasePending_=false;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
@@ -228,6 +231,9 @@ private:
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> cursorWatcher_;
+    std::string lastCursorSample_;
+    uint32_t cursorSamples_=0;
     std::unique_ptr<fcitx::EventSourceTime> heartbeat_;
     // Nonblocking, bounded waitpid observation for native-worker diagnostics.
     std::unique_ptr<fcitx::EventSourceTime> workerExitTimer_;

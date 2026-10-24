@@ -1,6 +1,8 @@
 # ATOK X3 Fcitx Connector
 
-辞典entryに含まれるMP3／WAVは、1件4MiBまで、利用者の明示クリックで別プロセス再生します。同時1件とし、候補変更・タブ変更・窓終了で停止します。親独立Docker試験はDebug95/95・ASan/UBSan95/95成功。実辞典音声の取得と実GUIでの音出しは利用者確認待ちです。再生にはUbuntu／Debianの `ffmpeg` パッケージが提供する64bit x86-64 `/usr/bin/ffplay` が必要です。installerはsystem rootへの適用前に存在と形式を確認しますが、パッケージの自動導入は行いません。製品試験用Docker runtimeの依存取得はイメージ作成時のみです。
+2026-10-24: 非表示Endの詳細窓が定期STATEで閉じる問題を修正し、native Waylandの配置調査用診断を拡張しました。Debug／ASan各108件成功。カーソル位置への配置自体は未対応です。Kate／Konsoleでの手動採取は [配置診断の手順](docs/electronic-detail-report.md#native-waylandの配置非表示endを調べる) を参照してください。
+
+辞典entryに含まれるMP3／WAVは、1件4MiBまで、利用者の明示クリックで別プロセス再生します。同時1件とし、候補変更・タブ変更・窓終了で停止します。親独立Docker試験はDebug95/95・ASan/UBSan95/95成功。2026-10-24に利用者から実音声再生の成功報告がありました。入力経路・形式別や全停止境界の実GUI受入は引き続き別途確認します。再生にはUbuntu／Debianの `ffmpeg` パッケージが提供する64bit x86-64 `/usr/bin/ffplay` が必要です。installerはsystem rootへの適用前に存在と形式を確認しますが、パッケージの自動導入は行いません。製品試験用Docker runtimeの依存取得はイメージ作成時のみです。
 
 2026-10-22: 追加電子辞典の読み取りを汎用化。辞典名・拡張子・要求token・観測済み件数への依存を除き、書き込み拒否と形式・サイズ・応答照合を維持しました。隔離Docker／Xvfbで `KOUJIEN.DRT`（広辞苑 第六版）のGUI追加・有効化・保存・設定再表示・井桁の本文取得を確認。CTest 53/53、Python 220件（2 skip）、C32・ASan/UBSan回帰はPASS。実デスクトップへの導入・入力経路別受入は別途必要です。証跡と試験ハーネスの誤判定に関する訂正は `docs/evidence/REPORT.md` を参照してください。
 

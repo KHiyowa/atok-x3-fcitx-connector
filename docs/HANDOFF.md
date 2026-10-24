@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 native Wayland配置診断の拡張と消失修正を同時コミット（最新）
+
+- 利用者の依頼で非表示Endの消失修正と配置診断拡張を同じコミットへまとめる。カーソル位置への配置そのものは未実装。Kate／Konsoleのnative Waylandが調査対象で、XWayland横配置は対象外。ホスト導入・GUI操作・設定変更・pushは行わない。
+- `component=cursor` で固定分類frontend、RelativeRectと座標系（relative／unspecified）、実scaleFactor、edge差分からの矩形、focus／表示状態、単調時計を採取する。幅0caretとscaleだけの変更も扱う。診断無効時は出力せず、変化通知の重複抑制とactivation／display境界でリセットするサンプル上限を設けた。無条件に画面絶対座標とはみなさない。
+- viewerの既存placement／startup／show／hidden等をcollectorが許可表で保存できるようにし、同じ配置でも再表示境界で再採取する。hiddenの保持処理は変えず、実際のSTATE応答の保持だけ `retain / hidden_heartbeat` と記録する。本文・候補・タイトル・path・生のjournal・任意frontend名は保存しない。
+- 利用者の採取は、同一版の診断bundleへ更新後に `python3 tools/probe/collect_electronic_detail.py --placement --commit`。5秒静止・候補窓有無・窓移動前後・終了境界を利用者が手動確認する。新cursor／placement行が欠けた採取を成功扱いしない。手順は `docs/electronic-detail-report.md`。配置profileは従来の電子辞典用観察promptを実行しない。
+- 最終親独立Docker検証はlayer／KWin配置ONで **Debug108/108・227.97秒、ASan/UBSan・LSan108/108・238.10秒 PASS**（`/tmp/opencode/atok-cursor-diag-parent-final-{debug,asan}-20261024-04.log`）。Python **232件・2 skip・23.966秒 PASS**。下記106件は診断拡張前の結果。配置trace再表示境界はsource reviewで確認し、実GUI／KWinでの再採取は利用者待ち。
+- コミット対象はこの追加修正・診断・試験・文書のみ。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は引き続き保持・対象外。
+
+## 2026-10-24 非表示Endの消失修正・位置は未解決（最新）
+
+- 利用者が発生アプリを **Kate／Konsole、両方native Wayland** と追加確認。配置対応はnative Waylandに絞り、現状未対応のXWayland候補窓横配置は今回の範囲外とする。通常入力・音声をXWaylandで無効化する意味ではない。アプリのWayland使用とFcitx frontend種別は同一視しない。
+- 利用者が実音声再生の成功を報告。非表示Endはカーソル位置に出ず約1秒で消えるが再表示可能との報告を受けた。消失は2秒周期STATEが非表示候補snapshotで無条件hideする問題として親REDで3経路再現。
+- coder実装で表示時の認証済snapshotを別に保持し、同じhidden identityの状態更新だけ詳細を保持する。preedit／caret／feedback／focus／page／ordinal変更、確定等では従来どおり閉じる。visible候補の旧本文保持仕様は維持。配置ONで音声viewer試験がbuildできない構成不整合も修正した。
+- 最終版の親独立Docker検証は、layer／KWin配置ONで **Debug106/106・217.61秒、ASan/UBSan・LSan106/106・228.34秒 PASS**。ログ `/tmp/opencode/atok-hidden-parent-final-{debug,asan}-20261024-04.log`。Python225件（2 skip）もPASS。既存cacheへの並行再構成による途中build不整合と、最初のpage／ordinal否定fixture不備は修正し、失敗ログを保存。最終試験は独立したDebug／ASan cacheで実施した。
+- **位置は未修正**。現viewerはKWinの表示中候補窓geometryに依存し、候補窓なしでは固定配置。Fcitx Wayland v1のカーソル座標受信やKWin内部cursorRectangleの公開経路は現方式になく、相対座標・マウスポインタ・古い矩形を推測で代用しない。調査は `docs/detail-window-kwin-placement.md`。利用者にはアプリ名／native Wayland・XWaylandの別、5秒静止して消えないか、確定／取消し／focus移動で閉じるかの確認が必要。
+- この時点では未commitだった追加修正を、上記の診断拡張と同じコミットへまとめる。ホスト導入・設定変更・GUI確認・pushなし。既存 `D AGENTS.md` とswapは保持し対象外。① `cabeaa3`、② `1ce77cf` はそのまま。
+
 ## 2026-10-24 ②音声の最終検証完了（以下の途中記録より優先）
 
 - ①は `cabeaa3` にコミット済み。②は通常候補19／辞典内リンク21／現在変換語22の音声を分割転送し、4MiB以内のMP3／WAVだけをクリック時に別の固定ffplayプロセスで再生する。同時1件、候補変更・タブ変更・窓終了で停止。保持本文の再クリック後も停止通知を省略しない。通常frame／画像／queueの既存上限は維持し、音声合計は1要求8MiBまで。
