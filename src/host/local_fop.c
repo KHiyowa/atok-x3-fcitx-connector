@@ -34,7 +34,6 @@ static int deny_mutation(const char *operation)
 int host_readonly_begin(uint32_t command)
 {
     int expected=0;
-    if (command!=0x04200005u && command!=0x04200006u) return -1;
     if (!atomic_compare_exchange_strong(&readonly_active,&expected,1)) return -1;
     atomic_store(&readonly_command,command);
     atomic_store(&readonly_opens,0); atomic_store(&readonly_reads,0);

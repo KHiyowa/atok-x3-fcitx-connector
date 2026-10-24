@@ -44,13 +44,11 @@ int dicset_profile_edict_key(const char *key)
     if(!prefix)return 0;
     const unsigned char *s=(const unsigned char *)key+strlen(prefix);
     size_t n=strlen((const char *)s);
-    if(n!=3&&n!=6)return 0;
-    if(s[0]!=0xef||s[1]!=0xbc||s[2]<0x91||s[2]>0x99)return 0;
-    unsigned value=s[2]-0x90;
-    if(n==3)return value<=9;
-    if(s[3]!=0xef||s[4]!=0xbc||s[5]<0x90||s[5]>0x99)return 0;
-    value=value*10+s[5]-0x90;
-    return value>=10&&value<=30;
+    if(!n||n%3)return 0;
+    for(size_t i=0;i<n;i+=3)
+        if(s[i]!=0xef||s[i+1]!=0xbc||s[i+2]<0x90||s[i+2]>0x99||
+           (i==0&&s[i+2]==0x90))return 0;
+    return 1;
 }
 static int target_key(const char *section,size_t sn,const char *key,size_t kn)
 {
@@ -87,8 +85,7 @@ dicset_profile *dicset_profile_parse(const char *buf,size_t bytes)
         if(memchr(line,'[',kn)||memchr(line,']',kn))goto bad;
         char *key_for_validation=copy(line,kn);
         if(!key_for_validation)goto bad;
-        int known=target_key(section,sn,line,kn) ||
-            (sn==strlen("辞書引き")&&!memcmp(section,"辞書引き",sn)&&dicset_profile_edict_key(key_for_validation));
+        int known=target_key(section,sn,line,kn);
         free(key_for_validation);
         if(known&&memchr(v,'\\',vn))goto bad;
         if(vn&&v[0]=='"'){
@@ -139,11 +136,8 @@ int dicset_profile_userdic_value(const dicset_profile *p,const char *section,
     return 0;
 }
 /* Read back one verified codec-3 bitmask item as the exact ASCII bit string the
- * profile store holds. Only the two empirically confirmed (section,key) pairs
- * are recognized; every other pair is "unknown" (1), never an excuse to invent
- * a default. A recognized key whose stored value is the wrong width or is not
- * purely binary is a hard error (-1) so the caller fails closed instead of
- * serving a fabricated or all-ones string. *out is only written on success. */
+ * profile store holds. Only empirically confirmed pairs are recognized; other
+ * pairs are unknown, never an excuse to invent a default. */
 int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
                                  const char *key,const char **out)
 {
@@ -162,6 +156,8 @@ int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
     }
     return 1;
 }
+/* The dictionary asset field is opaque read-only display data, not a path or
+ * write authorization. Validate only its serialized field grammar. */
 int dicset_profile_edict_value(const dicset_profile *p,const char *key,
                                const char **flag,const char **basename)
 {
@@ -179,9 +175,7 @@ int dicset_profile_edict_value(const dicset_profile *p,const char *key,
          (flag_length==3&&!memcmp(v,"OFF",3))))return -1;
     if(strlen(comma)<3||comma[1]!='1'||comma[2]!=',')return -1;
     const char *name=comma+3;size_t n=strlen(name);
-    if(!n||n>NAME_MAX||name[0]=='.'||n<5||memcmp(name+n-4,".drt",4))return -1;
-    for(size_t i=0;i<n;i++){unsigned char c=(unsigned char)name[i];
-        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'))return -1;
-    }
+    if(!n||memchr(name,',',n))return -1;
+    for(size_t i=0;i<n;i++)if((unsigned char)name[i]<0x20||(unsigned char)name[i]==0x7f)return -1;
     *flag=v;*basename=name;return 0;
 }

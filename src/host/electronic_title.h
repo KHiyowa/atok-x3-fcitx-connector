@@ -15,11 +15,12 @@
  * are inspected. Returns 1 and an owned UTF-16 title on success; returns 0 and
  * leaves *out empty on any rejection. The caller must pass an empty *out.
  *
- * read: only the exact absolute fixed prefix /opt/atokx3/share/systemdic/
- * followed by a plain ASCII basename ending in ".drt" is accepted. Relative
- * paths and any other prefix are rejected. Every component is opened
- * with O_NOFOLLOW and the leaf must be a regular file of at least 128 bytes.
- * Only those 128 bytes are read. Returns 1/0 and never treats failure as fatal.
+ * read: accepts a validated absolute UTF-16 path supplied by registered LE
+ * metadata. Relative paths, empty/dot/dot-dot components, malformed Unicode,
+ * NUL/control characters, and symlink components are rejected. Every path
+ * component is opened with O_NOFOLLOW; the leaf must be a regular file of at
+ * least 128 bytes. Only those 128 bytes are read. Returns 1/0 and never treats
+ * failure as fatal.
  *
  * Neither function logs or exposes file names, titles, bodies or raw bytes.
  */

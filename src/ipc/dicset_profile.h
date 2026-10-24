@@ -18,6 +18,8 @@ int dicset_profile_userdic_value(const dicset_profile *p, const char *section,
                                  const char *actual, const char **out);
 int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
                                  const char *key, const char **out);
+/* Returns saved dictionary display fields verbatim after profile grammar
+ * validation; the asset name is opaque read-only data, never an open target. */
 int dicset_profile_edict_value(const dicset_profile *p, const char *key,
                                const char **flag, const char **basename);
 

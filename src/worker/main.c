@@ -298,7 +298,6 @@ static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint
     int targeted=0;
     for(uint32_t i=1;i<ns;i++){
         char *key=utf8_from_units(input[i].units,input[i].length);if(!key)return -1;
-        /* Canonical key recognition is independent of profile lookup. */
         if(dicset_profile_edict_key(key))targeted=1;
         free(key);
     }
@@ -322,9 +321,13 @@ static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint
         if(!recognized){
             if(!*flag){ values[2*i].units=NULL; values[2*i].length=0; free(key); continue; }
             const char *flag_text=!strncmp(flag,"OFF,",4)?"OFF":"ON";
-            char wire[NAME_MAX+16];int n=snprintf(wire,sizeof(wire),"%s,1,%s,",flag_text,base);
-            if(n<0||(size_t)n>=sizeof(wire)||*emitted>=60){free(key);dicset_profile_free(profile);return -1;}
+            size_t wire_size=strlen(flag_text)+strlen(base)+5;
+            char *wire=malloc(wire_size);
+            if(!wire||*emitted>=ns-1){free(wire);free(key);dicset_profile_free(profile);return -1;}
+            int n=snprintf(wire,wire_size,"%s,1,%s,",flag_text,base);
+            if(n<0||(size_t)n>=wire_size){free(wire);free(key);dicset_profile_free(profile);return -1;}
             uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);
+            free(wire);
             if(!units){free(key);dicset_profile_free(profile);return -1;}
             values[2*i].units=units;values[2*i].length=length;allocated[(*emitted)++]=units;
         }
@@ -337,42 +340,46 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                             aux_value *values,unsigned *emitted,uint16_t **allocated)
 {
     *emitted=0;
-    if (ni!=5 || ns!=24 || request[0]!=5 || request[1]!=24 || request[2]!=0x04200003 ||
-        request[3]<5 || request[3]>14 || request[4]!=23 || out_ni!=7 || out_ns!=47 ||
-        ints[0]!=7 || ints[1]!=47 || ints[2]!=request[2]+0x00100000 ||
-        ints[3]!=request[3] || ints[4]!=1 || ints[5]!=0 || ints[6]!=23) return -1;
-    for (uint32_t i=0;i<47;i++) if (!values[i].units && values[i].length) return -1;
-    if (values[0].length!=input[0].length || (values[0].length && memcmp(values[0].units,input[0].units,values[0].length*sizeof(uint16_t)))) return -1;
-    for (uint32_t i=0;i<23;i++) {
-        if (values[2*i+1].length!=input[i+1].length ||
-            (values[2*i+1].length && memcmp(values[2*i+1].units,input[i+1].units,values[2*i+1].length*sizeof(uint16_t)))) return -1;
-        for (uint32_t j=0;j<i;j++) if (input[i+1].length==input[j+1].length &&
-            (!input[i+1].length || !memcmp(input[i+1].units,input[j+1].units,input[i+1].length*sizeof(uint16_t)))) return -1;
-    }
-    dicset_profile *profile=NULL;
-    if (read_profile(&profile,native_gui_session(sid))<0) return -1;
+    if (ni!=5 || ns<2 || request[0]!=5 || request[1]!=ns || request[2]!=0x04200003 || request[4]!=ns-1) return 0;
     char *section=utf8_from_units(input[0].units,input[0].length);
-    if (!section) { dicset_profile_free(profile); return -1; }
-    unsigned known_system_keys=0,known_name_keys=0,known_userdic_keys=0;
-    unsigned cat=request[3]-4;
-    static const char *sections[]={"辞書セット１","辞書セット２","辞書セット３","辞書セット４","辞書セット５","辞書セット６","辞書セット７","辞書セット８","辞書セット９","辞書セット０"};
-    if(cat<1||cat>10||strcmp(section,sections[cat-1])){free(section);dicset_profile_free(profile);return -1;}
-    for (uint32_t i=0;i<23;++i) {
+    if(!section)return -1;
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,native_gui_session(sid))<0){free(section);return -1;}
+    const char *probe=NULL;
+    if(dicset_profile_lookup(profile,section,"辞書セット名称",&probe)<0){free(section);dicset_profile_free(profile);return 0;}
+    int targeted=0;
+    for(uint32_t i=1;i<ns;i++) {
+        char *key=utf8_from_units(input[i].units,input[i].length);
+        if(!key){free(section);dicset_profile_free(profile);return -1;}
+        if(!strcmp(key,"辞書セット名称")||!strcmp(key,"ユーザー辞書")||
+           dicset_profile_lookup(profile,section,key,&probe)>=0)targeted=1;
+        free(key);
+    }
+    if(!targeted){free(section);dicset_profile_free(profile);return 0;}
+    if(out_ni!=7||out_ns!=2*ns-1||ints[0]!=7||ints[1]!=out_ns||
+       ints[2]!=request[2]+0x00100000||ints[3]!=request[3]||ints[4]!=1||ints[5]!=0||ints[6]!=ns-1) {
+        free(section);dicset_profile_free(profile);return -1;
+    }
+    for(uint32_t i=0;i<out_ns;i++)if(!values[i].units&&values[i].length){free(section);dicset_profile_free(profile);return -1;}
+    if(!units_same(&values[0],&input[0])){free(section);dicset_profile_free(profile);return -1;}
+    for(uint32_t i=0;i<ns-1;i++) {
+        if(!units_same(&values[2*i+1],&input[i+1])){free(section);dicset_profile_free(profile);return -1;}
+        for(uint32_t j=0;j<i;j++)if(units_same(&input[i+1],&input[j+1])){free(section);dicset_profile_free(profile);return -1;}
+    }
+    for (uint32_t i=0;i<ns-1;++i) {
         char *key=utf8_from_units(input[i+1].units,input[i+1].length); const char *value=NULL;
         if (!key) { free(section); dicset_profile_free(profile); return -1; }
         int found=dicset_profile_lookup(profile,section,key,&value);
         if(found>=0&&!strcmp(key,"辞書セット名称")){
-            ++known_name_keys;
             int empty_actual=values[2*i+2].length==0 ||
                 (values[2*i+2].length==2&&values[2*i+2].units&&
                  values[2*i+2].units[0]=='"'&&values[2*i+2].units[1]=='"');
             if(empty_actual&&found==0&&value&&*value){
                 uint32_t title_length=0;uint16_t *title=utf8_to_units(value,&title_length);
                 if(!title){free(key);free(section);dicset_profile_free(profile);return -1;}
-                values[2*i+2].units=title;values[2*i+2].length=title_length;allocated[i]=title;++*emitted;
+                values[2*i+2].units=title;values[2*i+2].length=title_length;allocated[(*emitted)++]=title;
             }
         } else if(!strcmp(key,"ユーザー辞書")) {
-            ++known_userdic_keys;
             if(values[2*i+2].length==2 && values[2*i+2].units &&
                values[2*i+2].units[0]=='1' && values[2*i+2].units[1]==',') {
                 const char *userdic_value=NULL;
@@ -384,12 +391,10 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                     if(!userdic_units) { free(key); free(section); dicset_profile_free(profile); return -1; }
                     values[2*i+2].units=userdic_units;
                     values[2*i+2].length=userdic_length;
-                    allocated[i]=userdic_units;
-                    ++*emitted;
+                    allocated[(*emitted)++]=userdic_units;
                 }
             }
         } else if(found>=0) {
-            ++known_system_keys;
             if (found==0 && value && *value && !values[2*i+2].length) {
                 size_t n=strlen(value); uint16_t *units=malloc((n+1)*sizeof(*units)); if (!units) { free(key); free(section); dicset_profile_free(profile); return -1; }
                 size_t u=0;
@@ -400,13 +405,11 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                     if (cp<0x10000) units[u++]=(uint16_t)cp; else { cp-=0x10000; units[u++]=0xd800+(cp>>10); units[u++]=0xdc00+(cp&1023); }
                 }
                 values[2*i+2].units=units; values[2*i+2].length=(uint32_t)u;
-                allocated[i]=units;
-                ++*emitted;
+                allocated[(*emitted)++]=units;
             }
         }
         free(key);
     }
-    if (known_system_keys!=10||known_name_keys!=1||known_userdic_keys!=1) { free(section); dicset_profile_free(profile); return -1; }
     free(section); dicset_profile_free(profile); (void)sid; return 0;
 }
 static const char *type_name(uint32_t type)
@@ -1131,7 +1134,9 @@ static int aux_command_allowed(const uint32_t *v,uint32_t ni,uint32_t ns)
     uint32_t cmd=v[2];
     if (cmd==0x04200005u || cmd==0x04200006u)
         return readonly_style_query_shape(v,ni,ns);
-    if (cmd==0x04200003u) return ni==5 && ns>=2;
+    /* Complete GetProperty envelope only: the final integer is the request's
+     * own key count (ns-1), not an observed product count, token, or section. */
+    if (cmd==0x04200003u) return ni==5 && ns>=2 && v[0]==ni && v[1]==ns && v[4]==ns-1;
     if ((cmd&0xffff0000u)==0x01900000u)
         return ((cmd&0xffffu)>=1 && (cmd&0xffffu)<=17) || (cmd&0xffffu)==19;
     if (cmd==0xff200000u) return ni==7 && ns==0 && v[0]==ni && v[1]==ns;
@@ -1191,9 +1196,9 @@ static int aux_get(const wire_message *m, int saving)
     uint32_t out_ni=0,out_ns=0; IMAuxDrawCallbackStruct *reply=NULL;
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
-    uint16_t *profile_allocations[23]={0}; unsigned profile_emitted=0;
+    uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
-    uint16_t *edict_allocations[60]={0}; unsigned edict_emitted=0;
+    uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
     /* The installed native dictionary route is authorized by its own explicit
      * argv capability and the pinned native store, never by fresh attestation.
      * Its dedicated route is strict: a PropertyAux index/command or an unknown
@@ -1250,8 +1255,6 @@ static int aux_get(const wire_message *m, int saving)
         } else goto done;
     } else if (!aux_command_allowed(integers,ni,ns)) goto done;
     if (aux_wire_decode(m->data,m->length,&index,&ni,&input,&ns)<0) goto done;
-    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14 &&
-        (ni!=5 || ns!=24 || integers[0]!=5 || integers[1]!=24 || integers[4]!=23)) { result=-3; goto done; }
     if (saving==2) {
         if (!native_save_payload_allowed(index,integers,ni,input,ns)) goto done;
     } else if (saving && integers[2]==0x04200004) {
@@ -1272,7 +1275,7 @@ static int aux_get(const wire_message *m, int saving)
             texts[i].text.utf_chars=storage[i];
         }
     }
-    if (readonly_style_query_shape(integers,ni,ns)) {
+    if (!saving && (integers[2]==0x04200003u || readonly_style_query_shape(integers,ni,ns))) {
         if (host_readonly_begin(integers[2])<0) { result=-2; goto done; }
         guard=1;
     }
@@ -1316,14 +1319,17 @@ static int aux_get(const wire_message *m, int saving)
         output_values[i].length=(uint32_t)t->char_length;
         output_values[i].units=(uint16_t *)t->text.utf_chars;
     }
-    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni>=4 && integers[2]==0x04200003 && integers[3]>=5 && integers[3]<=14) {
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
+        profile_allocations=calloc(ns?ns:1,sizeof(*profile_allocations));
+        if (!profile_allocations) { result=-2; goto done; }
         if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
-        if (edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; goto done; }
+        edict_allocations=calloc(ns?ns:1,sizeof(*edict_allocations));
+        if (!edict_allocations || edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; goto done; }
     }
     if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
@@ -1394,9 +1400,11 @@ static int aux_get(const wire_message *m, int saving)
 done:
     if (saving==1 && attempted && result<0) save_unknown=1;
     if (called) host_aux_get_done(m->session);
-    for (size_t i=0;i<23;++i) free(profile_allocations[i]);
+    for (size_t i=0;i<profile_emitted;++i) free(profile_allocations[i]);
+    free(profile_allocations);
     for (size_t i=0;i<2;++i) free(bitmask_allocations[i]);
-    for (size_t i=0;i<60;++i) free(edict_allocations[i]);
+    for (size_t i=0;i<edict_emitted;++i) free(edict_allocations[i]);
+    free(edict_allocations);
     if (guard && host_readonly_end()<0) result=-2;
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);
