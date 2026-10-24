@@ -1,5 +1,306 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 最新の利用者確認とマーク修正
+
+- 利用者より最新版の実環境動作は「OK動いた」と報告あり。
+- 表示用例マークを `▶`（U+25B6）へ訂正。電子辞典マークは `＞`（U+FF1E）、両方なら `▶＞`。電子辞典接続・新bit追加は今回は行わず次段仕様として記録。
+- この表示字形修正は表示用commentのみ。text／commit／wire comment／bit metadata／1500ms初回待機／表示後即時更新／窓幅・太字挙動は変更しない。
+
+## 2026-10-21 表示後の用例即時更新・窓幅縮小（隔離検証対象）
+
+- 利用者指定: 初回表示の1500ms静止は維持し、表示済み窓の用例更新は待機なし。候補句headingだけbold、窓幅560→280／最小幅360→180、高さ420／最小220を保持する。
+- 用例なしは直前本文保持、close／commit／cancel／focus境界で即閉じ、stale返信抑止、heartbeatによる無意味なredisplay禁止を維持する。辞典本番接続は対象外。
+- 利用者は以前の実KWin版で横配置等の動作を確認済み（下記履歴）。この縮小幅・即時更新を含む今回変更の実KWin/native Wayland受入は未確認。利用者の手動確認待ち。
+- 初回は1500ms静止後にGETして表示する。初回ENSURE_DETAILを送信・完了しただけでは即時化せず、表示済み窓の更新だけ待機なしでGETする。close後の新変換も初回扱いで1500ms待つ。viewerは280x420／最小180x220、heading labelだけbold、PlainTextとwrapを維持。
+- 最終Docker Debug／Release CTest **各47/47 PASS**、自動delay／heartbeat各5回PASS、Python **215件・2skip PASS**。stale fixtureのcommit-hide timeout計測開始点をcommit要求時点に合わせて修正し、assertionは維持。
+- Release viewer/window／acceptance／placement／private DBusの対象6件PASS。長いheading・辞典名でも幅280を保持する回帰を追加。
+- 実LE checker `/var/tmp/atok-detail-immediate-real-green-20261021-02` PASS。実LE→隔離Fcitx→Qt X11の初回表示・表示後更新・commit/cancel/store保持。実KWin/native Waylandは未確認。
+- 独立RED証跡 `/tmp/opencode/atok-detail-immediate-20261021-01/red.log`、`red-timing.log`。実LE本番辞典接続は対象外。
+- 未commit／未push／host未導入。`D AGENTS.md` と `docs/.gui-trial.md.swp` は既存状態のまま保持する。
+
+## 2026-10-21 自動表示と用例マーク（最終仕様・隔離検証完了）
+
+- 利用者の追加指示により、当初の1秒固定を取りやめ、純正GTKの**選択静止1500ms**に合わせた。
+  GTK内のtimer自体はFcitxから利用できないため、同じ待ち時間をFcitxのmonotonic timerへ引き継ぐ。
+  初回も別用例への更新も1500ms。新入力で再計時、用例なしは直前本文を保持、終了境界では即閉じる。
+  hover350msは公開Fcitx APIに通知がなく未対応。窓reset1000msを表示待ちや終了猶予へ転用しない。
+- readonly GET_DETAIL17は不変。別の固定ENSURE_DETAIL18（schema1＋期待ordinal）で
+  BasicAux evt14の用例表示状態を準備し、静止時間満了時にcacheを読む。End自動注入なし。
+  通常role・focus・候補可視・選択一致を検査し、任意AUXは受け付けない。異常COMMIT/FORWARDは抑止して用例をfail-closed。
+- 用例ありはBasicAux pageのHomonymID非zeroで判定し、候補注釈の右側へ `>` を表示する。
+  signed負のopaque IDも有効。候補text／wire commentsは不変、Snapshot末尾拡張の構造化bitだけで表示する。
+  旧Snapshot受信は可能だが旧clientは拡張を拒否するため、**addon／workerを同じ版へ更新**する。
+  電子辞典だけの有無GETはLE追加通信を伴うため、本番辞典接続と一緒に次段で扱い、今回は推測マークを付けない。
+- 親の最終独立検証: CTest47/47、Python215件（2skip）、adapter通常＋ASan/UBSan、32bit worker build、
+  異常出力抑止のdispatch ASan/UBSan、Release build＋private sway／bus横配置wireがPASS。
+  `/var/tmp/atok-detail-auto-marker-parent-green-20261021-01/result.json` は
+  End無し1500ms表示・更新、ensure前の候補別metadata、用例なし保持、Space改ページ、確定／取消し／focus離脱、
+  uninstall後のstore保持までPASS。実KWin／native Waylandの今回の自動表示受入とは区別する。
+- 開発証跡 `/var/tmp/atok-detail-auto-parent-20261021-01/`、解析は
+  `/var/tmp/atok-detail-auto-analysis-20261021-01/` と `/var/tmp/atok-detail-availability-analysis-20261021-01/`。
+  未commit・未push・ホスト未導入。実機は同版bundleへ更新後、通常ログアウト／ログインが必要。
+  viewer設定OFF／ONだけではworkerが更新されない。`fcitx5 -r` は使わない。
+  [実機確認](detail-window-desktop-test.md) の手順で利用者が確認する。履歴整理は電子辞典接続後へ保留中。
+
+## 候補選択後の自動表示：初期REDと途中のblocker（後続作業で解消）
+
+- 利用者は自動横配置 `f5ddd25` の実機動作を確認。「OK動いた」。履歴整理は電子辞典接続まで保留する。
+- 今回はEnd不要の自動表示を依頼。初回も、別の用例あり候補への本文更新も、選択後1秒静止してから行う。
+  用例なしで直前本文を保持すること、候補終了／確定／取消し／focus喪失で閉じることは維持する。
+  用例・電子辞典あり候補の右端マークも、確かな候補別metadataを取得できる場合は付ける。
+- 親が `test_detail_lifetime_engine --auto-delay` を追加し、旧実装の即時表示をRED確認。
+  `check_installed_detail.py --automatic` も追加し、旧addon＋実LEではEnd無し初回表示がtimeoutするREDを確認。
+  証跡は `/var/tmp/atok-detail-auto-parent-20261021-01/` と `/var/tmp/atok-detail-auto-real-red-20261021-02/`。
+  real-red-01は外部資産path指定誤りの環境障害であり、機能REDではない。
+- timer／表示の実装・回帰はcoder、LE側の非toggle取得要求と候補属性の解析はdisassemblerに委譲中。
+  タイマーからEndを注入しない。readonly GET_DETAILを副作用付き要求に変更しない。
+  Fcitxの公開候補APIはpointer hover通知を持たないため、LEが実際に選択した候補と見かけのhoverを区別する。
+  実ホーム・ホストKWin／Fcitx設定は操作しない。未commit・未push。
+- coderがFcitx側の1秒timerを実装。親の初回／更新／600ms後の再操作による再計時／heartbeat回帰は各5回PASS。
+  親の最終 `feature-timing-final.log` は47/47成功。旧即時取得前提のfixtureも別coderが調整し、
+  mock受信markerでin-flight reply取消とtimer待機中取消を区別して検証するよう強化した。
+- **ただし実LEのEnd無し初回表示は未達**。timerだけ変更した中間版も
+  `/var/tmp/atok-detail-auto-timeronly-red-20261021-01/result.json` で表示timeout。
+  cacheを読むGET_DETAILだけでは初回本文が得られない。製品側の安全な自動取得操作を解析する必要がある。
+  `>` の属性判定も未完了で、現時点では追加していない。合成47件成功を製品の自動表示完成と扱わない。
+- この中間変更は導入用ではない。disassemblerの非toggle取得操作の根拠が得られたら、まず実LEの診断で
+  COMMIT／FORWARDなし・選択不変を確認し、狭い要求として実装をcoderへ委譲する。
+  readonly GET_DETAILや既存IPCの権限を緩めず、親 `--automatic` の実LE GREENまで完了としない。
+
+## 2026-10-21 横配置の自動管理（隔離検証完了）
+
+- 利用者は再インストール後に右上固定へ戻る点を報告。現仕様では一時KWin scriptの手動load/runと
+  120秒で停止することを説明したところ、横配置を普段使いへ移し、手動操作をなくすことを依頼した。
+  「実験終了して固定配置」ではなく「自動で横配置」が意図であると確認済み。
+- 既存の一時probe／安全deadline／試験手順はマルチモニター検証用に保持する。
+  自動管理は横配置対応layer viewerだけで行い、KWin設定やログイン時自動起動設定は書き換えない。
+  単一画面限定、複数画面・曖昧な座標・期限切れで固定配置へ戻る方針は不変。
+- 親の契約RED→coder実装→親独立検証を完了。有限寿命の既存scriptを埋込resourceから一時ファイルへ出し、
+  同一UIDのKWin unique ownerへ非同期load/runする。約100秒で自分のscriptをunloadし、削除確認後に更新する。
+  受信endpoint登録成功＋native Wayland layer backendの時だけ起動する。別窓設定OFFによるhelper終了時は清掃を送信する。
+  viewer起動時の `ATOK_DETAIL_KWIN_AUTOSTART=0` は手動probe用opt-out。feature build自体のopt-inは従来どおり。
+- 親reviewでunload拒否後の復帰停止、stop/start時の同owner再開不能をRED確認し、coderが修正。
+  失敗時の一時ファイル回収も補正した。最終独立CTest44/44、Python215件（2skip）、通常Qt39/39、
+  private DBusで125秒の実時間継続、短縮timerの更新拒否回復・停止再開・KWin遅延起動／名前再取得がPASS。
+  Release buildとprivate sway／DBusの横配置wire・privacy回帰もPASS。
+  full CTestの並行回帰時に既存 `detail_lifetime_lookup` のcommit-hide待ちが1回失敗し、同じbinaryの直列再試験は44/44成功。
+- 証跡 `/var/tmp/atok-detail-placement-managed-parent-20261021-01/`。未commit・未push・ホスト未導入。
+  実KWinの自動load／100秒更新は未確認。新bundle導入後は別窓OFF適用→数秒→ON、または通常再ログインでviewerを切り替え、
+  手動scriptなしで表示・2分超の継続・終了／focusを利用者が確認する。既知の旧手動probeは初回だけunloadする。
+  終了時のDBus清掃はbest-effortで、異常終了時も実行中scriptは120秒deadlineで停止するがobjectの即時消滅は保証しない。
+  旧ownerの遅延replyを新ownerへ適用しないepoch検査は実装済みだが、全通信raceの専用試験は未網羅。
+  1秒自動表示／電子辞典接続／候補注釈の取得タイミングは今回範囲外。
+
+## 2026-10-21 用例を別窓へ一本化（候補注釈を保持）
+
+- 利用者が改ページ修正 `522e9b7` の実環境での解消を確認。
+  続いて「別窓へ一本化→候補選択1秒後に自動表示→電子辞典接続」の順序を指定し、今回は一本化だけを依頼した。
+  候補注釈もEndを押すまで見えず、有無を事前に分からないという使い勝手の問題は別途対応する。
+- `atok_adapter_comment()` の同音語による上書きだけを削除し、本来のpage候補注釈を常に返す。
+  用例cache／GET_DETAIL／別窓／End開始／ページ移動中の保持／終了境界は変更していない。
+  別窓OFF・未build・起動失敗時も用例を候補コメントへ戻さない。本来の候補注釈は維持する。
+- 親がadapterの新契約REDと実LEの重複表示検査REDを確認し、coder実装後に独立GREENを確認。
+  adapter通常・ASan/UBSan、readonly C suite、横配置feature CTest43/43、Python212件（2skip）がPASS。
+  private実LE→Fcitx→Qt(X11)も、候補コメントに用例が混ざらないこと、別窓の本文更新、
+  Space改ページ往復、End切替、確定／取消し／focus喪失がPASS。
+- 証跡 `/var/tmp/atok-detail-unify-parent-20261021-01/` と
+  `/var/tmp/atok-detail-unify-parent-{red,green}-20261021-01/`。
+  未commit・未push・ホスト未導入。実KWinでの一本化後の追試は未実施。
+  新bundle導入後は通常ログアウト／ログインでworker更新（設定OFF／ONだけでは不可、`fcitx5 -r` 不使用）。
+  具体的な追試は `docs/detail-window-adjacent-trial.md` 冒頭。
+
+## 2026-10-21 横配置の実機結果とページ切替の不具合（調査中）
+
+- 利用者が候補窓横への表示、右端で左へ切替／下端補正、確定／取消し／別アプリ移動時の終了と入力継続をOKと報告。
+  同一ページ内の用例保持は動くが、候補ページを切り替えると最後の用例で更新が止まり、
+  Fcitx候補側の用例も消え、Endでも再表示しないと報告。全体受入完了ではない。入力先frontendは未確認。
+- `atok_adapter.c` はページ更新で `clear_homonyms()` を呼び、本文とhomonym_visibleを両方消している。
+  共通の用例状態に関係する可能性があるが、製品の通知順序をまだ観測できておらず原因未確定。
+  古い本文を別候補へ誤対応させるようなcache保持修正は行っていない。
+- 親が `tests/probe/check_installed_detail.py` にPageDown→PageUp→既知の用例あり候補への復帰検査を追加。
+  実行証跡 `/var/tmp/atok-detail-pagination-parent-red-20261021-01/`。ホスト `/tmp` が100%で、
+  Docker execがrunc一時ファイル作成時に `no space left on device` となり、入力試験前に中断。
+  これは不具合のRED再現ではなく環境障害。試験用コンテナは終了済み。既存一時ファイルの削除はしていない。
+- 次は `/tmp` の空きを利用者が確保した後、fresh store／network none／製品read-onlyの同じ隔離試験を
+  新しい証跡directoryで再実行し、ページ切替時のsnapshot／用例応答を確認する。
+  実装修正は原因を契約化したREDを作ってcoderへ委譲。横配置やfocus終了条件は変更しない。
+- 利用者がページ送りは **Space連打** と補足。親の再現試験もSpaceを1回ずつ送り、
+  選択変化を待ちながら次ページへ進むよう修正した。PageDown／Lookup経路の再現とは区別する。
+  補足後もホスト `/tmp` は100%であり、再実行は保留中。
+- 続報: 利用者が完了・main統合済み開発データの削除または `/var/tmp` 利用を許可。
+  親は削除せず、古い検証2directoryを `/var/tmp/atok-tmp-archive-20261021-01/` へ退避。
+  全通常ファイルのSHA256とsymlink先を前後照合し、元パスにはsymlinkを残した。稼働containerのmountと非重複。
+  約578MiBの空きができ、再現試験を `/var/tmp/atok-detail-pagination-parent-red-20261021-02/` で再実行。
+  Spaceで次ページ→PageUp→ordinal1へ戻ってもDetailReplyがkind1へ復帰せず、真のREDを確認した。
+  実装はcoderへ委譲中。先の「環境障害で未再現」は01実行時の経緯として残す。
+- 修正と親独立検証が完了。ページ更新では用例cacheを保持し、現候補との完全一致でのみ読取り。
+  明示hide／commit／preedit完了／focus喪失／破棄では消す。Engine・viewer・横配置・IPCは変更していない。
+  親fresh workerによる実LE→Fcitx→Qt(X11)試験で、Space改ページ往復、既知用例への復帰、
+  End2回切替後のfresh replyと本文画像一致、確定／取消し／focus喪失終了、隔離store保持がPASS。
+  native C回帰とASan/UBSan（worker fixtureはdetect_leaks=1）、CTest43/43、Python212件（2skip）もPASS。
+- 実KWinの追試は未実施。今回はworkerの修正で、viewer設定のOFF／ONだけでは新workerに切り替わらない。
+  利用者が新bundleを再build／導入し、通常ログアウト／ログイン後にSpace改ページ往復とEndを確認する。
+  手動 `fcitx5 -r` は使わない。追試手順は `docs/detail-window-adjacent-trial.md` 末尾。
+
+## 2026-10-20 単一画面での候補窓横配置の試験実装
+
+- 実機報告 `4a72bdf` を取り込んだ。同じwindowId=2のx往復と、End後の79x274→459x304、
+  Enter後のhidden／removedを確認。窓の役割の断定や各中間矩形の実描画の証明ではない。
+- 利用者は任意有効化の横配置実装を了承。VMでは複数モニターを確認できないとの制約あり。
+  初版は単一画面に限定し、複数画面は固定配置へ戻す。複数画面対応の実装・実機受入は別課題。
+- 方針: 明示ビルドoption＋一時KWin script。geometryだけをsession busへ渡し、
+  viewer側でKWinのbus owner／UIDを確認し、受信側の単調時計で1500msのleaseを管理する。
+  右隣→左隣、上下は画面内へ補正、曖昧・無効・期限切れ・収まらない場合は従来の右上固定へ戻す。
+  座標受信は表示／非表示や本文・世代を操作しない。focus方針と確定／取消し／focus喪失の終了条件も不変。
+- 親がpolicy／source／実Wayland wireのREDを作成し、実装をcoderへ委譲。
+  実機操作・設定変更・パッケージ導入は利用者手動。コンテナのprivate swayとprivate D-Busでの成功を
+  実KWin／実GUI入力の成功と扱わない。候補コメントの二重表示解消も今回の範囲外。
+- 実装と親独立検証が完了。通常Qt CTest39/39、layer40/40、横配置43/43、Python212件成功
+  （Nodeなしで2件skip、両Node mockは専用imageで別途成功）。private bus＋swayの実wire試験、
+  Release／診断既定ONのbuild・wire・trace privacyも成功。実KWinの横配置はまだ未確認。
+- 壁時計の後退・凍結で監視が延長しないよう120秒の独立QTimer deadlineを使用。
+  診断は匿名window_id、候補矩形、work area、viewer寸法、marginを記録し、本文は出さない。
+- 次は利用者が `docs/detail-window-adjacent-trial.md` に沿って新版bundleを導入し、
+  用例別窓設定をOFF適用→数秒待つ→ON適用して新viewerへ切替、一時scriptをloadして単一画面で確認する。
+  入力先アプリのnative Wayland／XWaylandは別々に確認し、終了後にscriptをunloadする。
+  `fcitx5 -r` は使わない。ホストへの導入・設定変更は本作業では行っていない。
+
+## 2026-10-20 KWin実機報告の取込とprobe v2
+
+- `origin/report/kwin-candidate-geometry-20261020` の `36ec2ac` をfast-forwardで取り込んだ。
+  実機でEndによる用例表示と79x274→459x304、Enter確定とhidden／removedが時刻対応した。
+  inputMethod窓の座標取得は観測できたが、候補／用例の窓構成とx=820↔846の理由は未確定。
+- 追加probeは実行内だけの窓連番 `windowId` と開始からの `elapsedMs` を導入したschema 2。
+  IDはATOKの識別情報ではなく、複数窓の混在と同一窓の矩形変化を区別するためのもの。
+  揺れは補正しない。横配置・コメント抑制・実GUI操作は今回の実装範囲外。
+- 親独立検証でsyntax check／Node mock／専用12件PASS。既存Pythonは209件成功（Nodeなしで1件skip、
+  そのmockは専用imageで別途PASS）、layer版の新規buildとCTest 40/40 PASS。新版の実KWin試験は未実施。
+  経過時間は壁時計の差分を非負・非減少に補正した値で、厳密な単調時計の計測値ではない。
+- 次の実機確認は旧scriptをunload後に新版をloadし、schema 2であることを確認して採取する。
+  `docs/kwin-candidate-geometry-probe.md` を参照。実機操作は引き続き利用者手動。
+
+## 2026-10-20 KWin候補窓座標の一時probe初版追加時の記録
+
+- 利用者から、KWin実機で座標取得を試すためのprobe追加とcommitを依頼された。
+  現在の作業ブランチは `feature/homonym-detail-window`。mainの不具合修正とは分離する。
+- 対象はKWin 6の公開スクリプトAPI。inputMethod窓の矩形／表示状態だけを一時観測し、
+  候補本文・アプリタイトル・他アプリの一覧は記録しない。窓移動・focus変更・常設設定変更はしない。
+  inputMethodだけでFcitx候補と断定せず、利用者の操作時刻との対応で識別可否を判断する。
+- 親RED→coder実装→親独立試験で、専用Dockerの12件とNode mockがPASS。
+  既存Python回帰209件成功（Nodeなし環境ではmockの1件skip、専用imageで別途検証済み）、CTest 34/34 PASS。
+- `tools/probe/kwin_candidate_geometry.js` を一時loadして使用する。
+  自動停止120秒・512イベント上限・32窓上限、信号切断、既存窓／新規窓／破棄の監視と重複抑制を実装。
+  手順は `docs/kwin-candidate-geometry-probe.md`。再インストール／Fcitx再起動は不要、最後にscriptをunloadする。
+  窓ごとの識別番号はなく、複数の入力メソッド窓が同時に存在する場合はログの対応に限界がある。
+  初版追加時点では実KWinで座標が取れるか未確認だった。その後の実機報告と追加probeは上記を参照。
+
+## 2026-10-20 layer版の実機表示報告・候補窓横配置の調査
+
+- 利用者は通常版で消失が続く一方、layer版は表示できたと報告。layer方式を採用する方向。
+  全入力経路の受入完了とは扱わない。候補窓横配置と候補コメントの二重表示解消を希望。
+- KWin公開ソース上では任意スクリプトの `workspace.windowList()`／`inputMethod`／
+  `frameGeometry`／変更通知を使う連携に実現可能性あり。詳細は `docs/detail-window-kwin-placement.md`。
+  次は利用者による一時的な読み取りprobeで対象候補窓を識別できるかを確認する。
+  実機probe・横配置・コメント抑制は未実装。KWin設定やスクリプトの自動変更はしていない。
+
+## 2026-10-20 用例窓の非フォーカス化修正試行（隔離検証PASS・実KWin未確認）
+
+- VM実測の「display直後のWayland deactivateで窓が消える」に対し、表示中の無条件
+  `show(); raise();` を除去（初回／close後の再表示のみ `show()`）し、実験option
+  `ATOK_DETAIL_LAYER_SHELL=ON` のviewerだけnative Waylandでlayer-shell
+  （LayerTop／KeyboardInteractivityNone／activateOnShow=false／exclusiveZone 0）を使う実装した。
+  compositorが `zwlr_layer_shell_v1` をadvertiseしない場合は窓を出さないfail-closed。
+  既定ビルド・X11・Engine／worker／IPCの挙動仕様は不変。deactivate無視の隠蔽はしていない。
+- viewerにも `component=viewer` のmetadata-only診断を追加（backend分類、display／show／hide、
+  activation／focus系、identity数値のみ。既定OFF、診断ビルドで既定ON）。
+- 親独立検証: CTest 通常39/39・layer ON 40/40・layer ON／診断既定ON 40/40、Python 202件、
+  実LE→Fcitx→Qt(X11)受入PASS（`/var/tmp/atok-detail-wayland-passive-parent-gui-20261020-01/`）。
+  headless swayでlayer role・keyboard_interactivity=0をプロトコルレベルで確認（KWinではない）。
+- 実機手順と制約は `docs/detail-window-wayland-trial.md`。実KWin／native Waylandでのfocus保持は
+  未確認で、利用者の手動確認が必要。layer版のruntimeには `liblayershellqtinterface6` が要るため
+  導入は利用者承認事項。ホスト未導入・未push。
+
+## 2026-10-20 VM診断既定ON bundle・focus喪失の実測
+
+- VMのFcitxはKWin配下から起動され、手動起動したFcitxではATOKが有効化できなかったとの報告。
+  よって環境変数による一時起動ではなく、診断用addonをビルド時既定ONにした。
+- `ATOK_BUILD_TRACE_DETAIL=1` がbundle buildで `ATOK_FCITX_TRACE_DETAIL_DEFAULT=ON` を指定する。
+  通常のCMake／bundle buildは既定OFFのまま。診断対象は用例窓のengine／bridge metadataで、本文・入力文字・
+  キー列・パスは記録しない。Fcitx全体のdebug loggingをONにするものではない。
+- 用例窓診断を有効にすると、同じ `ATOK detail` prefixで `component=lifecycle` の
+  activate／deactivate／reset／destroyとInputContext状態も記録する。通常ビルドでは
+  `ATOK_FCITX_TRACE_DETAIL=1` が両方を有効化し、`ATOK_FCITX_TRACE_LIFECYCLE=1` は
+  lifecycleだけの独立opt-inとして残す。どちらも無指定なら通常ビルドは全trace OFF。
+- Docker通常／診断buildの独立CTestは各34/34 PASS。Qt込みRelease bundleもbuild済み。
+  利用者承認で72ファイルを撤去・再導入し、利用者の再ログイン後にlifecycle診断を確認した。
+  addon SHA256 `6c766381b46ef62ee2f385b19226bcc28047d3634f13a7461d68c8a85f7c4e6d`。
+- 11:53:53.291のdisplay直後、同53.306にWaylandのdeactivate（focus=0、busy=0）を受けhide。
+  後続destroyはtracked=0で、追跡中contextの破棄・再作成とは断定しない。入力モード値は未採取。
+  詳細はREPORT末尾。KWin起動方式・自動起動・Fcitx profileは変更していない。
+
+## 2026-10-20 VM報告に基づく用例窓の表示寿命修正（隔離GUI受入PASS・未commit）
+
+- `origin/report/vm-feedback-20261018` をfetchし、`c535056` のEnd後に別窓が一瞬で消える実機報告を確認。
+  reportブランチのmerge／checkoutはしていない。作業HEADは `bfe1035`。
+- 利用者は表示寿命の修正と、再現時に理由を追える診断追加を承認。
+  一度出した本文は候補移動中も維持し、有効な新用例だけに差し替える。用例なしは直前の本文を保持する。
+  候補窓終了・確定／取消し・focus喪失・reset等で閉じる。古いreplyの破棄・安全検査は維持する。
+- 親が `test_detail_engine --lifetime` を追加し、kind0で既存本文を消すREDを確認、coderへ実装修正を委譲した。
+  実LE／実Qtのprobeも「対象」→「対照」→「大正」（用例なし）→「対称」の本文更新／保持を検査するよう拡張。
+  旧Release bundleで `candidate without detail must retain previous window` のREDを独立確認した。
+  旧版での失敗記録: `/var/tmp/atok-detail-lifetime-parent-red-gui-20261020-01/`。
+- ホスト導入・実GUI操作・既存設定変更は行わない。実KWin／native Wayland／XWaylandの再確認は利用者が行う。
+  既存の `D AGENTS.md`／swapは引き続き保持。今回の修正は未commit。
+- 最終実装は取得無効化 `clearDetailFetch()` と終了境界 `hideDetail(reason)` を分離。
+  visible=falseだけでなく空の候補一覧もcloseとし、GetDetail内の自session snapshotも終了判定する。
+  旧返信・他session snapshotから復活させない。helper／protocol異常は従来どおり機能だけfail-closed。
+- `ATOK_FCITX_TRACE_DETAIL=1` の時だけEngineのdisplay／retain／hide／stale理由と、BridgeのHUP／送信失敗等を記録。
+  本文・見出し・入力文字・キー列・パスは出さない。既定OFF。手動手順は `docs/detail-window-desktop-test.md`。
+- 親の最終独立full CTest **37/37 PASS（39.47s）**、Python **202/202**、readonly C suite PASS。
+  最終lifetime／同期化staleも各5回PASS、helper crashのbridge HUP診断と既定OFFを確認。
+  担当のQt OFF **32/32**、ASan／UBSan detail **14/14**（leak検査無効）、反復70/70PASS。
+  親logは `/var/tmp/atok-detail-lifetime-parent-final-20261020-01/`。
+- 最終Release配布物 **`/var/tmp/atok-detail-lifetime-parent-bundle-20261020-02/`**、addon SHA256
+  `1e0ff816c38f17a2ef7667928c822b6d3c67e70d3a1777478f7c9c61de27bf97`。
+  viewer／workerは前版と同じhash。最終の実GUI受入は `/var/tmp/atok-detail-lifetime-parent-gui-20261020-02/` に保存。
+  初回kind0で非表示、対象／対照の更新、大正kind0で対照の実画像同一保持、対称への更新、focus保持、
+  commit／cancel／focus lossで非表示、uninstall後store保持をすべてPASSした。
+  表示経路はprivate Xvfb/openbox＋GTK2 XIM。実VMでEnd直後に消えた全因果の特定やWayland成功とは扱わない。
+- 中間のfull37件中2件FAILと旧stale fixtureのタイミング依存もREPORTへ記録して保存済み。
+  stale fixtureはpipe同期へ変更し、新入力の受理後にだけ旧replyを返す。旧bfeソースでも10/10PASSを確認した。
+
+## 2026-10-20 用例窓の配布・Fcitx設定接続（隔離GUI受入PASS・未commit）
+
+- 利用者の依頼は「まず用例ウインドウを実機で動かせるところまで」。同音語・手動Endを対象に限定し、
+  電子辞典／省入力修正は触らない。ホスト導入や実デスクトップ操作は行わない。
+- `ShowExampleWindow`（既定false、日本語labelあり）をFcitxの標準アドオン設定へ追加。
+  有効時はCMakeの `${libdir}/atokx3/atok-detail-viewer` を安全検査して起動、idle時の無効化で閉じる。
+  従来の環境変数による開発用明示opt-inは独立して残る。
+- stageへ `--detail-viewer`、installerへ `--build-dir`／helper検出、bundle builderへ
+  `ATOK_BUNDLE_BUILD_DIR`／`ATOK_BUILD_DETAIL_VIEWER=1` を追加。Qtの自動導入はしない。
+  system-root preflightはi386 Qtをx86-64と誤認しないようSONAME／ABIを照合する。
+- viewerのtitle・560x420初期サイズ・最小360x220を追加。WMの×はhideのみとし、次のdisplayで再表示。
+  `Dockerfile.detail --target installed-runtime` から `atok-installed-detail:resolute` を作成済み。
+- 最終の親Debug full CTest **31/31**、親Python **202/202**、readonly C suite PASS。
+  担当のQt OFFは26/26、ASan/UBSanのdetail-engine系8/8（leak検査無効）。
+  実GUI E2Eで見つけたKeyReleaseによるticket破棄とlocal queue待ちで照会を予約し損ねる不具合は修正済み。
+  `--release`／`--release-fast` を追加し、releaseでは世代を変更せず、必要ならone-shot timerで最新状態を再照会する。
+- 最終親Release bundle: **`/var/tmp/atok-detail-installed-parent-bundle-20261020-02/`**。
+  addon SHA256 `9fdf9dfb9b6de727deeb148d4e5ed6f0a95ddd31a32b7c541ef635126ad4e848`、
+  viewer `eba84e3f9537a4f697ea37d700cdf0332eabfa1b75628ab94ad8b1bbd7c16000`、
+  worker `5768b3db6c363f9aea3c157e89ca75ed9b4034f2ab7efa4fb9f1acb0154495f7`。
+  親の独立Debug build／試験logは `/var/tmp/atok-detail-installed-parent-final-20261020-01/`。
+  実GUIの失敗証跡は `/var/tmp/atok-detail-installed-parent-gui-20261020-{01,02,03}/`。
+  -01はinstallerのroot制約で起動前停止。gateは緩めず、以後controller内の `/tmp/opencode` aliasへ
+  私有scratchをbindし、host `/tmp` 満杯を回避。-03には全payloadhexとfailure-screenを保存した。
+- **実GUIの最終受入は -04／-05 の2回ともPASS**（同prefixの新規dir）。
+  実bundleの隔離install→実Fcitx→実LE→実Qt窓で「対照」の本文を表示。表示／ホイール時の入力先focus保持、
+  説明表示でcommitなし、Returnは選択語だけ1回、Escapeで非表示、再表示、uninstall後store保持を確認した。
+  -04の `detail-window.png`／`detail-screen.png` は親が実画素と日本語を確認済み。
+- 実LE→installed Fcitx→実Qtの受入testは `tests/probe/check_installed_detail.py`。
+  手動確認は `docs/detail-window-desktop-test.md`。実KWin/native Wayland/XWaylandは利用者の確認領域。
+  source/test/docsは未commit、HEAD `c681480`、既存 `D AGENTS.md`／swapとrepo build/は保持。
+
 ## 2026-10-20 省入力データの取得調査（修正未実装）
 
 - ユーザーの新依頼は2本: 省入力データで「乗換案内 駅名省入力データ」を追加しても再表示で空になる問題の
@@ -17,6 +318,33 @@
   `ON/OFF,1,basename,`（末尾comma・表示名なし）で、実測Saveの表示名付き4fieldと異なる。
   GUI codec4の受理・名称補完は未検証なので、これもGUI受入前に完成した修正形式とは断定しない。
   Q3〜Q7、純正GUIのこの項目の実クリック、実VM storeは未確認。追加background解析は現在なし。
+
+## 2026-10-20 用例別窓の初期実装
+
+- 別窓は既定無効の試作。`ATOK_FCITX_DETAIL_HELPER` で安全なhelperを明示した場合のみ起動。
+  workerは通常role専用type17／107で表示中の選択候補の同音語用例cacheを返す。LE呼出しなし、
+  旧v3 snapshot/comments不変、旧workerの拒否・helper停止は別窓だけ無効化して入力を継続する。
+- `src/fcitx5/detail_bridge.*` が非同期・有界stdin通信、Engineが入力世代／ticket／ordinalを照合し、
+  DONE前や古い結果を捨てる。入力／確定／取消／focus離脱等でhide。従来の候補コメントは残す。
+- `src/detail/` は限定HTML変換・独立した1秒静止判定model・Qt6 viewer。plain/atokを区別し、
+  全resource読込み／リンク起動を拒否。書式不明を可視化し、世代tombstoneで古い表示を抑止する。
+  Qt6は `ATOK_BUILD_DETAIL_VIEWER=ON` のhelperだけに必要（既定OFF）。本番電子辞典取得・切替と
+  1秒自動取得の接続、hover、実Waylandでの横配置／focus保持は未完了。ホスト導入なし。
+- 親検証: full CTest Qt ON **26/26**、Qt OFF **22/22**、Python **182/182**、readonly C suite PASS。
+  model2 fixtureとworker detail fixtureのASan／UBSan（leak検査有効）PASS。担当のcore ASanは22/22（leak検査無効）。
+  親の実Engine→実Bridge→実Qt viewer（mock worker、offscreen）はbaseline／stale、確定hide／EOF成功を確認。
+- 親の独立worker `/var/tmp/atok-detail-real-parent-20261020-01/worker/atok-worker`、SHA256
+  `1f4a384969aa288a25566d04b5c349bdcddef46cbb0dc6ab8b7710a1e8648d5c`。
+  実LE fresh storeの `taishou`／Endで同音語本文を取得、snapshot不変・取得時COMMIT/FORWARDなし・focusoutでnoneを確認。
+  証跡は同dir `real-final-01/`。取得済み駅名／単漢字本文の描画と日本語PNGは `cjk-render/`。
+  電子辞典本文の本番通信や、実LE→新別窓の全経路を通した実デスクトップ受入ではない。
+- 親build／CTest: `/var/tmp/atok-detail-parent-build-20261020-01/`（Qt）、
+  `/var/tmp/atok-detail-parent-core-20261020-01/`（Qtなし）。`/tmp` が満杯のため後半は `/var/tmp` 使用。
+  既存証跡は削除せず、新出力dirの0775がhelper安全検査に拒否された際は親が作成したdirだけ0700へ変更した。
+- 利用者の指示により、用例別窓のsource/test/docsと省入力取得の調査文書を別々のcommitに分ける。
+  push／インストールは行っていない。
+  repo `build/`、既存 `D AGENTS.md`／swap、製品・実ホーム・入力設定は変更していない。
+  別窓の次の課題は電子辞典の構造化輸送と経路別GUI受入。
 
 ## 2026-10-20 電子辞典設定の空リスト再表示を修正（最新）
 

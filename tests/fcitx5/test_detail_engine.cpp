@@ -1,0 +1,251 @@
+/* Reuse the existing headless context and socket fixture, not a desktop session. */
+#define main existing_client_test_main
+#include "test_client.cpp"
+#undef main
+
+static void asciiText(Bytes &out, const std::string &s)
+{
+    put(out, s.size());
+    for (unsigned char c : s) { out.push_back(0); out.push_back(c); }
+}
+static Bytes selectedDetailState(bool shown)
+{
+    auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
+                       shown ? 1u : 0u, shown ? 1u : 0u,
+                       shown ? 1u : 0u, 0, shown ? 1u : 0u});
+    asciiText(b, shown ? "a" : "");
+    if (shown) asciiText(b, "a");
+    put(b, shown ? 1 : 0);
+    if (shown) put(b, 0);
+    if (shown) asciiText(b, "ordinary-short-comment");
+    return b;
+}
+static int helperCapture()
+{
+    if (std::getenv("ATOK_TEST_DETAIL_CRASH")) return 0;
+    int fd = open(std::getenv("ATOK_TEST_DETAIL_CAPTURE"), O_WRONLY|O_APPEND|O_CLOEXEC);
+    if (fd < 0) return 2;
+    char data[4096];
+    for (;;) {
+        auto n = read(STDIN_FILENO, data, sizeof(data));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        if (write(fd, data, n) != n) { close(fd); return 3; }
+    }
+    close(fd);
+    return 0;
+}
+int main(int argc, char **argv)
+{
+    if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
+    const bool unsupported = argc > 1 && std::string(argv[1]) == "--unsupported";
+    const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
+    const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
+    const bool configuredOff = argc > 1 && std::string(argv[1]) == "--configured-off";
+    const bool configured = configuredOff || (argc > 1 && std::string(argv[1]) == "--configured");
+    const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
+    const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
+    const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
+    try {
+        int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
+        if(stale) {
+            check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
+            check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
+        }
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,
+                   readyWrite=readyPipe[1],gateRead=gatePipe[0]](int fd) {
+            bool shown = false;
+            unsigned inputCount=0;
+            for (;;) {
+                unsigned char first[4];
+                auto n = recv(fd, first, 4, MSG_PEEK);
+                if (!n) break;
+                if (n < 0 && errno == EINTR) continue;
+                check(n > 0, "mock read");
+                auto q = readFrame(fd);
+                auto type = u32(q.data()+8);
+                if (type == Key) {
+                    ++inputCount;
+                    auto code = u32(q.data()+20);
+                    if (code == 10) {
+                        Bytes commit; asciiText(commit, "a");
+                        writeBytes(fd, response(q, Commit, commit)); shown = false;
+                    } else shown = true;
+                }
+                if (type == GetDetail) {
+                    check(!configuredOff,"disabled installed detail feature must not query worker");
+                    if(stale && inputCount==1) {
+                        char signal='1';
+                        check(write(readyWrite,&signal,1)==1,"signal pending old detail");
+                        check(read(gateRead,&signal,1)==1,"wait for superseding input");
+                    } else if(releaseTest && inputCount==1) usleep(150000);
+                    if (unsupported) {
+                        writeBytes(fd, response(q, Error, integers({1})));
+                        writeBytes(fd, response(q, Done, integers({1})));
+                        continue;
+                    }
+                    bool available=shown && !(lifetime && inputCount==2);
+                    if(lifetime && inputCount==3) usleep(100000);
+                    auto b = integers({1, available ? 1u : 0u, available ? 1u : 0u});
+                    asciiText(b, available ? "a" : ""); asciiText(b, "");
+                    asciiText(b, available ? (lifetime && inputCount==3 ? "detail-replacement" :
+                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "");
+                    writeBytes(fd, response(q, DetailReply, b), true);
+                    // Successful worker transactions include snapshots for every
+                    // live session, not only the requesting ordinary context.
+                    writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
+                }
+                if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
+                writeBytes(fd, response(q, Done, integers({0})));
+            }
+        // The lifetime flow spans two native 1.5 s reservations plus the
+        // replacement transaction, so it needs its own mock-child budget.
+        }, lifetime ? 20u : 5u);
+        std::string capture = mock.directory + "/capture.bin";
+        int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
+        check(file >= 0, "capture open"); close(file);
+        char executable[4096];
+        auto size = readlink("/proc/self/exe", executable, sizeof(executable)-1);
+        check(size > 0, "resolve fixture executable"); executable[size] = 0;
+        setenv("ATOK_FCITX_SOCKET", mock.path.c_str(), 1);
+        setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
+        const char *externalHelper=std::getenv("ATOK_TEST_REAL_DETAIL_HELPER");
+        if(configured) unsetenv("ATOK_FCITX_DETAIL_HELPER");
+        else setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable, 1);
+        std::string configHome=mock.directory+"/config";
+        std::filesystem::create_directory(configHome);
+        setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
+        setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
+        if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
+        {
+            char arg0[]="atok-detail-test", arg1[]="--disable=all";
+            char *args[]={arg0,arg1}; optind=0;
+            fcitx::Instance instance(2,args); instance.initialize();
+            TestContext ic(instance.inputContextManager()); ic.focusIn();
+            auto expectedForwards=[&] {
+                return releaseTest ? ic.forwards.size()==1 && ic.releases.size()==1 && ic.releases[0] &&
+                    ic.forwards[0].sym()==FcitxKey_a : ic.forwards.empty();
+            };
+            Engine engine(&instance);
+            if(configured) {
+                fcitx::RawConfig initial;engine.getConfig()->save(initial);
+                auto option=initial.get("ShowExampleWindow");
+                check(bool(option) && option->value()=="False","installed detail option must exist and default off");
+                if(!configuredOff) {
+                    fcitx::RawConfig enable;enable.setValueByPath("ShowExampleWindow","True");
+                    engine.setConfig(enable);engine.reloadConfig();
+                    fcitx::RawConfig saved;engine.getConfig()->save(saved);
+                    check(saved.get("ShowExampleWindow")->value()=="True","detail config persists without environment override");
+                }
+            }
+            fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+            fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+            engine.activate(entry,activation);
+            int stage=0; uint64_t ready=0; bool injected=false;
+            std::string retainedFrames;
+            auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+                fcitx::now(CLOCK_MONOTONIC)+10000,0,
+                [&](fcitx::EventSourceTime *event,uint64_t now) {
+                    char signal;
+                    if(stale && stage==1 && !injected && read(readyPipe[0],&signal,1)==1) {
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                        engine.keyEvent(entry,key);check(key.accepted(),"input while detail pending");
+                        injected=true;
+                        check(write(gatePipe[1],&signal,1)==1,"release obsolete detail after new input");
+                    }
+                    if(releaseTest && !releaseFast && stage==1 && !injected && now-ready>50000) {
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a),true,321);
+                        engine.keyEvent(entry,key);check(key.accepted(),"release while detail pending");
+                        injected=true;
+                    }
+                    if (!engine.busy()) {
+                        if(lifetime && (stage==3 || stage==4)) {
+                            std::ifstream input(capture,std::ios::binary);
+                            std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                            // Candidate operations reserve the native 1.5 s
+                            // quiet interval before the next detail query is
+                            // issued, so the retention observation must cover
+                            // it before expecting the newer transaction.
+                            if(now-ready<1800000) {
+                                check(bytes.find("hide",retainedFrames.size())==std::string::npos,
+                                    "candidate navigation/empty detail must preserve displayed window");
+                            } else if(stage==3) {
+                                check(bytes==retainedFrames,"empty detail must not replace or hide retained body");
+                                fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_c));
+                                engine.keyEvent(entry,next);check(next.accepted(),"candidate with new detail accepted");
+                                stage=4;ready=now;
+                            } else {
+                                check(bytes.find("detail-replacement")!=std::string::npos,"valid detail must update retained body");
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);stage=2;
+                            }
+                            event->setTime(now+10000);event->setOneShot();return true;
+                        }
+                        if (!stage) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
+                            engine.keyEvent(entry,key); check(key.accepted(),"initial key");
+                            if(releaseFast) {
+                                fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_a),true,321);
+                                engine.keyEvent(entry,release);check(release.accepted(),"queued key release accepted");
+                            }
+                            stage=1; ready=now;
+                        } else if (stage==1) {
+                            std::ifstream input(capture,std::ios::binary);
+                            std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                            if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
+                            bool displayed=bytes.find(stale ? "detail-only-new" : "detail-only")!=std::string::npos;
+                            if (!unsupported && !crash && !configuredOff && !displayed) {
+                                check(now-ready<(stale ? 4500000 : 2500000),"no structured detail delivered to helper");
+                            } else if (now-ready>100000) {
+                                check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
+                                check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
+                                 check(ic.inputPanel().candidateList()->candidate(0).comment().toString()=="ordinary-short-comment",
+                                       "existing candidate comment preserved");
+                                 if(lifetime) {
+                                     retainedFrames=bytes;
+                                     fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                     engine.keyEvent(entry,next);check(next.accepted(),"candidate without detail accepted");
+                                     stage=3;ready=now;
+                                     event->setTime(now+10000);event->setOneShot();return true;
+                                 }
+                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                 engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");
+                                 stage=2; ready=now;
+                            }
+                        } else if (stage==2 && ic.commits.size()==1) {
+                            check(ic.commits[0]=="a","only genuine commit reaches application");
+                            check(expectedForwards(),"only the genuine key release may be forwarded");
+                            if(!unsupported && !crash && !configuredOff) {
+                                std::ifstream input(capture,std::ios::binary);
+                                std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                                if(bytes.rfind("hide")==std::string::npos || bytes.rfind("hide")<=bytes.rfind("detail-only")) {
+                                    check(now-ready<3000000,"commit did not hide detail window");
+                                    event->setTime(now+10000);event->setOneShot();return true;
+                                }
+                            }
+                            if(configured) {
+                                fcitx::RawConfig disable;disable.setValueByPath("ShowExampleWindow","False");
+                                engine.setConfig(disable);engine.reloadConfig();
+                                fcitx::RawConfig saved;engine.getConfig()->save(saved);
+                                check(saved.get("ShowExampleWindow")->value()=="False","detail can be disabled after input");
+                            }
+                            instance.eventLoop().exit(); return true;
+                        }
+                    }
+                    event->setTime(now+10000); event->setOneShot(); return true;
+                });
+            run(instance.eventLoop(),10000000);
+            check(stage==2,"detail lifecycle incomplete");
+        }
+        unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
+        unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
+        unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
+        unsetenv("FCITX_CONFIG_HOME");
+        mock.wait(); unlink(capture.c_str());
+        if(stale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
+        std::cout << "PASS optional detail helper / input isolation\n";
+        return 0;
+    } catch(const std::exception &e) {
+        std::cerr << e.what() << '\n'; return 1;
+    }
+}

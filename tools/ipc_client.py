@@ -60,11 +60,28 @@ def snapshot(data):
     for _ in range(count):
         comment, offset = text(data, offset)
         comments.append(comment)
+    # Optional SNAPSHOT schema 2 trail: one detail u32 per candidate. A schema 1
+    # snapshot ends after comments and has no per-candidate flags.
+    detail_flags = []
+    if offset < len(data):
+        if offset + 8 > len(data):
+            raise ValueError('truncated snapshot schema')
+        schema, flag_count = struct.unpack_from('!2I', data, offset)
+        offset += 8
+        if schema != 2 or flag_count != count:
+            raise ValueError('invalid snapshot detail flags')
+        if offset + 4 * flag_count > len(data):
+            raise ValueError('truncated snapshot detail flags')
+        detail_flags = list(struct.unpack_from('!' + 'I' * flag_count, data, offset))
+        if any(flags & ~1 for flags in detail_flags):
+            raise ValueError('unknown snapshot detail flag bits')
+        offset += 4 * flag_count
     if offset != len(data):
         raise ValueError("trailing snapshot data")
     return dict(focused=focused, visible=visible, total=total, ordinal=ordinal,
                 page_count=count, page_ordinal=page_ordinal, page_start=start,
-                caret=caret, preedit=preedit, candidates=candidates, feedback=feedback, comments=comments)
+                caret=caret, preedit=preedit, candidates=candidates, feedback=feedback,
+                comments=comments, detail_flags=detail_flags)
 
 
 class Client:

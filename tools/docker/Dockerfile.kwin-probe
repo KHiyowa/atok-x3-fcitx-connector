@@ -1,0 +1,24 @@
+# Read-only KWin geometry probe test runtime. This image extends the existing
+# product-free bookworm development image only with Node.js, which is used to
+# execute the mock-workspace lifecycle test. It does not contain KWin, a real
+# desktop session, product binaries, dictionaries, or user data.
+#
+# Build (network is needed only for this development-image dependency):
+#   docker build -f tools/docker/Dockerfile.kwin-probe \
+#     -t atok-kwin-probe-test:bookworm tools/docker
+#
+# Run the probe tests with network disabled, the repository read-only and UID
+# 1000:
+#   docker run --rm --network none -u 1000:1000 \
+#     -v "$PWD:/work:ro" -w /work atok-kwin-probe-test:bookworm \
+#     python3 -m unittest tests.unit.test_kwin_candidate_probe
+FROM atok-x3-test:bookworm
+USER root
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      nodejs; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eux; node --version
+WORKDIR /work
+USER 1000:1000

@@ -14,10 +14,16 @@ if options.working_tree:
 names = subprocess.check_output(command, cwd=root).split(b"\0")
 allowed = {".c", ".cpp", ".h", ".py", ".sh", ".md", ".log", ".json", ".sha256"}
 special = {".gitignore", "Makefile", "CMakeLists.txt", "tools/probe/passwd", "tools/docker/Dockerfile",
-           "tools/docker/fcitx5/Dockerfile", "tools/docker/propertyaux/Dockerfile",
+            "tools/docker/fcitx5/Dockerfile", "tools/docker/Dockerfile.detail",
+            "tools/docker/propertyaux/Dockerfile",
             "tools/docker/propertyaux/diagnostic.Dockerfile", "tools/docker/dicut/Dockerfile",
              "tools/docker/dicut-ui/Dockerfile", "tools/docker/dicut/diagnostic.Dockerfile",
-             "tools/docker/installed-gtk2/Dockerfile",
+             "tools/docker/installed-gtk2/Dockerfile", "tools/docker/Dockerfile.kwin-probe",
+             "tools/probe/kwin_candidate_geometry.js",
+             "tests/probe/test_kwin_candidate_geometry.js",
+              "tools/probe/kwin_detail_placement.js",
+              "src/detail/placement_script.qrc",
+             "tests/probe/test_kwin_detail_placement.js",
             "data/atokx3-addon.conf", "data/atokx3-inputmethod.conf", "data/kana-custom.xkb",
             "data/kana-us-mac.xkb"}
 errors = []

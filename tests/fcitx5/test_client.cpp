@@ -62,7 +62,10 @@ struct Mock {
     std::string directory, path;
     int listener=-1;
     pid_t child=-1;
-    explicit Mock(std::function<void(int)> serve) {
+    // The alarm is a hang guard for the mock child, not a behaviour deadline.
+    // Fixtures whose native-cadence flow needs more wall clock pass a larger
+    // budget explicitly instead of weakening the guard for every test.
+    explicit Mock(std::function<void(int)> serve, unsigned alarmSeconds=5) {
         char temp[]="/tmp/opencode/atok-client-XXXXXX";
         auto *dir=mkdtemp(temp); check(dir, "mkdtemp"); directory=dir; path=directory+"/worker.sock";
         listener=socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0); check(listener>=0, "listen socket");
@@ -71,7 +74,7 @@ struct Mock {
         chmod(path.c_str(),0600); check(listen(listener,1)==0,"listen");
         child=fork(); check(child>=0,"fork");
         if (!child) {
-            alarm(5);
+            alarm(alarmSeconds);
             int peer=accept(listener,nullptr,nullptr);
             try { check(peer>=0,"accept"); serve(peer); ::close(peer); _exit(0); }
             catch (const std::exception &e) { std::cerr << "mock: " << e.what() << '\n'; _exit(1); }
@@ -139,6 +142,53 @@ void protocolTests() {
     check(decoded.state.preedit.utf8=="あ😀", "UTF16 decode");
     check(decoded.state.cursor==3 && decoded.state.preedit.offsets==std::vector<int>({0,3,-1,7}),"caret mapping");
     check(decoded.state.feedback==std::vector<uint32_t>({1,2,2}),"feedback decode");
+    // SNAPSHOT schema 1 still ends after comments; schema 2 appends exactly one
+    // detail flag per candidate. Unknown schema/bits and truncated/count-mismatch
+    // trails are rejected so stale structured metadata cannot be guessed.
+    auto append=[](Bytes &out, const Bytes &value) {
+        out.insert(out.end(),value.begin(),value.end());
+    };
+    Bytes flagBase=integers({1,1,2,1,2,1,0,0});
+    append(flagBase,text({'a'}));
+    append(flagBase,text({'A'})); append(flagBase,text({'B'}));
+    append(flagBase,integers({1,0}));
+    append(flagBase,text({'n'})); append(flagBase,text({}));
+    auto v1=decode(response(q,Snapshot,flagBase));
+    check(v1.state.focused && v1.state.detailFlags.empty(),"schema 1 has no detail flags and first word is focused");
+    Bytes v1FocusedZero=flagBase; v1FocusedZero[3]=0; // First word stays focused=0, not a schema tag.
+    auto v1Zero=decode(response(q,Snapshot,v1FocusedZero));
+    check(!v1Zero.state.focused && v1Zero.state.detailFlags.empty(),"schema 1 focused=0 remains a state bit");
+    Bytes v2=flagBase; append(v2,integers({2,2,1,0}));
+    auto decoded2=decode(response(q,Snapshot,v2));
+    check(decoded2.state.focused && decoded2.state.detailFlags==std::vector<uint32_t>({1,0}),
+          "schema 2 detail flags after an unchanged focused first word");
+    Bytes v2FocusedZero=v1FocusedZero; append(v2FocusedZero,integers({2,2,1,0}));
+    auto decoded2Zero=decode(response(q,Snapshot,v2FocusedZero));
+    check(!decoded2Zero.state.focused && decoded2Zero.state.detailFlags==std::vector<uint32_t>({1,0}),
+          "schema 2 keeps focused=0 distinct from the trailing schema tag");
+    auto rejectsSnapshot=[&](const Bytes &payload) {
+        try { (void)decode(response(q,Snapshot,payload)); return false; }
+        catch (const std::exception &) { return true; }
+    };
+    Bytes badCount=flagBase; append(badCount,integers({2,1,1}));
+    check(rejectsSnapshot(badCount),"detail flag count must equal candidate count");
+    Bytes truncated=flagBase; append(truncated,integers({2,2,1}));
+    check(rejectsSnapshot(truncated),"truncated detail flags must be rejected");
+    Bytes unknownBits=flagBase; append(unknownBits,integers({2,2,1,2}));
+    check(rejectsSnapshot(unknownBits),"reserved detail flag bits must be rejected");
+    Bytes badSchema=flagBase; append(badSchema,integers({3,2,1,0}));
+    check(rejectsSnapshot(badSchema),"unknown snapshot schema must be rejected");
+    Bytes nine=integers({1,1,9,1,9,1,0,0});
+    append(nine,text({'a'}));
+    for (uint16_t i=0;i<9;++i) append(nine,text({uint16_t('a'+i)}));
+    append(nine,integers({1,0}));
+    for (uint16_t i=0;i<9;++i) append(nine,text({uint16_t('n'+i)}));
+    append(nine,integers({2,9}));
+    for (uint32_t i=0;i<9;++i) put(nine,i==0||i==8 ? 1u : 0u);
+    auto nineDecoded=decode(response(q,Snapshot,nine));
+    check(nineDecoded.state.detailFlags.size()==9 && nineDecoded.state.detailFlags[0]==1 &&
+          nineDecoded.state.detailFlags[8]==1 && nineDecoded.state.detailFlags[1]==0,
+          "page_count 9 detail flag boundary");
     auto badFeedback=state(); badFeedback.back()=1; // Split a surrogate pair's decoration.
     bool feedbackRejected=false;
     try { decode(response(q,Snapshot,badFeedback)); } catch (const std::exception &) { feedbackRejected=true; }
@@ -818,6 +868,11 @@ Bytes candidateState(uint32_t start=0, bool visible=true) {
     }
     return data;
 }
+Bytes snapshotWithFlags(Bytes state, std::initializer_list<uint32_t> flags) {
+    put(state,2); put(state,flags.size());
+    for (auto flag : flags) put(state,flag);
+    return state;
+}
 void candidateTest() {
     Mock mock([](int fd) {
         for (unsigned step=0; step<8; ++step) {
@@ -831,7 +886,13 @@ void candidateTest() {
                 usleep(20000);
             }
             if (step==5) writeBytes(fd,response(q,Commit,text({'c'})));
-            writeBytes(fd,response(q,Snapshot,candidateState(step==3 ? 9 : 0,step<5)));
+            if (step==0) {
+                writeBytes(fd,response(q,Snapshot,snapshotWithFlags(candidateState(0,true),
+                    {0,1,0,0,0,1,0,0,0})));
+            } else if (step<=2) {
+                writeBytes(fd,response(q,Snapshot,snapshotWithFlags(candidateState(0,true),
+                    {0,1,0,0,0,1,0,0,0})));
+            } else writeBytes(fd,response(q,Snapshot,candidateState(step==3 ? 9 : 0,step<5)));
             writeBytes(fd,response(q,Done,integers({0})));
         }
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra candidate request");
@@ -856,6 +917,12 @@ void candidateTest() {
                         check(list && list->size()==9 && list->cursorIndex()==1 && list->label(0).toString()=="1",
                               "candidate rendering / label / cursor");
                         check(list->candidate(0).comment().toString()=="note😀","candidate comment Unicode rendering");
+                        check(list->candidate(1).text().toString()=="b" &&
+                              list->candidate(1).comment().toString()=="note😀 ▶",
+                              "flagged candidate keeps text and gains marker");
+                        check(list->candidate(5).comment().toString()=="note😀 ▶","second flagged candidate marker");
+                        check(list->candidate(2).comment().toString()=="note😀",
+                              "unflagged candidate comment stays byte exact (no blanket marker)");
                         check(list->toPageable() && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"first page boundaries");
                         list->candidate(0).select(&other); // A different context must never commit.
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine->keyEvent(entry,key);

@@ -25,6 +25,15 @@ class RepositoryAudit(unittest.TestCase):
         result = self.audit('tools/docker/propertyaux/diagnostic.Dockerfile', b'FROM local-runtime\n')
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_named_detail_dockerfile_is_approved(self):
+        result = self.audit('tools/docker/Dockerfile.detail', b'FROM local-development\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_detail_dockerfile_still_rejects_binary_data(self):
+        result = self.audit('tools/docker/Dockerfile.detail', b'\x7fELF\0fixture')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Binary/archive data', result.stderr)
+
     def test_other_dockerfile_names_are_not_implicitly_approved(self):
         result = self.audit('tools/docker/propertyaux/unapproved.Dockerfile', b'FROM local-runtime\n')
         self.assertNotEqual(result.returncode, 0)
