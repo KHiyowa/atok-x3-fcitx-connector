@@ -7046,3 +7046,19 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - actual Viewerの待機／取消し／期限／再表示テストはfeature OFFでも同じorchestrationへin-process injectionして実行し、親で10回連続成功（`atok-first-show-parent-timer-repeat-20261024-01.log`）。productionにはテスト用entryを公開していない。offscreenの成功は実Wayland surfaceの初回frameを保証するものではない。
 - 初回の親full検証はDebug112/112・224.35秒成功。実装freezeより早くcompileされたobjectが残る可能性をmtimeで確認したため、その結果だけを最終版の根拠にせず、freeze後に全targetの再buildと全CTestを実行し直した。最終結果は **Debug112/112・228.26秒、ASan/UBSan112/112・239.49秒 PASS**（`/tmp/opencode/atok-first-show-parent-debug-final-20261024-01.log`、`atok-first-show-parent-asan-final-20261024-01.log`）。cacheは別々で並行再構成していない。
 - freeze前後確認時のsource／test／tools／data／CMakeの343ファイル集約SHA256は `d8ec32e42d5ba3b0d4acd83aadb64625b449f0ab5e5aaad4564b0d89b8be02bc` で一致（`atok-first-show-parent-inputs-20261024-01.log`）。既存AGENTS削除とswapはコミット対象外として保持。更新・確認・戻し方は既存desktop-testを使い、native Wayland Kate／Konsoleで初回から隣接位置へ出るか、待機中終了で復活しないかを利用者が確認する段階。
+
+### 2026-10-24 利用者の実機確認・page0同音語用例の対応開始
+
+- 利用者が初回ちらつきについて「直った」と確認。XWaylandは約0.8秒の遅延後に右上固定表示されることも確認した。XWaylandの隣接配置や、未報告のアプリ別操作を受入済みとは読み替えない。
+- 変換済み・辞典該当なしの場合は窓が出ずcrashもしないとの報告。純正の最後に表示した辞書を再検索して該当なしメッセージを出す動作は認識しつつ、辞書記憶が未実装の現状では無表示で実用上問題ないと利用者が受容した。今回その動作を変更しない。
+- 利用者から候補一覧を出す前の同音語用例対応を依頼。既存page0調査は津／日本等で電子辞典通知を確認した一方、用例を持つ語の初回Space状態での同音語本文生成を未測定としていた。指定disassemblerへこの点だけの既存結果精査・隔離実測と安全な取得可否の調査を委譲した。親は逆解析を代行せず、native根拠のないordinal捏造やpage認可の撤去は行わない。
+- フル辞書storeで再実測した担当の返信は「page0でfresh同音語groupを取得」と主張したが、保存された `investigation/atok-page0-homonym-analysis-20261024-02/FINDINGS.md` は逆に「page0では通知なし、page presentのpositive controlのみ通知あり」と記述していた。親が矛盾を検出し、成功と解釈せず実装を保留。新しいdisassembler contextへ保存済みJSON／callback logのstep・request対応だけを再検証するよう依頼した。追加の製品実行や既存証跡の書換えは依頼していない。
+- `df` でホスト `/tmp` は7.7GiBのtmpfsが100%使用、空き0、物理disk側は147GiB程度の空きを確認。既存ファイルを削除せず、追加成果は管理外の物理disk側へ置く。担当runのenvironment不備・容量不足による途中失敗も成功扱いしない。
+- 再検証の新証跡は同管理外directoryの `REVIEW.md`。page0の `f1_inj14_p0` はreq12／seq1（worker3.log82〜88行）で、8c電子辞典通知のみ・88100003なし・page生成なし・JSON前後状態不変。88100003はpage presentのreq15／17／27／30だけで確認した。前担当の「page0取得成功」という返信は誤りとして棄却する。ただしこの負例を、未調査のすべてのLE操作に一般化して原理的取得不能とはしない。
+- 次の限定調査として新disassemblerへ、候補一覧や選択を変えずに現在語の用例を得る別の固定AUX／公開LE操作の探索を委譲した。既存evt14の同条件反復は行わず、小さいstatic領域から取得候補を特定する。副作用ある候補循環→復元を勝手に実装すること、state書換え、番号捏造、任意AUXのIPC開放は認めない。根拠のある取得手順が確定するまでworker／FEの実装は保留。
+- 公開AUX調査の結果は管理外 `investigation/atok-page0-homonym-accessor-20261024-01/FINDINGS.md`。GETの用例候補0x88201006は応答provider定義が製品bundle内で見つからず、呼出し側ID供給も必要とのstatic報告。危険なdispatchは実行していない。既存evt14／evt17等は状態操作で、現在の公開surface内でpage0用の有効な取得手順は未発見。これは調査範囲内の結論であり原理的不可能性の証明とはしない。
+- 最後の限定調査として新disassemblerへ、coreの既存getterから現在変換spanのHomonymID／SubIDまたは用例handleを入力不変で取得する経路だけを追うよう依頼。scopeをDicUTや任意語検索へ広げず、固定version下でも型・ABI・寿命・副作用の根拠が不十分なら実装不可として報告を求めた。今回もsource実装・候補循環・内部state強制・未定義GETの実行は依頼していない。
+- 限定core調査の成果は管理外 `investigation/atok-page0-homonym-core-20261024-01/FINDINGS.md`。担当のstatic追跡では、用例getterは明示handleを必要とし、handleはcoreの候補table／用例sortを経たpacket構築で設定される。page0の現在語からID／handleを入力不変で取得する既存getterは調査範囲で未発見。coreのcommand処理は状態操作のためread-only getterとして代用しない。新規runtime probeは0件、既存のpage0負例とpage present正例に照らした判断である。
+- 内部gateの語義やpage0時の実行時値は未測定のまま残っており、担当の強い「ABI上不能」という表現を未調査の全手法に一般化しない。親の到達点は**今回調べた既存手順では、安全な取得経路を確定できず実装保留**。候補生成へ踏み込む別設計が必要で、選択を変えて戻す回避・内部state強制・番号捏造・安全検査撤去を行って機能成功とすることはしない。
+- 今回は調査記録の更新のみ。worker／FE／viewer／IPCの機能変更や機能完成を主張するmockテスト追加はなし、build／GUI受入成功も主張しない。該当なし無表示の受容、音声、候補一覧表示後の既存用例と配置は維持。ホスト導入・設定変更・製品変更・清掃・commit・pushなし。利用者へ制約を報告して次の範囲を確認する。
+- 利用者が「1.0.0では制約にしよう。残件として積んどいて」と承認。候補一覧表示前の同音語用例は1.0.0の既知の制約として受容し、`docs/backlog.md` の **DETAIL-001** に延期登録した。READMEへ制約と当面の操作（候補一覧表示後にEnd）を明記し、HANDOFFにも今回の区切りを追記。対応完了とはせず、再開条件と受入条件を残す。機能実装・version変更・ホスト操作・追加解析は行わない。
