@@ -58,5 +58,30 @@ int main()
     assert(ensureRejects(7, integers({1, 65536})));
     assert(ensureRejects(7, integers({2, 1})));
     assert(ensureRejects(0, integers({1, 1})));
+    auto groupedRequest=encode({GetDetail,7,integers({2})},44);
+    assert(u32(groupedRequest.data()+20)==2);
+    auto grouped=integers({2,1,3});
+    text(grouped,{'B'});text(grouped,{});text(grouped,{'2'});
+    put(grouped,3);
+    for(auto c:{'A','B','C'}) { text(grouped,{uint16_t(c)});text(grouped,{uint16_t(c-'A'+'1')}); }
+    auto groupReply=decode(frame(grouped));
+    assert(groupReply.detail.homonyms.size()==3);
+    assert(groupReply.detail.title.utf8=="B"&&groupReply.detail.body.utf8=="2");
+    assert(groupReply.detail.homonyms[0].title.utf8=="A"&&groupReply.detail.homonyms[2].body.utf8=="3");
+    auto invalidGroup=grouped;invalidGroup.pop_back();assert(rejects(frame(invalidGroup)));
+    auto noneGroup=integers({2,0,0});text(noneGroup,{});text(noneGroup,{});text(noneGroup,{});put(noneGroup,0);
+    assert(decode(frame(noneGroup)).detail.homonyms.empty());
+    auto wrongGroup=integers({2,1,3});text(wrongGroup,{'B'});text(wrongGroup,{});text(wrongGroup,{'2'});
+    put(wrongGroup,1);text(wrongGroup,{'A'});text(wrongGroup,{'1'});
+    assert(rejects(frame(wrongGroup))); // a group must contain the selected entry
+    auto noEntries=integers({2,1,3});text(noEntries,{'B'});text(noEntries,{});text(noEntries,{'2'});put(noEntries,0);
+    assert(rejects(frame(noEntries)));
+    auto manyEntries=noEntries;manyEntries.back()=10;assert(rejects(frame(manyEntries)));
+    auto emptyEntry=integers({2,1,3});text(emptyEntry,{'B'});text(emptyEntry,{});text(emptyEntry,{'2'});
+    put(emptyEntry,1);text(emptyEntry,{'B'});text(emptyEntry,{});assert(rejects(frame(emptyEntry)));
+    auto wrongBody=integers({2,1,3});text(wrongBody,{'B'});text(wrongBody,{});text(wrongBody,{'2'});
+    put(wrongBody,1);text(wrongBody,{'B'});text(wrongBody,{'9'});assert(rejects(frame(wrongBody)));
+    auto staleEmpty=noneGroup;staleEmpty.back()=1;text(staleEmpty,{'B'});text(staleEmpty,{'2'});
+    assert(rejects(frame(staleEmpty)));
     return 0;
 }

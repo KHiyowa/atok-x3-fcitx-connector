@@ -169,11 +169,37 @@ struct DetailBridge::Impl {
         if (t.empty()||b.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
         std::string json="{\"version\":1,\"action\":\"display\",\"token\":\""+std::to_string(gen)+"\",\"identity\":{\"session\":"+
             std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+
-            std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":\"homonym\"},\"format\":\"plain\",\"kind\":\"同音語用例\""+
-            ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語用例\",\"body\":"+b+"}]}";
+            std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":\"homonym\"},\"format\":\"plain\",\"kind\":\"同音語情報\""+
+            ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語情報\",\"body\":"+b+"}]}";
         auto framed=frame(json);
         if (framed.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
         send(std::move(framed));
+    }
+    void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,
+                 const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={}) {
+        if(homonyms.size()>9) { traceBridge("frame","homonym_count"); disable("frame_invalid"); return; }
+        auto t=jsonString(title),b=jsonString(body);
+        if(t.empty()||b.empty()) { traceBridge("frame","invalid"); return; }
+        std::string list="[";
+        if(includeHomonym) {
+            list+="{\"id\":\"homonym\",\"name\":\"同音語情報\",\"format\":\"plain\",\"body\":"+b;
+            if(!homonyms.empty()) { list+=",\"sections\":["; bool first=true; for(const auto &h:homonyms) { auto heading=jsonString(h.title.utf8),text=jsonString(h.body.utf8); if(heading.empty()||text.empty()) { traceBridge("frame","invalid"); return; } if(!first)list+=","; first=false; list+="{\"heading\":"+heading+",\"body\":"+text+"}"; } list+="]"; }
+            list+="}";
+        }
+        for(const auto &entry:entries) {
+            auto id=jsonString(entry.id.utf8),name=jsonString(entry.name.utf8),text=jsonString(entry.body.utf8);
+            if(id.empty()||name.empty()||text.empty()) continue;
+            if(list.size()>1) list+=",";
+            list+="{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+text+"}";
+        }
+        list+="]";
+        std::string json="{\"version\":1,\"action\":\"display\",\"token\":\""+std::to_string(gen)+
+            "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
+            ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
+            ",\"dictionaryId\":"+(includeHomonym?"\"homonym\"":jsonString(entries.front().id.utf8))+
+            "},\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
+            ",\"dictionaries\":"+list+"}";
+        auto framed=frame(json); if(!framed.empty()) send(std::move(framed)); else { traceBridge("frame","invalid"); disable("frame_invalid"); }
     }
     void hide(uint32_t session,uint64_t cg,uint64_t gen) {
         auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
@@ -181,6 +207,13 @@ struct DetailBridge::Impl {
             ",\"ordinal\":0,\"dictionaryId\":\"homonym\"}}");
         if (framed.empty()) { traceBridge("frame","invalid"); return; }
         send(std::move(framed));
+    }
+    void next(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &dictionaryId) {
+        auto id=jsonString(dictionaryId); if(id.empty()) return;
+        auto framed=frame("{\"version\":1,\"action\":\"next\",\"identity\":{\"session\":"+std::to_string(session)+
+            ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
+            ",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+"}}");
+        if (!framed.empty()) send(std::move(framed));
     }
     void disable(const char *reason, int error=0, int flags=0) {
         traceBridge("stop",reason,error,flags);
@@ -198,6 +231,9 @@ DetailBridge::~DetailBridge()=default;
 bool DetailBridge::start(const std::string &path) { return impl_->start(path); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
+void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
+void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v) { impl_->display(s,c,g,o,t,b,d,h,v); }
 void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g) { impl_->hide(s,c,g); }
+void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d) { impl_->next(s,c,g,o,d); }
 void DetailBridge::disable() { impl_->disable("requested"); }
 }

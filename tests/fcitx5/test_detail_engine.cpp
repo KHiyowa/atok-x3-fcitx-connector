@@ -8,7 +8,7 @@ static void asciiText(Bytes &out, const std::string &s)
     put(out, s.size());
     for (unsigned char c : s) { out.push_back(0); out.push_back(c); }
 }
-static Bytes selectedDetailState(bool shown)
+static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
                        shown ? 1u : 0u, shown ? 1u : 0u,
@@ -18,6 +18,7 @@ static Bytes selectedDetailState(bool shown)
     put(b, shown ? 1 : 0);
     if (shown) put(b, 0);
     if (shown) asciiText(b, "ordinary-short-comment");
+    if(availabilityFlags) { put(b,2); put(b,1); put(b,availabilityFlags); }
     return b;
 }
 static int helperCapture()
@@ -46,14 +47,17 @@ int main(int argc, char **argv)
     const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
+    const bool dictionaryMode = argc > 1 && std::string(argv[1]) == "--dictionaries";
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
+        int endPipe[2]={-1,-1};
+        if(dictionaryMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(stale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,
-                   readyWrite=readyPipe[1],gateRead=gatePipe[0]](int fd) {
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,
+                    readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
             for (;;) {
@@ -67,6 +71,12 @@ int main(int argc, char **argv)
                 if (type == Key) {
                     ++inputCount;
                     auto code = u32(q.data()+20);
+                    if(dictionaryMode && (code==0x23 || code==0xff57)) {
+                        char mark='E';
+                        ssize_t written;
+                        do { written=write(endWrite,&mark,1); } while(written<0 && errno==EINTR);
+                        check(written==1,"report End key to fixture");
+                    }
                     if (code == 10) {
                         Bytes commit; asciiText(commit, "a");
                         writeBytes(fd, response(q, Commit, commit)); shown = false;
@@ -86,14 +96,30 @@ int main(int argc, char **argv)
                     }
                     bool available=shown && !(lifetime && inputCount==2);
                     if(lifetime && inputCount==3) usleep(100000);
-                    auto b = integers({1, available ? 1u : 0u, available ? 1u : 0u});
+                    auto b = integers({2, available ? 1u : 0u, available ? 1u : 0u});
                     asciiText(b, available ? "a" : ""); asciiText(b, "");
-                    asciiText(b, available ? (lifetime && inputCount==3 ? "detail-replacement" :
-                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "");
+                    const std::string selectedBody=available ? (lifetime && inputCount==3 ? "detail-replacement" :
+                        (stale ? (inputCount==1 ? "detail-only-old" : "detail-only-new") : "detail-only <not-html>")) : "";
+                    asciiText(b,selectedBody);
+                    put(b,available?3:0);
+                    if(available) { asciiText(b,"a"); asciiText(b,selectedBody); asciiText(b,"other"); asciiText(b,"other-entry-body"); asciiText(b,"another"); asciiText(b,"another-entry-body"); }
                     writeBytes(fd, response(q, DetailReply, b), true);
                     // Successful worker transactions include snapshots for every
                     // live session, not only the requesting ordinary context.
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
+                }
+                if (type == 19) {
+                    auto b=integers({1,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
+                    if(dictionaryMode) {
+                        asciiText(b,"electronic:0");asciiText(b,"Dictionary A");asciiText(b,"dictionary-body-A");
+                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");asciiText(b,"dictionary-body-B");
+                    }
+                    writeBytes(fd,response(q,108,b));
+                }
+                if(type==QueryDictionaryAvailability) {
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:0u)));
+                    writeBytes(fd,response(q,Done,integers({0})));
+                    continue;
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
                 writeBytes(fd, response(q, Done, integers({0})));
@@ -101,6 +127,7 @@ int main(int argc, char **argv)
         // The lifetime flow spans two native 1.5 s reservations plus the
         // replacement transaction, so it needs its own mock-child budget.
         }, lifetime ? 20u : 5u);
+        if(endPipe[1]>=0) close(endPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
@@ -142,6 +169,7 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
+            bool outsideEndSent=false;
             std::string retainedFrames;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
@@ -169,7 +197,7 @@ int main(int argc, char **argv)
                             if(now-ready<1800000) {
                                 check(bytes.find("hide",retainedFrames.size())==std::string::npos,
                                     "candidate navigation/empty detail must preserve displayed window");
-                            } else if(stage==3) {
+                             } else if(stage==3) {
                                 check(bytes==retainedFrames,"empty detail must not replace or hide retained body");
                                 fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_c));
                                 engine.keyEvent(entry,next);check(next.accepted(),"candidate with new detail accepted");
@@ -193,22 +221,50 @@ int main(int argc, char **argv)
                             std::ifstream input(capture,std::ios::binary);
                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
-                            bool displayed=bytes.find(stale ? "detail-only-new" : "detail-only")!=std::string::npos;
+                             bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
+                                 (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                             if(dictionaryMode && displayed)
+                                  check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
+                                      "all homonym entries survive combined display");
+                             if(!dictionaryMode && displayed)
+                                  check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\""+
+                                      std::string(stale ? "detail-only-new" : "detail-only <not-html>")+"\"}")!=std::string::npos,
+                                      "homonym group survives dictionary-query fallback");
                             if (!unsupported && !crash && !configuredOff && !displayed) {
                                 check(now-ready<(stale ? 4500000 : 2500000),"no structured detail delivered to helper");
                             } else if (now-ready>100000) {
                                 check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
-                                 check(ic.inputPanel().candidateList()->candidate(0).comment().toString()=="ordinary-short-comment",
-                                       "existing candidate comment preserved");
-                                 if(lifetime) {
+                                   check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
+                                        (dictionaryMode ? "ordinary-short-comment ▶＞" : "ordinary-short-comment"),
+                                        "existing candidate comment preserved");
+                                  if(lifetime) {
                                      retainedFrames=bytes;
                                      fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
                                      engine.keyEvent(entry,next);check(next.accepted(),"candidate without detail accepted");
                                      stage=3;ready=now;
                                      event->setTime(now+10000);event->setOneShot();return true;
-                                 }
-                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                  }
+                                  if(dictionaryMode) {
+                                      for(int cycle=0;cycle<3;++cycle) {
+                                          fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                          engine.keyEvent(entry,end);check(end.accepted(),"active End cycles dictionary tab");
+                                          fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
+                                          engine.keyEvent(entry,release);check(release.accepted(),"active End release consumed");
+                                      }
+                                       std::ifstream tabs(capture,std::ios::binary);
+                                       std::string frames((std::istreambuf_iterator<char>(tabs)),{});
+                                       for(int wait=0;wait<20 && frames.find("\"action\":\"next\"")==std::string::npos;++wait) {
+                                           usleep(5000); tabs.clear(); tabs.seekg(0);
+                                           frames.assign(std::istreambuf_iterator<char>(tabs),{});
+                                       }
+                                       check(frames.find("\"action\":\"next\"")!=std::string::npos,
+                                          "active End sends next to displayed helper");
+                                       char unexpectedEnd;
+                                       check(read(endPipe[0],&unexpectedEnd,1)<0 && (errno==EAGAIN || errno==EWOULDBLOCK),
+                                           "active End is not sent to LE");
+                                  }
+                                  fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                  engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");
                                  stage=2; ready=now;
                             }
@@ -229,6 +285,15 @@ int main(int argc, char **argv)
                                 fcitx::RawConfig saved;engine.getConfig()->save(saved);
                                 check(saved.get("ShowExampleWindow")->value()=="False","detail can be disabled after input");
                             }
+                            if(dictionaryMode && !outsideEndSent) {
+                                fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                engine.keyEvent(entry,end);check(end.accepted(),"outside-conversion End accepted normally");
+                                outsideEndSent=true; event->setTime(now+10000);event->setOneShot();return true;
+                            }
+                            if(dictionaryMode && outsideEndSent) {
+                                char marker;
+                                if(read(endPipe[0],&marker,1)!=1) { event->setTime(now+10000);event->setOneShot();return true; }
+                            }
                             instance.eventLoop().exit(); return true;
                         }
                     }
@@ -243,6 +308,7 @@ int main(int argc, char **argv)
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait(); unlink(capture.c_str());
         if(stale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
+        if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;
     } catch(const std::exception &e) {

@@ -1,6 +1,17 @@
-# 同音語用例・電子辞典の別窓表示：設計検討
+# 同音語用例・電子辞典の別窓表示
 
-2026-10-19の設計提案と調査記録。2026-10-20に下記の初期実装へ着手した。現行コメント表示は撤去していない。
+設計経緯は後段に履歴として保持する。現行実装の範囲と受入状況は次のとおり。
+
+## 2026-10-21 電子辞典タブ統合
+
+- 280x420の既存passive windowに「用例」タブと最大10件の電子辞典タブを表示する。設定／初期metadataのpath identity順を保持し、LEの通知順が変わっても並べ替えない。
+- タブ名は収まる場合はfull名を保持し、overflow時だけ省略する。タブが多い・長い場合もスクロールを設けず窓幅を拡張しない。full名はtooltipで示す。
+- Endは次タブへ循環移動し、LEのコメントtoggleには送らない。用例／電子辞典の取得は内部固定要求だけを用いる。
+- 取得結果がない場合は直前の本文全体とタブを保持する。初回だけ1500ms静止し、表示内容の更新は即時。close／commit／cancel／focus喪失で隠す。focusは奪わない。
+- 元の候補コメントは常時保持。候補表示マーカーは用例 `▶`、電子辞典 `＞`、両方 `▶＞`。候補text・wire comment・commit値は変更しない。
+- readonly GET_DETAIL(17)は維持。辞典metadata収集は要求19／応答108、利用可否は固定内部要求20。normal roleとordinal/page/sequence/stateを検査し、異常出力を抑止する。
+- 辞典本文はATOK限定書式として安全に表示する。混在plain-text同音語とrestricted markupを扱うが、画像等の資源取得、ネットワーク、リンク起動は許可しない。
+- 隔離実LE・engine・capture-helper検証はPASS。Debug／Release full CTest 50/50、Python 216件（2 skip）、同音語continuity回帰もPASS。実Qt GUIおよび実KWin/native Waylandのデスクトップ受入は未実施。詳細な検証範囲は [HANDOFF](HANDOFF.md) と [手動確認](detail-window-desktop-test.md) を参照。
 
 ## 2026-10-21 現行仕様（以下の初期記録より優先）
 

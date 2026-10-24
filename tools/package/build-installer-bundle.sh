@@ -43,6 +43,7 @@ viewer_flag='-DATOK_BUILD_DETAIL_VIEWER=OFF'
 layer_flag='-DATOK_DETAIL_LAYER_SHELL=OFF'
 placement_flag='-DATOK_DETAIL_KWIN_PLACEMENT=OFF'
 trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=OFF'
+worker_diag_env='ATOK_ELECTRONIC_DIAG_DEFAULT=0'
 build_image=$fcitx_image
 if [ "${ATOK_BUILD_DETAIL_VIEWER:-0}" = 1 ]; then
     viewer_enabled=1
@@ -66,6 +67,9 @@ if [ "${ATOK_BUILD_DETAIL_KWIN_PLACEMENT:-0}" = 1 ]; then
 fi
 if [ "${ATOK_BUILD_TRACE_DETAIL:-0}" = 1 ]; then
     trace_detail_flag='-DATOK_FCITX_TRACE_DETAIL_DEFAULT=ON'
+    # Match the addon trace in the native worker: the narrow electronic
+    # dictionary diagnostics are compiled in without enabling broad IPC logs.
+    worker_diag_env='ATOK_ELECTRONIC_DIAG_DEFAULT=1'
 fi
 docker image inspect "$test_image" >/dev/null
 docker image inspect "$build_image" >/dev/null
@@ -93,7 +97,7 @@ docker_run() {
     docker run "$@" --workdir /work "$image" sh -c "$command"
 }
 
-docker_run "$test_image" 384m 'python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_PROPERTYAUX_BUILD_DIR=/work/build/installer-propertyaux sh tools/build_propertyaux.sh' --env PYTHONDONTWRITEBYTECODE=1
+docker_run "$test_image" 384m "python3 tools/package/extract_iiimf_source.py /assets/ATOKX3/src/IIIMF/iiimf-trunk_r3104-js3.src.tar.gz /tmp/iiimf && $worker_diag_env IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_WORKER_BUILD_DIR=/work/build/worker sh tools/build_worker.sh && IIIMF_SOURCE_DIR=/tmp/iiimf/trunk ATOK_PROPERTYAUX_BUILD_DIR=/work/build/installer-propertyaux sh tools/build_propertyaux.sh" --env PYTHONDONTWRITEBYTECODE=1
 
 configure='cmake -S /work -B /work/build/fcitx5 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DFCITX_INSTALL_USE_FCITX_SYS_PATHS=ON -DBUILD_TESTING=OFF'
 configure="$configure $viewer_flag $layer_flag $placement_flag $trace_detail_flag"

@@ -57,8 +57,8 @@ int main(void)
     assert(sa.commits == 0 && sb.commits == 0); /* Selection never fabricates text. */
     UTFCHAR hword[]={0x6f22,0x5b57}, meaning[]={'m'}, example[]={'e'};
     IMText hstrings[]={text(hword,2),text(meaning,1),text(example,1)};
-    int hv[]={9,3,(int)0x88100003u,0,1,2,2,2,0x19a0001};
-    IMAuxDrawCallbackStruct hd={"jp.co.justsystem.atokx3.BasicAux",1,9,hv,3,hstrings};
+    int hv[]={7,3,(int)0x88100003u,0,1,2,0x19a0001};
+    IMAuxDrawCallbackStruct hd={"jp.co.justsystem.atokx3.BasicAux",1,7,hv,3,hstrings};
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==1);
     assert(atok_adapter_comment(&a,0)->data[0]=='n'); /* Information != show. */
     int hs[]={4,0,(int)0x88100001u,0};
@@ -155,8 +155,8 @@ int main(void)
     assert(atok_adapter_instruction(&a, IMM_KEYPRESS, &key) == 1 && sa.keys == 1 && sb.keys == 0);
     assert(atok_adapter_instruction(&a, IMM_PREEDIT_DONE, NULL) == 1 && !a.preedit.length);
     IMText boundary_strings[]={text(hword,2),text(meaning,1),text(example,1)};
-    int boundary_values[]={9,3,(int)0x88100003u,0,1,2,2,2,0x19a0001};
-    IMAuxDrawCallbackStruct boundary={"jp.co.justsystem.atokx3.BasicAux",1,9,boundary_values,3,boundary_strings};
+    int boundary_values[]={7,3,(int)0x88100003u,0,1,2,0x19a0001};
+    IMAuxDrawCallbackStruct boundary={"jp.co.justsystem.atokx3.BasicAux",1,7,boundary_values,3,boundary_strings};
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&boundary)==1 && a.homonym_count==1);
     assert(atok_adapter_instruction(&a,IMM_COMMIT,&replace)==1 && !a.homonym_count);
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&boundary)==1 && a.homonym_count==1);

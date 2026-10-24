@@ -57,6 +57,10 @@ private:
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
                      uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
+    // Separate fixed schema for the optional electronic-dictionary transaction.
+    // The homonym `kind` field is never reused as a dictionary entry count.
+    void traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
+                         size_t entries, int replySeen, uint32_t code, uint64_t ticket);
     void reply(const Request &, const Reply &);
     void failure(const std::string &);
     void observeNativeWorkerExit(const char *);
@@ -75,6 +79,7 @@ private:
     void issueDetailRequest();
     void issueDetailEnsure();
     void issueDetailQuery();
+    void requestDictionaryAvailability();
     void syncDetailFeature();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void openPropertyAux();
@@ -126,6 +131,9 @@ private:
     uint32_t detailExpectedOrdinal_=0;
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
+    DictionariesData pendingDictionaries_;
+    bool dictionaryReplySeen_=false, dictionaryQueryActive_=false;
+    uint32_t dictionaryRequestId_=0;
     // The fixed BasicAux ensure is sent at most once per composition lifetime
     // (first automatic display, or after a real close/session boundary).  The
     // read-only GetDetail remains the only per-candidate cache read.
@@ -135,8 +143,15 @@ private:
     // The body currently shown by the helper is retained independently of the
     // in-flight request.  An empty/invalid reply never tears it down.
     bool detailDisplayed_=false;
+    bool endCycleReleasePending_=false;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
+    std::string detailDisplayDictionary_="homonym";
+    uint64_t dictionaryAvailabilitySerial_=0, dictionaryAvailabilityInputGeneration_=0;
+    uint64_t dictionaryAvailabilityPendingInputGeneration_=0, dictionaryAvailabilityPendingEpoch_=0;
+    uint32_t dictionaryAvailabilityPendingSession_=0, dictionaryAvailabilityPendingOrdinal_=0;
+    bool dictionaryAvailabilityPending_=false;
+    std::string dictionaryAvailabilityPendingPage_, dictionaryAvailabilityLastPage_;
     // A completed press may still have local pass-through work (its key
     // release) queued.  Defer one query until that work has drained instead
     // of losing the description or refreshing an older snapshot.

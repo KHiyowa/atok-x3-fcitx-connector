@@ -11,6 +11,8 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 既存snapshot形式は不変で、この要求を送らないクライアントへ107は送信しない。
 旧workerは17をE_REQUESTで拒否する。新Fcitx側は詳細表示だけを無効化し、通常入力を継続する。
 
+2026-10-21に電子辞典の狭い検索type 19／応答108を追加した。旧workerは19をE_REQUESTで拒否する。
+
 1つのUnix domain stream socket接続、1つの32bit worker、同時最大16入力session。
 64bitクライアントと32bit workerの間でABI構造体やpointerは渡さない。
 変更可能な試作仕様であり、既存Fcitx5 addonとの互換仕様ではない。
@@ -51,8 +53,9 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 14 | DICUT_SET | DicUT roleのindex 5 AUX SetValues中継 |
 | 15 | CREATE_NATIVE_GUI | インストール済みnative store設定roleを作成。worker起動時の専用argv指定が必要（下記） |
 | 16 | CREATE_NATIVE_DICUT | インストール済みnative store辞書roleを作成。worker起動時の専用argv指定が必要（下記） |
-| 17 | GET_DETAIL | 通常role専用、`schema:u32=1`。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
+| 17 | GET_DETAIL | 通常role専用、`schema:u32=2`（schema 1も互換受理）。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
+| 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1, expected_ordinal:u32`。focus・候補可視・有効page・選択序数一致を先に検査し、既知電子辞典本文だけを限定取得する |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -77,6 +80,7 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 104 | ERROR | error code |
 | 105 | DONE | error code。0=成功。reply列の終了 |
 | 107 | DETAIL_REPLY | GET_DETAILだけへの構造化した応答。下記 |
+| 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや
@@ -104,9 +108,13 @@ preedit差分と属性差分を同時に再構築し、借用pointerをwireへ�
 commentsは候補と同順のtext。現BasicAux形式のstring_values[9+i]を対応付ける。
 空コメントは表示しない。末尾string_values[18]、RGB属性／annotation、status、
 conversion on/off、他AUXは未export。コメントも各32768 UTF16単位以内。
-同音語用例のBasicAux `0x88100003`（8+n整数、3*n文字列、現在1〜9件対応）も保持する。
-各組は単語・意味・用例で、`0x88100001/2`のshow/hideに従う。
-同音語の意味＋改行＋用例はGET_DETAIL／別窓専用であり、commentsには載せない。
+同音語のBasicAux `0x88100003` は可変形式で保持する。整数列は
+`[5+2*T, T+Σnᵢ, 0x88100003, 0, T, n₀..nₜ₋₁, ID₀..IDₜ₋₁]`、
+文字列列は各項目順に `[単語ᵢ, 行ᵢ₀..行ᵢₙ₋₁]` を連結する。`nᵢ` は0以上で、
+項目ごとの行数に固定上限があるとは扱わない。`T=0` は有効なcache clear通知。
+hostの保持語数は現在のlocal配列容量9であり、製品側の上限を意味しない。
+各語の本文は非空行を順序どおり改行結合し、個々の長さと結合後（改行を含む）は
+32768 UTF-16単位以内。同音語の意味＋改行＋用例はGET_DETAIL／別窓専用であり、commentsには載せない。
 本来のpage候補注釈は用例の表示状態・別窓の有効無効に関係なく保持し、空注釈を用例で補完しない。
 ページ移動中は用例cacheを保持し、GET_DETAILで選択候補との完全一致を検査する。
 明示hide、commit、preedit完了、focus離脱、session破棄で用例cacheを破棄する。
@@ -135,12 +143,41 @@ focus・候補一覧・同音語用例の表示中だけ、選択候補と完全
 成功時は107の後に既存の全存続session SNAPSHOTとDONEを返す。GUI／DicUT roleからの17はE_STATE。
 電子辞典本文や任意AUX操作はこの要求では公開しない。Fcitx側は入力世代も照合し、DONE成功前や古い結果で窓を開かない。
 
+2026-10-21追加（2026-10-22検証）: GET_DETAILのpayload schema 2に対し、DETAIL_REPLY schema 2を返す。
+形式は `schema:u32(2), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text, group_count:u32, (entry_title:text, entry_body:text)*`。
+schema 1の要求と応答は従来の選択1件だけの形式を厳密に保持する。schema 2ではkind 0が空のbase fieldsとcount 0、
+kind 1が1〜9件の非空entryをLE cache順で返し、現在の候補page外のentryも含む。選択候補のtitle/bodyは
+そのgroup内に必ず存在する。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
+応答全体がframe上限内に収まることを送信前に検査する。非空entryのpointer欠落はinvalidとして部分送信しない。
+これはowned同音語cacheの読み取りだけであり、LEの走査・選択、追加I/O、候補変更、comment変更は行わない。
+語数上限9はadapter配列のlocal capacityで製品仕様の上限ではない。電子辞典のlinkおよびunsupported CONTENTSは
+今回変更せず、明示的に据え置く。
+
 ENSURE_DETAIL: ordinalは1〜65535で現在の選択と一致し、focus・候補可視・有効なpageが必要。
 固定のBasicAux SET `0x81001001`、event14、arg0、非zero seqだけをworkerが生成する。
 clientから任意AUX index／event／文字列は渡せず、GUI／DicUT roleではE_STATE。GET_DETAILのreadonly仕様は変えない。
 実行中のCOMMIT／FORWARD callbackは転送せず、入力状態の前後比較に差異があればE_STATEとして用例機能を閉じる。
 Fcitxは変換の初回に表示準備を行い、予約した1500ms静止時間の満了後に17で読む。表示後の候補移動では17を待機なしで再発行する。
 新入力・候補操作・focus離脱・終了でticketを無効にし、古い18の応答で表示を再開しない。
+
+QUERY_DICTIONARIES (19) は`schema=1, expected_ordinal`の8-byte payloadを使う。
+選択中候補に一致するfocus・visible・有効pageと序数をengine呼出し前に検査する。
+workerが生成する固定BasicAux SETだけで辞典を切り替え、任意AUX payloadは受け取らない。
+応答108は`schema:u32=1, ordinal:u32, title:text, count:u32, (id:text,name:text,body:text)*`。
+`id`は`electronic:N`形式の不透明識別子で、製品パスを公開しない。各本文はUTF-16上限と
+wire frame上限内に収める。本文のない辞典は省略し、辞典なしはcount=0とする。
+操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
+この問い合わせを送らないclientには108を送らない。
+
+電子辞典nameがLE通知で空でも、raw enabled=1かつ通知pathが既知systemdic直下の有効な`.drt`なら、workerは固定read-only prefixのheader名を復元して応答できる。復元元はDRT headerの正式name field（offset `0x40`、最大64 CP932 bytes、NUL終端）であり、任意の代替名・総称名は生成しない。固定path外、非ASCII/unsafe basename、symlink、非regular/短いfile、magic不一致、未終端または不正CP932はそのslotを省略する。headerのnameはそのquery内のlocal copyだけに使い、adapter metadata・LE field・wire pathへ書き戻さない。raw disabledまたはpath欠落slotは復元しない。
+
+2026-10-21追記: SNAPSHOT metadata schema 2の`detail_flags` bit1は、現在のfocused/visible
+sessionと実際の現在pageに対してだけ有効な電子辞典有無を表す。workerは値をsession単位で
+保持し、同一session・同一pageのheartbeatでは再利用する。別session、page通知（候補文字列が
+同じでも）、focus/visibility境界、session破棄では流用しない。応答のsequence、整数count、
+page count/start、boolean値が完全一致した場合だけ採用する。不正応答はそのsessionのcacheを
+無効化し、snapshotに古いbitを出さない。取得はCOMMIT/FORWARDを抑止し、DONEを含む要求完了後に
+行う。問い合わせを送らない旧clientには新metadataを送らない。
 
 ERROR codes: 1=request不正、2=session不明／重複、3=状態上禁止、4=session数上限、
 5=engine操作失敗。意味的不正はERROR→DONEとし、LEに渡さない。

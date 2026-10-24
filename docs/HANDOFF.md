@@ -1,5 +1,83 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 電子辞典queryの無効slot復元修正（親独立GREEN、実GUI確認待ち）
+
+- 利用者報告は「電子辞典マークは表示されるが本文が出ない」。旧workerのfresh-store走査では、齋はordinal 21／page start 18でavailability flagを持ち、Query19は1本文を返したため、**齋そのものの本文欠落は旧workerで再現していない**。別候補ordinal 24/27では本文を1件収集した後、prepare後に無効になったslotのrestoreでE_ENGINEとなり、有効本文を含むreply全体が失われた。ordinal 6ではworker exit 139も再現した。したがってmarker表示不具合とは区別する。
+- `dictionary_reply()`はprepare後のselectionとmetadata path identityをsnapshotし、そのpathが現在raw-enabledの場合だけ復元する。旧candidateのmetadata indexをprepare後へ流用せず、無効slotをLEへ再selectしない。enabled slotのrestore、path identity、候補／入力状態のstale guardは維持。
+- `tests/unit/test_electronic_collection.c`はprepareで全slotが無効化される場合にselectしないこと、有効本文を収集後に無効slotへrestoreしないことを検証する。disabled空name slotの旧restore期待は更新し、enabled restore coverageを維持。
+- 親独立GREEN（artifact root `/tmp/opencode/atok-sai-report-20261022-01/`）: `parent-c32-first.log` のadapter normal/ASan＋readonly C32 suite、`parent-worker-builds-first.log` のnormal/diagnostic 32-bit worker build、`parent-asan.log` の10 fixtures（ASan/UBSan＋default LSan）、CTest 50/50・83.98s（`parent-ctest.log`）、Python 220 tests・2 skips・20.942s（`parent-python.log`）すべてPASS。
+- 現行normal production workerの `regression-all-green/result.log` は全57候補PASS（43 markedで本文あり、14 unmarkedはempty、37 later-page bodies、齋本文あり）。`regression-marked-green/result.log` はmarked 43件・57候補走査・37 later-page本文をPASS。TEST-ONLY全name空注入workerの `regression-injected-green/result.log` も同じ全候補でDRT正式名fallbackを含めPASS。各試験でquery前後のinput/comments不変、Endなし、worker exit 0。既存 `homonym-taishou-green/`（group3＋辞典収集後復元＋候補移動）、`homonym-dai-green/`（group2）、`electronic-tsu-green/`（2辞典query再実行）もPASS。旧workerの全候補REDは `regression-all-red-02/`（no-hit ordinal 6でexit 139）、marked-only REDは `regression-marked-red-02/`（ordinal 24/27相当のstage=restore、E_ENGINE 5でvalid body喪失）。これ以前の`*-red`起動失敗は試験client fixtureの接続待ち不備で、製品の失敗とは扱わない。
+- `f346f96`由来の利用者変更は親が`ca195a6`へcherry-pick済み。今回のsource hash／import関係と証跡の詳細は `docs/evidence/REPORT.md`末尾。隔離条件は製品read-only／network none／fresh store。実GUIの齋報告を文字どおり再現・受入したとはしない。実Wayland／KWin／XWaylandの手動確認待ち。link／unsupported CONTENTSは変更せずdeferred。host未導入・設定未変更・未push。最終review後に親が修正をcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` を保持。
+
+## 2026-10-22 同音語グループ一括表示の最終検証（親独立GREEN、実GUIのみ保留）
+
+- 対象はbackend／bridge／engineとviewerの同音語グループ表示。GET_DETAIL schema 2の応答は、従来の選択中title/bodyとidentity guardを保ったまま、adapterが所有する同音語cacheの全非空項目をLE順で同一replyへ含める。schema 1の要求・応答shapeは不変で、旧probe向けの `detail_reply()` も従来どおり。
+- 選択中候補のguardは「現在のfocused／candidate表示／有効page／序数」と「owned cache内の完全一致」だけを条件とする。ページ範囲によるfilter、重複排除、並べ替え、LE再走査／再選択、追加I/O、candidate comment変更は行わない。語数上限9はadapter配列のlocal capacityであり製品仕様の上限ではなく、54候補すべてを取得する意味でもない。全項目＋selected title/bodyのUTF-16とwire sizeを送信前にpreflightし、非空項目のNULL pointerもinvalidとして部分送信しない。空（length 0）項目だけは従来どおり省略する。
+- Engineは常にschema 2を要求し、既存mockのschema 1応答も互換受理する。通常combined表示、dictionary enqueue失敗時fallback、dictionary reply missing／error時fallbackの全経路が同じhomonym groupをBridgeへ渡す。Bridgeは `id=homonym` のdictionaryだけに `sections` を付け、labelは「同音語情報」。電子辞典は従来のATOK markup・選択candidateのみ・最大11タブ・End循環を維持する。
+- 親独立GREEN: 実production 32-bit worker（hookなし）で `taishou-green/result.log` が実際の「対象」3項目、`dai-green/result.log` が「代」2項目をschema 2で返し、dictionary 19＋event14復元後の再取得、ensure／Endなしの別グループ候補移動でも全項目順序・入力・comments不変を確認。TEST-ONLYで全辞典notification nameを空にした `/injected-green/result.log` も「代」2項目とheader復元経路でPASS（製品DLL patchなし）。
+- 自動回帰: `parent-worker-builds-green.log`（通常／診断32-bit build）、`parent-c32-final.log`（adapter C32 normal／ASanとFULL readonly FOP suite、新group workerを含む）、`parent-asan-final.log`（adapter／homonym_layout／homonym_host／homonym_group_worker／electronic_adapter／diagnostics／collection／availability／empty_host／titleの10 fixture、64-bit ASan/UBSan・既定LSan）、`parent-ctest-green.log`（50/50・83.22秒。Qt viewerの太字見出し・literal escape・`<hr>`・11タブ・End wrap・negative sections、headless Engineのgroup normal／fallback／stale／lifetimeを含む）、`parent-python-green.log`（220件・2 skip・35.440秒）、`viewer-green.log`（viewer単体）がすべてPASS。最初の `parent-c32-green.log` は旧 `test_detail_dispatch.c` がGET_DETAIL schema 2をinvalid扱いしたためFAILしたが、これは意図したnegotiation追加に対する旧テスト側の期待であり、親がschema 2をvalidとして受理し、schema 3をinvalidとして拒否する検査へ訂正後にfull suiteがPASSした。worker fixtureのalias不具合も親が別bufferへ訂正済みで、production不具合ではない。
+- 未完了は実desktop GUI確認のみ。実KWin／native Wayland／XWaylandで、利用者が同一版のaddon・worker・viewer・CLIをbundleとして導入し、通常logout/login後に手動確認する。設定OFF/ONだけではworkerは更新されず、`fcitx5 -r` は使わない。host install・設定変更は本作業では行っておらず、親が最終review後にcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。links／unsupported CONTENTSは今回は変更せず、後続の修正課題として残す。
+
+## 2026-10-21 同音語グループ一括表示（実装、最終検証は2026-10-22節）
+
+- 実装対象はbackend/bridge/engineのみ。GET_DETAILはschema 2を要求し、workerは選択中候補との既存identity guardを保ったままcache上の全同音語をLE順で返す。schema 1の応答shapeは保持する。Engineは通常combined／辞典取得fallbackの全表示経路へgroupを渡し、Bridgeは1つの「同音語情報」tab内のsectionsとして出す。
+- Viewerは別担当の実装で、section見出し太字・区切り線・同一tab内scroll。電子辞典のATOK markupおよびcandidate selection/current electronic candidateは不変。links／unsupported CONTENTSは明示的にdeferし、既存挙動から変更しない。
+- 証跡base directoryは `/tmp/opencode/atok-homonym-group-20261021-01/`。実LE IPCの `tests/ipc/check_homonym_group.py` は旧workerでREDとなり、最終版で親がGREENを独立確認した。
+- 実desktopのnative Wayland／XWayland受入は未実施。利用者手動確認でLE順・ページ外同音語を含む全section、候補文字列／注釈／確定不変を確認する。commit/push、host install/config/GUI操作はしない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持する。
+
+## 2026-10-21 同音語可変行レイアウト修正（親独立GREEN、実desktop native GUIのみ保留）
+
+- `0x88100003` のLE producerは `ints=[5+2T, T+Σnᵢ, command, 0, T, nᵢ..., IDᵢ...]`、stringsは各単語の直後にその語の全行を並べる可変形式。従来の`8+T`整数／`3T`文字列仮定は、`8+T=5+2T`かつ`3T=T+Σnᵢ`となるT=3・全語2行の場合だけ偶然一致する。よって旧実装の「3語で動作」は一般則ではなく、代（T=2）等を拒否して実LEのworker failureになっていた。利用者報告の取込元は`9fb9be7`を`6fae0eb`へcherry-pickしたもので、sanitized evidenceは保持する。
+- adapterは正確な整数・文字列count、可変行数、各UTF-16文字列、改行込み結合本文上限を検証し、全データをowned copyへ作成してからcacheを一括更新する。malformed/OOM時は既存cacheを保持し、正しいT=0（5 integers・0 strings）はclear通知として受理する。IDはopaque u32（負値含む）として扱う。語数上限9は既存adapter配列のlocal capacityであり、製品仕様の上限とはしない。
+- 回帰はlayout境界（T=1..9、0/1/3行、nᵢ/T INT_MAX、不足count、late不正encoding、aggregate overflow、clear）と実host fail-fast回復fixtureをreadonly C suiteへ登録し、layoutはadapterのASan/UBSan suiteにも追加した。既存synthetic T=1 fixtureもproducer準拠へ訂正した。
+- 親独立GREEN: 実LE `green/result.log` は実際の「だい」→「代」で18/17/19を2回、同音語と電子辞典の両方、入力不変、通常worker・readonly・networkなし・fresh 2辞典fixtureでPASS。全metadata name空注入の`injected-green/result.log`もPASS（実際のheader復元を含む。TEST-ONLY wrapperで製品DLL patchなし）。`parent-c32-green.log`（adapter 32、ASan/UBSan、FULL readonly FOP suite、probe`/etc/passwd` mount）、`parent-worker-builds-green.log`、`parent-asan-green.log`（9 fixture、既定LSan）もPASS。`parent-ctest-green.log` 50/50・83.72秒、`parent-python-green.log` 220件・2 skip・20.200秒。coder環境のnative GUI `user_name` assertionはUID lookup mount欠落で、回帰ではない。
+- 最終normal production worker（32-bit、hookなし）でも既存`check_electronic_query.py`の津・2辞典照会とEndなし再取得・入力不変が`tsu-green/result.log`でPASS。既存`check_electronic_homonym_continuity.py`の対象で辞典収集後、再ensureなし・Endなしに対照の同音語詳細へ戻るcontinuityも`continuity-green/result.log`でPASS。全自動試験は完了。
+- 未完了は実desktop native GUI確認のみ（実KWin／native Wayland／XWayland）。利用者の手動確認領域で、隔離suiteやmetadata注入GREENを実GUI受入とは扱わない。host install・設定変更・commit・pushは行っていない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。
+
+## 2026-10-21 電子辞典名の欠落を既知read-onlyヘッダから補う修正（実GUI受入待ち）
+
+- 実報告 `docs/evidence/electronic-detail-runs/20261021T102259Z-76968b8b` は、slot 0/1の両辞典ともLE通知nameが空（n=0）、pathは非空、raw enabled=1だった。adapterの実効enabledは0となり、workerのemitted=0、津では詳細窓なし・同音語のみだった。name/pathのどちらが空かという点は今回の報告で確定している。製品名や総称ラベルは発明せず、正式名をheaderから回復する。
+- 訂正解析 `/tmp/opencode/atok-edict-title-overlay-analysis-20261021-01/FINDINGS.md` では、`0x8c100003` の名は `DRMIF_GetDicTitle` の出力ではなく `DRMIF_GetDicType` のout2経路であり、解決失敗時はout2が未記入のまま残り空名になり得る。DRTの正式名はheader `[0x40,0x80)` のNUL終端CP932で、`DRT\0`@0x00、`ATOK`@0x08、size>=128。以前の `0x19890222` 依存案は採用しない。LEがなぜ実際のdesktopで空名を通知するかは未証明で、この修正はmetadata gapを補うものであり、上流原因を解明したとは扱わない。
+- 新 `src/host/electronic_title.h/.c` は、header先頭128バイトだけを検査し、magic・64バイト内NUL終端・非空を確認して、`iconv`のCP932→UTF-16LEで厳密変換する。transliteration/ignoreは使わず、不完全列・不正列・埋込みNUL・対にならないsurrogate・制御文字は失敗として空を返す。ファイル読取は固定の絶対prefix `/opt/atokx3/share/systemdic/` とASCII `[A-Za-z0-9_.-]` のbasenameだけを許可し、相対path・別prefix・slash・traversal・dot-leading・非ASCIIを拒否する。`/`から`O_DIRECTORY|O_NOFOLLOW`でwalkし、leafは`O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`で開いてregular fileかつsize>=128だけを先頭128バイトpreadする。symlink/FIFO/directory/短いfileは拒否し、user辞書・home・任意pathは読まない。file名・title・本文・raw bytesはlogしない。
+- adapterは従来の実効 `electronic_enabled` と既存guardを維持したまま、owned `electronic_raw_enabled[10]` に検証済みv[6+i]をname空でも保持し、clear_electronic／cache境界で消す。workerはraw enabledかつname空かつ非空の有効pathのときだけhelperを呼び、成功時はそのlocal名を同一queryのselect/restore/reorder中ずっと保持して既存のpath identity選択・LE本文コピーに使う。失敗時はそのslotだけ省略しfatalにしない。nameあり・raw disabled・path欠落ではhelperを呼ばない。helper名をadapterのraw LE fieldやmetadataへ書き戻さず、空pathを選択しない。slot idとpath順は従来どおり。
+- 回帰: `tests/unit/test_electronic_title.c`（header decode/reader境界）、`tests/unit/test_electronic_collection.c`（両slot名欠落の復元、helper失敗、raw disabled、path欠落、本文index一致、empty raw flagの非昇格）、親の `tests/unit/test_electronic_title_reader.c`（private tmpfs限定の実prefix security fixture）を追加／更新。`tools/build_worker.sh` と `tests/unit/test_readonly_fop.sh` へhelperを登録した。reader fixtureはinstall済み製品assetへ書き込み得るため通常suiteへ無条件登録しない。
+- Docker readonly C32 suite PASS（`/tmp/opencode/atok-edict-empty-name-20261021-01/parent-readonly-final.log`）、Debug CTest **50/50・83.03秒**（`parent-ctest-final.log`）、Python **220件・2skip PASS・21.423秒**（`parent-python-final.log`）。adapter／diagnostics／collection／availability／empty-host／title／title-readerの7 fixtureはASan/UBSan・既定LeakSanitizer有効でPASS（`parent-asan-final.log`。title-readerだけはprivate asset tmpfs fixture）。private tmpfs reader C32 fixtureもPASS（`reader-first.log`）。通常およびdiagnostic-defaultの32-bit worker build PASS（`parent-worker-builds-final.log`）。前段のcoder検証は `/tmp/opencode/atok-edict-empty-name-20261021-01/coder-fix-20261021-05/` に保存。
+- 親のTEST-ONLY `empty_name_host.c` は実host callbackのmetadata名だけを毎回空にし、製品バイナリ・本文を変更しない。同一の実LE・read-only・networkなし・既知2辞典storeで、旧workerは `/injected-red/worker.log` のname_empty=1/path=0/raw=1/effective=0、count=2/emitted=0、checker FAIL。修正workerは `/injected-green/worker.log` で同じLE metadataのままcount=2/emitted=2、`result.log` は実際のDRT header由来の正式名・駅名321 UTF-16 units／漢字266 units、Endなし・入力不変、2回目収集もPASS。これは実LE＋実host callback＋metadata名注入の隔離試験であり、実desktopでLEが空名を出す理由の証明でも実GUI受入でもない。
+- 未完了: 実desktop native経路の上流空名原因、実KWin／native Wayland／XWaylandでのGUI受入。実LE＋実host callbackの隔離試験と自動suite成功をGUI受入に読み替えない。host install・設定変更・commit・pushは行わない。親が最終review後に修正・tests・docsをcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持する。
+
+## 2026-10-21 電子辞典・詳細表示の内容非公開診断
+
+- 利用者報告は「crash fixed後もdictionary markerあり、homonym-only tab、津で窓なし」。共有engine traceでは同じkind=0でも画面を出さない例とkind=1では表示する例がある。これだけでは原因・修正の関係は確定しない。empty name/path metadataの取扱いと今回の症状が関係するという仮説も未証明であり、今回の作業は診断追加のみで、bug fixや実GUI受入を主張しない。
+- `ATOK_IPC_DIAG=1` または狭い `ATOK_ELECTRONIC_DIAG=1` でadapterはslot位置、name/path空bool、LE raw enabled、adapter effective usableだけを出す。名前・path・長さ・本文は記録しない。workerは成功時のcount/emitted（emitted=0を含む）と固定stage別errorだけを出す。
+- `ATOK_BUILD_TRACE_DETAIL=1` の診断bundleは従来のaddon traceに加えて、workerとadapterの狭い電子辞典診断をcompile-defaultで有効化する。通常buildは診断off。既存native workerは起動元から `ATOK_IPC_DIAG` を子へ継承しうるため、親環境変数を付ければ自動で届くとは限らない。診断bundleでは同版Fcitx addon／workerを揃え、通常logout/login後に手動試験する。`fcitx5 -r` やhost環境設定変更は行わない。
+- Engineはdetail trace opt-in時、QueryDictionariesのissue/reply(entry count)/error/Done/reply-missing/stale/fallback/displayを別の `event=dictionary_query` schemaで出す。homonym `kind`を辞典数として再利用しない。全行はrequest/session/ordinal/ticket/current-valid等のmetadataのみ。
+- 利用者用の一回採取手順は [電子辞典・詳細表示診断](electronic-detail-report.md)。`python3 tools/probe/collect_electronic_detail.py --commit` は手動GUI操作を案内し、journalの固定allowlistだけをunique private reportへ保存、2ファイル限定commitを行う。診断行0件・journal失敗・GUI観察はPASS扱いしない。pushはしない。
+- Docker readonly C32 suiteは `/tmp/opencode/atok-edict-diagnostics-20261021-01/green-readonly-c32.log`、diagnostic-default worker buildは `worker-build-diagnostic.log`、engine compileは `engine-build-final.log`、engine関連CTest 10/10は `engine-ctest-final.log`、runner tests 4/4は `report-tests.log`。最初のfull CTest試行はsignature不一致でcompile fail（`parent-ctest.log`）し、その後signature/call sitesを修正した。最初のnative ASan/UBSan試行はruntime `AddressSanitizer:DEADLYSIGNAL`で停止した（`asan-native.log`）。個別再実行ではelectronic adapter/diagnostics/collection/availabilityの4 fixtureがASan/UBSan・既定LeakSanitizer有効でPASS（`asan-native-4.log`）。作業開始時のREDは `red.log`。独立full-suite最終再試験は親が実施する。
+- 既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は既存状態を維持。host install、GUI操作、setting変更、commit/pushは行わない。
+
+## 2026-10-21 電子辞典metadata空欄によるworker終了の修正
+
+- 実デスクトップ報告でBasicAux `0x8c100003` metadataが`entry-empty`となり、LE hostが拒否instructionでfail-fastする経路を確認。報告だけでは空欄がname/pathのどちらか、何entry目か、製品仕様上正常かは分からないため推測して補完しない。
+- adapterはUTF-16、サイズ、レイアウト、選択序数、flag検査を維持したまま、空nameまたは空pathのslotを元の配列位置ごと保持し、実効enabledをfalseにする。空placeholder同士はduplicate判定せず、同じ表示名でも異なる非空pathなら有効。非空duplicate pathは従来どおりrejectし、identity曖昧性を許容しない。
+- workerは不完全slotを返信・選択対象から省略し、空pathをLEへ送らない。元選択pathが空なら復元操作を行わず、本文cacheを別の辞典へ付け替えない。元pathが非空の場合は従来のidentity復元・状態不整合拒否を維持。全slotが空でも辞典0件の応答後にhomonym ensure 14を復元する。
+- 回帰: adapterの各4空欄／選択中不完全slot／全空、同名別path、duplicate非空path、上限10件を追加。実production host wrapper経由で各空欄後のcommit継続を確認する `test_electronic_empty_host.c` をreadonly C32 suiteへ登録。collection fixtureは空name/path、raw enabled 0/1、全空・応答index・空path非送信・ensure復元を検査。
+- 親の独立確認: host C32およびASan/UBSan PASS（`/tmp/opencode/atok-edict-empty-20261021-01/host-green.log`, `host-asan-green.log`）、readonly C32 suite PASS（`readonly-parent.log`）、Debug CTest **50/50**（`ctest.log`）、Python **216件・2skip PASS**（`python.log`）、worker build（`worker-build-parent.log`）。coder側のreadonly C32（`readonly-coder-final-02.log`）と32-bit worker build（`worker-build-coder-final.log`, SHA256 `4ce233fd694522cb74e22512143522f9ba334452a3538331a48ffc0b123a491f`）もPASS。
+- 最終独立確認でreadonly C32 suite PASS（`readonly-parent-final.log`）、Debug CTest **50/50・83.69s**（`ctest.log`）、Release `-O2 -UNDEBUG` CTest **50/50・83.92s**（`ctest-release.log`）。電子辞典adapter／collection／availability／empty-hostのnative ASan/UBSan、既定LeakSanitizer有効で4件すべてPASS（`asan-parent-final.log`）。以前のcoder側LeakSanitizer実行でruntime `DEADLYSIGNAL`となった試行記録は残すが、最終独立実行は成功している。
+- 実LEの隔離確認は有効な既知2辞典（321/266 UTF-16 units）とhomonym continuityのみPASS（`real-dictionaries/result.log`, `real-homonyms/result.log`）。これは製品が空欄metadataを発行する実機desktopでの再確認ではない。実LEの空欄通知・実GUI入力は未確認であり、利用者の手動追試待ち。
+- 作業証跡は `/tmp/opencode/atok-edict-empty-20261021-01/`。検証時点ではhost未導入・未push。利用者の指示により修正・回帰・reportを合わせてcommit予定。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は変更せず保持。
+
+## 2026-10-21 電子辞典の別窓統合（隔離検証完了・実機GUI受入待ち）
+
+- 用例窓へ「用例」タブと最大10件の電子辞典タブを統合。タブ順は設定済みpath identityに対応付け、LEの内部順序変更後も設定／初期metadata順を維持する。タブ名は収まる場合はfull名を保持し、overflow時だけ省略する。タブ領域はスクロールせず窓幅も拡張しない。full名はtooltipで示す。
+- Endは次タブへ進み、末尾から先頭へ循環する。旧LEコメントtoggleを置き換える。候補コメントは常時そのまま表示し、表示マークは用例 `▶`、電子辞典 `＞`、両方 `▶＞`。本文・commitは不変。
+- 初回表示は1500ms静止後。表示済み内容の更新は即時。取得できる詳細がない場合は既存の本文全体とタブ状態を保持する。close／commit／cancel／focus喪失で隠し、focusを奪わない。
+- readonly GET_DETAIL 17を維持。新規19は辞典情報収集要求、108は応答、20は固定内部BasicAux利用可否。通常role・ordinal/page/sequence/state整合を検査し、異常時のcommit/forward等出力を抑止する。任意AUX操作は公開しない。
+- 最終回帰で、辞典evt17がLE mode 4へ切り替わり後続の同音語更新が止まる不具合をRED確認（証跡`real-homonym-continuity/result.log`: 対象kind1→次対照kind0）。worker 19の完了後に固定homonym ensure 14を復元し、成功・安全なerror経路とも実施。GET17はreadonly、Endは送らない。`real-homonym-green/result.log` で初回18を一度だけ、17対象、19収集、20可否、対照選択後のkind1を新規18／Endなしで確認した。
+- 最終独立検証は完了。Debug full CTest **50/50 PASS**（`full-suite-final.log`、83.22s）、Release `-O2 -UNDEBUG`・assertion維持のfull **50/50 PASS**（`release-suite-02.log`、82.95s）。初回Release buildは警告をエラー扱いして停止し（`release-suite.log`）、fixtureのchecked write修正後に再実行した。Python **216件・2skip PASS**（`python-final-02.log`）、adapter回帰、readonly C32、新electronic adapter／collection／session可否のASan/UBSanもPASS。32bit workerはSHA256 `78382452…08d087`。
+- 実LEはfresh private store・製品ro・networkなしで、19/20両辞典（津: 駅名321 units／漢字266 units、Endなし・入力不変）、同音語continuity、no-hit空結果と通常commit、実LE→実Engine→Bridge→capture（実 `＞`、初回1500ms、End3回で次タブ・forwardなし、Return津のみ）、capture→Qt viewer offscreen replay（両本文・次タブ・hide・資源取得なし）までPASS。aen hashはreal-engine-finalと一致し `79850fc9…e6241f831`。
+- 上記は実Qt X11 GUIのjoint受入でも実KWin／native Waylandデスクトップでもない。host未導入・未commit・未push。証跡baseは`/tmp/opencode/atok-edict-tabs-parent-20261021-01/`。利用者が [デスクトップ確認手順](detail-window-desktop-test.md) に沿ってnative WaylandとXWaylandを別々に手動確認する。viewer・addon・worker・CLIは同じ版へ揃え、bundle導入後は通常logout/loginを使う（設定OFF/ONだけではworker更新にならず、`fcitx5 -r` は行わない）。
+- 単一VMでの既存KWin probeは維持し、マルチモニター確認は保留。履歴整理は辞典統合の受入後まで保留し、未実施を完了扱いしない。
+
 ## 最新の利用者確認とマーク修正
 
 - 利用者より最新版の実環境動作は「OK動いた」と報告あり。

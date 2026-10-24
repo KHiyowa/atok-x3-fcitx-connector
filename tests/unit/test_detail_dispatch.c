@@ -24,6 +24,12 @@ int host_ensure_detail(uint32_t id,uint32_t ordinal)
     if(ensure_fault==3) ++session.ui.ordinal;
     return ensure_result;
 }
+int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)
+{ (void)id;(void)ordinal;(void)sequence;return -1; }
+int host_basic_dictionary_select(uint32_t id,uint32_t ordinal,uint32_t sequence,int index,IMText *path)
+{ (void)id;(void)ordinal;(void)sequence;(void)index;(void)path;return -1; }
+int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t sequence,IMAuxDrawCallbackStruct **reply)
+{ (void)id;(void)ordinal;(void)sequence;(void)reply;return -1; }
 int host_aux_get(uint32_t id,int i,int ni,const int *v,int ns,IMText *t,IMAuxDrawCallbackStruct **r)
 { (void)id;(void)i;(void)ni;(void)v;(void)ns;(void)t;(void)r;return -1; }
 void host_aux_get_done(uint32_t id) { (void)id; }
@@ -54,6 +60,9 @@ int main(void)
     reset();m.length=0;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
     reset();m.length=4;schema[3]=2;assert(dispatch(&m)==0);
+    assert(types[0]==W_DETAIL_REPLY&&requests[0]==51&&sessions[0]==7);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    reset();schema[3]=3;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
     reset();schema[3]=1;gui_role[0]=ROLE_PROPERTYAUX;assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
@@ -101,6 +110,16 @@ int main(void)
     const int calls_before_stale=ensure_calls;
     assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==calls_before_stale);
+    /* Electronic collection is a distinct, narrow operation. A stale expected
+     * ordinal must be rejected before any engine search or dictionary SET. */
+    reset();m=(wire_message){19,53,7,8,ensure_payload};
+    session.ui.ordinal=2;
+    assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    reset();m.type=20; // page availability has the same selection guard
+    assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE);
     puts("PASS detail dispatch role, schema, correlation and no-input-effects");
     return 0;
 }

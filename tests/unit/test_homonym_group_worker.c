@@ -1,0 +1,66 @@
+/* Synthetic readonly grouped export: no LE, product data, or user store. */
+#define _GNU_SOURCE
+#define main grouped_worker_entry
+#include "../../src/worker/main.c"
+#undef main
+#include <assert.h>
+
+static unsigned char captured[4096];static uint32_t captured_size;
+uint32_t wire_u32(const unsigned char *p)
+{ return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
+void wire_put(unsigned char *p,uint32_t n)
+{ p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n; }
+int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n)
+{
+    (void)fd;assert(type==107&&req==33&&sid==7&&n<=sizeof(captured));
+    memcpy(captured,data,n);captured_size=n;return 0;
+}
+static void expect_text(size_t *offset,const char *value)
+{
+    size_t n=strlen(value);assert(*offset+4+2*n<=captured_size);
+    assert(wire_u32(captured+*offset)==n);*offset+=4;
+    for(size_t i=0;i<n;++i) { assert(captured[(*offset)++]==0);assert(captured[(*offset)++]==(unsigned char)value[i]); }
+}
+int main(void)
+{
+    host_session s={0};s.id=7;atok_adapter *a=&s.ui;
+    UTFCHAR selected[]={'B'},first[]={'A'},last[]={'C'},one[]={'1'},two[]={'2'},three[]={'3'};
+    a->focused=1;a->visible=1;a->homonym_visible=1;
+    a->total=3;a->ordinal=2;a->page_count=1;a->page_start=1;a->page_ordinal=1;
+    a->candidates[0]=(atok_text){selected,1};
+    a->homonym_count=3;
+    a->homonym_words[0]=(atok_text){first,1};a->homonym_notes[0]=(atok_text){one,1};
+    a->homonym_words[1]=(atok_text){selected,1};a->homonym_notes[1]=(atok_text){two,1};
+    a->homonym_words[2]=(atok_text){last,1};a->homonym_notes[2]=(atok_text){three,1};
+    peer=1;request_id=33;
+    assert(detail_group_reply(&s)==0);
+    assert(wire_u32(captured)==2&&wire_u32(captured+4)==1&&wire_u32(captured+8)==2);
+    size_t offset=12;expect_text(&offset,"B");expect_text(&offset,"");expect_text(&offset,"2");
+    assert(wire_u32(captured+offset)==3);offset+=4;
+    expect_text(&offset,"A");expect_text(&offset,"1");
+    expect_text(&offset,"B");expect_text(&offset,"2");
+    expect_text(&offset,"C");expect_text(&offset,"3");assert(offset==captured_size);
+    /* Off-page members are retained, but an unrelated selected candidate must
+       never expose a stale group. The selected-candidate guard is unchanged. */
+    UTFCHAR unrelated[]={'Z'};a->candidates[0]=(atok_text){unrelated,1};assert(detail_group_reply(&s)==0);
+    assert(captured_size==28&&wire_u32(captured)==2&&wire_u32(captured+4)==0&&wire_u32(captured+24)==0);
+    a->candidates[0]=(atok_text){selected,1};a->focused=0;assert(detail_group_reply(&s)==0&&wire_u32(captured+4)==0);
+    a->focused=1;
+    /* Legacy selected-only schema 1 remains available to old IPC probes. */
+    assert(detail_reply(&s)==0&&wire_u32(captured)==1&&captured_size==28);
+    a->homonym_notes[2]=(atok_text){NULL,1};captured_size=0;
+    assert(detail_group_reply(&s)<0&&captured_size==0);
+    UTFCHAR invalid[]={0xd800};
+    a->homonym_notes[2]=(atok_text){invalid,1};captured_size=0;
+    assert(detail_group_reply(&s)<0&&captured_size==0); // validate unselected entries too
+    UTFCHAR *huge=malloc(32768*sizeof(*huge));assert(huge);
+    for(size_t i=0;i<32768;++i)huge[i]='x';
+    a->candidates[0]=(atok_text){huge,32768};a->homonym_count=9;
+    for(int i=0;i<9;++i) {
+        a->homonym_words[i]=(atok_text){huge,32768};
+        a->homonym_notes[i]=(atok_text){huge,32768};
+    }
+    captured_size=0;assert(detail_group_reply(&s)<0&&captured_size==0);
+    free(huge); // an over-limit aggregate must not write/send a partial frame
+    return 0;
+}

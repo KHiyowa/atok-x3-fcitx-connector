@@ -64,6 +64,18 @@ bool ipcDiagnostic() {
 // Accuracy 1 us keeps the deadline exact; the unit fixtures measure the same
 // native cadence instead of a shorter test-only delay.
 constexpr uint64_t kNativeSelectionDelayUsec=1500000;
+std::string snapshotPageKey(const SnapshotData &state) {
+    std::string key=std::to_string(state.pageStart)+":"+std::to_string(state.total)+":"+
+        std::to_string(state.candidates.size())+":";
+    auto append=[&](const std::string &value) {
+        key+=std::to_string(value.size()); key.push_back(':'); key+=value;
+    };
+    for(size_t i=0;i<state.candidates.size();++i) {
+        append(state.candidates[i].utf8);
+        if(i<state.comments.size()) append(state.comments[i].utf8); else append({});
+    }
+    return key;
+}
 // Report the status already collected by waitpid/NativeWorker. The failure
 // path observes it from a bounded event-loop timer, never by sleeping on the
 // Fcitx/UI thread. The log contains no request payload, key output or text.
@@ -129,9 +141,10 @@ public:
         for (size_t i=0; i<state.candidates.size(); ++i) {
             labels_.emplace_back(std::to_string(i+1));
             std::string comment=state.comments[i].utf8;
-            if (i<state.detailFlags.size() && (state.detailFlags[i]&1u)) {
+            if (i<state.detailFlags.size() && state.detailFlags[i]) {
                 if (!comment.empty()) comment.push_back(' ');
-                comment += "▶";
+                if(state.detailFlags[i]&1u) comment += "▶";
+                if(state.detailFlags[i]&2u) comment += "＞";
             }
             words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,
                 state.pageStart+i+1, callback_, context));
@@ -443,6 +456,8 @@ void Engine::clearPanel() {
 }
 void Engine::clearDetailFetch() {
     detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+    pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
+    dictionaryRequestId_=0;
     detailEnsuring_=false; detailEnsureSnapshotSeen_=false;
     latestSnapshotValid_=false;
     detailQueryPending_=false; detailQueryRetries_=0;
@@ -457,8 +472,9 @@ void Engine::hideDetail(DetailReason reason) {
     if (sent) detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_);
     traceDetail("hide",reason,-1,0,detailDisplayOrdinal_,compositionGeneration_,0);
     clearDetailFetch();
+    dictionaryAvailabilityLastPage_.clear();
     detailEnsureSent_=false;
-    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
+    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym";
 }
 void Engine::failDetailClosed(DetailReason reason) {
     traceDetail("fail_closed",reason);
@@ -473,7 +489,7 @@ void Engine::failDetailClosed(DetailReason reason) {
     }
     clearDetailFetch();
     detailEnsureSent_=false;
-    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0;
+    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym";
 }
 void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
                          uint32_t ordinal, uint64_t generation, uint64_t ticket) {
@@ -488,6 +504,21 @@ void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint3
         latestSnapshotValid_ && latestSnapshot_.visible ? 1 : 0,
         latestSnapshotValid_ && latestSnapshot_.focused ? 1 : 0,
         (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0);
+    std::fflush(stderr);
+}
+void Engine::traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
+                             size_t entries, int replySeen, uint32_t code, uint64_t ticket) {
+    if (!traceDetail_) return;
+    // Fixed metadata only: no dictionary name, id, title or body text. The
+    // caller passes the ticket so a post-display trace keeps the transaction
+    // identity after the pending fields have been reset.
+    const bool currentValid=latestSnapshotValid_ && latestSnapshot_.visible &&
+        latestSnapshot_.focused && latestSnapshot_.ordinal==ordinal;
+    std::fprintf(stderr,
+        "ATOK detail component=engine event=dictionary_query state=%s request=%u "
+        "session=%u ordinal=%u entries=%zu reply=%d code=%u ticket=%llu current_valid=%d\n",
+        state,request,session_,ordinal,entries,replySeen,code,
+        (unsigned long long)ticket,currentValid ? 1 : 0);
     std::fflush(stderr);
 }
 void Engine::syncDetailFeature() {
@@ -603,13 +634,42 @@ void Engine::issueDetailQuery() {
     const auto ticket=++compositionGeneration_;
     detailTicket_=ticket; detailExpectedOrdinal_=latestSnapshot_.ordinal; detailContextGeneration_=epoch_;
     detailEnsuring_=false; detailReplySeen_=false; pendingDetail_=DetailData{};
-    Request detail{GetDetail,session_,integers({1}),epoch_}; detail.auxTag=ticket;
+    Request detail{GetDetail,session_,integers({2}),epoch_}; detail.auxTag=ticket;
     if (!client_.enqueue(std::move(detail))) {
         detailTicket_=0;
         traceDetail("query",DetailReason::QueryQueueFailed,-1,0,detailExpectedOrdinal_,ticket,0);
         return;
     }
     traceDetail("query",DetailReason::QueryIssued,-1,0,detailExpectedOrdinal_,ticket,ticket);
+}
+void Engine::requestDictionaryAvailability() {
+    if(!detailBridge_ || !detailBridge_->enabled() || !client_.alive() ||
+       !latestSnapshotValid_ || !latestSnapshot_.visible || !latestSnapshot_.focused ||
+       latestSnapshot_.candidates.empty() || !latestSnapshot_.ordinal || latestSnapshot_.ordinal>65535 ||
+       !active_ || resetChecking_ || !created_ || !context_.get() || !context_.get()->hasFocus()) {
+        if(!latestSnapshotValid_ || !latestSnapshot_.visible || latestSnapshot_.candidates.empty())
+            dictionaryAvailabilityLastPage_.clear();
+        return;
+    }
+    const auto page=snapshotPageKey(latestSnapshot_);
+    if(dictionaryAvailabilityPending_ || page==dictionaryAvailabilityLastPage_) return;
+    const auto ticket=++dictionaryAvailabilitySerial_;
+    Request request{QueryDictionaryAvailability,session_,integers({1,latestSnapshot_.ordinal}),epoch_};
+    request.auxTag=ticket;
+    dictionaryAvailabilityPending_=true;
+    dictionaryAvailabilityPendingPage_=page;
+    dictionaryAvailabilityPendingInputGeneration_=dictionaryAvailabilityInputGeneration_;
+    dictionaryAvailabilityPendingEpoch_=epoch_;
+    dictionaryAvailabilityPendingSession_=session_;
+    dictionaryAvailabilityPendingOrdinal_=latestSnapshot_.ordinal;
+    dictionaryAvailabilityLastPage_=page;
+    traceDetail("dictionary_availability",DetailReason::QueryIssued,-1,0,
+                latestSnapshot_.ordinal,ticket,ticket);
+    if(!client_.enqueue(std::move(request))) {
+        dictionaryAvailabilityPending_=false;
+        dictionaryAvailabilityPendingPage_.clear();
+        dictionaryAvailabilityLastPage_.clear();
+    }
 }
 void Engine::maybeQueryDetail(const Request &q) {
     if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
@@ -651,6 +711,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
         !active_ || resetChecking_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
+    ++dictionaryAvailabilityInputGeneration_;
     // Candidate movement abandons only the pending fetch.  The already shown
     // body stays until a newer valid reply or a real close boundary.
     traceDetail("fetch_invalidated",DetailReason::Lookup,-1,0,detailExpectedOrdinal_,
@@ -915,10 +976,25 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
+    const bool plainEnd=raw.sym()==FcitxKey_End &&
+        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat));
+    if(plainEnd && event.isRelease() && endCycleReleasePending_) {
+        endCycleReleasePending_=false; event.filterAndAccept(); return;
+    }
+    if(plainEnd && detailBridge_ && detailBridge_->enabled() && candidatesVisible_ &&
+       latestSnapshotValid_ && latestSnapshot_.visible && latestSnapshot_.focused &&
+       context_.get() && context_.get()->hasFocus()) {
+        if(!event.isRelease()) {
+            endCycleReleasePending_=true;
+            if(detailDisplayed_) detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_);
+            event.filterAndAccept(); return;
+        }
+    }
     // A real key release is pass-through only.  It must not discard a
     // description that is already being fetched for the press's snapshot;
     // presses, lookups, focus loss and resets still invalidate normally.
     if (!event.isRelease()) {
+        ++dictionaryAvailabilityInputGeneration_;
         if (detailTicket_ || detailQueryPending_)
             traceDetail("fetch_invalidated",DetailReason::KeyPress,-1,0,detailExpectedOrdinal_,
                         detailTicket_,detailTicket_);
@@ -965,6 +1041,56 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if(q.type==QueryDictionaryAvailability) {
+        const bool ticketMatches=dictionaryAvailabilityPending_ && q.auxTag &&
+            q.auxTag==dictionaryAvailabilitySerial_ && q.epoch==dictionaryAvailabilityPendingEpoch_ &&
+            q.session==dictionaryAvailabilityPendingSession_;
+        if(r.type==Snapshot) {
+            if(ticketMatches && r.session==session_ && session_==dictionaryAvailabilityPendingSession_ &&
+               epoch_==dictionaryAvailabilityPendingEpoch_ && dictionaryAvailabilityInputGeneration_==dictionaryAvailabilityPendingInputGeneration_ &&
+               active_ && !resetChecking_ && context_.get() && context_.get()->hasFocus()) {
+                if(!r.state.visible || r.state.candidates.empty() || !r.state.focused) {
+                    hideDetail(!r.state.focused ? DetailReason::SnapshotUnfocused : DetailReason::SnapshotHidden);
+                    return;
+                }
+                if(r.state.ordinal==dictionaryAvailabilityPendingOrdinal_ &&
+                   snapshotPageKey(r.state)==dictionaryAvailabilityPendingPage_) {
+                    latestSnapshot_=r.state; latestSnapshotValid_=true;
+                    showCandidates(r.state);
+                    if(auto *ic=context_.get()) ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+                }
+            }
+            return;
+        }
+        if(r.type==Error) {
+            if(ticketMatches) {
+                dictionaryAvailabilityPending_=false;
+                if(dictionaryAvailabilityInputGeneration_!=dictionaryAvailabilityPendingInputGeneration_)
+                    dictionaryAvailabilityLastPage_.clear();
+                dictionaryAvailabilityPendingPage_.clear();
+            }
+            return;
+        }
+        if(r.type==Done) {
+            if(ticketMatches) {
+                const auto oldPage=dictionaryAvailabilityPendingPage_;
+                const bool current=dictionaryAvailabilityPendingInputGeneration_==dictionaryAvailabilityInputGeneration_ &&
+                    dictionaryAvailabilityPendingEpoch_==epoch_ && dictionaryAvailabilityPendingSession_==session_ &&
+                    latestSnapshotValid_ && latestSnapshot_.visible && latestSnapshot_.focused &&
+                    latestSnapshot_.ordinal==dictionaryAvailabilityPendingOrdinal_ &&
+                    snapshotPageKey(latestSnapshot_)==oldPage;
+                dictionaryAvailabilityPending_=false;
+                dictionaryAvailabilityPendingPage_.clear();
+                if(!current && dictionaryAvailabilityLastPage_==oldPage) dictionaryAvailabilityLastPage_.clear();
+                // A changed page can have arrived while this read was in flight.
+                // Refresh it only when no newer input is awaiting its snapshot.
+                if(!current && dictionaryAvailabilityInputGeneration_==dictionaryAvailabilityPendingInputGeneration_ &&
+                   latestSnapshotValid_ && client_.alive()) requestDictionaryAvailability();
+            }
+            return;
+        }
+        return;
+    }
     if (q.type==EnsureDetail) {
         if (!detailBridge_ || !detailBridge_->enabled()) { clearDetailFetch(); return; }
         if (r.type==Snapshot) {
@@ -1053,14 +1179,26 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (detailReplySeen_ && r.request==detailRequestId_ && q.epoch==epoch_ && q.auxTag==detailTicket_) {
                 const bool snapshotCurrent=latestSnapshotValid_ && latestSnapshot_.visible &&
                     latestSnapshot_.focused && latestSnapshot_.ordinal==detailExpectedOrdinal_;
-                if (pendingDetail_.kind==1 && pendingDetail_.ordinal==detailExpectedOrdinal_ &&
-                    pendingDetail_.ordinal==latestSnapshot_.ordinal && snapshotCurrent) {
-                    detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
-                                           pendingDetail_.title.utf8,pendingDetail_.body.utf8);
-                    detailDisplayed_=true; detailDisplayGeneration_=detailTicket_;
-                    detailDisplayOrdinal_=pendingDetail_.ordinal;
-                    traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
-                                pendingDetail_.ordinal,detailTicket_,detailTicket_);
+                if (snapshotCurrent &&
+                    ((pendingDetail_.kind==0 && pendingDetail_.ordinal==0) ||
+                     (pendingDetail_.kind==1 && pendingDetail_.ordinal==detailExpectedOrdinal_))) {
+                    // Best-effort electronic dictionaries are an independent worker
+                    // transaction. Older workers may simply return Done without a
+                    // dictionary response; the valid homonym body remains displayable.
+                    Request dictionaries{QueryDictionaries,session_,integers({1,detailExpectedOrdinal_}),epoch_};
+                    dictionaries.auxTag=detailTicket_;
+                    dictionaryQueryActive_=client_.enqueue(std::move(dictionaries));
+                    traceDictionary("issued",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
+                    if(!dictionaryQueryActive_) traceDictionary("fallback",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
+                    if(!dictionaryQueryActive_ && pendingDetail_.kind==1) {
+                        detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
+                                                pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
+                        detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=pendingDetail_.ordinal;
+                        detailDisplayDictionary_="homonym";
+                    }
+                    // Keep request identity until the optional dictionary transaction
+                    // finishes; stale checks continue to use this ticket.
+                    return;
                 } else {
                     const auto reason=pendingDetail_.kind!=1 ? DetailReason::KindEmpty :
                         (pendingDetail_.ordinal!=detailExpectedOrdinal_ ? DetailReason::InvalidOrdinal :
@@ -1076,6 +1214,92 @@ void Engine::reply(const Request &q, const Reply &r) {
             detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; return;
         }
         failDetailClosed(DetailReason::UnexpectedReply); return;
+    }
+    if(q.type==QueryDictionaries) {
+        if(!detailBridge_ || !detailBridge_->enabled()) return;
+        if(r.type==Snapshot) {
+            if(r.session==session_ && q.session==session_ && q.epoch==epoch_ && q.auxTag==detailTicket_ &&
+               (!r.state.visible || r.state.candidates.empty())) hideDetail(DetailReason::SnapshotHidden);
+            else if(r.session==session_ && q.session==session_ && q.epoch==epoch_ && q.auxTag==detailTicket_ &&
+                    !r.state.focused) hideDetail(DetailReason::SnapshotUnfocused);
+            return;
+        }
+        const bool valid=q.auxTag && q.auxTag==detailTicket_ && q.epoch==epoch_ && q.session==session_ &&
+            active_ && !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
+            latestSnapshotValid_ && latestSnapshot_.visible && latestSnapshot_.focused &&
+            latestSnapshot_.ordinal==detailExpectedOrdinal_;
+        auto displayPending=[&] {
+            if(!valid) return;
+            const bool hasDetail=pendingDetail_.kind==1 && pendingDetail_.ordinal==detailExpectedOrdinal_;
+            const bool hasDictionaries=dictionaryReplySeen_ && pendingDictionaries_.ordinal==detailExpectedOrdinal_ &&
+                !pendingDictionaries_.entries.empty();
+            if(!hasDetail && !hasDictionaries) return;
+            if(hasDictionaries && hasDetail)
+                detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
+                    pendingDetail_.title.utf8,pendingDetail_.body.utf8,pendingDictionaries_.entries,true,pendingDetail_.homonyms);
+            else if(hasDictionaries) {
+                detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
+                    pendingDictionaries_.title.utf8,{},pendingDictionaries_.entries,false);
+                detailDisplayDictionary_=pendingDictionaries_.entries.front().id.utf8;
+            } else {
+                detailBridge_->display(session_,detailContextGeneration_,detailTicket_,detailExpectedOrdinal_,
+                    pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
+                detailDisplayDictionary_="homonym";
+            }
+            if(hasDetail && hasDictionaries) detailDisplayDictionary_="homonym";
+            detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=detailExpectedOrdinal_;
+            traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
+                        detailExpectedOrdinal_,detailTicket_,detailTicket_);
+            detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+            pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
+        };
+        if(!valid || r.session!=session_) {
+            traceDictionary("stale",r.request,detailExpectedOrdinal_,0,
+                            dictionaryReplySeen_ ? 1 : 0,r.code,detailTicket_);
+            dictionaryQueryActive_=false; return;
+        }
+        if(r.type==DictionariesReply) {
+            if(!dictionaryReplySeen_ && r.request) {
+                dictionaryRequestId_=r.request; pendingDictionaries_=r.dictionaries; dictionaryReplySeen_=true;
+            }
+            traceDictionary("reply",r.request,r.dictionaries.ordinal,
+                            r.dictionaries.entries.size(),dictionaryReplySeen_ ? 1 : 0,0,detailTicket_);
+            return;
+        }
+        if(r.type==Error) {
+            traceDictionary("error",r.request,detailExpectedOrdinal_,0,
+                            dictionaryReplySeen_ ? 1 : 0,r.code,detailTicket_);
+            pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; return;
+        }
+        if(r.type==Done) {
+            // Missing/unsupported dictionaries are optional; a current homonym
+            // result still opens the viewer.
+            if(dictionaryReplySeen_ && dictionaryRequestId_!=r.request) {
+                pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false;
+            }
+            const bool replySeen=dictionaryReplySeen_ && dictionaryRequestId_==r.request;
+            const bool hasDictionaryEntries=replySeen &&
+                pendingDictionaries_.ordinal==detailExpectedOrdinal_ &&
+                !pendingDictionaries_.entries.empty();
+            const size_t dictionaryEntries=replySeen ? pendingDictionaries_.entries.size() : 0;
+            // displayPending() consumes the ticket and expected ordinal.
+            const uint32_t expectedOrdinal=detailExpectedOrdinal_;
+            const uint64_t ticket=detailTicket_;
+            traceDictionary("done",r.request,expectedOrdinal,
+                            dictionaryEntries,replySeen ? 1 : 0,r.code,ticket);
+            if(!replySeen)
+                traceDictionary("reply_missing",r.request,expectedOrdinal,0,0,r.code,ticket);
+            const bool displayedBefore=detailDisplayed_;
+            displayPending();
+            if(!displayedBefore && detailDisplayed_)
+                traceDictionary(hasDictionaryEntries ? "display" : "fallback",
+                                r.request,expectedOrdinal,
+                                hasDictionaryEntries ? dictionaryEntries : 0,
+                                replySeen ? 1 : 0,r.code,ticket);
+            if(!detailDisplayed_) { detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{}; pendingDictionaries_=DictionariesData{}; dictionaryQueryActive_=false; }
+            return;
+        }
+        return;
     }
     if (auxService_ && auxService_->onReply(q,r)) return;
     if (q.inputModeQuery && r.type==AuxReply) {
@@ -1240,6 +1464,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         }
         showCandidates(r.state);
         ic->updatePreedit(); ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        if(q.type!=State) requestDictionaryAvailability();
     }
 }
 } // namespace atok
