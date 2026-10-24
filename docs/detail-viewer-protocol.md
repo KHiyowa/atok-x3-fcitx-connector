@@ -18,6 +18,32 @@ The length must be 1..262144. Frames may be fragmented or coalesced. A malformed
 oversize, or invalid-UTF-8/JSON message hides the window; EOF hides it and exits.
 The helper never displays content before it receives a valid `display` message.
 
+## Audio transfer and explicit playback (2026-10-24 implementation)
+
+MP3/WAV data uses separate `audio-chunk` messages before the matching `display`;
+the ordinary 262144-byte frame limit and image limits do not change. Each chunk
+carries `version:1`, `action:"audio-chunk"`, the complete display `identity` and
+`token`, and the entry's `dictionaryId`, resource `key`, numeric `format` (16=WAV,
+17=MP3), `total`, `offset`, and strict base64 `data`. Chunks contain 1..65536 raw
+bytes, start at offset 0, and are contiguous. One resource is at most 4194304
+bytes and all reserved audio for a transaction is at most 8MiB. The corresponding
+entry declares a type-3 resource with the same key/format and empty inline data.
+Partial, duplicate, mismatched, stale or undeclared chunks are not playable.
+For a dictionary navigation result, chunks additionally carry the pending
+`requestToken` and the source navigation identity/token. Only that pending
+request may attach audio at the current display generation; the outer
+`dictionaryId` names the resolved entry. Navigation chunks are not reusable by a
+later click or a candidate display.
+
+Receiving chunks or displaying a SOUND tag never starts playback. Only a click
+on a validated renderer-generated `atok-sound:<index>` anchor starts the separate
+`/usr/bin/ffplay` process, with validated bytes on stdin and fixed MP3/WAV options.
+No resource URL, dictionary text or shell command is passed to the player.
+Only one playback runs; replacement playback, a new displayed candidate, tab
+change, hide, close or EOF stops it. `stop-audio` with the current display identity
+stops playback without hiding retained dictionary text, including on candidate
+movement before a replacement body is available.
+
 `display` schema (unknown fields are ignored):
 
 ```json

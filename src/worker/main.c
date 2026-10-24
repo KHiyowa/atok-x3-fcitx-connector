@@ -472,6 +472,36 @@ static void send_message(uint32_t type,uint32_t session,const void *data,uint32_
         fputs("IPC send failed\n",stderr); _Exit(10);
     }
 }
+#define AUDIO_MAX_BYTES (4u*1024u*1024u)
+#define AUDIO_CHUNK_BYTES 65536u
+static inline int send_audio_chunks(uint32_t sid,const char *dictionary_id,uint32_t key,
+                             uint32_t format,const unsigned char *data,size_t length)
+{
+    if(!dictionary_id||!data||!length||length>AUDIO_MAX_BYTES||
+       (format!=16&&format!=17))return -1;
+    size_t id_length=strlen(dictionary_id);
+    if(!id_length||id_length>64)return -1;
+    for(size_t i=0;i<id_length;i++)
+        if((dictionary_id[i]<'a'||dictionary_id[i]>'z')&&
+           (dictionary_id[i]<'A'||dictionary_id[i]>'Z')&&
+           (dictionary_id[i]<'0'||dictionary_id[i]>'9')&&dictionary_id[i]!=':'&&dictionary_id[i]!='_'&&dictionary_id[i]!='-')return -1;
+    unsigned char payload[8+2*64+20+AUDIO_CHUNK_BYTES];
+    size_t base=0;
+    wire_put(payload+base,1);base+=4;
+    wire_put(payload+base,(uint32_t)id_length);base+=4;
+    for(size_t i=0;i<id_length;i++){payload[base++]=0;payload[base++]=(unsigned char)dictionary_id[i];}
+    wire_put(payload+base,key);base+=4;
+    wire_put(payload+base,format);base+=4;
+    wire_put(payload+base,(uint32_t)length);base+=4;
+    for(size_t offset=0;offset<length;){
+        size_t amount=length-offset;if(amount>AUDIO_CHUNK_BYTES)amount=AUDIO_CHUNK_BYTES;
+        wire_put(payload+base,(uint32_t)offset);wire_put(payload+base+4,(uint32_t)amount);
+        memcpy(payload+base+8,data+offset,amount);
+        if(wire_send(peer,W_AUDIO_CHUNK,request_id,sid,payload,(uint32_t)(base+8+amount))<0)return -1;
+        offset+=amount;
+    }
+    return 0;
+}
 static size_t put_text(unsigned char *out,const UTFCHAR *data,size_t n)
 {
     if (n>32768 || (n && !data)) { fputs("invalid output text\n",stderr); _Exit(9); }
@@ -552,7 +582,8 @@ static void build_edict_order(const atok_text *paths,int count,int order[10]);
 static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_text *body,
                                 unsigned char *payload,size_t *length,size_t *budget,
                                 atok_adapter *adapter,uint64_t state_before,
-                                size_t *batch_calls);
+                                size_t *batch_calls,const char *dictionary_id,
+                                size_t *audio_total);
 static int current_span_reply(host_session *s)
 {
     atok_adapter *a=&s->ui;
@@ -600,7 +631,7 @@ static int current_span_reply(host_session *s)
     size_t n=0; wire_put(payload+n,1); n+=4;
     n+=put_text(payload+n,span_headword.data,span_headword.length);
     size_t count_at=n; wire_put(payload+n,0); n+=4; uint32_t emitted=0;
-    size_t budget=96u*1024u,raw_calls=0;
+    size_t budget=96u*1024u,raw_calls=0,audio_total=0;
     for(int i=0;i<count;i++) {
         if(!enabled[i]||!names[i].length||!paths[i].length) continue;
         int target=-1; for(int j=0;j<a->electronic_count;j++) if(text_equal(&paths[i],&a->electronic_paths[j])){target=j;break;}
@@ -618,7 +649,7 @@ static int current_span_reply(host_session *s)
         if(n+4+2*(size_t)idn+4+2*names[i].length+4+2*body->length+4>WIRE_MAX-16)goto span_payload_fail;
         atok_text ident={iu,(size_t)idn}; n+=put_text(payload+n,ident.data,ident.length); n+=put_text(payload+n,names[i].data,names[i].length); n+=put_text(payload+n,body->data,body->length);
         atok_text bodycopy={0}; if(copy_text_value(body,&bodycopy)<0)goto span_payload_fail;
-        if(append_raw_resources(s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
+        if(append_raw_resources(s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls,id,&audio_total)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
     }
     { int restore=-1; for(int j=0;j<a->electronic_count;j++)if(text_equal(&original,&a->electronic_paths[j])){restore=j;break;} if(restore<0)goto span_payload_fail;
       int already=a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&text_equal(&original,&a->electronic_paths[a->electronic_selected]);
@@ -934,9 +965,10 @@ static void parse_resource_attributes(const atok_text *body,size_t pos,size_t en
         }
     }
 }
-static int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *count)
+static int collect_resource_keys_split(const atok_text *body,rawdic_key *keys,size_t *count,
+                                       rawdic_key *sound_keys,size_t *sound_count)
 {
-    *count=0;if(resource_add(keys,count,4,0)<0)return -1;
+    *count=0;*sound_count=0;if(resource_add(keys,count,4,0)<0)return -1;
     if(!body||!body->data)return body&&body->length?-1:0;
     if(body->length>32768)return -1;
     uint32_t *td_styles=calloc(body->length+1,sizeof(*td_styles));
@@ -971,7 +1003,6 @@ static int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *
             td_styles[td_depth++]=ext_style;ext_style=0;i=end;continue;
         }
         int image=word_equal(body,name_start,name_length,"IMG");
-        int sound=word_equal(body,name_start,name_length,"SOUND");
         if(ext_tag){
             int h=hex_digit(body->data[name_start+3]),l=hex_digit(body->data[name_start+4]);
             uint32_t id=(uint32_t)(h*16+l);
@@ -982,14 +1013,26 @@ static int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *
                   body->data[name_start+1]>='1'&&body->data[name_start+1]<='3'){
             if(resource_add(keys,count,2,(uint32_t)(body->data[name_start+1]-'0'))<0){free(td_styles);return -1;}
         }
+        int sound=word_equal(body,name_start,name_length,"SOUND");
         if(image||sound){
             uint32_t ids[6];size_t id_count=0;
             parse_resource_attributes(body,p,end,image,ids,&id_count);
-            for(size_t r=0;r<id_count;r++)if(resource_add(keys,count,3,ids[r])<0){free(td_styles);return -1;}
+            for(size_t r=0;r<id_count;r++)
+                if(resource_add(sound?sound_keys:keys,sound?sound_count:count,3,ids[r])<0){free(td_styles);return -1;}
         }
         i=end;
     }
     free(td_styles);
+    return 0;
+}
+/* Keep the parser utility's historical combined-key behavior for its unit
+ * fixtures; production collection requests SOUND keys through the dedicated
+ * channel so they cannot inherit image decode/budget policy. */
+static inline int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *count)
+{
+    rawdic_key sound_keys[(AUX_WIRE_MAX_VALUES-5u)/2u];size_t sound_count=0;
+    if(collect_resource_keys_split(body,keys,count,sound_keys,&sound_count)<0)return -1;
+    for(size_t i=0;i<sound_count;i++)if(resource_add(keys,count,sound_keys[i].type,sound_keys[i].key)<0)return -1;
     return 0;
 }
 #define RAWDIC_BATCH_KEYS 8u
@@ -999,7 +1042,7 @@ static int collect_resource_keys(const atok_text *body,rawdic_key *keys,size_t *
 static int fetch_raw_resource_batch(uint32_t sid,const atok_text *path,
                                     const rawdic_key *keys,size_t count,
                                     atok_adapter *adapter,uint64_t state_before,
-                                    rawdic_result *decoded)
+                                    size_t max_bytes,rawdic_result *decoded)
 {
     if(!path||!path->data||!path->length||path->length>INT_MAX||
        path->length>SIZE_MAX/sizeof(UTFCHAR)||!keys||!count||
@@ -1038,7 +1081,7 @@ static int fetch_raw_resource_batch(uint32_t sid,const atok_text *path,
         values[i].units=(uint16_t *)t->text.utf_chars;
     }
     int dr=rawdic_decode_reply((const uint32_t *)reply->integer_values,ni,values,ns,
-        (const uint16_t *)path_copy,path->length,keys,count,128u*1024u,decoded);
+        (const uint16_t *)path_copy,path->length,keys,count,max_bytes,decoded);
     free(values);
     if(dr==RAWDIC_LIMIT)result=1;
     else if(dr==0)result=0;
@@ -1095,7 +1138,7 @@ static int append_raw_resource_range(uint32_t sid,const atok_text *path,
     if(*batch_calls>=RAWDIC_MAX_BATCH_CALLS)return 1;
     ++*batch_calls;
     rawdic_result decoded={0};
-    int fetched=fetch_raw_resource_batch(sid,path,keys,count,adapter,state_before,&decoded);
+    int fetched=fetch_raw_resource_batch(sid,path,keys,count,adapter,state_before,128u*1024u,&decoded);
     if(fetched<0)return -1;
     if(fetched==1){
         rawdic_result_free(&decoded);
@@ -1116,10 +1159,12 @@ static int append_raw_resource_range(uint32_t sid,const atok_text *path,
 static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_text *body,
                                 unsigned char *payload,size_t *length,size_t *budget,
                                 atok_adapter *adapter,uint64_t state_before,
-                                size_t *batch_calls)
+                                size_t *batch_calls,const char *dictionary_id,
+                                size_t *audio_total)
 {
-    rawdic_key keys[(AUX_WIRE_MAX_VALUES-5u)/2u];size_t count=0;
-    if(collect_resource_keys(body,keys,&count)<0||!count||count>(AUX_WIRE_MAX_VALUES-5)/2)return -1;
+    rawdic_key keys[(AUX_WIRE_MAX_VALUES-5u)/2u],sound_keys[(AUX_WIRE_MAX_VALUES-5u)/2u];
+    size_t count=0,sound_count=0;
+    if(collect_resource_keys_split(body,keys,&count,sound_keys,&sound_count)<0||!count||count>(AUX_WIRE_MAX_VALUES-5)/2)return -1;
     if(*length>WIRE_MAX-16||WIRE_MAX-16-*length<4)return -1;
     size_t count_offset=*length;wire_put(payload+*length,0);*length+=4;
     uint32_t resource_count=0;
@@ -1133,6 +1178,27 @@ static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_te
             if(electronic_diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=batch-call-cap\n");
             break;
         }
+    }
+    for(size_t i=0;i<sound_count;i++){
+        int duplicated=0;
+        for(size_t j=0;j<count;j++)if(keys[j].type==sound_keys[i].type&&keys[j].key==sound_keys[i].key){duplicated=1;break;}
+        if(duplicated||*audio_total>AUDIO_MAX_BYTES*2u-1u)continue;
+        rawdic_result audio={0};
+        int fetched=fetch_raw_resource_batch(sid,path,&sound_keys[i],1,adapter,state_before,AUDIO_MAX_BYTES,&audio);
+        if(fetched<0){rawdic_result_free(&audio);return -1;}
+        if(fetched==0&&audio.count==1){
+            rawdic_item *item=&audio.items[0];
+            if((item->format==16||item->format==17)&&item->data_length&&
+               item->data_length<=AUDIO_MAX_BYTES&&item->data_length<=AUDIO_MAX_BYTES*2u-*audio_total&&
+               send_audio_chunks(sid,dictionary_id,sound_keys[i].key,item->format,item->data,item->data_length)==0){
+                if(*length>WIRE_MAX-16-20){rawdic_result_free(&audio);return -1;}
+                size_t pos=*length;
+                wire_put(payload+pos,3);pos+=4;wire_put(payload+pos,sound_keys[i].key);pos+=4;
+                wire_put(payload+pos,item->format);pos+=4;wire_put(payload+pos,0);pos+=4;
+                wire_put(payload+pos,0);pos+=4;*length=pos;++resource_count;*audio_total+=item->data_length;
+            }
+        }
+        rawdic_result_free(&audio);
     }
     wire_put(payload+count_offset,resource_count);
     return 0;
@@ -1236,7 +1302,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
     int failure=-1;
     int detail_restore_needed=0;
     uint32_t emitted=0,emitted_mask=0;
-    size_t resource_budget=96u*1024u,raw_batch_calls=0;
+    size_t resource_budget=96u*1024u,raw_batch_calls=0,audio_total=0;
     int count=atok_adapter_electronic_count(a);
     if(count<0||count>10) {
         dictionary_diag_error(a,"count",0);
@@ -1361,7 +1427,9 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
             if(!body_copy.data)goto bad;
             memcpy(body_copy.data,body->data,body->length*sizeof(UTFCHAR));
             size_t raw_start=n;
-            if(append_raw_resources(s->id,path,&body_copy,payload,&n,&resource_budget,a,before,&raw_batch_calls)<0) {
+            char audio_id[32];int audio_idn=snprintf(audio_id,sizeof(audio_id),"electronic:%d",i);
+            if(audio_idn<=0||(size_t)audio_idn>=sizeof(audio_id)||
+               append_raw_resources(s->id,path,&body_copy,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total)<0) {
                 free(body_copy.data);n=raw_start;goto bad;
             }
             free(body_copy.data);
@@ -1519,8 +1587,10 @@ static int dictionary_search_reply_version(host_session *s,uint32_t ordinal,cons
             if(n+4>WIRE_MAX-16){free(recovered_name.data);free(copied_name.data);free(copied_path.data);free(copied_body.data);return -1;}
             wire_put(payload+n,0);n+=4;
         } else {
-            size_t resource_budget=96u*1024u,raw_batch_calls=0;
-            if(append_raw_resources(s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before,&raw_batch_calls)<0) {
+            size_t resource_budget=96u*1024u,raw_batch_calls=0,audio_total=0;
+            char audio_id[32];int audio_idn=snprintf(audio_id,sizeof(audio_id),"electronic:%d",resolved);
+            if(audio_idn<=0||(size_t)audio_idn>=sizeof(audio_id)||
+               append_raw_resources(s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total)<0) {
                 free(recovered_name.data);free(copied_name.data);free(copied_path.data);free(copied_body.data);return -1;
             }
             const atok_text *current_body=atok_adapter_electronic_body(a);

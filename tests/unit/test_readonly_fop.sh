@@ -72,6 +72,10 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
     tests/unit/test_electronic_collection.c src/host/atok_adapter.c src/host/electronic_title.c src/host/local_fop.c src/host/native_store.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_electronic_collection
 build/unit/test_electronic_collection
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_audio_chunks.c -o build/unit/test_audio_chunks
+build/unit/test_audio_chunks
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_electronic_order.c src/host/native_store.c src/ipc/dicset_profile.c \

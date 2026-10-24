@@ -19,6 +19,12 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
+### 2026-10-24 追加: 音声の分割応答
+
+`AUDIO_CHUNK=111`は既存19／21／22の辞典取得に付随する応答で、新しい任意資源要求は公開しない。payloadは `schema:u32=1, dictionary_id:text, resource_key:u32, format:u32, total_bytes:u32, offset:u32, chunk_bytes:u32, data[chunk_bytes]`。formatは16（WAV）／17（MP3）のみ、totalは1〜4194304、chunkは1〜65536。offset0から連続し、欠落・重複・逆順・format／total変更・上限超過は拒否する。受信要求全体の音声合計は最大8MiBとする。通常frame上限1MiBと画像の既存上限は変更しない。
+
+辞典entryの対応するtype3資源はformat16／17・data長0の宣言とし、111をそのentry応答より前に送り、FEは同じrequest／session／辞典ID／keyに結び付けて再構成する。DONE成功・現在の入力identity一致・全chunk完了までは表示しない。失敗・stale・hideでは未完成データを破棄する。データは明示クリック再生用で、自動再生は行わない。
+
 ### 2026-10-24 追加: 候補ページのない現在変換語の明示取得
 
 - `QUERY_CURRENT_SPAN=22`: payloadは `schema:u32=1` のみ。通常roleの明示End用で、任意の語・AUX index／event・候補番号は受け取らない。既存17〜21の候補page認可とは別操作とする。

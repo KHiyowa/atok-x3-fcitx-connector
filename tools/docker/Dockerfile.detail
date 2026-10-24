@@ -10,7 +10,7 @@ USER root
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      libqt6widgets6 qt6-qpa-plugins qt6-wayland fonts-noto-cjk; \
+      libqt6widgets6 qt6-qpa-plugins qt6-wayland fonts-noto-cjk ffmpeg; \
     rm -rf /var/lib/apt/lists/*
 # Both QPA plugins are required: xcb for the isolated Xvfb acceptance runs and
 # wayland for the native-Wayland path. Fail the build if either is missing.

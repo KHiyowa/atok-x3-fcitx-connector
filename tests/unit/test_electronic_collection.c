@@ -3,6 +3,7 @@
 #include "../../src/ipc/rawdic_data.h"
 static int fixture_rawdic_decode_reply(const uint32_t *,size_t,const aux_value *,size_t,
     const uint16_t *,size_t,const rawdic_key *,size_t,size_t,rawdic_result *);
+static int rich_markup;
 #define rawdic_decode_reply fixture_rawdic_decode_reply
 #define atok_electronic_title_read fixture_electronic_title_read
 #define main electronic_collection_worker_main
@@ -15,8 +16,10 @@ static int fixture_rawdic_decode_reply(const uint32_t *,size_t,const aux_value *
 static int fixture_rawdic_decode_reply(const uint32_t *ints,size_t ni,const aux_value *values,size_t ns,
     const uint16_t *path,size_t length,const rawdic_key *keys,size_t count,size_t budget,rawdic_result *out)
 {
-    // Do not defeat the resource allocation budget by retrying a huge decode.
-    assert(budget<=128u*1024u);
+    // Ordinary resources retain their old cap; the explicitly marked SOUND
+    // source gets the separate, bounded audio decode allowance.
+    assert(budget<=((rich_markup==5&&count==1&&keys[0].type==3&&keys[0].key==98)?
+                   4u*1024u*1024u:128u*1024u));
     return rawdic_decode_reply(ints,ni,values,ns,path,length,keys,count,budget,out);
 }
 
@@ -33,11 +36,14 @@ void host_current_span_scope(uint32_t sid,int active)
 { assert(sid==7);span_scope=active; }
 static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
 static int recover_titles,recovery_reads;
-static int rich_markup,raw_calls,raw_fault,leaked_commits;
+static int raw_calls,raw_fault,leaked_commits;
 static int span_fault;
+static unsigned audio_chunks_received;
+static int audio_large,audio_oversize;
+static size_t audio_offsets[2];
 static IMAuxDrawCallbackStruct raw_reply;
 static int raw_ints[128];
-static IMText raw_texts[32];
+static IMText raw_texts[160];
 static UTFCHAR raw_style[128];
 static UTFCHAR large_cmw[8][32002];
 static void make_zero_cmw(UTFCHAR *units,size_t bytes)
@@ -76,7 +82,32 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
         raw_ints[7+4*i]=0;raw_ints[8+4*i]=1;
         if(type==3){
             UTFCHAR *cmw=large_cmw[i];
-            if(key==99){
+            if(rich_markup==5 && key==98) {
+                const unsigned char mp3[4]={0xff,0xf3,0x80,0};
+                unsigned packed[3]={0};
+                for(unsigned bit=0;bit<32;bit++)
+                    packed[bit/15]|=((mp3[bit/8]>>(7-bit%8))&1u)<<(14-bit%15);
+                if(audio_large) {
+                    const size_t total=4u*1024u*1024u+(audio_oversize?1u:0u);
+                    size_t remaining=total;unsigned segment=0;
+                    raw_ints[7+4*i]=17;raw_ints[8+4*i]=(int)((total+49999)/50000);
+                    while(remaining) {
+                        const size_t bytes=remaining>50000?50000:remaining;
+                        UTFCHAR *part=large_cmw[segment==0?0:remaining>50000?1:2];
+                        make_zero_cmw(part,bytes);
+                        if(!segment)for(int j=0;j<3;j++)part[j+2]=(UTFCHAR)(0x1000+packed[j]);
+                        raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=2+(bytes*8+14)/15};
+                        raw_texts[cursor++].text.utf_chars=part;
+                        remaining-=bytes;++segment;
+                    }
+                    continue;
+                }
+                cmw[0]=0x1000;cmw[1]=0x1004;
+                for(int j=0;j<3;j++)cmw[j+2]=(UTFCHAR)(0x1000+packed[j]);
+                raw_ints[7+4*i]=17;
+                raw_texts[cursor]=(IMText){.encoding=UTF16_CODESET,.char_length=5};
+                raw_texts[cursor++].text.utf_chars=cmw;
+            }else if(key==99){
                 /* Three independent 50,000-byte segments exceed the decoder cap. */
                 make_zero_cmw(cmw,50000);
                 raw_ints[7+4*i]=1;raw_ints[8+4*i]=3;
@@ -131,6 +162,28 @@ uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)
 void wire_put(unsigned char *p,uint32_t n) {p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n) {
     if(type==102){++leaked_commits;return 0;}
+    if(type==111) {
+        assert(req==42&&sid==7&&n<=65536+256);
+        const unsigned char *p=data;assert(wire_u32(p)==1);
+        size_t off=8+2*wire_u32(p+4);
+        assert(wire_u32(p+off)==98&&wire_u32(p+off+4)==17);
+        if(audio_large) {
+            const unsigned entry=p[8+2*(wire_u32(p+4)-1)+1]-'0';assert(entry<2);
+            const size_t count=wire_u32(p+off+16);
+            assert(wire_u32(p+off+8)==4194304&&wire_u32(p+off+12)==audio_offsets[entry]);
+            assert(count>0&&count<=65536&&off+20+count==n);
+            for(size_t j=0;j<count;j++) {
+                const size_t at=audio_offsets[entry]+j;
+                const unsigned char expected=at==0?0xff:at==1?0xf3:at==2?0x80:0;
+                assert(p[off+20+j]==expected);
+            }
+            audio_offsets[entry]+=count;
+        } else {
+            assert(wire_u32(p+off+8)==4&&wire_u32(p+off+12)==0&&wire_u32(p+off+16)==4);
+            assert(off+24==n&&memcmp(p+off+20,"\xff\xf3\x80\0",4)==0);
+        }
+        ++audio_chunks_received;return 0;
+    }
     (void)fd;assert((type==108||type==109||type==110)&&req==42&&sid==7&&n<=sizeof(reply_data));
     reply_type=type;
     memcpy(reply_data,data,n);reply_size=n;return 0;
@@ -156,6 +209,7 @@ static void publish(void) {
         "<EXT0A>synthetic rich text</EXT0A><IMG source=98 /><IMG source=99 />":
         rich_markup==4?
         "<EXT0A>synthetic rich text</EXT0A><IMG source=97 /><IMG source=98 />":
+        rich_markup==5?"<EXT0A>synthetic rich text</EXT0A><SOUND source=98 type=MP3 />":
         "<EXT0A>synthetic rich text</EXT0A>";
     size_t markup_length=strlen(ascii);
     for(size_t i=0;i<markup_length;++i)markup[i]=(unsigned char)ascii[i];
@@ -603,6 +657,17 @@ int main(void) {
         assert(host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
         span_fault=0;atok_adapter_destroy(&fixture.ui);
     }
+    base_reset();rich_markup=5;audio_chunks_received=0;
+    assert(dictionary_reply_version(&fixture,1,2)==0);
+    assert(audio_chunks_received==2&&reply_type==108&&leaked_commits==0);
+    base_reset();rich_markup=5;audio_large=1;audio_chunks_received=0;
+    assert(dictionary_reply_version(&fixture,1,2)==0);
+    assert(audio_chunks_received==128&&audio_offsets[0]==4194304&&audio_offsets[1]==4194304);
+    assert(reply_type==108&&leaked_commits==0);
+    base_reset();rich_markup=5;audio_oversize=1;audio_chunks_received=0;
+    const uint64_t audio_before=detail_state_hash(&fixture.ui);
+    (void)dictionary_reply_version(&fixture,1,2);
+    assert(audio_chunks_received==0&&detail_state_hash(&fixture.ui)==audio_before&&leaked_commits==0);
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

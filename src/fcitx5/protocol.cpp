@@ -15,6 +15,47 @@ Bytes integers(std::initializer_list<uint32_t> values) {
     for (auto v : values) put(out, v);
     return out;
 }
+void AudioAssembly::clear() { parts_.clear(); totalBytes_=0; failed_=false; }
+bool AudioAssembly::append(const AudioChunkData &chunk) {
+    auto fail=[this]() { clear(); failed_=true; return false; };
+    if (failed_ || chunk.dictionaryId.size()!=12 || chunk.dictionaryId.compare(0,11,"electronic:")!=0 ||
+        chunk.dictionaryId[11]<'0' || chunk.dictionaryId[11]>'9' || (chunk.format!=16 && chunk.format!=17) ||
+        chunk.total<1 || chunk.total>4194304 || chunk.data.empty() || chunk.data.size()>65536 ||
+        chunk.offset>chunk.total || chunk.data.size()>chunk.total-chunk.offset) return fail();
+    auto key=std::make_pair(chunk.dictionaryId,chunk.key);
+    auto it=parts_.find(key);
+    if (it==parts_.end()) {
+        if (chunk.offset || totalBytes_>8u*1024u*1024u-chunk.total) return fail();
+        Part part; part.format=chunk.format; part.total=chunk.total;
+        it=parts_.emplace(std::move(key),std::move(part)).first;
+        totalBytes_+=chunk.total;
+    }
+    auto &part=it->second;
+    if (part.format!=chunk.format || part.total!=chunk.total || part.data.size()!=chunk.offset) return fail();
+    part.data.insert(part.data.end(),chunk.data.begin(),chunk.data.end());
+    return true;
+}
+bool AudioAssembly::attach(std::vector<DictionaryEntry> &entries) {
+    auto fail=[this]() { clear(); failed_=true; return false; };
+    if (failed_) return false;
+    std::map<std::pair<std::string,uint32_t>,DictionaryResource*> declarations;
+    for (auto &entry:entries) for (auto &resource:entry.resources) if (resource.type==3 && (resource.format==16 || resource.format==17))
+        if (!declarations.emplace(std::make_pair(entry.id.utf8,resource.key),&resource).second) return fail();
+    for (const auto &declaration:declarations) {
+        const auto chunk=parts_.find(declaration.first);
+        const auto &resource=*declaration.second;
+        if (resource.data.empty()) {
+            if (chunk==parts_.end() || chunk->second.data.size()!=chunk->second.total ||
+                chunk->second.format!=resource.format) return fail();
+        } else if (chunk!=parts_.end()) return fail();
+    }
+    for (const auto &part:parts_) {
+        auto found=declarations.find(part.first);
+        if (found==declarations.end() || part.second.data.size()!=part.second.total || found->second->format!=part.second.format) return fail();
+    }
+    for (auto &part:parts_) declarations.at(part.first)->data=std::move(part.second.data);
+    clear(); return true;
+}
 namespace {
 // Internal-link words are a single visible word: no ASCII space/control and no
 // path/markup delimiter. U+3000 is data (field padding), so it must survive.
@@ -248,6 +289,20 @@ Reply decode(const Bytes &frame) {
             std::set<std::pair<uint32_t,uint32_t>> keys;
             for(uint32_t j=0;j<count;++j) { DictionaryResource x; x.type=in.word();x.key=in.word();x.format=in.word(); if(!((x.type==1&&x.key<=255)||(x.type==2&&x.key>=1&&x.key<=3)||(x.type==3)||(x.type==4&&x.key==0))||!keys.emplace(x.type,x.key).second)throw std::runtime_error("invalid dictionary resource key"); x.text=in.text();auto n=in.word();if(in.pos>frame.size()||n>frame.size()-in.pos)throw std::runtime_error("invalid dictionary resource blob");x.data.assign(frame.begin()+in.pos,frame.begin()+in.pos+n);in.pos+=n;const bool textResource=x.type==1||x.type==2||x.type==4;if((textResource&&(x.format!=0||!x.data.empty()))||(x.type==3&&(!x.text.utf8.empty()||(x.format==0&&!x.data.empty()))))throw std::runtime_error("invalid dictionary resource format");entry.resources.push_back(std::move(x)); }
         }
+        break;
+    }
+    case AudioChunk: {
+        if (!r.session) throw std::runtime_error("invalid audio session");
+        const auto schema=in.word();
+        auto id=in.text();
+        r.audioChunk.dictionaryId=std::move(id.utf8);
+        r.audioChunk.key=in.word(); r.audioChunk.format=in.word(); r.audioChunk.total=in.word();
+        r.audioChunk.offset=in.word(); const auto count=in.word();
+        if (schema!=1 || !dictionary_source_id(r.audioChunk.dictionaryId) ||
+            (r.audioChunk.format!=16 && r.audioChunk.format!=17) || r.audioChunk.total<1 || r.audioChunk.total>4194304 ||
+            count<1 || count>65536 || r.audioChunk.offset>r.audioChunk.total || count>r.audioChunk.total-r.audioChunk.offset ||
+            count!=frame.size()-in.pos) throw std::runtime_error("invalid audio chunk");
+        r.audioChunk.data.assign(frame.begin()+in.pos,frame.end()); in.pos=frame.size();
         break;
     }
     default: throw std::runtime_error("unknown reply");

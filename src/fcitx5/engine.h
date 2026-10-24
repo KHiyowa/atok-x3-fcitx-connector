@@ -78,6 +78,7 @@ private:
     // candidate movement; hideDetail() is reserved for real close boundaries.
     void clearDetailFetch();
     void hideDetail(DetailReason);
+    void stopDetailAudio();
     void failDetailClosed(DetailReason);
     void maybeQueryDetail(const Request &);
     void scheduleDetailRetry();
@@ -160,6 +161,9 @@ private:
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
     DictionariesData pendingDictionaries_;
+    AudioAssembly pendingAudio_;
+    bool pendingAudioFailed_=false;
+    uint32_t pendingAudioRequestId_=0;
     bool dictionaryReplySeen_=false, dictionaryQueryActive_=false;
     uint32_t dictionaryRequestId_=0;
     // The fixed BasicAux ensure is sent at most once per composition lifetime
