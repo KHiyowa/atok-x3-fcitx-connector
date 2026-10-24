@@ -16,6 +16,8 @@ typedef struct host_session {
     uint64_t hidden_detail_ensure_page_revision;
     uint64_t hidden_detail_ensure_homonym_revision;
     int hidden_detail_homonym_fresh;
+    uint64_t prediction_advertised_revision, prediction_state_hash;
+    int prediction_advertised, prediction_consumed;
     iml_session_t le;
     atok_adapter ui;
 } host_session;
@@ -32,6 +34,9 @@ int host_lookup(uint32_t id, int action, int ordinal);
  * asks the LE to publish the selected candidate's example payload.  The AUX
  * index/event/string shape is not caller-controlled. */
 int host_ensure_detail(uint32_t id, uint32_t ordinal);
+/* Fixed BasicAux prediction selection (index 1, event 1); caller supplies no
+ * AUX identifiers or payload. */
+int host_prediction_select(uint32_t id);
 void host_current_span_scope(uint32_t id, int active);
 /* Fixed BasicAux electronic-dictionary prepare/select operations used only by
  * the worker's validated dictionary query path. */

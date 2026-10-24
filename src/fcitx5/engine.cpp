@@ -173,6 +173,15 @@ bool sameDisplayedDetailIdentity(const SnapshotData &shown, const SnapshotData &
     const bool sameSpan=sameCommon && coherentCurrentSpan(shown) && coherentCurrentSpan(heartbeat);
     return currentSpan ? sameSpan : sameCandidate;
 }
+bool samePredictionSnapshot(const SnapshotData &a,const SnapshotData &b) {
+    if(a.focused!=b.focused || a.visible!=b.visible || a.total!=b.total || a.ordinal!=b.ordinal ||
+       a.pageOrdinal!=b.pageOrdinal || a.pageStart!=b.pageStart || a.cursor!=b.cursor ||
+       a.preedit.utf8!=b.preedit.utf8 || a.feedback!=b.feedback || a.detailFlags!=b.detailFlags ||
+       a.candidates.size()!=b.candidates.size() || a.comments.size()!=b.comments.size()) return false;
+    for(size_t i=0;i<a.candidates.size();++i) if(a.candidates[i].utf8!=b.candidates[i].utf8) return false;
+    for(size_t i=0;i<a.comments.size();++i) if(a.comments[i].utf8!=b.comments[i].utf8) return false;
+    return true;
+}
 // Report the status already collected by waitpid/NativeWorker. The failure
 // path observes it from a bounded event-loop timer, never by sleeping on the
 // Fcitx/UI thread. The log contains no request payload, key output or text.
@@ -299,12 +308,13 @@ class LookupList : public fcitx::CandidateList, public fcitx::PageableCandidateL
 public:
     LookupList(const SnapshotData &state, LookupCallback callback,
                fcitx::TrackableObjectReference<fcitx::InputContext> context,
-               bool homonymMarkersEnabled=true)
+               bool homonymMarkersEnabled=true, bool prediction=false)
         : cursor_(int(state.pageOrdinal)-1), previous_(state.pageStart>0),
-          next_(state.pageStart+state.candidates.size()<state.total), callback_(std::move(callback)) {
+          next_(state.pageStart+state.candidates.size()<state.total), noLabels_(prediction), callback_(std::move(callback)) {
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
-            labels_.emplace_back(std::to_string(i+1));
+            if (prediction) labels_.emplace_back(fcitx::Text(std::string{}));
+            else labels_.emplace_back(std::to_string(i+1));
             std::string comment=state.comments[i].utf8;
             const uint32_t flags = (i<state.detailFlags.size()) ? state.detailFlags[i] : 0u;
             const bool showHomonym = homonymMarkersEnabled && (flags & 1u);
@@ -318,7 +328,7 @@ public:
                 state.pageStart+i+1, callback_, context));
         }
     }
-    const fcitx::Text &label(int i) const override { return labels_.at(i); }
+    const fcitx::Text &label(int i) const override { return noLabels_ ? emptyLabel_ : labels_.at(i); }
     const fcitx::CandidateWord &candidate(int i) const override { return *words_.at(i); }
     int size() const override { return words_.size(); }
     int cursorIndex() const override { return cursor_; }
@@ -331,6 +341,8 @@ public:
 private:
     int cursor_;
     bool previous_, next_;
+    bool noLabels_;
+    fcitx::Text emptyLabel_;
     LookupCallback callback_;
     std::vector<fcitx::Text> labels_;
     std::vector<std::unique_ptr<LookupWord>> words_;
@@ -544,7 +556,7 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
                 modeQueryPending_=client_.enqueue(std::move(q));
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
             }
-            refreshDetailSettings();
+            clearPrediction(); refreshDetailSettings();
         }, allowNativeSave, allowDicut, installed);
     if (!service->start(path)) return false;
     auxService_=std::move(service);
@@ -1233,8 +1245,42 @@ void Engine::showCandidates(const SnapshotData &state) {
         }, context_, detailMode_!=DetailMode::Disabled));
     syncDetailAnchor();
 }
+void Engine::clearPrediction() {
+    ++predictionGeneration_; if (!predictionGeneration_) ++predictionGeneration_;
+    predictionVisible_=false; predictionReplySeen_=predictionSnapshotSeen_=false;
+    predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
+    predictionSnapshot_=SnapshotData{};
+    predictionExpectedSnapshot_=SnapshotData{}; predictionCandidate_=Text{}; predictionPoisoned_=false;
+    if (auto *ic=context_.get(); ic && !candidatesVisible_) {
+        ic->inputPanel().setCandidateList(nullptr);
+        ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
+}
+void Engine::maybeQueryPrediction(const Request &q) {
+    if (q.type!=Key || q.epoch!=epoch_ || q.session!=session_ || !active_ || failed_ || resetChecking_ ||
+        predictionDisabled_ || candidatesVisible_ || !latestSnapshotValid_ || !context_.get() ||
+        !context_.get()->hasFocus() || client_.busy()) return;
+    const auto &s=latestSnapshot_;
+    if (!s.focused || s.visible || s.candidates.size() || s.preedit.utf8.empty() || s.feedback.empty() ||
+        !std::all_of(s.feedback.begin(),s.feedback.end(),[](uint32_t f){ return f==2; })) return;
+    predictionInputGeneration_=dictionaryAvailabilityInputGeneration_;
+    predictionSnapshot_=SnapshotData{}; predictionExpectedSnapshot_=s; predictionReplySeen_=predictionSnapshotSeen_=false;
+    predictionPoisoned_=false; predictionCandidate_=Text{};
+    Request query{QueryPrediction,session_,integers({1}),epoch_};
+    if (!client_.enqueue(std::move(query))) clearPrediction();
+}
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
+    if (predictionVisible_ && action==8) {
+        if (generation!=candidateGeneration_ || !ic || !ic->hasFocus() || !active_ || resetChecking_ ||
+            failed_ || !created_ || !session_ || !client_.alive() || client_.busy() ||
+            predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ || !latestSnapshotValid_ ||
+            !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) return;
+        const auto hi=predictionRevisionHi_, lo=predictionRevisionLo_;
+        clearPrediction(); ++candidateGeneration_;
+        client_.enqueue({SelectPrediction,session_,integers({1,hi,lo}),epoch_});
+        return;
+    }
     if (generation!=candidateGeneration_ || !candidatesVisible_ || !ic || !ic->hasFocus() ||
         !active_ || resetChecking_ || failed_ || !created_ || !session_ || !client_.alive() || client_.busy()) return;
     // Invalidate this page immediately: duplicate clicks must not queue commits.
@@ -1277,7 +1323,7 @@ void Engine::failure(const std::string &reason) {
     traceSettings("client_failure", "worker_failed", 0);
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
-    hideDetail(DetailReason::WorkerFailure);
+    clearPrediction(); predictionDisabled_=false; hideDetail(DetailReason::WorkerFailure);
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
@@ -1445,7 +1491,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
-    hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    clearPrediction(); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1466,7 +1512,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
-    hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
+    clearPrediction(); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1485,7 +1531,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
+    clearPrediction(); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1608,6 +1654,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     // description that is already being fetched for the press's snapshot;
     // presses, lookups, focus loss and resets still invalidate normally.
     if (!event.isRelease()) {
+        clearPrediction();
         stopDetailAudio();
         ++dictionaryAvailabilityInputGeneration_;
         if (detailTicket_ || detailQueryPending_)
@@ -1656,6 +1703,50 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.type==QueryPrediction) {
+        if (q.epoch!=epoch_ || q.session!=session_ || !active_ || resetChecking_ || !context_.get() ||
+            !context_.get()->hasFocus() || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_) return;
+        auto poison=[this]() {
+            predictionPoisoned_=true; predictionVisible_=false; ++candidateGeneration_;
+            if(auto *ctx=context_.get()) { ctx->inputPanel().setCandidateList(nullptr); ctx->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel); }
+        };
+        if (r.type==Snapshot) {
+            if (r.session!=q.session || predictionSnapshotSeen_ || predictionPoisoned_ ||
+                !samePredictionSnapshot(predictionExpectedSnapshot_,r.state)) { poison(); return; }
+            predictionSnapshotSeen_=true; predictionSnapshot_=r.state;
+            latestSnapshot_=r.state; latestSnapshotValid_=true;
+            return;
+        }
+        if (r.session!=q.session || r.type==Commit || r.type==Forward || r.type==Error || (r.type==Done && r.code)) {
+            if(r.type==Error || (r.type==Done && r.code==1)) predictionDisabled_=true;
+            poison();
+            if(r.type==Done) clearPrediction();
+            return;
+        }
+        if (r.type==PredictionReply) {
+            if (predictionReplySeen_ || predictionPoisoned_ || !r.request) { poison(); return; }
+            predictionReplySeen_=true; predictionRequestId_=r.request;
+            predictionRevisionHi_=r.prediction.revisionHi; predictionRevisionLo_=r.prediction.revisionLo;
+            if (r.prediction.visible) predictionCandidate_=r.prediction.text;
+            return;
+        }
+        if (r.type==Done) {
+            if (predictionPoisoned_ || !predictionSnapshotSeen_ || !predictionReplySeen_ || !r.request || r.request!=predictionRequestId_ ||
+                r.code!=0 || !latestSnapshotValid_ || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ ||
+                !context_.get() || !context_.get()->hasFocus() || !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) { clearPrediction(); return; }
+            if (predictionCandidate_.utf8.empty()) { clearPrediction(); return; }
+            predictionVisible_=true; candidatesVisible_=false; ++candidateGeneration_;
+            const auto gen=candidateGeneration_; std::weak_ptr<int> life=candidateLifetime_;
+            auto state=predictionSnapshot_; state.visible=true; state.total=1; state.ordinal=0; state.pageStart=0; state.pageOrdinal=0;
+            state.candidates={predictionCandidate_}; state.comments={Text{}}; state.detailFlags.clear();
+            context_.get()->inputPanel().setCandidateList(std::make_unique<LookupList>(state,
+                [this,life,gen](uint32_t,uint32_t){ if(life.lock()) lookup(gen,8,0); },context_,false,true));
+            context_.get()->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+            return;
+        }
+        if(r.type!=Done) poison();
+        return;
+    }
     if (r.type==AudioChunk) {
         const bool supported=q.type==QueryDictionaries || q.type==SearchDictionary || q.type==QueryCurrentSpan;
         const bool ticketCurrent=q.type==SearchDictionary ?
@@ -2337,6 +2428,18 @@ void Engine::reply(const Request &q, const Reply &r) {
         client_.abort("unexpected output during reset STATE validation");
         return;
     }
+    if (q.type==State && r.type==Snapshot && predictionVisible_) {
+        if (r.session==session_ && q.session==session_ && q.epoch==epoch_ && active_ && !failed_ &&
+            !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
+            samePredictionSnapshot(predictionSnapshot_,r.state)) {
+            // Heartbeats may repeat the exact state which authenticated this
+            // one-shot prediction. Preserve its panel without refreshing the
+            // ticket or issuing another prediction query.
+            latestSnapshot_=r.state; latestSnapshotValid_=true;
+            return;
+        }
+        clearPrediction();
+    }
     if (r.type==Done) {
         // A key accepted just before focus-out can produce a composition only
         // when its serialized reply reaches the client. If focus-out's
@@ -2380,6 +2483,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             drainDeferredKeysIfReady();
         }
         maybeQueryDetail(q);
+        maybeQueryPrediction(q);
         if (!detailSettingsAttempted_ && !detailSettingsPending_ && !compositionActive_)
             queueDetailSettingsProbe();
         return;
@@ -2395,7 +2499,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         if (traceLifecycle_ && (q.epoch!=epoch_ || resetChecking_))
             FCITX_INFO() << "ATOK discarded stale COMMIT session=" << q.session << " epoch=" << q.epoch;
         if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) {
-            ic->commitString(r.text.utf8);
+            clearPrediction(); ic->commitString(r.text.utf8);
             // Commit is a genuine close boundary.  Moving between candidates
             // never reaches here.
             hideDetail(DetailReason::Commit);

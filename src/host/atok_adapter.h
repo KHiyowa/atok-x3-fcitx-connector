@@ -25,6 +25,15 @@ typedef struct {
     uint64_t homonym_revision;
     atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
+    /* Abbreviation prediction (byway) window type 0, single candidate only.
+     * prediction_visible is false until a 0x8a100001 Show(type=0) arrives after
+     * the latest SetData; Hide(type=0), focus loss, preedit change/done and
+     * commit revoke it. prediction_revision only increases and never wraps to
+     * zero, so zero can mean "unseen" to consumers. prediction_text is owned;
+     * labels (SetData s0/s1) are never treated as candidate text. */
+    int prediction_visible;
+    uint64_t prediction_revision;
+    atok_text prediction_text;
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
     /* electronic_enabled is the effective, display-safe flag. The raw LE flag
      * is kept separately (including for structurally incomplete slots) so the
@@ -46,6 +55,8 @@ typedef struct {
 void atok_adapter_init(atok_adapter *, atok_output_fn, void *user);
 void atok_adapter_destroy(atok_adapter *);
 void atok_adapter_focus(atok_adapter *, int focused);
+/* Revoke the byway prediction cache and increment its non-zero revision. */
+void atok_adapter_clear_prediction(atok_adapter *);
 /* 1 handled, 0 unrelated opcode/message, -1 malformed/unsupported/allocation.
  * Operand must already be a valid in-process ABI object, NOT untrusted bytes.
  */

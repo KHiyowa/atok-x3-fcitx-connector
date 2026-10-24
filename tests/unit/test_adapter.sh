@@ -11,6 +11,16 @@ gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-pie -no-
     -I "$IIIMF_SOURCE_DIR/include" -I src/host \
     src/host/atok_adapter.c tests/unit/test_adapter.c -o build/unit/test_adapter_sanitized
 build/unit/test_adapter_sanitized
+# Byway/prediction adapter test. Permanent C32 (worker ABI) plus 64bit
+# ASan/UBSan non-PIE registration; both modes must pass on every run.
+gcc -m32 -std=c11 -Wall -Wextra -Werror -g \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_prediction_adapter.c -o build/unit/test_prediction_adapter
+build/unit/test_prediction_adapter
+gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-pie -no-pie \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_prediction_adapter.c -o build/unit/test_prediction_adapter_sanitized
+build/unit/test_prediction_adapter_sanitized
 gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-pie -no-pie \
     -I "$IIIMF_SOURCE_DIR/include" -I src/host \
     src/host/atok_adapter.c tests/unit/test_homonym_layout.c -o build/unit/test_homonym_layout_sanitized

@@ -86,6 +86,15 @@ static int text_equal(const atok_text *a,const atok_text *b);
 static int recover_electronic_title(atok_text *name,const atok_text *path);
 static int dictionary_query_in_progress;
 static int dictionary_query_output_seen;
+/* The prediction selection AUX event can emit a genuine LE commit, but only
+ * that exact single candidate commit is authorized for IPC. Stage it until
+ * the callback sequence and host result have both been validated. */
+static int prediction_select_in_progress, prediction_select_output_bad;
+static uint32_t prediction_select_session;
+static UTFCHAR prediction_select_commit[32768];
+static size_t prediction_select_commit_length;
+static UTFCHAR prediction_select_expected[32768];
+static size_t prediction_select_expected_length;
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -433,6 +442,9 @@ static const char *type_name(uint32_t type)
     case W_SEARCH_DICTIONARY: return "SEARCH_DICTIONARY";
     case W_DICTIONARIES_REPLY: return "DICTIONARIES_REPLY";
     case W_DICTIONARY_SEARCH_REPLY: return "DICTIONARY_SEARCH_REPLY";
+    case W_QUERY_PREDICTION: return "QUERY_PREDICTION";
+    case W_SELECT_PREDICTION: return "SELECT_PREDICTION";
+    case W_PREDICTION_REPLY: return "PREDICTION_REPLY";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -1748,6 +1760,31 @@ static int detail_group_reply(host_session *s)
 static void output(void *user,atok_output_kind kind,const void *data)
 {
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
+    if(prediction_select_in_progress) {
+        host_session *s=user;
+        if(!s||s->id!=prediction_select_session||kind!=ATOK_COMMIT||!data||
+           prediction_select_commit_length||prediction_select_output_bad) {
+            prediction_select_output_bad=1; return;
+        }
+        const IMText *t=data;
+        if(t->encoding!=UTF16_CODESET||t->char_length<=0||t->char_length>32768||
+           !t->text.utf_chars) { prediction_select_output_bad=1; return; }
+        /* char_length is unsigned; size_t keeps the whole bound and the
+             surrogate-skip comparison same-signed (no -Wsign-compare). */
+        for(size_t i=0;i<(size_t)t->char_length;i++) {
+            uint32_t u=t->text.utf_chars[i];
+            if(u>=0xd800&&u<=0xdbff) {
+                if(++i>=(size_t)t->char_length||t->text.utf_chars[i]<0xdc00||t->text.utf_chars[i]>0xdfff) {prediction_select_output_bad=1;return;}
+            } else if(u>=0xdc00&&u<=0xdfff) {prediction_select_output_bad=1;return;}
+        }
+        if((size_t)t->char_length!=prediction_select_expected_length||
+           memcmp(t->text.utf_chars,prediction_select_expected,prediction_select_expected_length*sizeof(UTFCHAR))) {
+            prediction_select_output_bad=1;return;
+        }
+        prediction_select_commit_length=(size_t)t->char_length;
+        memcpy(prediction_select_commit,t->text.utf_chars,prediction_select_commit_length*sizeof(UTFCHAR));
+        return;
+    }
     if (ensure_in_progress || dictionary_query_in_progress) {
         /* A detail ensure must never become a commit/forward.  Drop the
          * callback here; the dispatch reports E_STATE and the engine keeps the
@@ -2173,6 +2210,32 @@ static int search_request_parse(const unsigned char *p,uint32_t n,uint32_t *ordi
     *ordinal=ord;
     return 0;
 }
+static int prediction_displayable(const atok_adapter *a)
+{
+    return a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
+        a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&
+        a->preedit.length>0 && a->prediction_visible &&
+        a->prediction_revision!=0 && a->prediction_text.length>0 &&
+        a->prediction_text.data!=NULL;
+}
+static int prediction_reply(host_session *s)
+{
+    atok_adapter *a=&s->ui;
+    int visible=prediction_displayable(a);
+    size_t units=visible?a->prediction_text.length:0;
+    if(units>(WIRE_MAX-32)/2) return -1;
+    size_t n=16+4+units*2;
+    unsigned char *p=malloc(n);
+    if(!p)return -1;
+    wire_put(p,1); wire_put(p+4,visible?(uint32_t)(a->prediction_revision>>32):0);
+    wire_put(p+8,visible?(uint32_t)a->prediction_revision:0); wire_put(p+12,visible?1:0);
+    size_t off=16; off+=put_text(p+off,visible?a->prediction_text.data:NULL,units);
+    send_message(W_PREDICTION_REPLY,s->id,p,(uint32_t)off); free(p);
+    s->prediction_advertised=visible; s->prediction_consumed=0;
+    s->prediction_advertised_revision=visible?a->prediction_revision:0;
+    s->prediction_state_hash=detail_state_hash(a);
+    return 0;
+}
 static int dispatch(const wire_message *m)
 {
     uint32_t err=0; int stop=0;
@@ -2211,6 +2274,7 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_QUERY_DICTIONARY_AVAILABILITY && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_SEARCH_DICTIONARY && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_CURRENT_SPAN && !ordinary_session(m->session)) err=E_STATE;
+    else if ((m->type==W_QUERY_PREDICTION || m->type==W_SELECT_PREDICTION) && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -2218,6 +2282,7 @@ static int dispatch(const wire_message *m)
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
         else if ((invalidate_hidden_detail_ensure(s),host_focus(m->session,(int)wire_u32(p)))<0) err=E_ENGINE;
         else {
+            if(!s->ui.focused){atok_adapter_clear_prediction(&s->ui);s->prediction_advertised=0;s->prediction_consumed=1;}
             /* Any session that is no longer focused loses its published id
                snapshot; focus loss/reset invalidates even an identical hash. */
             for(int i=0;i<HOST_SESSIONS;i++) {
@@ -2233,6 +2298,7 @@ static int dispatch(const wire_message *m)
         else if (refresh_poison) err=E_STATE;
         else {
             invalidate_hidden_detail_ensure(s);
+            atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
         }
@@ -2242,6 +2308,7 @@ static int dispatch(const wire_message *m)
         else if (refresh_poison) err=E_STATE;
         else {
             invalidate_hidden_detail_ensure(s);
+            atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
         }
@@ -2249,11 +2316,42 @@ static int dispatch(const wire_message *m)
     case W_DESTROY:
         if (n) err=E_REQUEST;
         else {
+            atok_adapter_clear_prediction(&s->ui);
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_destroy(m->session)<0) err=E_ENGINE;
         }
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
+    case W_QUERY_PREDICTION:
+        if(n!=4||wire_u32(p)!=1) err=E_REQUEST;
+        else { if(!prediction_displayable(&s->ui)){s->prediction_advertised=0;s->prediction_consumed=0;}
+            if(prediction_reply(s)<0)err=E_ENGINE; }
+        break;
+    case W_SELECT_PREDICTION:
+        if(n!=12||wire_u32(p)!=1) err=E_REQUEST;
+        else {
+            uint64_t revision=((uint64_t)wire_u32(p+4)<<32)|wire_u32(p+8);
+            int valid=s->prediction_advertised&&!s->prediction_consumed&&revision!=0&&
+                revision==s->prediction_advertised_revision&&revision==s->ui.prediction_revision&&
+                prediction_displayable(&s->ui)&&detail_state_hash(&s->ui)==s->prediction_state_hash;
+            s->prediction_consumed=1; s->prediction_advertised=0;
+            if(!valid) { err=E_STATE; break; }
+            if(s->ui.prediction_text.length>32768||!s->ui.prediction_text.data) {err=E_ENGINE;break;}
+            prediction_select_expected_length=s->ui.prediction_text.length;
+            memcpy(prediction_select_expected,s->ui.prediction_text.data,prediction_select_expected_length*sizeof(UTFCHAR));
+            prediction_select_commit_length=0;prediction_select_output_bad=0;
+            prediction_select_session=s->id;prediction_select_in_progress=1;
+            int select_rc=host_prediction_select(s->id);
+            prediction_select_in_progress=0;
+            if(select_rc<0||prediction_select_output_bad||prediction_select_commit_length!=prediction_select_expected_length) {
+                atok_adapter_clear_prediction(&s->ui);err=E_ENGINE;break;
+            }
+            IMText committed={.encoding=UTF16_CODESET,.char_length=(int)prediction_select_commit_length};
+            committed.text.utf_chars=prediction_select_commit;
+            output(s,ATOK_COMMIT,&committed);
+            prediction_select_expected_length=prediction_select_commit_length=0;
+        }
+        break;
     case W_GET_DETAIL:
         if (n!=4 || (wire_u32(p)!=1 && wire_u32(p)!=2)) err=E_REQUEST;
         else if ((wire_u32(p)==1 ? detail_reply(s) : detail_group_reply(s))<0) err=E_ENGINE;

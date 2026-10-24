@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-25: 変換キーを押す前の省入力・推測候補に初期対応しました。確認済みの単一候補をFcitx標準候補窓へ未選択で表示し、クリック時はATOK自身の確定処理を使います。複数候補・独自キー操作は未対応。DockerでDebug／ASan各122件、C32回帰と隔離した実ATOKの候補取得・確定・二重選択拒否を確認しました。実デスクトップでの受入は未実施です。[対応範囲](docs/prediction-investigation.md) と [利用者による実機確認](docs/prediction-desktop-test.md) を参照してください。
+
 2026-10-24追加: KWin配置ONの詳細窓は、初回表示前に新しい位置情報を待ってから配置・表示します。取得不能時は最大1秒で固定位置へ戻します。実機での初回ちらつき解消は目視確認待ちです。
 
 2026-10-24: 非表示Endの詳細窓が定期STATEで閉じる問題を修正。KWin配置ONのbuildでは、候補窓がないnative Wayland v1／classicui経路に透明anchorを追加しました。実KWin 6.6.6の隔離試験でcaret／窓移動への追従と候補相当窓への復帰、Debug／ASan各110件・Python239件（2 skip）の成功を確認。実製品＋Kate／KonsoleのGUI受入は利用者確認待ちです。[手動受入](docs/detail-window-desktop-test.md#非表示endのwayland-anchorを実機確認する際の手順) と [配置診断](docs/electronic-detail-report.md#native-waylandの配置非表示endを調べる) を参照してください。

@@ -388,6 +388,29 @@ if(BUILD_TESTING)
     target_include_directories(test_native_store_port PRIVATE src/host)
     target_compile_options(test_native_store_port PRIVATE -Wall -Wextra -Werror)
     add_test(NAME native_store_port COMMAND test_native_store_port)
+    # Host adapter byway/prediction test. The IIIMF headers are an external
+    # product asset that must never be copied into the repository, so the
+    # target builds only when a source tree is provided. -m32 matches the
+    # worker ABI; without multilib (fcitx5 dev container) it falls back to
+    # the host architecture, which is sufficient for adapter unit tests.
+    if(ATOK_IIIMF_SOURCE_DIR)
+        include(CheckCSourceCompiles)
+        # The default try_compile target is an executable, so this probes a
+        # full -m32 compile AND link; the worker ABI needs both (multilib).
+        set(CMAKE_REQUIRED_FLAGS "-m32")
+        check_c_source_compiles("int main(void){return 0;}" ATOK_HOST_M32_SUPPORT)
+        unset(CMAKE_REQUIRED_FLAGS)
+        if(ATOK_HOST_M32_SUPPORT)
+            set(ATOK_PREDICTION_M32 -m32)
+        endif()
+        add_executable(test_prediction_adapter tests/unit/test_prediction_adapter.c src/host/atok_adapter.c)
+        target_include_directories(test_prediction_adapter PRIVATE "${ATOK_IIIMF_SOURCE_DIR}/include" src/host)
+        target_compile_options(test_prediction_adapter PRIVATE -Wall -Wextra -Werror ${ATOK_PREDICTION_M32})
+        if(ATOK_PREDICTION_M32)
+            target_link_options(test_prediction_adapter PRIVATE ${ATOK_PREDICTION_M32})
+        endif()
+        add_test(NAME prediction_adapter COMMAND test_prediction_adapter)
+    endif()
     add_executable(test_native_save_policy tests/unit/test_native_save_policy.c src/ipc/native_save_policy.c)
     target_include_directories(test_native_save_policy PRIVATE src/ipc)
     target_compile_options(test_native_save_policy PRIVATE -Wall -Wextra -Werror)
@@ -445,6 +468,23 @@ if(BUILD_TESTING)
     target_compile_definitions(test_installed_scope PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
     add_test(NAME fcitx_installed_scope COMMAND test_installed_scope)
     set_tests_properties(fcitx_installed_scope PROPERTIES TIMEOUT 20)
+    add_executable(test_prediction_engine tests/fcitx5/test_prediction_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    target_link_libraries(test_prediction_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
+    target_compile_options(test_prediction_engine PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(test_prediction_engine PRIVATE
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    add_test(NAME prediction_engine COMMAND test_prediction_engine)
+    add_test(NAME prediction_engine_stale COMMAND test_prediction_engine --stale)
+    add_test(NAME prediction_engine_unfocus COMMAND test_prediction_engine --unfocus)
+    add_test(NAME prediction_engine_unsupported COMMAND test_prediction_engine --unsupported)
+    foreach(prediction_fault feedback page duplicate nosnapshot foreign-session heartbeat)
+        add_test(NAME prediction_engine_${prediction_fault} COMMAND test_prediction_engine --${prediction_fault})
+        set_tests_properties(prediction_engine_${prediction_fault} PROPERTIES TIMEOUT 15)
+    endforeach()
+    set_tests_properties(prediction_engine prediction_engine_stale prediction_engine_unfocus prediction_engine_unsupported PROPERTIES TIMEOUT 15)
     add_executable(test_detail_engine tests/fcitx5/test_detail_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
     target_link_libraries(test_detail_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
     target_compile_options(test_detail_engine PRIVATE -Wall -Wextra -Werror)
@@ -558,7 +598,7 @@ if(BUILD_TESTING)
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     if(ATOK_DETAIL_KWIN_PLACEMENT)
-        foreach(anchor_engine_target IN ITEMS test_fcitx_ipc test_installed_scope test_detail_engine
+        foreach(anchor_engine_target IN ITEMS test_fcitx_ipc test_installed_scope test_prediction_engine test_detail_engine
                 test_detail_save_engine test_electronic_real_engine test_detail_lifetime_engine)
             target_sources(${anchor_engine_target} PRIVATE src/fcitx5/wayland_detail_anchor_controller.cpp)
             target_link_libraries(${anchor_engine_target} PRIVATE atok_wayland_detail_anchor)
@@ -588,7 +628,7 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_loader COMMAND test_fcitx_loader)
     set_tests_properties(fcitx_loader PROPERTIES TIMEOUT 10)
     if(ATOK_SANITIZE)
-        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_detail_engine test_detail_lifetime_engine test_detail_save_engine test_fcitx_loader)
+        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_prediction_engine test_detail_engine test_detail_lifetime_engine test_detail_save_engine test_fcitx_loader)
             target_compile_options(${target} PRIVATE -fno-pie)
             target_link_options(${target} PRIVATE -no-pie)
         endforeach()
