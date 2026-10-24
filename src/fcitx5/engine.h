@@ -156,6 +156,7 @@ private:
     uint64_t compositionGeneration_=1, detailTicket_=0, detailContextGeneration_=1;
     uint32_t detailRequestId_=0;
     uint32_t detailExpectedOrdinal_=0;
+    std::string detailExpectedPageKey_, detailExpectedPreedit_;
     bool detailReplySeen_=false;
     DetailData pendingDetail_;
     DictionariesData pendingDictionaries_;
@@ -173,6 +174,11 @@ private:
     bool endCycleReleasePending_=false;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
+    bool detailDisplayCurrentSpan_=false, detailCurrentSpanPending_=false;
+    uint64_t detailSpanInputGeneration_=0;
+    std::string detailSpanExpectedPreedit_;
+    int detailSpanExpectedCaret_=0;
+    bool detailSpanSnapshotSeen_=false, detailSpanReplySeen_=false;
     std::string detailDisplayDictionary_="homonym";
     uint64_t dictionaryAvailabilitySerial_=0, dictionaryAvailabilityInputGeneration_=0;
     uint64_t dictionaryAvailabilityPendingInputGeneration_=0, dictionaryAvailabilityPendingEpoch_=0;

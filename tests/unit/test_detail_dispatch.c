@@ -16,12 +16,24 @@ int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m) { (void)id;(void)c;(void)ch;(void)m;return -1; }
 int host_lookup(uint32_t id,int a,int o) { (void)id;(void)a;(void)o;return -1; }
 static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
+void host_current_span_scope(uint32_t id,int active)
+{ assert(id==7);assert(active==0||active==1); }
 int host_ensure_detail(uint32_t id,uint32_t ordinal)
 {
     (void)id; ++ensure_calls; ensure_ordinal=(int)ordinal;
     if(ensure_fault==1) output(&session,ATOK_COMMIT,NULL);
     if(ensure_fault==2) output(&session,ATOK_FORWARD_KEY,NULL);
     if(ensure_fault==3) ++session.ui.ordinal;
+    if(ensure_fault==4 || ensure_fault==5) {
+        static UTFCHAR name[]={'D'},path[]={'/','d'},body[]={'b'},wrong[]={'q'};
+        session.ui.electronic_count=1;session.ui.electronic_selected=0;
+        session.ui.electronic_names[0]=(atok_text){name,1};
+        session.ui.electronic_paths[0]=(atok_text){path,2};
+        session.ui.electronic_enabled[0]=session.ui.electronic_raw_enabled[0]=1;
+        session.ui.electronic_heading=ensure_fault==5?(atok_text){wrong,1}:session.ui.preedit;
+        session.ui.electronic_body=(atok_text){body,1};
+        ++session.ui.electronic_metadata_revision;++session.ui.electronic_body_revision;
+    }
     return ensure_result;
 }
 int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)
@@ -33,7 +45,28 @@ int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t seq
 int host_basic_dictionary_search(uint32_t id,uint32_t ordinal,uint32_t sequence,IMText *word)
 { (void)id;(void)ordinal;(void)sequence;(void)word;return -1; }
 int host_aux_get(uint32_t id,int i,int ni,const int *v,int ns,IMText *t,IMAuxDrawCallbackStruct **r)
-{ (void)id;(void)i;(void)ni;(void)v;(void)ns;(void)t;(void)r;return -1; }
+{
+    /* Positive page-less span fixtures have a body whose only raw resource is
+       the mandatory empty BASE key. Model a valid BasicAux raw reply for it. */
+    static int values[5+4*32];
+    static IMText strings[34];
+    static IMAuxDrawCallbackStruct reply;
+    if ((ensure_fault!=4&&ensure_fault!=5)||id!=7||i!=1||ns!=1||!t||!r||
+        !v||ni<7||v[0]!=ni||v[1]!=1||(uint32_t)v[2]!=0x8c200011u||
+        v[4]<1||v[4]>32||ni!=5+2*v[4]||ni>69||t->char_length<1) return -1;
+    int keys=v[4];
+    values[0]=5+4*keys;values[1]=keys+2;values[2]=(int)0x8c300011u;values[3]=0;values[4]=keys;
+    strings[0]=*t;
+    for(int k=0;k<keys;k++) {
+        int off=5+4*k;
+        values[off]=v[5+2*k];values[off+1]=v[6+2*k];
+        values[off+2]=0;values[off+3]=1;
+        strings[k+1]=(IMText){.encoding=UTF16_CODESET};
+    }
+    strings[keys+1]=(IMText){.encoding=UTF16_CODESET};
+    reply=(IMAuxDrawCallbackStruct){"jp.co.justsystem.atokx3.BasicAux",1,5+4*keys,values,keys+2,strings};
+    *r=&reply;return 0;
+}
 void host_aux_get_done(uint32_t id) { (void)id; }
 int host_aux_set(uint32_t id,int i,int ni,const int *v,int ns,IMText *t)
 { (void)id;(void)i;(void)ni;(void)v;(void)ns;(void)t;return -1; }
@@ -122,6 +155,30 @@ int main(void)
     reset();m.type=20; // page availability has the same selection guard
     assert(dispatch(&m)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+    /* The page-less operation is distinct from an invalid candidate ordinal.
+       Reject raw/empty/page-bearing states before sending any native event. */
+    reset();schema[3]=1;m=(wire_message){22,54,7,4,schema};
+    gui_role[0]=ROLE_NORMAL;session.ui.visible=0;
+    session.ui.total=session.ui.ordinal=session.ui.page_count=session.ui.page_ordinal=0;
+    session.ui.page_start=0;
+    const int before_span_calls=ensure_calls;
+    assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==before_span_calls);
+    session.ui.preedit=(atok_text){word,1};
+    uint32_t raw_feedback[]={2};session.ui.preedit_feedback=raw_feedback;
+    reset();assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==before_span_calls);
+    reset();gui_role[0]=ROLE_NATIVE_PROPERTYAUX;assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE&&ensure_calls==before_span_calls);
+    gui_role[0]=ROLE_NORMAL;raw_feedback[0]=1;ensure_fault=4;ensure_result=0;
+    reset();assert(dispatch(&m)==0);
+    assert(types[0]==110 && ensure_calls>before_span_calls && ensure_ordinal==0);
+    for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    ensure_fault=5;
+    reset();assert(dispatch(&m)==0);
+    assert(types[0]==W_ERROR); // Fresh, but addressed to a different current word.
+    for(unsigned i=0;i<count;i++) assert(types[i]!=110&&types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
+    session.ui.preedit=(atok_text){0};session.ui.preedit_feedback=NULL;
     puts("PASS detail dispatch role, schema, correlation and no-input-effects");
     return 0;
 }

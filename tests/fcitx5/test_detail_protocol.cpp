@@ -83,5 +83,42 @@ int main()
     put(wrongBody,1);text(wrongBody,{'B'});text(wrongBody,{'9'});assert(rejects(frame(wrongBody)));
     auto staleEmpty=noneGroup;staleEmpty.back()=1;text(staleEmpty,{'B'});text(staleEmpty,{'2'});
     assert(rejects(frame(staleEmpty)));
+    // A current-span consult has no candidate ordinal or caller-supplied word.
+    auto spanRequest=encode({22,7,integers({1})},45);
+    assert(spanRequest.size()==24 && u32(spanRequest.data()+8)==22);
+    for(auto invalid: {integers({}),integers({2}),integers({1,1})}) {
+        bool rejected=false;
+        try { (void)encode({22,7,invalid},45); } catch(const std::exception &) { rejected=true; }
+        assert(rejected);
+    }
+    auto span=integers({1});text(span,{'a'});put(span,1);
+    text(span,{'e','l','e','c','t','r','o','n','i','c',':','0'});
+    text(span,{'D'});text(span,{'b'});put(span,0);
+    auto spanFrame=[&](Bytes b) {
+        auto result=integers({uint32_t(16+b.size()),3,110,45,7});
+        result.insert(result.end(),b.begin(),b.end());return result;
+    };
+    auto spanReply=decode(spanFrame(span));
+    assert(spanReply.type==110 && spanReply.dictionaries.ordinal==0);
+    assert(spanReply.dictionaries.title.utf8=="a" && spanReply.dictionaries.entries.size()==1);
+    for(size_t i=0;i<span.size();++i)
+        assert(rejects(spanFrame(Bytes(span.begin(),span.begin()+i))));
+    auto trailingSpan=span;trailingSpan.push_back(0);assert(rejects(spanFrame(trailingSpan)));
+    auto emptySpan=integers({1});text(emptySpan,{'a'});put(emptySpan,0);
+    assert(decode(spanFrame(emptySpan)).dictionaries.entries.empty());
+    auto wrongSpanSchema=span;wrongSpanSchema[3]=2;
+    assert(rejects(spanFrame(wrongSpanSchema)));
+    auto noHeadword=integers({1,0,0});assert(rejects(spanFrame(noHeadword)));
+    auto tooMany=integers({1});text(tooMany,{'a'});put(tooMany,11);
+    assert(rejects(spanFrame(tooMany)));
+    auto duplicate=integers({1});text(duplicate,{'a'});put(duplicate,2);
+    for(int i=0;i<2;i++) {
+        text(duplicate,{'e'});text(duplicate,{'D'});text(duplicate,{'b'});put(duplicate,0);
+    }
+    assert(rejects(spanFrame(duplicate)));
+    bool zeroSessionRejected=false;
+    try { (void)encode({22,0,integers({1})},45); }
+    catch(const std::exception &) { zeroSessionRejected=true; }
+    assert(zeroSessionRejected);
     return 0;
 }

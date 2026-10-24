@@ -69,6 +69,8 @@ Bytes encode(const Request &r, uint32_t id) {
     // worker must still observe. No AUX index, event or string crosses here.
     if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
         u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
+    if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
+        throw std::runtime_error("invalid current-span request");
     // Explicit dictionary traversal: schema, current ordinal, canonical source
     // id, and one visible word. The source id is an identity token, never an
     // AUX command, index or path.
@@ -183,10 +185,12 @@ Reply decode(const Bytes &frame) {
         }
         break;
     }
-    case DictionariesReply: {
+    case DictionariesReply: case CurrentSpanReply: {
         const auto schema=in.word();
-        r.dictionaries.ordinal=in.word();
-        if ((schema!=1&&schema!=2) || !r.dictionaries.ordinal || r.dictionaries.ordinal>65535)
+        const bool span=r.type==CurrentSpanReply;
+        r.dictionaries.ordinal=span ? 0 : in.word();
+        if ((span ? schema!=1 : (schema!=1&&schema!=2)) ||
+            (!span && (!r.dictionaries.ordinal || r.dictionaries.ordinal>65535)))
             throw std::runtime_error("invalid dictionaries header");
         r.dictionaries.title=in.text();
         if (r.dictionaries.title.utf8.empty()) throw std::runtime_error("empty dictionaries title");
@@ -199,7 +203,7 @@ Reply decode(const Bytes &frame) {
             if (entry.id.utf8.empty() || entry.name.utf8.empty() || entry.body.utf8.empty() ||
                 !ids.insert(entry.id.utf8).second)
                 throw std::runtime_error("invalid dictionary entry");
-            if(schema==2) {
+            if(schema==2 || span) {
                 const auto rc=in.word(); if(in.pos>frame.size() || rc>(frame.size()-in.pos)/20) throw std::runtime_error("too many dictionary resources");
                 std::set<std::pair<uint32_t,uint32_t>> keys;
                 for(uint32_t j=0;j<rc;++j) {

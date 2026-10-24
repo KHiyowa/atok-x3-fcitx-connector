@@ -72,6 +72,7 @@ static void clear_homonyms(atok_adapter *a)
 {
     for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
     a->homonym_count=0; a->homonym_visible=0;
+    if (!++a->homonym_revision) ++a->homonym_revision;
 }
 static void clear_availability(atok_adapter *a)
 {
@@ -158,6 +159,7 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     clear_homonyms(a);
     for (int i=0;i<9;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; }
     a->homonym_count=v[4]; a->homonym_visible=visible;
+    if (!++a->homonym_revision) ++a->homonym_revision;
     return 1;
 }
 static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)

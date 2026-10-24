@@ -80,6 +80,10 @@ static int refresh_poison;
  * to the client, and fails the ensure closed. */
 static int ensure_in_progress;
 static int ensure_output_seen;
+static uint32_t current_span_scope_id;
+static int valid_wire_text(const atok_text *t);
+static int text_equal(const atok_text *a,const atok_text *b);
+static int recover_electronic_title(atok_text *name,const atok_text *path);
 static int dictionary_query_in_progress;
 static int dictionary_query_output_seen;
 static int open_store_root(void)
@@ -491,21 +495,175 @@ static uint64_t detail_state_hash(const atok_adapter *a)
 #undef HASH_U32
     return h;
 }
+static void invalidate_hidden_detail_ensure(host_session *s)
+{
+    if (!s) return;
+    s->hidden_detail_ensure_valid=0;
+    s->hidden_detail_ensure_ordinal=0;
+    s->hidden_detail_ensure_state_hash=0;
+    s->hidden_detail_ensure_page_revision=0;
+    s->hidden_detail_ensure_homonym_revision=0;
+    s->hidden_detail_homonym_fresh=0;
+}
+static int hidden_detail_ensure_current(const host_session *s,uint32_t ordinal)
+{
+    const atok_adapter *a=s ? &s->ui : NULL;
+    return s && s->hidden_detail_ensure_valid && s->hidden_detail_ensure_ordinal==ordinal &&
+        a->focused && !a->visible && a->preedit.length && a->ordinal==(int)ordinal &&
+        a->page_count>=1 && a->page_count<=9 && a->page_ordinal>=1 &&
+        a->page_ordinal<=a->page_count && a->page_start>=0 && a->page_start<=a->total &&
+        a->page_count<=a->total-a->page_start && a->page_start+a->page_ordinal==(int)ordinal &&
+        a->page_revision==s->hidden_detail_ensure_page_revision &&
+        detail_state_hash(a)==s->hidden_detail_ensure_state_hash;
+}
 /* Ask the LE for the selected candidate's examples through the fixed BasicAux
  * ensure event.  The adapter snapshot must be unchanged except for the homonym
  * cache itself; any COMMIT/FORWARD is suppressed before it can reach the
  * application and fails this detail-only operation closed. */
 static int ensure_detail(host_session *s,uint32_t ordinal)
 {
-    if (!s || !ordinary_session(s->id) || !s->ui.focused || !s->ui.visible ||
+    if (!s || !ordinary_session(s->id) || !s->ui.focused ||
+        (!s->ui.visible && !s->ui.preedit.length) ||
         s->ui.ordinal!=(int)ordinal) return -1;
+    invalidate_hidden_detail_ensure(s);
     const uint64_t before=detail_state_hash(&s->ui);
+    const uint64_t homonym_before=s->ui.homonym_revision;
+    const int hidden=!s->ui.visible;
     ensure_in_progress=1; ensure_output_seen=0;
     int rc=host_ensure_detail(s->id,ordinal);
     ensure_in_progress=0;
     if (rc<0 || ensure_output_seen) return -1;
     if (detail_state_hash(&s->ui)!=before) return -1;
+    if (hidden) {
+        s->hidden_detail_ensure_valid=1;
+        s->hidden_detail_ensure_ordinal=ordinal;
+        s->hidden_detail_ensure_state_hash=before;
+        s->hidden_detail_ensure_page_revision=s->ui.page_revision;
+        s->hidden_detail_ensure_homonym_revision=homonym_before;
+        s->hidden_detail_homonym_fresh=s->ui.homonym_revision!=homonym_before;
+    }
     return 0;
+}
+/* End-triggered lookup for the focused preedit, not a candidate-page query.
+ * The only exposed heading is the exact current preedit; never reuse an old
+ * dictionary cache because page-zero refresh revisions are mandatory. */
+static int copy_text_value(const atok_text *source,atok_text *copy);
+static void build_edict_order(const atok_text *paths,int count,int order[10]);
+static int append_raw_resources(uint32_t sid,const atok_text *path,const atok_text *body,
+                                unsigned char *payload,size_t *length,size_t *budget,
+                                atok_adapter *adapter,uint64_t state_before,
+                                size_t *batch_calls);
+static int current_span_reply(host_session *s)
+{
+    atok_adapter *a=&s->ui;
+    int valid=a->focused&&!a->visible&&!a->total&&!a->ordinal&&!a->page_count&&
+        !a->page_ordinal&&!a->page_start&&a->preedit.length&&a->preedit_feedback;
+    for(size_t i=0;valid&&i<a->preedit.length;i++) if(a->preedit_feedback[i]!=1) valid=0;
+    if(!valid||!valid_wire_text(&a->preedit)) return -2;
+    atok_text span_headword={0},original={0};
+    const int initial_selected=a->electronic_selected;
+    if(copy_text_value(&a->preedit,&span_headword)<0)return -1;
+    if(initial_selected>=0&&initial_selected<a->electronic_count&&
+       atok_adapter_electronic_raw_enabled(a,initial_selected)) {
+        const atok_text *initial_path=atok_adapter_electronic_path(a,initial_selected);
+        if(initial_path&&copy_text_value(initial_path,&original)<0){free(span_headword.data);return -1;}
+    }
+    unsigned char *payload=NULL;
+    uint64_t before=detail_state_hash(a);
+    unsigned mr=a->electronic_metadata_revision,br=a->electronic_body_revision;
+    int rc=-1;
+    current_span_scope_id=s->id; host_current_span_scope(s->id,1);
+    ensure_in_progress=1; ensure_output_seen=0;
+    const int ensure_rc=host_ensure_detail(s->id,0);
+    ensure_in_progress=0;
+    if(ensure_rc<0||ensure_output_seen||detail_state_hash(a)!=before||!a->focused||a->visible||
+       a->total||a->ordinal||a->page_count||a->page_ordinal||a->page_start||
+       a->electronic_metadata_revision==mr||a->electronic_body_revision==br||
+        !text_equal(&a->electronic_heading,&span_headword)) goto done;
+    int count=atok_adapter_electronic_count(a),sel=a->electronic_selected;
+    if(count<0||count>10||sel<0||sel>=count) goto done;
+    atok_text names[10]={{0}},paths[10]={{0}}; int enabled[10]={0};
+    for(int i=0;i<count;i++) {
+        const atok_text *p=atok_adapter_electronic_path(a,i),*nm=atok_adapter_electronic_name(a,i);
+        if(!p||!nm||!valid_wire_text(p)||!valid_wire_text(nm)) goto span_free;
+        if(copy_text_value(p,&paths[i])<0||copy_text_value(nm,&names[i])<0) goto span_free;
+        enabled[i]=atok_adapter_electronic_raw_enabled(a,i);
+        if(enabled[i]&&!names[i].length)(void)recover_electronic_title(&names[i],&paths[i]);
+    }
+    if(!enabled[sel]||!paths[sel].length) goto span_free;
+    if(!original.length&&copy_text_value(&paths[sel],&original)<0)goto span_free;
+    { int order[10]; atok_text nn[10],pp[10]; int ee[10];
+      build_edict_order(paths,count,order);
+      for(int i=0;i<count;i++){nn[i]=names[order[i]];pp[i]=paths[order[i]];ee[i]=enabled[order[i]];}
+      for(int i=0;i<count;i++){names[i]=nn[i];paths[i]=pp[i];enabled[i]=ee[i];} }
+    payload=malloc(WIRE_MAX-16); if(!payload)goto span_free;
+    size_t n=0; wire_put(payload+n,1); n+=4;
+    n+=put_text(payload+n,span_headword.data,span_headword.length);
+    size_t count_at=n; wire_put(payload+n,0); n+=4; uint32_t emitted=0;
+    size_t budget=96u*1024u,raw_calls=0;
+    for(int i=0;i<count;i++) {
+        if(!enabled[i]||!names[i].length||!paths[i].length) continue;
+        int target=-1; for(int j=0;j<a->electronic_count;j++) if(text_equal(&paths[i],&a->electronic_paths[j])){target=j;break;}
+        if(target<0) goto span_payload_fail;
+        if(a->electronic_selected!=target) {
+            unsigned sm=a->electronic_metadata_revision,sb=a->electronic_body_revision;
+            uint32_t seq=(uint32_t)(request_id?request_id:1); IMText pt={.encoding=UTF16_CODESET,.char_length=paths[i].length}; pt.text.utf_chars=paths[i].data;
+            dictionary_query_in_progress=1;dictionary_query_output_seen=0;
+            int sr=host_basic_dictionary_select(s->id,0,seq,target,&pt); dictionary_query_in_progress=0;
+            if(dictionary_query_output_seen||sr<0||detail_state_hash(a)!=before||a->electronic_metadata_revision==sm||a->electronic_body_revision==sb||!text_equal(&a->electronic_heading,&span_headword)||a->electronic_selected<0||a->electronic_selected>=a->electronic_count||!text_equal(&paths[i],&a->electronic_paths[a->electronic_selected])) goto span_payload_fail;
+        }
+        const atok_text *body=atok_adapter_electronic_body(a);
+        if(!body||!body->length||!valid_wire_text(body)||!text_equal(&a->electronic_heading,&span_headword)) goto span_payload_fail;
+        char id[32]; int idn=snprintf(id,sizeof id,"electronic:%d",i); UTFCHAR iu[32]; for(int k=0;k<idn;k++)iu[k]=(uint8_t)id[k];
+        if(n+4+2*(size_t)idn+4+2*names[i].length+4+2*body->length+4>WIRE_MAX-16)goto span_payload_fail;
+        atok_text ident={iu,(size_t)idn}; n+=put_text(payload+n,ident.data,ident.length); n+=put_text(payload+n,names[i].data,names[i].length); n+=put_text(payload+n,body->data,body->length);
+        atok_text bodycopy={0}; if(copy_text_value(body,&bodycopy)<0)goto span_payload_fail;
+        if(append_raw_resources(s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
+    }
+    { int restore=-1; for(int j=0;j<a->electronic_count;j++)if(text_equal(&original,&a->electronic_paths[j])){restore=j;break;} if(restore<0)goto span_payload_fail;
+      int already=a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&text_equal(&original,&a->electronic_paths[a->electronic_selected]);
+       if(!already){uint32_t seq=(uint32_t)(request_id?request_id:1);IMText pt={.encoding=UTF16_CODESET,.char_length=original.length};pt.text.utf_chars=original.data;unsigned sm=a->electronic_metadata_revision,sb=a->electronic_body_revision;dictionary_query_in_progress=1;dictionary_query_output_seen=0;int sr=host_basic_dictionary_select(s->id,0,seq,restore,&pt);dictionary_query_in_progress=0;if(dictionary_query_output_seen||sr<0||detail_state_hash(a)!=before||a->electronic_metadata_revision==sm||a->electronic_body_revision==sb||!text_equal(&a->electronic_heading,&span_headword)||a->electronic_selected<0||a->electronic_selected>=a->electronic_count||!atok_adapter_electronic_raw_enabled(a,a->electronic_selected)||!text_equal(&original,&a->electronic_paths[a->electronic_selected]))goto span_payload_fail;} }
+    wire_put(payload+count_at,emitted);
+    if(detail_state_hash(a)!=before) goto span_payload_fail;
+    send_message(W_CURRENT_SPAN_REPLY,s->id,payload,(uint32_t)n);
+    free(payload);rc=0;
+    for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);}goto done;
+span_payload_fail:
+    free(payload);payload=NULL;
+span_free:
+    for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);}
+    goto done;
+done:
+    /* Best-effort restoration is deliberately the final LE operation in the
+       scope. Never reselect a slot that is no longer raw-enabled. */
+    if(original.length) {
+        int index=-1;
+        for(int i=0;i<a->electronic_count;i++)
+            if(atok_adapter_electronic_raw_enabled(a,i)&&
+               text_equal(&original,&a->electronic_paths[i])){index=i;break;}
+        int already= a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&
+            text_equal(&original,&a->electronic_paths[a->electronic_selected]);
+        if(index>=0&&!already) {
+            uint32_t seq=(uint32_t)(request_id?request_id:1);
+            IMText pt={.encoding=UTF16_CODESET,.char_length=original.length};
+            pt.text.utf_chars=original.data;
+            unsigned sm=a->electronic_metadata_revision,sb=a->electronic_body_revision;
+            dictionary_query_in_progress=1;dictionary_query_output_seen=0;
+            int sr=host_basic_dictionary_select(s->id,0,seq,index,&pt);
+            dictionary_query_in_progress=0;
+            if(dictionary_query_output_seen||sr<0||detail_state_hash(a)!=before||
+               a->electronic_metadata_revision==sm||a->electronic_body_revision==sb||
+               !text_equal(&a->electronic_heading,&span_headword)||
+               a->electronic_selected!=index||
+               !atok_adapter_electronic_raw_enabled(a,index)||
+               !text_equal(&original,&a->electronic_paths[index])) {
+                rc=-1;free(payload);payload=NULL;
+            }
+        }
+    }
+    free(span_headword.data);free(original.data);
+    ensure_in_progress=0; current_span_scope_id=0; host_current_span_scope(s->id,0);
+    return rc;
 }
 static uint64_t page_signature(const atok_adapter *a)
 {
@@ -1056,7 +1214,9 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
 {
     if(schema!=1&&schema!=2)return -2;
     atok_adapter *a=&s->ui;
-    if(!ordinary_session(s->id)||!a->focused||!a->visible||a->total<=0||
+    const int was_visible=a->visible;
+    const int hidden_current=!was_visible && hidden_detail_ensure_current(s,ordinal);
+    if(!ordinary_session(s->id)||!a->focused||(!was_visible&&!hidden_current)||a->total<=0||
        a->ordinal!=(int)ordinal||a->page_count<=0||a->page_count>9||
        a->page_start<0||a->page_start>a->total||a->page_count>a->total-a->page_start||
        a->page_ordinal<=0||a->page_ordinal>a->page_count||
@@ -1093,7 +1253,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
          int rc=host_basic_dictionary_prepare(s->id,ordinal,seq);
         dictionary_query_in_progress=0;
         if(dictionary_query_output_seen){failure=-2;goto bad;}
-        if(rc<0||detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||
+        if(rc<0||detail_state_hash(a)!=before||a->focused!=1||a->visible!=was_visible||
            a->ordinal!=(int)ordinal||a->electronic_metadata_revision==mr||
            a->electronic_body_revision==br) goto bad;
         count=atok_adapter_electronic_count(a);
@@ -1176,7 +1336,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
              int rc=host_basic_dictionary_select(s->id,ordinal,seq,target_index,&text);
             dictionary_query_in_progress=0;
             if(dictionary_query_output_seen){failure=-2;goto bad;}
-            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
+            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=was_visible||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
             if(rc<0||a->electronic_metadata_revision==mr||
                a->electronic_body_revision==br||a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
                !text_equal(path,&a->electronic_paths[a->electronic_selected])) goto bad;
@@ -1227,7 +1387,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
              int rc=host_basic_dictionary_select(s->id,ordinal,seq,restore,&text);
             dictionary_query_in_progress=0;
             if(dictionary_query_output_seen){failure=-2;goto bad;}
-            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
+            if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=was_visible||a->ordinal!=(int)ordinal) {failure=-2;goto bad;}
             if(rc<0||a->electronic_metadata_revision==mr||
                a->electronic_body_revision==br||a->electronic_selected<0||
                a->electronic_selected>=a->electronic_count||
@@ -1235,7 +1395,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
         }
     }
     stage="state";
-    if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=1) {failure=-2;goto bad;}
+    if(detail_state_hash(a)!=before||a->focused!=1||a->visible!=was_visible) {failure=-2;goto bad;}
     /* Preparing the electronic dictionary switches the LE out of homonym
        mode. Re-arm the selected candidate's homonyms after copying/restoring
        all dictionary data, so the next selection can refresh its details. */
@@ -1253,7 +1413,7 @@ static int dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
     free(original_path.data);
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);} return 0;
 bad:
-    if(detail_restore_needed && a->focused && a->visible && a->ordinal==(int)ordinal)
+    if(detail_restore_needed && a->focused && a->visible==was_visible && a->ordinal==(int)ordinal)
         (void)ensure_detail(s,ordinal);
     dictionary_diag_error(a,stage,emitted);
     free(payload);
@@ -1395,7 +1555,10 @@ static int detail_reply(host_session *s)
     atok_adapter *a=&s->ui;
     const atok_text *title=NULL,*body=NULL;
     uint32_t kind=0, ordinal=0;
-    if (a->focused && a->visible && a->homonym_visible && a->total>0 && a->total<=65535 &&
+    const int hidden_current=!a->visible && hidden_detail_ensure_current(s,(uint32_t)a->ordinal) &&
+        s->hidden_detail_homonym_fresh && a->homonym_revision!=s->hidden_detail_ensure_homonym_revision;
+    if (a->focused && ((a->visible && a->homonym_visible) || hidden_current) &&
+        a->total>0 && a->total<=65535 &&
         a->page_count>0 && a->page_count<=9 && a->page_start>=0 &&
         a->page_start<=a->total && a->page_count<=a->total-a->page_start &&
         a->page_ordinal>0 && a->page_ordinal<=a->page_count &&
@@ -1435,8 +1598,11 @@ static int detail_group_reply(host_session *s)
     atok_adapter *a=&s->ui;
     const atok_text *selected=NULL, *candidate=NULL, *title=NULL;
     uint32_t kind=0, ordinal=0, count=0;
+    const int hidden_current=!a->visible && hidden_detail_ensure_current(s,(uint32_t)a->ordinal) &&
+        s->hidden_detail_homonym_fresh && a->homonym_revision!=s->hidden_detail_ensure_homonym_revision;
 
-    if (a->focused && a->visible && a->homonym_visible && a->total>0 && a->total<=65535 &&
+    if (a->focused && ((a->visible && a->homonym_visible) || hidden_current) &&
+        a->total>0 && a->total<=65535 &&
         a->page_count>0 && a->page_count<=9 && a->page_start>=0 && a->page_start<=a->total &&
         a->page_count<=a->total-a->page_start && a->page_ordinal>0 &&
         a->page_ordinal<=a->page_count && a->ordinal==a->page_start+a->page_ordinal &&
@@ -1974,12 +2140,13 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_QUERY_DICTIONARIES && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_DICTIONARY_AVAILABILITY && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_SEARCH_DICTIONARY && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_CURRENT_SPAN && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
     case W_FOCUS:
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
-        else if (host_focus(m->session,(int)wire_u32(p))<0) err=E_ENGINE;
+        else if ((invalidate_hidden_detail_ensure(s),host_focus(m->session,(int)wire_u32(p)))<0) err=E_ENGINE;
         else {
             /* Any session that is no longer focused loses its published id
                snapshot; focus loss/reset invalidates even an identical hash. */
@@ -1995,6 +2162,7 @@ static int dispatch(const wire_message *m)
             err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
         else {
+            invalidate_hidden_detail_ensure(s);
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
         }
@@ -2003,6 +2171,7 @@ static int dispatch(const wire_message *m)
         if (n!=8 || wire_u32(p)>7 || wire_u32(p+4)>65535) err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
         else {
+            invalidate_hidden_detail_ensure(s);
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
         }
@@ -2026,7 +2195,8 @@ static int dispatch(const wire_message *m)
     case W_QUERY_DICTIONARIES:
         if(n!=8||(wire_u32(p)!=1&&wire_u32(p)!=2)||wire_u32(p+4)<1||wire_u32(p+4)>65535) err=E_REQUEST;
         else { int rc=wire_u32(p)==1?dictionary_reply(s,wire_u32(p+4)):
-                       dictionary_reply_version(s,wire_u32(p+4),2); if(rc<0) err=rc==-2?E_STATE:E_ENGINE; }
+                       dictionary_reply_version(s,wire_u32(p+4),2); if(rc<0) err=rc==-2?E_STATE:E_ENGINE;
+               if(!s->ui.visible) invalidate_hidden_detail_ensure(s); }
         break;
     case W_QUERY_DICTIONARY_AVAILABILITY:
         if(n!=8||wire_u32(p)!=1||wire_u32(p+4)<1||wire_u32(p+4)>65535) err=E_REQUEST;
@@ -2040,6 +2210,19 @@ static int dispatch(const wire_message *m)
                        dictionary_search_reply_version(s,ordinal,source,&word,schema); if(rc<0) err=rc==-2?E_STATE:E_ENGINE; }
         break;
     }
+    case W_QUERY_CURRENT_SPAN:
+        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
+        else {
+            atok_adapter *a=&s->ui;
+            int valid=a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
+                a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&
+                a->preedit.length>0 && a->preedit_feedback;
+            for (size_t i=0; valid && i<a->preedit.length; ++i)
+                if (a->preedit_feedback[i]!=1) valid=0;
+            if (!valid) err=E_STATE;
+            else if(current_span_reply(s)<0) err=E_STATE;
+        }
+        break;
     case W_DICUT_INITIAL:
         { int native=native_dicut_session(m->session);
           int busy=0; for(int i=0;i<HOST_SESSIONS;i++){host_session *item=host_slot(i);if(item&&(item->ui.preedit.length||item->ui.visible))busy=1;}

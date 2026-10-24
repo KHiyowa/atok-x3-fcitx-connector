@@ -20,9 +20,18 @@ static void syntheticResources(Bytes &out,bool image,bool large=false)
     if(image)for(unsigned char c:std::string("GIF89a"))out.push_back(c);
     if(image&&large)out.insert(out.end(),98304-6,0);
 }
+static bool hiddenEndFixture=false;
+static bool hiddenSpanFixture=false;
+static int hiddenSpanFailure=0;
 static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
-    auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
+    if(hiddenSpanFixture && shown) {
+        // Native first-Space conversion: no lookup page has ever been sent.
+        auto b=integers({1,0,0,0,0,0,0,1});
+        asciiText(b,"a");put(b,1);put(b,1);
+        return b;
+    }
+    auto b = integers({1, shown && !hiddenEndFixture ? 1u : 0u, shown ? 1u : 0u,
                        shown ? 1u : 0u, shown ? 1u : 0u,
                        shown ? 1u : 0u, 0, shown ? 1u : 0u});
     asciiText(b, shown ? "a" : "");
@@ -30,7 +39,7 @@ static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
     put(b, shown ? 1 : 0);
     if (shown) put(b, 0);
     if (shown) asciiText(b, "ordinary-short-comment");
-    if(availabilityFlags) { put(b,2); put(b,1); put(b,availabilityFlags); }
+    if(availabilityFlags && !hiddenEndFixture) { put(b,2); put(b,1); put(b,availabilityFlags); }
     return b;
 }
 static int helperCapture()
@@ -81,14 +90,20 @@ static int helperCapture()
 int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
+    const std::string mode=argc>1?argv[1]:"";
+    hiddenSpanFixture=mode.rfind("--end-hidden-span",0)==0;
+    hiddenSpanFailure=mode=="--end-hidden-span-headword"?1:
+        mode=="--end-hidden-span-caret"?2:mode=="--end-hidden-span-no-snapshot"?3:0;
+    hiddenEndFixture=hiddenSpanFixture || (argc>1&&(std::string(argv[1])=="--end-hidden" ||
+        std::string(argv[1])=="--end-hidden-dictionaries"));
     const bool unsupported = argc > 1 && std::string(argv[1]) == "--unsupported";
     const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
     const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
     const bool atokDisabled = argc > 1 && std::string(argv[1]) == "--atok-disabled";
     const bool dictionaryOff = argc > 1 && (std::string(argv[1]) == "--dictionary-off" ||
         std::string(argv[1]) == "--dictionary-off-manual");
-    const bool atokManual = argc > 1 && (std::string(argv[1]) == "--atok-manual" ||
-        std::string(argv[1]) == "--dictionary-off-manual");
+    const bool atokManual = hiddenEndFixture || (argc > 1 && (std::string(argv[1]) == "--atok-manual" ||
+        std::string(argv[1]) == "--dictionary-off-manual"));
     const bool settingsInvalid=argc>1&&std::string(argv[1])=="--settings-invalid";
     const bool settingsError=argc>1&&std::string(argv[1])=="--settings-error";
     const bool settingsNoReply=argc>1&&std::string(argv[1])=="--settings-no-reply";
@@ -111,7 +126,8 @@ int main(int argc, char **argv)
     const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
-    const bool dictionaryMode = resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate"));
+    const bool dictionaryMode = hiddenSpanFixture || resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
+        std::string(argv[1])=="--end-hidden-dictionaries"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
@@ -134,6 +150,33 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                if(hiddenSpanFixture && shown)
+                    check(type!=EnsureDetail && type!=GetDetail && type!=QueryDictionaries,
+                        "page-less span must not manufacture a candidate ordinal");
+                if(type==22) {
+                    check(hiddenSpanFixture && shown,"current-span request only after explicit hidden End");
+                    check(q.size()==24 && u32(q.data()+20)==1,
+                        "current-span request is schema only, no arbitrary AUX or search word");
+                    check(++dictionaryCount==1,"repeated opening End must not duplicate span consult");
+                    usleep(250000);
+                    auto b=integers({1});asciiText(b,hiddenSpanFailure==1?"b":"a");put(b,2);
+                    asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
+                    asciiText(b,"dictionary-body-A");syntheticResources(b,false);
+                    asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
+                    asciiText(b,"dictionary-body-B");syntheticResources(b,true);
+                    writeBytes(fd,response(q,110,b));
+                    if(hiddenSpanFailure) {
+                        if(hiddenSpanFailure!=3) {
+                            auto state=selectedDetailState(true);
+                            if(hiddenSpanFailure==2) {
+                                // Same text and decoration, different real caret.
+                                for(size_t i=28;i<32;i++)state[i]=0;
+                            }
+                            writeBytes(fd,response(q,Snapshot,state));
+                        }
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
+                }
                 // A settings GUI or another live session also receives a
                 // snapshot in ordinary STATE/GetProperty transactions.
                 // It must not invalidate the active input session's readback.
@@ -202,6 +245,8 @@ int main(int argc, char **argv)
                 if (type == Key) {
                     ++inputCount;
                     auto code = u32(q.data()+20);
+                    if(hiddenEndFixture && shown)check(code!=0x23 && code!=0xff57,
+                        "hidden conversion End must use ensure, never also forward to LE");
                     if((dictionaryMode||disabledMode) && (code==0x23 || code==0xff57)) {
                         char mark='E';
                         ssize_t written;
@@ -364,10 +409,20 @@ int main(int argc, char **argv)
                         engine.keyEvent(entry,key);check(key.accepted(),"release while detail pending");
                         injected=true;
                     }
+                    // Exercise the repeat while the delayed consult is pending,
+                    // not after DONE when End correctly means next tab.
+                    if(endImmediate && injected && !openingEndRepeated &&
+                       now-ready>(atokManual?1800000u:200000u)) {
+                        fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                        engine.keyEvent(entry,end);check(end.accepted(),"End during ensure consumed");
+                        fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,323);
+                        engine.keyEvent(entry,release);check(release.accepted(),"repeated opening End release consumed");
+                        openingEndRepeated=true;
+                    }
                     if (!engine.busy()) {
                         if(lifetime && (stage==3 || stage==4)) {
                             std::ifstream input(capture,std::ios::binary);
-                            std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                              std::string bytes((std::istreambuf_iterator<char>(input)),{});
                             // Candidate operations reserve the native 1.5 s
                             // quiet interval before the next detail query is
                             // issued, so the retention observation must cover
@@ -395,24 +450,26 @@ int main(int argc, char **argv)
                                 engine.keyEvent(entry,release);check(release.accepted(),"queued key release accepted");
                             }
                             stage=1; ready=now;
-                         } else if (stage==1) {
-                             std::ifstream input(capture,std::ios::binary);
-                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                          } else if (stage==1) {
+                              std::ifstream input(capture,std::ios::binary);
+                              std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                              if(hiddenSpanFailure && injected && now-ready>2200000u) {
+                                  check(openingEndRepeated,"repeat exercised while rejected span pending");
+                                  check(bytes.find("\"action\":\"display\"")==std::string::npos,
+                                      "mismatched or snapshot-less span must not reach viewer");
+                                  fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                  engine.keyEvent(entry,enter);stage=2;
+                                  event->setTime(now+10000);event->setOneShot();return true;
+                              }
                               if(atokManual && !injected)check(bytes.find("detail-only")==std::string::npos,"manual mode must not display automatically after selection delay");
-                              if(endImmediate && !injected && now-ready>(atokManual?1700000u:100000u) && ic.inputPanel().candidateList()) {
+                               if(endImmediate && !injected && now-ready>(atokManual?1700000u:100000u) &&
+                                  (hiddenEndFixture || ic.inputPanel().candidateList())) {
                                  check(bytes.find("detail-only")==std::string::npos,"End exercised before automatic display");
                                  fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
                                  engine.keyEvent(entry,end);check(end.accepted(),"End requests initial detail immediately");
                                  fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
                                  engine.keyEvent(entry,release);check(release.accepted(),"initial End release consumed");
                                  injected=true;
-                             }
-                              if(endImmediate && injected && !openingEndRepeated && now-ready>(atokManual?1800000u:200000u)) {
-                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
-                                 engine.keyEvent(entry,end);check(end.accepted(),"End during ensure consumed");
-                                 fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,323);
-                                 engine.keyEvent(entry,release);check(release.accepted(),"repeated opening End release consumed");
-                                 openingEndRepeated=true;
                              }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                               bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
@@ -440,7 +497,7 @@ int main(int argc, char **argv)
                                   if(read(endPipe[0],&marker,1)==1) disabledEndObserved=true;
                                   else {event->setTime(now+10000);event->setOneShot();return true;}
                               }
-                             if(dictionaryMode && displayed)
+                              if(dictionaryMode && displayed && !hiddenSpanFixture)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
                                       "all homonym entries survive combined display");
                               if(!dictionaryMode && displayed)
@@ -465,8 +522,9 @@ int main(int argc, char **argv)
                                      ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
                                      ic.releases.size()==1 && ic.releases[0] : expectedForwards()),
                                      "detail query must not commit or synthesize forwarded presses");
-                                check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
-                                   check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
+                                 check((ic.inputPanel().candidateList()!=nullptr)==!hiddenEndFixture,
+                                     "hidden End must not show the candidate list");
+                                 if(!hiddenEndFixture)check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
                                           (dictionaryMode ? "ordinary-short-comment ▶＞" :
                                             (endImmediate||dictionaryOff) ? "ordinary-short-comment ▶" :
                                              "ordinary-short-comment"),
@@ -505,10 +563,12 @@ int main(int argc, char **argv)
                              check(disabledMode ? ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
                                    ic.releases.size()==1 && ic.releases[0] : expectedForwards(),
                                    "only the expected pass-through release may be forwarded");
-                             if(!unsupported && !crash && !expectNoDetail) {
+                              if(!unsupported && !crash && !expectNoDetail && !hiddenSpanFailure) {
                                 std::ifstream input(capture,std::ios::binary);
                                 std::string bytes((std::istreambuf_iterator<char>(input)),{});
-                                if(bytes.rfind("hide")==std::string::npos || bytes.rfind("hide")<=bytes.rfind("detail-only")) {
+                                const auto lastBody=bytes.rfind(dictionaryMode?"dictionary-body-B":"detail-only");
+                                if(bytes.rfind("hide")==std::string::npos || lastBody==std::string::npos ||
+                                   bytes.rfind("hide")<=lastBody) {
                                     check(now-ready<3000000,"commit did not hide detail window");
                                     event->setTime(now+10000);event->setOneShot();return true;
                                 }

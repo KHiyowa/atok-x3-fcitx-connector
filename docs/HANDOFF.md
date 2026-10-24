@@ -1,5 +1,27 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 非表示Endの最終検証（以下の途中記録より優先）
+
+- 親独立Docker検証: Debug **89/89・170.50秒**、ASan/UBSan・LSan関連 **70/70・165.32秒**、readonly C32、C32 collectorのsanitizer、Python **222件（2 skip）**が成功。最終ログは `/tmp/opencode/atok-page0-parent-final-{debug,asan}-ctest-20261024-01.log`、関連証跡はREPORT末尾。
+- 非表示の残留候補pageでは従来の用例・辞典取得、初回Space直後のpage0では専用22／110で現在変換語の電子辞典を取得。page0の同音語用例は未確定で対象外、辞典内リンクも無認可の番号0検索へ流さず対象外。raw／混在／見出し不一致／caret変更／snapshot欠落は表示しない。非表示自動表示はしない。
+- 通常worker `8392bf2d1ac88f26895ff495c6b57ec37cd4136929d44d7ef5e814ba77d9de0a` でpage0津の4辞典・資源、raw拒否、再取得、通常候補pageへの復帰と22拒否、入力／aen不変を親独立確認。nativeの変換済みno-hitは未確認。実GUIのWayland／XWayland受入は利用者が行う（`docs/detail-window-desktop-test.md`）。
+- ①を検証済みの実装範囲でコミットした後、②音声を別コミットで実装する。音声要件は1件4MiB、MP3／WAV、明示クリックのみ、Viewer別プロセス、同時1件、別再生／候補変更／窓終了で停止。必要な依存はインストーラへ反映し、ホスト導入・音出し・pushはしない。既存のAGENTS削除とswapはコミット対象外。
+
+## 2026-10-24 利用者の追加依頼（進行中）
+
+- 最新の統合レビュー: 親がhidden snapshot保持条件からpage0が漏れている原因を特定し、FE coderへ修正とcaret／DONE時の照合・否定回帰を依頼。backendのdispatch成功fixtureは資源GETを未実装だったため、coderが正規の空raw応答を追加しC32全体（2辞典resources含む）が成功。別coderが失敗時選択復元を修正中。親のprotocol／Viewer独立2/2は成功（`atok-page0-protocol-parent-review-ctest-20261024-01.log`）。最終版native／Debug／sanitizerは未確認、①未commit・②未着手。
+- page0の解析結果到着。`/tmp/opencode/atok-hidden-page0-analysis-20261024-01/FINDINGS.md`。固定evt14でも現在spanの辞典consultが走り、見出しがpreedit全文と一致することを実測。通常page取得とは別の限定要求22／応答110をIPC文書へ先行定義し、親がnative同様page0のEnd回帰を追加、REDを確認（`/tmp/opencode/atok-page0-parent-red-ctest-20261024-01.log`、1.99秒）。番号を捏造せず、page0／全feedback1／echo全文一致／freshrevision／入力世代で認証する。
+- fresh coder `ses_e962b910affeQRrkRSlVYArlsw` へpage0の専用経路を委譲。既存17〜21のpage認可は保持、viewerも明示span identity＋ordinal0で候補identityと区別する。snapshotの候補別flagsをpage0状態bitに流用しない。Disassembler `ses_e962db0a1ffeDQRqFEzxOIcUt1` へ同音語語のpage0実測P-Aと可能なら1辞典のresourceGETを限定依頼した。「page0では原理的に用例生成不可」は未測定語まで一般化しない。
+- 親独立最終回帰はDebug **85/85・158.53秒**、ASan/UBSan・LSan関連 **48/48・150.62秒** 成功（`/tmp/opencode/atok-hidden-end-parent-final-{debug,asan}-ctest-20261024-01.log`）。ただし下記の実LE page0 blockerが残り、①完了／commitではない。turn画像調査はいったん成果を保存して区切るよう指示し、終了応答後に新規Disassemblerへpage0の現在候補取得を優先依頼する。親やcoderが逆解析を代行しない。
+- 最優先の①実LE blocker: 新workerで実キー `tsu`→Spaceを送ると `visible=0, preedit=津, total=ordinal=page_count=0`。現修正のpage整合必須経路では認識できず18はE_STATEとなる。候補情報を残したmockの85/85成功だけで①完了／commitとしない。coderへ純正KEY Endがこのpage0状態で返す通知の限定診断を依頼中。候補番号捏造・生入力を変換中と断定・安全検査撤去はしない。実測詳細 `/tmp/opencode/atok-hidden-end-coder-review-20261024-01/FINDINGS.md`。
+- 親のC32／実worker buildは成功、Python222件（2skip）もユーザー情報ro mountを補って成功。Debug／ASanは別実行結果待ちだが、上記実LE blockerはそれと独立。①commit前なので②は未着手。
+- ①は未完了・未commit。初版のhidden辞典省略を親REDで検出して修正を依頼、coder Debug85/85まで成功したが、親の実worker/C32検証でbuildエラーと既存回帰失敗を検出した。`le_host.c` のコメント閉じ忘れと `test_detail_worker.c:22` のexpect_none失敗。親REDログは `/tmp/opencode/atok-hidden-end-parent-{worker-build,c32}-red-20261024-01.log`。fresh coder `ses_e966f746cffePASUBJUk8sm2EE` へ両REDと実LE検証を委譲、②はまだ開始しない。
+- C32用は `atok-x3-test:bookworm`（multilibあり）、Qt用は `atok-x3-fcitx5:detail-qt6-cjk`（32bit libcヘッダなし）と使い分ける。IIIMFの確実なpathは `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk`。管理外ro mount、container privateworkでbuildする。資産未設定を不存在と誤認しない。
+- 利用者がマーク修正を実環境で確認し「完了。問題なさそう」と報告。修正コミットは `ff904ee`。
+- 次は①候補窓非表示時のEnd対応→検証・コミット、②音声対応→検証・別コミットの順で進める承認あり。画像 `turn=true` はDisassemblerへ並行調査のみ依頼済み（`ses_e96943912ffeyGZVzGxicFK4r1`）。意味の確定前に描画実装を追加しない。
+- 音声は1件4MiB、まずMP3／WAV、純正同様にクリック時のみ再生。Viewerとは別の再生プロセス、同時1件、別音声再生・候補変更・窓終了で停止する方針を利用者が承認。画像やIPC全体の上限は一律に広げない。必要な再生依存があればインストーラも更新する。ホストの導入・設定変更・音出しはせず、実環境確認は利用者が行う。
+- ①は既存調査 `/tmp/opencode/atok-end-hidden-window-20261023-01/FINDINGS.md` を参照。ただしpreedit非空だけで変換中と断定せず、現在候補・page／ordinal・世代・全文一致・新規取得を組み合わせる。親が非表示／metadataなしのEnd回帰を追加しREDを実行中。3連続失敗で停止レビュー、commit前に親独立検証、push／installはしない。
+
 ## 2026-10-24 候補マーク修正の最終検証完了（以下の途中記録より優先）
 
 - 親の独立Docker検証はDebug全体 **83/83 PASS・155.25秒**、ASan/UBSan・LSan関連 **14/14 PASS・75.36秒**。ログは `/tmp/opencode/atok-marker-final-parent-{debug,asan}-ctest-20261024-01.log`。設定保存、検索ON→OFF→ON、表示disabled時の古い辞典マーク、用例だけの自動／手動表示、既存IPC／AuxService共存を確認した。

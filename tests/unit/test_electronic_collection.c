@@ -28,9 +28,13 @@ static const atok_text *search_word;
 static int search_calls,search_fault;
 static int fault, selected, calls;
 static int ensure_calls, select_calls, empty_select_paths, last_select_index;
+static int span_scope;
+void host_current_span_scope(uint32_t sid,int active)
+{ assert(sid==7);span_scope=active; }
 static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
 static int recover_titles,recovery_reads;
 static int rich_markup,raw_calls,raw_fault,leaked_commits;
+static int span_fault;
 static IMAuxDrawCallbackStruct raw_reply;
 static int raw_ints[128];
 static IMText raw_texts[32];
@@ -59,6 +63,7 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
     ++raw_calls;
     assert(texts[0].char_length==1);
     UTFCHAR path=texts[0].text.utf_chars[0];assert(path=='a'||path=='b');
+    if(span_scope&&span_fault==1&&path=='b')return -1;
     raw_ints[0]=5+4*count;
     raw_ints[2]=(int)0x8c300011u;raw_ints[3]=0;raw_ints[4]=count;
     raw_texts[0]=texts[0];
@@ -126,7 +131,7 @@ uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)
 void wire_put(unsigned char *p,uint32_t n) {p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n) {
     if(type==102){++leaked_commits;return 0;}
-    (void)fd;assert((type==108||type==109)&&req==42&&sid==7&&n<=sizeof(reply_data));
+    (void)fd;assert((type==108||type==109||type==110)&&req==42&&sid==7&&n<=sizeof(reply_data));
     reply_type=type;
     memcpy(reply_data,data,n);reply_size=n;return 0;
 }
@@ -184,7 +189,7 @@ int host_basic_dictionary_prepare(uint32_t sid,uint32_t ordinal,uint32_t seq) {
     return 0;
 }
 int host_basic_dictionary_select(uint32_t sid,uint32_t ordinal,uint32_t seq,int index,IMText *path) {
-    assert(sid==7&&ordinal==1&&seq&&path&&path->encoding==UTF16_CODESET);
+    assert(sid==7&&ordinal==(span_scope?0u:1u)&&seq&&path&&path->encoding==UTF16_CODESET);
     if(!path->char_length)++empty_select_paths;
     assert(path->char_length==1&&path->text.utf_chars);
     UTFCHAR c=path->text.utf_chars[0];
@@ -193,13 +198,18 @@ int host_basic_dictionary_select(uint32_t sid,uint32_t ordinal,uint32_t seq,int 
     assert(fixture.ui.electronic_paths[index].length==path->char_length);
     assert(!memcmp(fixture.ui.electronic_paths[index].data,path->text.utf_chars,
                    path->char_length*sizeof(UTFCHAR)));
-    ++calls;++select_calls;last_select_index=index;selected=c=='b';publish();return 0;
+    ++calls;++select_calls;last_select_index=index;
+    selected=c=='b';publish();
+    if(span_scope&&span_fault==2&&c=='b')return -1;
+    return 0;
 }
 int host_basic_dictionary_availability(uint32_t sid,uint32_t ordinal,uint32_t seq,IMAuxDrawCallbackStruct **reply) {
     (void)sid;(void)ordinal;(void)seq;(void)reply;return -1;
 }
 int host_ensure_detail(uint32_t sid,uint32_t ordinal) {
-    assert(sid==7&&ordinal==1);++ensure_calls;return 0;
+    assert(sid==7&&ordinal==(span_scope?0u:1u));++ensure_calls;
+    if(span_scope)publish();
+    return 0;
 }
 static void expect_text(size_t *offset,const char *s) {
     size_t n=strlen(s);assert(wire_u32(reply_data+*offset)==n);*offset+=4;
@@ -559,6 +569,40 @@ int main(void) {
     assert(dictionary_search_reply_version(&fixture,1,"electronic:0",&target,2)==0);
     rich_offset=16;expect_text(&rich_offset,"");expect_text(&rich_offset,"");expect_text(&rich_offset,"");
     assert(rich_offset+4==reply_size&&wire_u32(reply_data+rich_offset)==0);
+    /* Page-less consult keeps all enabled dictionaries and their resources,
+       even though there is no candidate ordinal or lookup page. */
+    base_reset();rich_markup=1;
+    fixture.ui.visible=0;
+    fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+    fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+    fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+    fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+    fixture.ui.preedit_feedback[0]=1;
+    assert(current_span_reply(&fixture)==0 && reply_type==110 && !span_scope);
+    size_t span_offset=4;expect_text(&span_offset,"w");
+    assert(wire_u32(reply_data+span_offset)==2);span_offset+=4;
+    for(int entry=0;entry<2;++entry) {
+        expect_text(&span_offset,entry?"electronic:1":"electronic:0");
+        expect_text(&span_offset,entry?"B":"A");
+        expect_text(&span_offset,"<EXT0A>synthetic rich text</EXT0A>");
+        expect_retained_resources(&span_offset,0,0);
+    }
+    assert(span_offset==reply_size && select_calls>=1 && leaked_commits==0);
+    assert(host_readonly_begin(0xdeadbeefu)==0 && host_readonly_end()==0);
+    /* A later dictionary failure must restore the still-enabled original. */
+    for(int mode=1;mode<=2;++mode) {
+        base_reset();rich_markup=1;fixture.ui.visible=0;
+        fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+        fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+        fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+        fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+        fixture.ui.preedit_feedback[0]=1;span_fault=mode;reply_size=0;reply_type=0;
+        assert(current_span_reply(&fixture)<0);
+        assert(reply_size==0&&reply_type!=110&&!span_scope&&leaked_commits==0);
+        assert(fixture.ui.electronic_selected==0&&selected==0);
+        assert(host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
+        span_fault=0;atok_adapter_destroy(&fixture.ui);
+    }
     atok_adapter_destroy(&fixture.ui);
     return 0;
 }

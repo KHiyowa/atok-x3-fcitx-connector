@@ -14,6 +14,7 @@
 
 - 候補窓が表示中で、現在候補のdetail metadataに用例または電子辞典が示されている場合、初回表示前のEndは1500ms静止待ちを短絡し、既存の取得処理を即時化する。Ensureが進行中ならその完了後に続行し、要求を重複させない。
 - 自動初回表示は自動モードで1500ms。手動モードでは初回Endで即時表示する。詳細窓の表示後に押したEndは次タブへ進み、Endのpress/releaseはworkerや入力先へ転送しない。音声再生は対象外。
+- 候補窓非表示中のEndは、設定がManual／Automaticで、focused・preedit非空・現在候補/page/ordinalが整合する場合に限り、End pressで既存のENSURE_DETAIL(18)→GET_DETAIL(17)→QUERY_DICTIONARIES(19)を即時実行する。End releaseもLEへ送らない。metadataなしでも明示Endだけを許可し、18成功後の新しいhomonym cache更新／snapshot一致、17の候補全文一致、19の入力状態不変を確認して表示する。非表示中の自動表示、候補page操作、一般の辞典lookup/search/availabilityは追加しない。Disabled／Unknown／Failed、preedit空、stale／不整合候補では従来動作を維持する。
 - Docker full CTest 50/50 PASS。実Wayland／KWin／XWaylandのGUI受入は未確認。
 
 ## 2026-10-22 タブ名・CONTENTS・辞典内参照（下記のリンク据え置き記述に優先）
