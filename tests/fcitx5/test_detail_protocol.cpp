@@ -120,5 +120,47 @@ int main()
     try { (void)encode({22,0,integers({1})},45); }
     catch(const std::exception &) { zeroSessionRejected=true; }
     assert(zeroSessionRejected);
+    // Audio travels in bounded, correlated chunks, not a larger ordinary frame.
+    auto audioFrame=[&](Bytes data,uint32_t total,uint32_t offset,uint32_t format=17) {
+        auto p=integers({1});text(p,{'e','l','e','c','t','r','o','n','i','c',':','0'});
+        put(p,17);put(p,format);put(p,total);put(p,offset);put(p,data.size());
+        p.insert(p.end(),data.begin(),data.end());
+        auto result=integers({uint32_t(16+p.size()),3,111,45,7});
+        result.insert(result.end(),p.begin(),p.end());return result;
+    };
+    auto audioReply=decode(audioFrame({0xff,0xf3,0x80,0},4194304,0));
+    assert(audioReply.type==111&&audioReply.audioChunk.dictionaryId=="electronic:0");
+    assert(audioReply.audioChunk.total==4194304&&audioReply.audioChunk.offset==0);
+    assert(rejects(audioFrame({},1,0)));
+    assert(rejects(audioFrame({0},4194305,0)));
+    assert(rejects(audioFrame({0},1,1)));
+    assert(rejects(audioFrame({0},1,0,1)));
+    AudioAssembly assembly;
+    assert(assembly.append(audioReply.audioChunk));
+    for(uint32_t offset=4;offset<4194304;) {
+        const uint32_t count=std::min(65536u,4194304-offset);
+        auto part=decode(audioFrame(Bytes(count,0),4194304,offset));
+        assert(assembly.append(part.audioChunk));offset+=count;
+    }
+    DictionaryEntry soundEntry;
+    soundEntry.id.utf8="electronic:0";soundEntry.name.utf8="D";soundEntry.body.utf8="<SOUND source=17 />";
+    soundEntry.resources.push_back({3,17,17,{}, {}});
+    std::vector<DictionaryEntry> withSound{soundEntry};
+    assert(assembly.attach(withSound));
+    assert(withSound[0].resources[0].data.size()==4194304);
+    AudioAssembly incomplete;assert(incomplete.append(audioReply.audioChunk));
+    withSound={soundEntry};assert(!incomplete.attach(withSound));
+    AudioAssembly reordered;
+    auto later=audioReply.audioChunk;later.offset=1;assert(!reordered.append(later));
+    AudioAssembly duplicateAudio;assert(duplicateAudio.append(audioReply.audioChunk));
+    assert(!duplicateAudio.append(audioReply.audioChunk));
+    AudioAssembly absentAudio;withSound={soundEntry};assert(!absentAudio.attach(withSound));
+    auto inlineSound=soundEntry;inlineSound.resources[0].data={0xff,0xf3,0x80,0};
+    AudioAssembly legacyAudio;withSound={inlineSound};assert(legacyAudio.attach(withSound));
+    assert(withSound[0].resources[0].data==inlineSound.resources[0].data);
+    AudioAssembly reservedLimit;
+    assert(reservedLimit.append(audioReply.audioChunk));
+    auto other=audioReply.audioChunk;other.key=18;assert(reservedLimit.append(other));
+    other.key=19;assert(!reservedLimit.append(other));
     return 0;
 }

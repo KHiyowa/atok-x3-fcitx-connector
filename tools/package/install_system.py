@@ -11,6 +11,7 @@ import os
 import pathlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -175,7 +176,31 @@ def require_detail_runtime(root=pathlib.Path("/")):
         raise ValueError("64-bit x86-64 Qt6 runtime preflight for atok-detail-viewer failed; no files were written:\n  - " +
                          "\n  - ".join(f"{library} (install the distro's x86-64 Qt6 Widgets runtime; "
                                       "a 32-bit GTK2/iiim runtime is not sufficient; "
-                                      "this installer never installs packages)" for library in missing))
+                                       "this installer never installs packages)" for library in missing))
+
+
+def require_audio_runtime(root=pathlib.Path("/"), player=pathlib.Path("/usr/bin/ffplay")):
+    """Check the fixed ffplay executable without running it or probing staging roots."""
+    root = pathlib.Path(root)
+    if root != pathlib.Path("/"):
+        return
+    player = pathlib.Path(player)
+    try:
+        info = player.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o111 or info.st_mode & 0o022:
+            raise ValueError("unsafe file type, permissions, or missing execute bit")
+        with player.open("rb") as stream:
+            header = stream.read(64)
+    except (OSError, ValueError) as error:
+        raise ValueError("Audio playback requires a safe 64-bit x86-64 ffplay executable "
+                         "(provided by the ffmpeg package); no files were written and "
+                         "this installer never installs packages") from error
+    valid = (len(header) >= 20 and header[:7] == b"\x7fELF\x02\x01\x01" and
+             struct.unpack_from("<H", header, 18)[0] == 62)
+    if not valid:
+        raise ValueError("Audio playback requires a safe 64-bit x86-64 /usr/bin/ffplay "
+                         "from the ffmpeg package; no files were written and "
+                         "this installer never installs packages")
 
 
 def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False,
@@ -490,6 +515,7 @@ def main():
             validate_gtk2_stage(stage)
             if stage_detail_viewers(stage):
                 require_detail_runtime(install_root)
+                require_audio_runtime(install_root)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not files:
@@ -526,6 +552,7 @@ def main():
         helpers = stage_detail_viewers(stage)
         if install_root == pathlib.Path("/") and helpers:
             require_detail_runtime(install_root)
+            require_audio_runtime(install_root)
         files = sorted(path.relative_to(stage) for path in stage.rglob("*")
                        if path.is_file() and path.name != "STAGING-MANIFEST.txt")
         if not args.apply:

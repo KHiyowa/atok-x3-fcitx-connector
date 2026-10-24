@@ -2,6 +2,17 @@
 
 ## 電子辞典統合の受入（利用者が実施）
 
+### 音声の受入（②、エージェントは音出しを行わない）
+
+同一版bundleの導入後、試験用profileで音声を含む辞典項目を開き、native WaylandアプリとXWaylandアプリで別々に確認します。再生依存は `ffmpeg` パッケージの `/usr/bin/ffplay` です。installerは不足を通知するだけで、パッケージを自動導入しません。
+
+1. 音声リンクが表示されても自動で鳴らないことを確認する。MP3／WAVのリンクを明示クリックし、音が鳴ること、入力先のフォーカスが移らないことを確認する。
+2. 別の音声をクリックし、前の音が止まり重ならないことを確認する。
+3. 再生中に候補を変更する。旧本文が一時的に残っていても音が止まることを確認する。タブ変更、Enter確定、詳細窓の閉じる操作でも停止を確認する。
+4. 辞典内リンク先に音声がある場合も、明示クリックでのみ鳴り、前の項目の音声を誤再生しないことを確認する。取得不能・形式不正・1件4MiB超では再生せず、本文表示と通常入力を継続できることを確認する。
+
+アプリ名・入力経路・辞典名・語・MP3／WAVの別・各停止操作の結果を共有してください。コンテナのfake player試験は実デバイスでの音出し成功を意味しません。確認後は試験用profileを破棄するか、記録済みの元の設定へ戻してください。
+
 この機能の実GUI受入は未完了です。source実装はaddon・worker・viewer・CLIを同一版に揃えたbundleで使い、既存のインストールが更新済みであるとは扱いません。利用者がbundleを導入し、通常logout/loginでworkerを更新してください。設定OFF/ONだけではworkerは更新されず、`fcitx5 -r` は使いません。ホスト設定を変更せず、試験用profile/storeを使ってください。
 
 表示モードはFcitx addon設定ではなく、ATOKプロパティ `[入力・変換]` の「同音語用例の表示」「同音語用例の遅延表示」で制御します。旧 `ShowExampleWindow` 設定は無視されます。各試験前に現在値を記録し、試験用profileで次の値を選択して保存してください。
@@ -123,8 +134,8 @@ installerの組立て時には `--build-dir "$BUILD" --with-gtk2
 
 ここでは実ホストへの導入は実行しない。導入承認後の実行・撤去手順は
 [VM導入手順と確認境界](vm-install-test.md) に従い、既存manifestのある環境への自動上書きを避ける。
-system rootへの導入前はinstallerがx86-64 Qt6ライブラリを確認するが、platform pluginやフォント、
-OS／Qtの版の互換性まですべて保証する検査ではない。依存パッケージを自動導入する機能はない。
+system rootへの導入前はinstallerがx86-64 Qt6ライブラリと音声再生用の `/usr/bin/ffplay` を確認するが、platform pluginやフォント、
+OS／Qtの版の互換性まですべて保証する検査ではない。音声再生にはUbuntu／Debianの `ffmpeg` パッケージが必要。依存パッケージを自動導入する機能はない。
 
 開発側の実GUI受入は、展開済み製品tree（`root/`・`update/`）を別途指定して実行できる。
 ホストの画面・ホームは使わず、stage／install／入力／uninstallを私有Docker環境で検査する。
@@ -145,7 +156,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/probe/check_installed_detail.py \
 1. 新版のaddon・worker・`atok-detail-viewer` を同じ配布物から導入してあることを確認する。
    導入後は、利用者自身が未確定入力を終えてから通常のログアウト／ログインで新版をロードする。
    今回はworkerも更新するためviewer設定OFF／ONだけでは不足する。`fcitx5 -r` による手動再起動は行わない。
-   viewerには64bit Qt6 Widgetsと使用する表示backendのplatform plugin、日本語フォントが必要。
+   viewerには64bit Qt6 Widgetsと使用する表示backendのplatform plugin、日本語フォントが必要。MP3／WAV音声の明示再生にはUbuntu／Debianの `ffmpeg` パッケージが提供する `/usr/bin/ffplay` も必要。
    開発用パッケージは実機には不要。実機への依存パッケージ導入は利用者が判断して行う。
    開発・隔離GUI試験はUbuntu 26.04系のイメージを使う。そこで作ったバイナリを、より古いOSへ
    依存互換性を確認せずに流用しない。

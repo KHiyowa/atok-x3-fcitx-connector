@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fcntl.h>
 #include <limits>
 #include <spawn.h>
@@ -96,27 +97,52 @@ std::string frame(const std::string &json) {
     out.push_back(char(n>>24)); out.push_back(char(n>>16)); out.push_back(char(n>>8)); out.push_back(char(n));
     out+=json; return out;
 }
-std::string base64(const Bytes &bytes) {
+// Append a JSON string containing base64 of the given bytes. base64 output is
+// pure ASCII with no quote/backslash/control characters, so escaping is not
+// needed; writing straight into the reserved destination avoids the per-byte
+// escaping scan and per-character push_back that dominated large audio
+// framing. The 262144-byte JSON string bound matches the previous
+// jsonString(base64(...)) helper exactly.
+bool appendJsonBase64(std::string &out,const uint8_t *data,size_t size) {
     static constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out; out.reserve((bytes.size()+2)/3*4);
-    for(size_t i=0;i<bytes.size();i+=3) {
-        const uint32_t a=bytes[i], b=i+1<bytes.size()?bytes[i+1]:0, c=i+2<bytes.size()?bytes[i+2]:0;
-        const uint32_t v=(a<<16)|(b<<8)|c;
-        out.push_back(alphabet[(v>>18)&63]); out.push_back(alphabet[(v>>12)&63]);
-        out.push_back(i+1<bytes.size()?alphabet[(v>>6)&63]:'='); out.push_back(i+2<bytes.size()?alphabet[v&63]:'=');
+    const size_t encoded=(size+2)/3*4;
+    if(encoded+1>262144) return false;
+    const size_t start=out.size();
+    out.resize(start+encoded+2);
+    out[start]='"';
+    size_t o=start+1,i=0;
+    for(;i+3<=size;i+=3) {
+        const uint32_t v=(uint32_t(data[i])<<16)|(uint32_t(data[i+1])<<8)|data[i+2];
+        out[o++]=alphabet[(v>>18)&63]; out[o++]=alphabet[(v>>12)&63];
+        out[o++]=alphabet[(v>>6)&63]; out[o++]=alphabet[v&63];
     }
+    if(i<size) {
+        const bool two=i+1<size;
+        uint32_t v=uint32_t(data[i])<<16;
+        if(two) v|=uint32_t(data[i+1])<<8;
+        out[o++]=alphabet[(v>>18)&63]; out[o++]=alphabet[(v>>12)&63];
+        out[o++]=two?alphabet[(v>>6)&63]:'=';
+        out[o++]='=';
+    }
+    out[o]='"';
+    return true;
+}
+std::string jsonBase64(const Bytes &bytes) {
+    std::string out;
+    if(!appendJsonBase64(out,bytes.data(),bytes.size())) return {};
     return out;
 }
 std::string resourceJson(const std::vector<DictionaryResource> &resources, bool omitBinary=false) {
     std::string out="["; bool first=true;
     for(const auto &r:resources) {
-        // Images are the only attachment class that may be omitted under the
-        // viewer frame budget. Omitting the resource (rather than rewriting it
-        // as an empty resource) lets the viewer report a missing image.
-        if(omitBinary && r.type==3 && !r.data.empty()) continue;
+        // Images may be omitted under the frame budget, but audio declarations
+        // must remain so preceding chunk frames can be authenticated and joined.
+        if(r.type==3 && !r.data.empty() && r.format!=16 && r.format!=17 && omitBinary) continue;
         if(!first) out+=",";
         first=false;
-        auto text=jsonString(r.text.utf8); auto data=jsonString(base64(r.data));
+        auto text=jsonString(r.text.utf8);
+        const Bytes noInlineAudio;
+        const auto data=jsonBase64(r.type==3 && (r.format==16 || r.format==17) ? noInlineAudio : r.data);
         if(text.empty()||data.empty()) return {};
         out+="{\"type\":"+std::to_string(r.type)+",\"key\":"+std::to_string(r.key)+
             ",\"format\":"+std::to_string(r.format)+",\"text\":"+text+",\"data\":"+data+"}";
@@ -433,6 +459,15 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
 }
 struct DetailBridge::Impl {
     fcitx::EventLoop &loop; int fd=-1; pid_t pid=-1; size_t sent=0; std::string pending;
+    struct QueuedFrame {
+        std::string bytes; size_t sent=0; bool audio=false; size_t rawBytes=0;
+        uint32_t session=0, ordinal=0; uint64_t context=0, generation=0;
+        std::string dictionaryId; bool span=false, display=false, hasAudio=false;
+    };
+    std::deque<QueuedFrame> frames;
+    size_t ordinaryQueued=0, audioQueuedRaw=0;
+    struct AudioIdentity { uint32_t session=0,ordinal=0; uint64_t context=0,generation=0; std::string dictionaryId; bool span=false; };
+    std::optional<AudioIdentity> activeAudioDisplay;
     std::string readPending;
     NavigationHandler navigationHandler;
     std::unique_ptr<fcitx::EventSourceIO> io;
@@ -480,23 +515,96 @@ struct DetailBridge::Impl {
         if (!io || fd<0) return;
         // The socket is duplex: the parent always mirrors the child's stdin.
         auto flags=fcitx::IOEventFlags{fcitx::IOEventFlag::In,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err};
-        if (!pending.empty()) flags|=fcitx::IOEventFlag::Out;
+        if (!pending.empty() || !frames.empty()) flags|=fcitx::IOEventFlag::Out;
         io->setEvents(flags);
+    }
+    bool matches(const QueuedFrame &f,uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span) const {
+        return f.session==s && f.context==c && f.generation==g && f.ordinal==o && f.dictionaryId==id && f.span==span;
+    }
+    bool matches(const AudioIdentity &f,uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span) const {
+        return f.session==s && f.context==c && f.generation==g && f.ordinal==o && f.dictionaryId==id && f.span==span;
+    }
+    bool samePage(const AudioIdentity &f,uint32_t s,uint64_t c,uint64_t g,uint32_t o,bool span) const {
+        return f.session==s && f.context==c && f.generation==g && f.ordinal==o && f.span==span;
+    }
+    void discardQueued(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span,bool hideAll) {
+        for (auto it=frames.begin();it!=frames.end();) {
+            const bool same=it->session==s && it->context==c &&
+                (hideAll ? it->generation<=g : it->span==span && matches(*it,s,c,g,o,id,span));
+            if (same && it->sent==0 && (it->audio || it->display)) {
+                if(it->audio) audioQueuedRaw-=std::min(audioQueuedRaw,it->rawBytes);
+                else ordinaryQueued-=std::min(ordinaryQueued,it->bytes.size());
+                it=frames.erase(it);
+            } else ++it;
+        }
+        if(hideAll) activeAudioDisplay.reset();
+    }
+    void enqueueFrame(std::string value, bool audio=false, size_t raw=0,
+                      uint32_t s=0,uint64_t c=0,uint64_t g=0,uint32_t o=0,
+                      std::string id={},bool span=false,bool display=false,bool hasAudio=false) {
+        frames.push_back({std::move(value),0,audio,raw,s,o,c,g,std::move(id),span,display,hasAudio});
     }
     void send(std::string value) {
         if (fd<0 || value.empty()) return;
-        if (pending.size()-sent+value.size()>MaxQueued) {
+        const size_t queued=pending.size()-sent+ordinaryQueued;
+        if (queued+value.size()>MaxQueued) {
             traceBridge("send","queue_overflow",0,int(pending.size()-sent+value.size()));
             disable("queue_overflow");
             return;
         }
         if (sent) { pending.erase(0,sent); sent=0; }
-        pending+=value; refresh(); flush();
+        if (!pending.empty()) { enqueueFrame(std::move(pending)); ordinaryQueued+=frames.back().bytes.size(); pending.clear(); }
+        enqueueFrame(std::move(value)); ordinaryQueued+=frames.back().bytes.size();
+        refresh(); flush();
+    }
+    void sendDisplay(std::string value,uint32_t s,uint64_t c,uint64_t g,uint32_t o,
+                     const std::string &id,bool span,bool hasAudio) {
+        if(fd<0 || value.empty()) return;
+        if(pending.size()-sent+ordinaryQueued+value.size()>MaxQueued) { disable("queue_overflow"); return; }
+        QueuedFrame frameValue{std::move(value),0,false,0,s,o,c,g,id,span,true,hasAudio};
+        ordinaryQueued+=frameValue.bytes.size(); frames.push_back(std::move(frameValue));
+        refresh(); flush();
+    }
+    void sendControl(std::string value,uint32_t s,uint64_t c,uint64_t g,uint32_t o,
+                     const std::string &id,bool span,bool hideAll) {
+        if(fd<0 || value.empty()) return;
+        bool transmittedAudio=false;
+        for(auto it=frames.begin();it!=frames.end();) {
+            const bool same=it->session==s && it->context==c &&
+                (hideAll ? it->generation<=g : it->span==span && matches(*it,s,c,g,o,id,span));
+            if(same && (it->audio || it->display)) {
+                transmittedAudio|=it->audio && it->sent>0;
+                if(it->sent==0) {
+                    if(it->audio) audioQueuedRaw-=std::min(audioQueuedRaw,it->rawBytes);
+                    else ordinaryQueued-=std::min(ordinaryQueued,it->bytes.size());
+                    it=frames.erase(it); continue;
+                }
+            }
+            ++it;
+        }
+        const bool wasActive=activeAudioDisplay && (hideAll ? activeAudioDisplay->session==s &&
+            activeAudioDisplay->context==c && activeAudioDisplay->generation<=g :
+            matches(*activeAudioDisplay,s,c,g,o,id,span));
+        // A stop request terminates playback, not the retained page's ability
+        // to replay its asset. Only a hide/new display clears that availability.
+        if(hideAll && wasActive) activeAudioDisplay.reset();
+        if(!hideAll && !wasActive && !transmittedAudio) { refresh(); flush(); return; }
+        if(pending.size()-sent+ordinaryQueued+value.size()>MaxQueued) { disable("queue_overflow"); return; }
+        QueuedFrame control{std::move(value),0,false,0,s,o,c,g,id,span,false,false};
+        ordinaryQueued+=control.bytes.size();
+        auto where=frames.begin();
+        if(where!=frames.end() && where->sent>0) ++where;
+        frames.insert(where,std::move(control));
+        refresh(); flush();
     }
     void flush() {
-        size_t budget=65536;
-        while (fd>=0 && sent<pending.size() && budget) {
-            auto n=::send(fd,pending.data()+sent,std::min(budget,pending.size()-sent),MSG_NOSIGNAL);
+        // Bound work per event-loop turn, but let a large audio transaction
+        // make meaningful progress within the existing detail-display window.
+        size_t budget=1024*1024;
+        while (fd>=0 && budget && (!frames.empty() || sent<pending.size())) {
+            if (frames.empty() && sent<pending.size()) { enqueueFrame(std::move(pending),false,0,0,0,0,0,{},false,false,false); frames.back().sent=sent; ordinaryQueued+=frames.back().bytes.size()-sent; pending.clear(); sent=0; }
+            auto &current=frames.front();
+            auto n=::send(fd,current.bytes.data()+current.sent,std::min(budget,current.bytes.size()-current.sent),MSG_NOSIGNAL);
             if (n<0 && errno==EINTR) continue;
             if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
             if (n<=0) {
@@ -504,10 +612,46 @@ struct DetailBridge::Impl {
                 disable("send_failed");
                 return;
             }
-            sent+=size_t(n); budget-=size_t(n);
+            current.sent+=size_t(n); budget-=size_t(n);
+            if(current.sent==current.bytes.size()) {
+                if(current.audio) audioQueuedRaw-=std::min(audioQueuedRaw,current.rawBytes);
+                else ordinaryQueued-=std::min(ordinaryQueued,current.bytes.size());
+                if(current.display) {
+                    if(current.hasAudio)
+                        activeAudioDisplay=AudioIdentity{current.session,current.ordinal,current.context,current.generation,current.dictionaryId,current.span};
+                    else
+                        activeAudioDisplay.reset();
+                }
+                frames.pop_front();
+            }
         }
         if (sent==pending.size()) { pending.clear(); sent=0; }
         refresh();
+    }
+    bool queueAudio(const DictionaryEntry &entry, const DictionaryResource &r,uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,bool span,const std::string &displayId,const std::string &requestToken={},const std::string &lifecycleId={}) {
+        if(r.data.empty() || (r.format!=16 && r.format!=17) || r.data.size()>4*1024*1024 || audioQueuedRaw+r.data.size()>8*1024*1024) return false;
+        const std::string id=entry.id.utf8;
+        const auto token=std::to_string(gen), dict=jsonString(id), identityId=jsonString(displayId);
+        const auto requestField=requestToken.empty() ? std::string{} : ",\"requestToken\":"+jsonString(requestToken);
+        for(size_t off=0;off<r.data.size();off+=65536) {
+            const size_t end=std::min(r.data.size(),off+65536);
+            std::string framed(4,'\0');
+            framed.reserve((end-off+2)/3*4+512+id.size()+displayId.size());
+            framed+="{\"version\":1,\"action\":\"audio-chunk\",\"token\":\""+token+"\"";
+            framed+=requestField;
+            framed+=",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+identityId+(span?",\"targetKind\":\"span\"":"")+"},\"dictionaryId\":"+dict+",\"key\":"+std::to_string(r.key)+",\"format\":"+std::to_string(r.format)+",\"total\":"+std::to_string(r.data.size())+",\"offset\":"+std::to_string(off)+",\"data\":";
+            if(!appendJsonBase64(framed,r.data.data()+off,end-off)) { disable("audio_frame_invalid"); return false; }
+            framed+="}";
+            const size_t jsonBytes=framed.size()-4;
+            if(jsonBytes==0 || jsonBytes>262144) { disable("audio_frame_invalid"); return false; }
+            framed[0]=char(jsonBytes>>24); framed[1]=char(jsonBytes>>16);
+            framed[2]=char(jsonBytes>>8); framed[3]=char(jsonBytes);
+            enqueueFrame(std::move(framed),true,off+65536>=r.data.size() ? r.data.size() : 0,
+                         session,cg,gen,ordinal,lifecycleId.empty()?displayId:lifecycleId,span,false,false);
+        }
+        audioQueuedRaw+=r.data.size();
+        refresh(); flush();
+        return fd>=0;
     }
     // Read bounded reverse frames from the same duplex socket. The caller (the
     // parent) is the only writer of display frames; the child writes at most
@@ -580,7 +724,25 @@ struct DetailBridge::Impl {
         auto json=makeJson(false); auto framed=frame(json);
         if(framed.empty()) { json=makeJson(true); framed=frame(json); }
         if (framed.empty()) { traceBridge("frame","invalid"); return false; }
-        send(std::move(framed));
+        const bool retainedAudio=activeAudioDisplay &&
+            samePage(*activeAudioDisplay,result.session,result.contextGeneration,
+                     result.compositionGeneration,result.ordinal,false);
+        bool hasAudio=false;
+        if(!result.miss && !result.cancel) {
+            DictionaryEntry entry;
+            entry.id.utf8=result.id;
+            for(const auto &resource:result.resources)
+                if(resource.type==3 && !resource.data.empty() && (resource.format==16 || resource.format==17))
+                    hasAudio|=queueAudio(entry,resource,result.session,result.contextGeneration,
+                                        result.compositionGeneration,result.ordinal,false,result.dictionaryId,
+                                        result.requestToken,result.id);
+        }
+        if(!result.miss && !result.cancel)
+            sendDisplay(std::move(framed),result.session,result.contextGeneration,
+                        result.compositionGeneration,result.ordinal,result.id,false,
+                        hasAudio || retainedAudio);
+        else
+            send(std::move(framed));
         return fd>=0;
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,const std::string &body) {
@@ -592,11 +754,18 @@ struct DetailBridge::Impl {
             ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語情報\",\"body\":"+b+"}]}";
         auto framed=frame(json);
         if (framed.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
-        send(std::move(framed));
+        sendDisplay(std::move(framed),session,cg,gen,ordinal,"homonym",false,false);
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,
                  const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={},bool currentSpan=false) {
         if(homonyms.size()>9) { traceBridge("frame","homonym_count"); disable("frame_invalid"); return; }
+        if(entries.empty() && !includeHomonym) { traceBridge("frame","empty_dictionary_display"); return; }
+        const std::string displayId=includeHomonym ? "homonym" : entries.front().id.utf8;
+        bool hasAudio=false;
+        for(const auto &entry:entries) for(const auto &resource:entry.resources)
+            if(resource.type==3 && !resource.data.empty() && (resource.format==16 || resource.format==17)) {
+                hasAudio|=queueAudio(entry,resource,session,cg,gen,ordinal,currentSpan,displayId);
+            }
         auto t=jsonString(title),b=jsonString(body);
         if(t.empty()||b.empty()) { traceBridge("frame","invalid"); return; }
         auto makeJson=[&](bool omitBinary) {
@@ -624,14 +793,20 @@ struct DetailBridge::Impl {
         };
         auto json=makeJson(false); auto framed=frame(json);
         if(framed.empty()) { json=makeJson(true); framed=frame(json); }
-        if(!framed.empty()) send(std::move(framed)); else { traceBridge("frame","invalid"); disable("frame_invalid"); }
+        if(!framed.empty()) sendDisplay(std::move(framed),session,cg,gen,ordinal,displayId,currentSpan,hasAudio);
+        else { traceBridge("frame","invalid"); disable("frame_invalid"); }
     }
     void hide(uint32_t session,uint64_t cg,uint64_t gen,bool currentSpan=false) {
         auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
             ",\"ordinal\":0,\"dictionaryId\":\"homonym\""+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (framed.empty()) { traceBridge("frame","invalid"); return; }
-        send(std::move(framed));
+        sendControl(std::move(framed),session,cg,gen,0,"homonym",currentSpan,true);
+    }
+    void stopAudio(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &dictionaryId,bool span=false) {
+        auto id=jsonString(dictionaryId); if(id.empty()) return;
+        const auto json="{\"version\":1,\"action\":\"stop-audio\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+(span?",\"targetKind\":\"span\"":"")+"}}";
+        auto f=frame(json); if(!f.empty()) sendControl(std::move(f),session,cg,gen,ordinal,dictionaryId,span,false);
     }
     void next(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &dictionaryId,bool currentSpan=false) {
         auto id=jsonString(dictionaryId); if(id.empty()) return;
@@ -644,7 +819,8 @@ struct DetailBridge::Impl {
         traceBridge("stop",reason,error,flags);
         if (io) io->setEnabled(false);
         if (fd>=0) close(fd);
-        fd=-1; pending.clear(); sent=0; readPending.clear();
+        fd=-1; pending.clear(); sent=0; readPending.clear(); frames.clear(); ordinaryQueued=audioQueuedRaw=0;
+        activeAudioDisplay.reset();
         if (pid>0) { auto child=pid; pid=-1; reapLater(child); }
     }
     ~Impl() {
@@ -661,6 +837,7 @@ void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v,bool span) { impl_->display(s,c,g,o,t,b,d,h,v,span); }
 void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g,bool span) { impl_->hide(s,c,g,span); }
+void DetailBridge::stopAudio(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span) { impl_->stopAudio(s,c,g,o,id,span); }
 void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d,bool span) { impl_->next(s,c,g,o,d,span); }
 void DetailBridge::disable() { impl_->disable("requested"); }
 }

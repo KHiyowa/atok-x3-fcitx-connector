@@ -6937,3 +6937,47 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 親独立の最終Docker回帰は **Debug89/89・170.50秒、ASan/UBSan・LSan関連70/70・165.32秒 PASS**（`/tmp/opencode/atok-page0-parent-final-{debug,asan}-ctest-20261024-01.log`）。C32／C32 collector sanitizer／Python222件（2 skip）／通常workerのpage0津4辞典と資源取得も上記のとおり成功。`git diff --check` 成功、一時診断traceは除去済み。
 - ①は「残留pageの非表示End＋page0現在変換語の電子辞典取得」という確認済み範囲でコミットする。page0同音語用例の一般的な可否、page0辞典内リンク、native変換済みno-hit、実GUI受入は未確認／対象外として明記。実GUI手順を `docs/detail-window-desktop-test.md` に追加した。②音声は①コミット後の別実装とする。ホスト導入・設定変更・pushはしていない。無関係なAGENTS削除・swapは保持しコミットから除外する。
+
+### 2026-10-24 ①コミットと②音声のRED／部分検証
+
+- ①を **`cabeaa3`** にコミット。無関係なAGENTS削除・swapは対象外、未install／未push。
+- ②は親REDをモデル、player、111 codec、collector、Viewer、FE bridge、installerへ分割。モデルはvalid MP3/WAVのみ・1件4MiB・renderer生成リンク、別QProcess playerはfake実行ファイルでstdin一致／置換前停止／終了回収／不正音声拒否を確認。実音声デバイスを使っていない。protocolは通常frame上限を維持して64KiBずつの111と4MiB再構成を実装し、未完成／逆順／重複／8MiB予算の回帰を追加。
+- 親独立C32で、collectorが2辞典の各4MiB音声を計128 chunksで送信し、1件4MiB超ではchunkを送らず入力状態不変・COMMIT/FORWARDなしを確認（`/tmp/opencode/atok-audio-collection-boundaries-parent-20261024-01.log`）。SOUND専用decode allowanceだけを4MiBへ分離し、画像と通常資源の128KiB等の上限は維持する。
+- installerへ`ffmpeg`／`/usr/bin/ffplay`のread-only preflightを追加するcoder作業が成功。パッケージは自動導入せず、stagingではホストをprobeしない。親の依存確認専用Dockerだけでffmpegを取得し、ffplayのhelp/versionを実行（`atok-audio-ffplay-{container-deps,help,version}-20261024-01.log`）。固定引数 `-nodisp/-autoexit/-f/-i/-protocol_whitelist pipe` の対応をhelpで確認。製品mount／実ホーム／音声デバイスを使わず、ホストへパッケージを導入していない。
+- ViewerとFE bridgeの4MiB end-to-endは未完了。親レビューで、完成chunkを一般inline capへ戻す誤り、display時に今回chunkまで消す誤り、resources省略互換、chunkの予約予算・entryIDとdisplay identityの区別を指摘しcoderへ限定修正を依頼中。②はまだ未commit。
+
+### 2026-10-24 ②音声の統合レビュー継続
+
+- Viewer fake-playerのcaptureがPIDのみになる原因は、pipeを `QFile::readAll()` で読んだfixtureが、QProcessの非同期writeが届く前の読み取りをEOF相当としていたこと。親がPOSIX readで実EOFまで待つ方式へ変更し、captureも一時fileからrenameして完成後のみ公開した。4MiB全量一致の期待を維持したまま **detail_audio_viewer PASS・1.15秒**（`/tmp/opencode/atok-audio-viewer-parent-review-test-20261024-02.log`）。製品playerの上限や転送を緩めていない。
+- 親が追加した未宣言entry・candidate ordinal0／span ordinal1拒否と、stale display／別generationの停止通知が現在再生を止めない検査、close時の停止はcoderで統合確認中。FEはidentity・部分frame送信順・失敗処理・停止通知callをレビュー中で、全体完了ではない。
+- 親独立C32 ASan/UBSan・LSanで、collectorの4MiB×2資源／超過拒否を含む全fixtureが成功（`/tmp/opencode/atok-audio-parent-c32-asan-{build,test}-20261024-02.log`）。Python全体 **225件・2 skip、25.290秒 PASS**（`/tmp/opencode/atok-audio-parent-python-20261024-02.log`）。
+- 音声collectorを含む通常workerを再ビルド、SHA256 `cf302e45516fbba04cb66e95c44fa5e90938a6fa686ee73ddbdb2501f84c761a`。network無効／製品ro／fresh tmpfs store／実home非接続の隔離実LEでpage0「津」の4辞典・資源とraw「つ」拒否、snapshot・aen不変、worker exit0を再確認（`/tmp/opencode/atok-audio-parent-native-20261024-02/{raw,conversion}/result.json`）。これは音声資源を持つnative語の取得・実再生の検証ではなく、辞典取得の非回帰確認である。
+
+- Viewerの追加境界と辞典リンク先の音声chunkはcoderの独立小試験が成功。navigationはdisplay identity/tokenに加えrequestTokenで組立てを分離し、現在世代の音声を過去クリックへ再利用しない。親追加のnavigation音声RED、既存辞典tabs／acceptance／markup resourcesとViewer ASan・LSanが成功（`/tmp/opencode/atok-audio-viewer-navigation-20261024-09/build.log`）。FE側の21接続はまだ別途確認が必要。
+- FEの3失敗後の親レビューでは、19の全64chunkがappend／attach成功しdisplayへ到達した証跡を確認。直近の失敗はmarker保持検査へ移った。長い音声fixtureではheartbeat STATEが入り、fixtureがavailability応答のflagsを後続snapshotで0へ戻していたため、親がnative同様にflagsをcacheするよう訂正した。marker保持の期待は変更していない。音声fixtureのchild alarmだけを12秒とし、通常の5秒や表示等の機能期限は据え置く。captureの繰返し読取りも一括readへ変更し、テスト自身がevent loopを占有しないようにした。
+- 新規統合回帰は19の4MiB表示、21のリンク先4MiB、22のpage0 4MiBの3経路。送信queueはframe単位で部分送信を保持し、音声の停止・hideで未送信chunk／古displayを取り消す設計へ修正中。全体Debug回帰は実行中、②は未commit。
+
+- FEの21接続と22音声の追加実装後、22の4MiB経路はcoderの小試験で成功。19の追加失敗は、親のflags cache訂正がcommit後の候補0件snapshotにも1件のflagsを付けてしまったfixture不備。親がflags付与をshown時だけへ限定した。21のcaptureは送信中の部分frameを即時失敗にしていたため、既存の機能期限内で完成を待ち、完成したnavigation結果には128chunk全部を要求するよう訂正した。検証前提だけの訂正でありprotocolの不正flags拒否・frame上限・機能期限は変更していない。
+- 途中の親全体Debugは **87/94 PASS・180.96秒**（`/tmp/opencode/atok-audio-parent-full-test-20261024-04.log`）。7失敗は上記の未修正fixtureを含んだbuildで、6件がcommit後のflags件数不整合、1件がnavigation転送途中のchunk数検査。訂正後の最終回帰は別ログで実行中。成功結果に置き換えず、この途中結果も保存する。
+- 親の独立ASan/UBSan・LSanは、モデル／codec／MP3・WAV player／Viewer（4MiB・停止・リンク先音声） **4/4 PASS・4.48秒**（`/tmp/opencode/atok-audio-parent-viewer-asan-test-20261024-05.log`）。C32 chunk helper単体もsanitizer成功（`/tmp/opencode/atok-audio-parent-chunks-asan-{build,test}-20261024-05.log`）。
+
+- 最終build06は、親が追加したpartial-frame完成待ちblockを誤ったscopeへ置いたためテストのコンパイルで停止（`atok-audio-parent-final-build-20261024-06.log`）。製品コードを緩めずblockを正しいloop直後へ移した。永続Docker build07での親独立targetは **5/6 PASS**（`/tmp/opencode/atok-audio-parent-final-target-test-20261024-07.log`）：通常辞典、19音声（3.06秒）、22音声（3.30秒）、従来navigation／staleが成功。
+- 残った21音声は転送とnavigation表示後、commitでの音声停止通知が欠ける**製品側の不具合**を検出。Engineはresolved辞典IDへ更新していたがbridgeのactive音声identityが旧IDのままだった。親が「最後のnavigation本文より後にresolved IDのstop-audio」を要求する回帰を追加し、typed送信queueの取消identityとwire上のsource identityを分離する修正をcoderへ依頼した。これが通る前に②をcommitしない。
+
+- 上記の修正後、coderのFE targetは **6/6 PASS**（`/tmp/opencode/atok-audio-fe-nav-stop-20261024-08-02.log`）。続く親の全体build09はコンパイル中にホスト `/tmp` のtmpfs容量不足で停止し、試験成功として数えない（`atok-audio-parent-final-build-20261024-09.log`）。親が今回作成した永続build directoryだけを `cmake --build ... --target clean` し、保存済み証跡は削除していない。次の全体buildはrepo外の物理disk上 `investigation/connector-audio-build-20261024-12` をDockerへbindして行う。
+- 追加の親レビューで「stop後も保持本文を再クリックできる」「音声無しのnavigation先へ移っても古いtabには音声が残る」境界を確認。bridgeがstop時に音声availabilityを忘れると、2回目以降の候補変更で通知を省略する問題をsocketpairだけの新規RED **detail_audio_bridge** で再現（`/tmp/opencode/atok-audio-bridge-retained-red-test-20261024-10.log`）。実再生の有無をbridgeは知らないため、availabilityはstop後も保持し、新display／hide等で破棄する修正をcoderへ限定依頼。実ffplayやホスト音声は使用していない。
+
+- 保持本文の停止availabilityを修正し、coderのsocketpair／FE音声3経路／辞典／navigation／lifetimeは **17/17 PASS**（`/tmp/opencode/atok-audio-bridge-retained-green-20261024-11/{test,lifetime}.log`）。親の全体build12は成功したが、build directoryをホストUID1000で作成しコンテナUID0で試験したため、helperの親directory所有UID検査で拒否された（56/95 PASS、`atok-audio-parent-final-debug-test-20261024-12.log`）。ソース不良とは扱わず成功にも数えない。
+- 対処は今回作成したビルドdirectoryそのものだけをコンテナ実行UID0へ揃えるもので、peer UID・実行file・親directory検査やpermissions条件は一切変更していない。既存のソース／製品／ユーザー設定の所有権は変更せず、再試験はbuild13の別ログへ保存する。
+
+- UID整合後の親Debugは **95/95 PASS・182.83秒**（`/tmp/opencode/atok-audio-parent-final-debug-test-20261024-13.log`）。同じ版のASan/UBSan・LSanは **74/76 PASS・187.74秒**で、失敗はaudio navigation／spanのfixture期限。sanitizerの診断エラーではないが、成功には数えない（`atok-audio-parent-final-asan-test-20261024-13.log`）。
+- 親がcapture監視を再レビュー。stage1以外に文字単位の全量再読込が残り、navigationでは未完了転送の数MiBも10msごとに再検査していた。全stageを同じbounded差分readerへ統一し、navigationの全chunk検査はmatching結果の到着時にまとめて実施するようfixtureのみ訂正。128chunk全量・identity・空宣言・各frame上限・既存表示期限・停止の期待は変更していない。まずASanの6件を別ログ14で再確認する。
+
+- 差分capture版14もASanのnavigation／spanが期限に達したため、試験期限を延ばさずcoderへsource runtime profilingを委譲。受信・assembly・attachは約0.12秒、display JSONは約0.3msに対し、bridgeの4MiB chunk生成が約2.19秒かかることを実測した。一時Bytesコピー・base64文字列・JSON escape再走査を取り除き、64KiBごとに予約済みJSONへbase64を直接書く同等変換で約0.26〜0.28秒へ短縮した。
+- coderの最終コード検証は **ASan/UBSan全95/95 PASS**、音声3経路と辞典・span lifecycle・navigation/stale **7/7 PASS**。変換同等性・境界の確認とprivacy-safe計測ログは `/tmp/opencode/atok-audio-asan-performance-20261024-15/`。一時traceは除去済み、frame／queue／音声上限・flush budget・stale/cancel/停止処理は維持。親は同じ最終コードのASan全体とDebug全体をログ16へ独立再試験中。
+
+### 2026-10-24 ②音声の親独立最終検証完了
+
+- 最終コードの親独立Docker試験は **ASan/UBSan・LSan全95/95・186.88秒、Debug全95/95・178.77秒 PASS**（`/tmp/opencode/atok-audio-parent-final-{asan,debug}-test-20261024-16.log`）。通常候補／辞典リンク／page0の4MiB転送、frame上限、宣言とchunk identity、MP3／WAVのfake別プロセス再生、置換・候補変更・保持本文再クリック・窓終了の停止と回収、古い応答・不正chunkの拒否を含む。本文・入力・marker・既存lifetime回帰も維持した。
+- 併せて親C32全体、C32 collector／chunk helperのASan/UBSan・LSan、Python225件（2 skip）、通常worker `cf302e45516fbba04cb66e95c44fa5e90938a6fa686ee73ddbdb2501f84c761a` の隔離実LEで津4辞典取得・raw拒否・入力／aen不変が成功。実LEのこの回帰は音声資源の取得成功を意味しない。実辞典音声取得と実GUI／実デバイスでの再生・停止は利用者の確認待ちである。
+- ②は①と別のコミットとする。installerの再生依存チェックと利用者向け受入手順を含める。パッケージのホスト導入、設定変更、実GUI／音出し、pushは行っていない。無関係なAGENTS削除とswapは引き続き保持・コミット対象外。画像turnやpage0同音語用例等の未確定事項を音声対応の完了範囲へ含めない。

@@ -1,4 +1,5 @@
 #include "detail_model.h"
+#include "audio_player.h"
 #include "../fcitx5/trace_flags.h"
 
 #include <QApplication>
@@ -43,8 +44,10 @@
 #include <fcntl.h>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
 #include <stdexcept>
+#include <tuple>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
@@ -333,7 +336,7 @@ bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits
 std::string plainHtml(const QString &text) {
     return "<div style=\"white-space: pre-wrap\">"+text.toHtmlEscaped().toUtf8().toStdString()+"</div>";
 }
-struct RenderedEntry { QString html; std::vector<atok::detail::Link> links; std::vector<atok::detail::Image> images; std::vector<atok::detail::CopyRegion> copyRegions; };
+struct RenderedEntry { QString html; std::vector<atok::detail::Link> links; std::vector<atok::detail::Image> images; std::vector<atok::detail::CopyRegion> copyRegions; std::vector<atok::detail::Sound> sounds; };
 QVector<DecodedImage> decodeImages(const std::vector<atok::detail::Image> &images) {
     QVector<DecodedImage> result;
     if(images.size()>65536) throw std::invalid_argument("too many images");
@@ -387,6 +390,7 @@ RenderedEntry renderAtokEntry(const QString &body,const std::vector<atok::detail
     out.links=std::move(rendered.links);
     out.images=std::move(rendered.images);
     out.copyRegions=std::move(rendered.copyRegions);
+    out.sounds=std::move(rendered.sounds);
     return out;
 }
 void replaceBrokenImageTags(QString &html,const QVector<DecodedImage> &images,std::uint64_t generation,
@@ -505,8 +509,10 @@ public:
     // the ATOK markup). Returns false when the handler declines the request.
     using NavigationHandler = std::function<bool(const QJsonObject &)>;
     explicit Viewer(std::function<bool(const QUrl &)> externalOpener = {},
-                    NavigationHandler navigationHandler = {})
-        : externalOpener_(std::move(externalOpener)), navigationHandler_(std::move(navigationHandler)) {
+                    NavigationHandler navigationHandler = {},
+                    QString audioExecutable = QStringLiteral("/usr/bin/ffplay"))
+        : audioPlayer_(std::move(audioExecutable)), externalOpener_(std::move(externalOpener)),
+          navigationHandler_(std::move(navigationHandler)) {
         if (!externalOpener_) externalOpener_=[](const QUrl &url) { return QDesktopServices::openUrl(url); };
         traceEnabled_=atok::diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"),nullptr).detail;
         setWindowTitle(QStringLiteral("ATOK 同音語用例"));
@@ -535,8 +541,12 @@ public:
         text_->setOpenLinks(false); text_->setOpenExternalLinks(false);
         text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
         layout->addWidget(kind_); layout->addWidget(heading_); layout->addWidget(tabs_); layout->addWidget(text_);
-        connect(text_,&QTextBrowser::anchorClicked,this,[this](const QUrl &url){ openRenderedLink(url); });
+        connect(text_,&QTextBrowser::anchorClicked,this,[this](const QUrl &url){
+            if(url.scheme()==QStringLiteral("atok-sound")) { playSoundLink(url); return; }
+            openRenderedLink(url);
+        });
         connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
+            if(pendingNavigation_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
                 setTabContent(static_cast<std::size_t>(index));
                 if(index<fullTitles_.size()) {
@@ -560,14 +570,16 @@ public:
 #endif
         hide();
     }
+    explicit Viewer(QString audioExecutable) : Viewer({}, {}, std::move(audioExecutable)) {}
 
     // Installed only by the production helper entry point. Unit and capture
     // harnesses inject their own handler (or none), keeping the navigation
     // feature optional and fail-graceful.
     void setNavigationHandler(NavigationHandler handler) { navigationHandler_=std::move(handler); }
+    void stopAudio() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; }
 
     bool message(const QJsonObject &o) {
-        auto reject=[this]() { hide(); return false; };
+        auto reject=[this]() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; hide(); return false; };
         const auto actionValue=o.value("action");
         if (!actionValue.isString()) return reject();
         const auto action=actionValue.toString();
@@ -595,9 +607,32 @@ public:
                 pendingNavigation_=false;
                 disarmNavigationTimeout();
                 clearMiss();
+                audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0;
                 traceIdentity("hide","action",session,context,generation,ordinal,isVisible()?1:0,0);
                 hide();
             }
+            return true;
+        }
+        if(action=="stop-audio") {
+            if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
+               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_) {
+                audioPlayer_.stop();
+                for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+                    if(it->first.s==session && it->first.c==context && it->first.g==generation &&
+                       it->first.o==ordinal && it->first.target==targetKind &&
+                       it->first.identityDictionary==identityDictionary) {
+                        audioReservedBytes_-=it->second.total;
+                        it=audioChunks_.erase(it);
+                    } else ++it;
+                }
+            }
+            return true;
+        }
+        if(action=="audio-chunk") {
+            QString outer;
+            if(!boundedString(o.value("dictionaryId"),256,256,outer) ||
+               !QRegularExpression(QStringLiteral("^electronic:(0|[1-9][0-9]*)$")).match(outer).hasMatch()) return reject();
+            if(!acceptAudioChunk(o,identity,session,context,generation,ordinal,targetKind,identityDictionary,outer)) return reject();
             return true;
         }
         if(action=="next") {
@@ -629,6 +664,7 @@ public:
         std::vector<QVector<DecodedImage>> builtImages;
         std::vector<std::vector<atok::detail::CopyRegion>> builtCopyRegions;
         std::vector<std::uint64_t> builtRevisions;
+        std::vector<std::vector<atok::detail::Sound>> builtSounds;
         std::vector<QString> ids;
         auto nextRevision=renderSerial_;
         bool identityDictionaryFound=false;
@@ -651,6 +687,20 @@ public:
                 std::string html;
                 std::vector<atok::detail::MarkupResource> resources;
                 if(!parseResources(d.value("resources"),resources)) return reject();
+                for(const auto &entry:audioChunks_) {
+                    const auto &assembly=entry.second;
+                    if(assembly.identitySession==session && assembly.identityContext==context && assembly.identityGeneration==generation &&
+                        assembly.identityOrdinal==ordinal && assembly.identityTarget==targetKind && assembly.identityDictionary==identityDictionary && assembly.requestToken.isEmpty() &&
+                       assembly.dictionary==id && assembly.token==displayToken) {
+                        bool attached=false;
+                        if(assembly.data.size()==assembly.total) for(auto &resource:resources) {
+                            if(resource.type==3 && resource.key==assembly.key && resource.format==assembly.format && resource.data.empty()) {
+                                resource.data=assembly.data; attached=true; break;
+                            }
+                        }
+                        if(!attached) return reject();
+                    }
+                }
                 QVector<DecodedImage> images;
                 if (d.contains("sections")) {
                     if (id!="homonym" || entryFormat!="plain" || !d.value("sections").isArray()) return reject();
@@ -688,7 +738,8 @@ public:
                     html=rendered.html.toUtf8().toStdString();
                     renderedLinks=std::move(rendered.links);
                     renderedCopyRegions=std::move(rendered.copyRegions);
-                }
+                    builtSounds.push_back(std::move(rendered.sounds));
+                } else builtSounds.emplace_back();
                 builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
                 builtLinks.push_back(std::move(renderedLinks));
                 builtImages.push_back(std::move(images));
@@ -698,6 +749,22 @@ public:
         if(!identityDictionaryFound) return reject();
         // A valid stale show is a successful no-op: keep current contents visible.
         if(generation<=generation_) return true;
+        audioPlayer_.stop();
+        for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+            if(it->second.identitySession==session && it->second.identityContext==context &&
+               it->second.identityGeneration==generation && it->second.identityOrdinal==ordinal &&
+               it->second.identityTarget==targetKind && it->second.identityDictionary==identityDictionary &&
+               it->second.token==displayToken) {
+                if(std::find(ids.begin(),ids.end(),it->second.dictionary)==ids.end()) return reject();
+                audioReservedBytes_-=it->second.total;
+                it=audioChunks_.erase(it);
+                continue;
+            }
+            if(it->first.g!=generation || it->first.s!=session || it->first.c!=context || it->first.o!=ordinal ||
+               it->first.target!=targetKind || it->first.identityDictionary!=identityDictionary || it->first.t!=displayToken) {
+                audioReservedBytes_-=it->second.total; it=audioChunks_.erase(it);
+            } else ++it;
+        }
         // In the experimental layer-shell build, a compositor without the
         // layer-shell global gets no window at all rather than a silent
         // xdg-toplevel that could take keyboard focus.
@@ -712,6 +779,7 @@ public:
         renderSerial_=nextRevision;
         tabRevisions_=std::move(builtRevisions);
         contents_=std::move(builtContents);
+        sounds_=std::move(builtSounds);
         links_=std::move(builtLinks);
         images_=std::move(builtImages);
         copyRegions_=std::move(builtCopyRegions);
@@ -818,6 +886,44 @@ private:
             }
         }
     }
+    struct AudioAssembly { double identitySession=0,identityContext=0,identityGeneration=0,identityOrdinal=0; QString identityDictionary,identityTarget,dictionary,token,requestToken; std::uint32_t key=0,format=0,total=0; std::vector<unsigned char> data; };
+    bool acceptAudioChunk(const QJsonObject &o,const QJsonObject &,double session,double context,double generation,double ordinal,const QString &target,const QString &identityDictionary,const QString &dictionary) {
+        QString token,requestToken;
+        const bool hasRequestToken=o.contains("requestToken");
+        if(hasRequestToken && (!boundedString(o.value("requestToken"),1024,1024,requestToken) || requestToken.isEmpty() ||
+           !pendingNavigation_ || generation!=navGeneration_ || session!=navSession_ || context!=navContext_ ||
+           ordinal!=navOrdinal_ || target!=displayTargetKind_ || identityDictionary!=navDictionary_ ||
+           o.value("token").toString()!=navToken_ || requestToken!=navRequestToken_)) return false;
+        if(session==0 || dictionary.isEmpty() || (target==QStringLiteral("candidate") && ordinal==0) ||
+           (target==QStringLiteral("span") && ordinal!=0) || generation<generation_ ||
+           (generation==generation_ && session==displaySession_ && context==displayContext_ &&
+            ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && target==displayTargetKind_ &&
+             (!hasRequestToken && o.value("token").toString()!=displayToken_)) ||
+           !boundedString(o.value("token"),1024,1024,token) || token.isEmpty()) return false;
+        double key=0,format=0,total=0,offset=0;
+        if(!integerField(o,"key",UINT32_MAX,key)||!integerField(o,"format",UINT32_MAX,format)||(format!=16&&format!=17)||
+           !integerField(o,"total",4*1024*1024,total)||total==0||!integerField(o,"offset",4*1024*1024,offset)) return false;
+        std::vector<unsigned char> bytes; QString data;
+        if(!boundedString(o.value("data"),87384,87384,data)||!strictBase64(data,bytes)||bytes.empty()||bytes.size()>65536||offset+bytes.size()>total) return false;
+        auto it=audioChunks_.find({session,context,generation,ordinal,target,identityDictionary,dictionary,token,requestToken,static_cast<std::uint32_t>(key)});
+        if(it==audioChunks_.end()) { if(offset!=0||audioReservedBytes_+total>8*1024*1024) return false; AudioAssembly a; a.identitySession=session;a.identityContext=context;a.identityGeneration=generation;a.identityOrdinal=ordinal;a.identityTarget=target;a.identityDictionary=identityDictionary;a.dictionary=dictionary;a.token=token;a.requestToken=requestToken;a.key=key;a.format=format;a.total=total;a.data.reserve(total); it=audioChunks_.emplace(AudioKey{session,context,generation,ordinal,target,identityDictionary,dictionary,token,requestToken,static_cast<std::uint32_t>(key)},std::move(a)).first; audioReservedBytes_+=total; }
+        auto &a=it->second;
+        if(a.dictionary!=dictionary||a.identityDictionary!=identityDictionary||a.identityTarget!=target||a.format!=format||a.total!=total||a.data.size()!=offset) {audioReservedBytes_-=a.total;audioChunks_.erase(it);return false;}
+        a.data.insert(a.data.end(),bytes.begin(),bytes.end());return true;
+    }
+    void cancelNavigationAudio() {
+        for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+            if(!it->second.requestToken.isEmpty()) { audioReservedBytes_-=it->second.total; it=audioChunks_.erase(it); }
+            else ++it;
+        }
+    }
+    void playSoundLink(const QUrl &url) {
+        if(!isVisible()||tabs_->currentIndex()<0) return;
+        bool ok=false; const auto value=url.toString().mid(QStringLiteral("atok-sound:").size()).toUInt(&ok);
+        const auto index=static_cast<std::size_t>(tabs_->currentIndex());
+        if(!ok||value==0||index>=sounds_.size()||value>sounds_[index].size()||url.toString()!=QStringLiteral("atok-sound:%1").arg(value)) return;
+        audioPlayer_.play(sounds_[index][value-1]);
+    }
     void openRenderedLink(const QUrl &url) {
         if (!isVisible() || url.scheme()!=QStringLiteral("atok-link")) return;
         const auto parts=url.toString().mid(QStringLiteral("atok-link:").size()).split('-');
@@ -870,6 +976,7 @@ private:
             const auto c=unit.unicode();
             if (c<0x20 || c==0x7f || c=='\\' || c==':' || c=='/') return;
         }
+        if(pendingNavigation_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
         const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
             {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
             {"dictionaryId",ids_[static_cast<std::size_t>(current)]}};
@@ -915,46 +1022,76 @@ private:
         // deliberately not a miss: clear only the pending action and keep the
         // previously shown body/title untouched.
         const auto cancelValue=o.value("cancel");
-        if (cancelValue.isBool() && cancelValue.toBool()) return true;
-        if (missValue.toBool()) { showMiss(); return true; }
+        if (cancelValue.isBool() && cancelValue.toBool()) { cancelNavigationAudio(); return true; }
+        if (missValue.toBool()) { cancelNavigationAudio(); showMiss(); return true; }
         const auto dictionaryValue=o.value("dictionary");
-        if (!dictionaryValue.isObject()) return true;
+        if (!dictionaryValue.isObject()) { cancelNavigationAudio(); return true; }
         const auto dictionary=dictionaryValue.toObject();
         QString id,name,body,format;
         if (!boundedString(dictionary.value("id"),256,256,id) || id.isEmpty() ||
             !boundedString(dictionary.value("name"),1024,256,name) || name.isEmpty() ||
             !boundedString(dictionary.value("body"),262144,262144,body) ||
-            !boundedString(dictionary.value("format"),32,32,format) || format!=QStringLiteral("atok")) return true;
+            !boundedString(dictionary.value("format"),32,32,format) || format!=QStringLiteral("atok")) { cancelNavigationAudio(); return true; }
         int index=-1;
         for (std::size_t i=0;i<ids_.size();++i) if (ids_[i]==id) { index=static_cast<int>(i); break; }
         const bool append=index<0;
-        if (append && ids_.size()>=11) return true;
+        if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
         RenderedEntry rendered;
         QVector<DecodedImage> decodedImages;
         std::uint64_t revision=0;
         try {
             std::vector<atok::detail::MarkupResource> resources;
-            if(!parseResources(dictionary.value("resources"),resources)) return true;
+            if(!parseResources(dictionary.value("resources"),resources)) { cancelNavigationAudio(); return true; }
+            bool navigationAudioValid=true;
+            bool hadNavigationAudio=false;
+            for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+                auto &assembly=it->second;
+                const bool forThisRequest=!assembly.requestToken.isEmpty() &&
+                    assembly.identitySession==navSession_ && assembly.identityContext==navContext_ &&
+                    assembly.identityGeneration==navGeneration_ && assembly.identityOrdinal==navOrdinal_ &&
+                    assembly.identityTarget==displayTargetKind_ && assembly.identityDictionary==navDictionary_ &&
+                    assembly.token==navToken_ && assembly.requestToken==navRequestToken_;
+                if(!forThisRequest) { ++it; continue; }
+                hadNavigationAudio=true;
+                bool attached=false;
+                if(assembly.dictionary==id && assembly.data.size()==assembly.total) {
+                    for(auto &resource:resources) {
+                        if(resource.type==3 && resource.key==assembly.key && resource.format==assembly.format && resource.data.empty()) {
+                            resource.data=std::move(assembly.data); attached=true; break;
+                        }
+                    }
+                }
+                if(!attached) navigationAudioValid=false;
+                audioReservedBytes_-=assembly.total;
+                it=audioChunks_.erase(it);
+            }
+            if(hadNavigationAudio && !navigationAudioValid) {
+                audioPlayer_.stop();
+                for(std::size_t i=0;i<ids_.size();++i) if(ids_[i]==id) sounds_[i].clear();
+                return true;
+            }
             revision=++renderSerial_;
             rendered=renderAtokEntry(body,resources,static_cast<std::uint64_t>(generation_),
                 revision,append?ids_.size():static_cast<std::size_t>(index));
             decodedImages=decodeImages(rendered.images);
             replaceBrokenImageTags(rendered.html,decodedImages,static_cast<std::uint64_t>(generation_),
                 revision,append?ids_.size():static_cast<std::size_t>(index));
-        } catch (...) { return true; }
+        } catch (...) { cancelNavigationAudio(); return true; }
         if (append) {
             index=static_cast<int>(ids_.size());
-            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back();
+            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back(); sounds_.emplace_back();
             tabRevisions_.push_back(revision);
             const int tab=tabs_->addTab(name);
             tabs_->setTabToolTip(tab,name);
         } else {
             tabRevisions_[static_cast<std::size_t>(index)]=revision;
         }
+        audioPlayer_.stop();
         contents_[static_cast<std::size_t>(index)]=rendered.html;
         links_[static_cast<std::size_t>(index)]=std::move(rendered.links);
         images_[static_cast<std::size_t>(index)]=std::move(decodedImages);
         copyRegions_[static_cast<std::size_t>(index)]=std::move(rendered.copyRegions);
+        sounds_[static_cast<std::size_t>(index)]=std::move(rendered.sounds);
         fullTitles_[static_cast<std::size_t>(index)]=name;
         ids_[static_cast<std::size_t>(index)]=id;
         tabs_->setTabText(index,name);
@@ -978,7 +1115,7 @@ private:
             navigationTimer_=new QTimer(this);
             navigationTimer_->setSingleShot(true);
             navigationTimer_->setInterval(4000);
-            connect(navigationTimer_,&QTimer::timeout,this,[this]{ pendingNavigation_=false; });
+            connect(navigationTimer_,&QTimer::timeout,this,[this]{ pendingNavigation_=false; cancelNavigationAudio(); });
         }
         navigationTimer_->start();
     }
@@ -1152,7 +1289,9 @@ protected:
     // alive so the next valid display can reveal the same window again.
     void closeEvent(QCloseEvent *event) override {
         event->accept();
+        audioPlayer_.stop();
         pendingNavigation_=false;
+        cancelNavigationAudio();
         hide();
     }
 private:
@@ -1228,6 +1367,11 @@ private:
     std::vector<std::vector<atok::detail::Link>> links_;
     std::vector<QVector<DecodedImage>> images_;
     std::vector<std::vector<atok::detail::CopyRegion>> copyRegions_;
+    std::vector<std::vector<atok::detail::Sound>> sounds_;
+    atok::detail::AudioPlayer audioPlayer_;
+    struct AudioKey { double s,c,g,o; QString target,identityDictionary,d,t,r; std::uint32_t k; bool operator<(const AudioKey &x) const {return std::tie(s,c,g,o,target,identityDictionary,d,t,r,k)<std::tie(x.s,x.c,x.g,x.o,x.target,x.identityDictionary,x.d,x.t,x.r,x.k);} };
+    std::map<AudioKey,AudioAssembly> audioChunks_;
+    std::size_t audioReservedBytes_=0;
     std::function<bool(const QUrl &)> externalOpener_;
     NavigationHandler navigationHandler_;
     QStringList fullTitles_;
@@ -1285,11 +1429,11 @@ int main(int argc,char **argv) {
         // Limit work per event-loop turn; a hot sender cannot starve Qt events.
         for (int nread=0;nread<16;++nread) {
             const auto n=::read(STDIN_FILENO,buffer,sizeof(buffer));
-            if (n>0) { if (!reader.feed(QByteArray(buffer,static_cast<qsizetype>(n)))) { viewer.hide(); notifier.setEnabled(false); app.exit(2); return; } continue; }
-            if (n==0) { reader.finish(); viewer.hide(); notifier.setEnabled(false); app.exit(reader.failed()?2:0); return; }
+            if (n>0) { if (!reader.feed(QByteArray(buffer,static_cast<qsizetype>(n)))) { viewer.stopAudio(); viewer.hide(); notifier.setEnabled(false); app.exit(2); return; } continue; }
+            if (n==0) { reader.finish(); viewer.stopAudio(); viewer.hide(); notifier.setEnabled(false); app.exit(reader.failed()?2:0); return; }
             if (errno==EINTR) { --nread; continue; }
             if (errno==EAGAIN || errno==EWOULDBLOCK) return;
-            viewer.hide(); notifier.setEnabled(false); app.exit(2); return;
+            viewer.stopAudio(); viewer.hide(); notifier.setEnabled(false); app.exit(2); return;
         }
     });
     return app.exec();

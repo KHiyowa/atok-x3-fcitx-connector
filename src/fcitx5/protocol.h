@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <map>
 
 namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
@@ -13,7 +14,7 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
                         SearchDictionary=21, QueryCurrentSpan=22,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
-                         DictionarySearchReply=109, CurrentSpanReply=110 };
+                          DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -42,6 +43,18 @@ struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<Dictionary
 // Explicit internal-link traversal. The headword is the request word echoed
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
+struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
+class AudioAssembly {
+public:
+    bool append(const AudioChunkData &chunk);
+    bool attach(std::vector<DictionaryEntry> &entries);
+    void clear();
+private:
+    struct Part { uint32_t format=0,total=0; Bytes data; };
+    std::map<std::pair<std::string,uint32_t>,Part> parts_;
+    size_t totalBytes_=0;
+    bool failed_=false;
+};
 struct Request {
     uint32_t type, session;
     Bytes payload;
@@ -63,6 +76,7 @@ struct Reply {
     DetailData detail;
     DictionariesData dictionaries;
     DictionarySearchData dictionarySearch;
+    AudioChunkData audioChunk;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

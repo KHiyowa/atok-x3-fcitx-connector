@@ -619,6 +619,7 @@ void Engine::clearDetailFetch() {
     detailExpectedPageKey_.clear(); detailExpectedPreedit_.clear();
     pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
     dictionaryRequestId_=0;
+    pendingAudio_.clear(); pendingAudioFailed_=false; pendingAudioRequestId_=0;
     detailCurrentSpanPending_=false; detailSpanSnapshotSeen_=false; detailSpanReplySeen_=false; detailSpanExpectedPreedit_.clear();
     // Any accepted input/lookup/hide/focus boundary abandons an in-flight
     // traversal too. Its late reply must never resurrect or replace content.
@@ -628,11 +629,17 @@ void Engine::clearDetailFetch() {
     detailQueryPending_=false; detailImmediateRequested_=false; detailQueryRetries_=0;
     if (detailQueryTimer_) detailQueryTimer_->setEnabled(false);
 }
+void Engine::stopDetailAudio() {
+    if (detailBridge_ && detailBridge_->enabled() && detailDisplayed_)
+        detailBridge_->stopAudio(session_,detailContextGeneration_,detailDisplayGeneration_,
+                                 detailDisplayOrdinal_,detailDisplayDictionary_,detailDisplayCurrentSpan_);
+}
 void Engine::hideDetail(DetailReason reason) {
     // A real close boundary advances the helper generation even when nothing
     // was displayed, so a late display from the previous lifetime can never
     // resurrect the window.  No frame is sent unless a body is visible.
     const bool sent=detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
+    stopDetailAudio();
     ++compositionGeneration_;
     if (sent) detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_,detailDisplayCurrentSpan_);
     traceDetail("hide",reason,-1,0,detailDisplayOrdinal_,compositionGeneration_,0);
@@ -652,6 +659,7 @@ void Engine::hideDetail(DetailReason reason) {
 void Engine::failDetailClosed(DetailReason reason) {
     traceDetail("fail_closed",reason);
     if (detailBridge_) {
+        stopDetailAudio();
         if (detailDisplayed_ && detailBridge_->enabled()) {
             ++compositionGeneration_;
             detailBridge_->hide(session_,detailContextGeneration_,compositionGeneration_,detailDisplayCurrentSpan_);
@@ -973,6 +981,7 @@ void Engine::clearDictionarySearch() {
     dictionarySearchRequestToken_.clear();
     pendingDictionarySearchEntry_=DictionaryEntry{};
     pendingDictionarySearchHeadword_=Text{};
+    pendingAudio_.clear(); pendingAudioFailed_=false; pendingAudioRequestId_=0;
 }
 void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
     detailDisplayDictionaryIds_.clear();
@@ -1028,6 +1037,9 @@ void Engine::navigationAction(const DetailNavigationAction &action) {
     Bytes payload=integers({2,action.ordinal});
     if(!appendUtf16Text(payload,action.dictionaryId) || !appendUtf16Text(payload,action.word)) return;
     if(payload.size()>MaxFrame-16) return;
+    // A deliberate dictionary traversal replaces the currently selected tab;
+    // stop its audio before waiting for the resolved entry or a miss.
+    stopDetailAudio();
     const auto ticket=++navigationSerial_;
     dictionarySearchPending_=true;
     dictionarySearchTicket_=ticket;
@@ -1103,6 +1115,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     // body stays until a newer valid reply or a real close boundary.
     traceDetail("fetch_invalidated",DetailReason::Lookup,-1,0,detailExpectedOrdinal_,
                 detailTicket_,detailTicket_);
+    stopDetailAudio();
     clearDetailFetch();
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
@@ -1463,6 +1476,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     // description that is already being fetched for the press's snapshot;
     // presses, lookups, focus loss and resets still invalidate normally.
     if (!event.isRelease()) {
+        stopDetailAudio();
         ++dictionaryAvailabilityInputGeneration_;
         if (detailTicket_ || detailQueryPending_)
             traceDetail("fetch_invalidated",DetailReason::KeyPress,-1,0,detailExpectedOrdinal_,
@@ -1510,6 +1524,23 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (r.type==AudioChunk) {
+        const bool supported=q.type==QueryDictionaries || q.type==SearchDictionary || q.type==QueryCurrentSpan;
+        const bool ticketCurrent=q.type==SearchDictionary ?
+            (dictionarySearchPending_ && q.auxTag==dictionarySearchTicket_ && q.epoch==dictionarySearchEpoch_) :
+            (q.auxTag==detailTicket_);
+        const bool current=supported && r.session==q.session && q.session==session_ && q.epoch==epoch_ &&
+            active_ && !resetChecking_ && ticketCurrent && detailBridge_ && detailBridge_->enabled();
+        const bool requestCurrent=!pendingAudioRequestId_ || pendingAudioRequestId_==r.request;
+        if (current && r.request && requestCurrent) {
+            if (!pendingAudioRequestId_) pendingAudioRequestId_=r.request;
+            const bool appended=pendingAudio_.append(r.audioChunk);
+            if (traceDetail_) std::fprintf(stderr,"ATOK detail component=audio event=chunk request=%u type=%u session_match=%d epoch_match=%d ticket_match=%d request_match=%d append=%d failed=%d\n",
+                r.request,q.type,r.session==q.session,q.epoch==epoch_,ticketCurrent,requestCurrent,appended,pendingAudioFailed_);
+            if (!appended) { pendingAudioFailed_=true; pendingAudio_.clear(); }
+        } else if (current) { pendingAudioFailed_=true; pendingAudio_.clear(); }
+        return;
+    }
     if (q.type==QueryCurrentSpan) {
         if (!detailCurrentSpanPending_ || !detailBridge_ || !detailBridge_->enabled()) return;
         if (r.type==Snapshot) {
@@ -1536,6 +1567,14 @@ void Engine::reply(const Request &q, const Reply &r) {
             detailRequestId_=r.request; pendingDictionaries_=r.dictionaries; detailSpanReplySeen_=true; return;
         }
         if (r.type==Done) {
+            bool attached=true;
+            if (!r.code && detailSpanReplySeen_ && !pendingAudioFailed_ &&
+                (!pendingAudioRequestId_ || pendingAudioRequestId_==r.request) &&
+                !(attached=pendingAudio_.attach(pendingDictionaries_.entries))) pendingAudioFailed_=true;
+            if(traceDetail_) std::fprintf(stderr,"ATOK detail component=audio event=attach request=%u type=%u entries=%zu request_match=%d attach=%d failed=%d\n",
+                r.request,q.type,pendingDictionaries_.entries.size(),!pendingAudioRequestId_ || pendingAudioRequestId_==r.request,attached,pendingAudioFailed_);
+            pendingAudio_.clear(); pendingAudioRequestId_=0;
+            if (pendingAudioFailed_) { pendingAudioFailed_=false; clearDetailFetch(); return; }
             const bool displayable=detailSpanSnapshotSeen_ && detailSpanReplySeen_ && r.request==detailRequestId_ &&
                 pendingDictionaries_.ordinal==0 && pendingDictionaries_.title.utf8==detailSpanExpectedPreedit_ &&
                 !pendingDictionaries_.entries.empty();
@@ -1916,12 +1955,24 @@ void Engine::reply(const Request &q, const Reply &r) {
             pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; return;
         }
         if(r.type==Done) {
+            bool attached=true;
+            if (!r.code && dictionaryReplySeen_ && !pendingAudioFailed_ &&
+                (!pendingAudioRequestId_ || pendingAudioRequestId_==r.request) &&
+                !(attached=pendingAudio_.attach(pendingDictionaries_.entries))) pendingAudioFailed_=true;
+            if(traceDetail_) std::fprintf(stderr,"ATOK detail component=audio event=attach request=%u type=%u entries=%zu request_match=%d attach=%d failed=%d\n",
+                r.request,q.type,pendingDictionaries_.entries.size(),!pendingAudioRequestId_ || pendingAudioRequestId_==r.request,attached,pendingAudioFailed_);
+            pendingAudio_.clear(); pendingAudioRequestId_=0;
             // Missing/unsupported dictionaries are optional; a current homonym
             // result still opens the viewer.
             if(dictionaryReplySeen_ && dictionaryRequestId_!=r.request) {
                 pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false;
             }
             const bool replySeen=dictionaryReplySeen_ && dictionaryRequestId_==r.request;
+            if (pendingAudioFailed_) {
+                pendingAudioFailed_=false; dictionaryReplySeen_=false; pendingDictionaries_=DictionariesData{};
+                detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
+                dictionaryQueryActive_=false; detailImmediateRequested_=false; return;
+            }
             const bool hasDictionaryEntries=replySeen &&
                 pendingDictionaries_.ordinal==detailExpectedOrdinal_ &&
                 !pendingDictionaries_.entries.empty();
@@ -1981,10 +2032,21 @@ void Engine::reply(const Request &q, const Reply &r) {
             dictionarySearchReplySeen_=true;
             pendingDictionarySearchHeadword_=r.dictionarySearch.headword;
             pendingDictionarySearchEntry_=r.dictionarySearch.entry;
+            if (pendingAudioRequestId_ && pendingAudioRequestId_!=r.request) pendingAudioFailed_=true;
             traceDictionary("nav_reply",r.request,r.dictionarySearch.ordinal,1,1,0,dictionarySearchTicket_);
             return;
         }
         if(r.type==Done) {
+            if (!r.code && dictionarySearchReplySeen_ && !pendingAudioFailed_ &&
+                (!pendingAudioRequestId_ || pendingAudioRequestId_==r.request)) {
+                std::vector<DictionaryEntry> entries{pendingDictionarySearchEntry_};
+                if (!pendingAudio_.attach(entries)) pendingAudioFailed_=true;
+                else if (!entries.empty()) pendingDictionarySearchEntry_=std::move(entries.front());
+            }
+            pendingAudio_.clear(); pendingAudioRequestId_=0;
+            if (pendingAudioFailed_) {
+                pendingAudioFailed_=false; sendNavigationCancel(); clearDictionarySearch(); return;
+            }
             const bool ok=dictionarySearchReplySeen_ && r.request==dictionarySearchRequestId_ && r.code==0;
             // Re-validate the displayed identity after the worker transaction;
             // input/focus changes during the round trip drop the result.

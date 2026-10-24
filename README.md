@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+辞典entryに含まれるMP3／WAVは、1件4MiBまで、利用者の明示クリックで別プロセス再生します。同時1件とし、候補変更・タブ変更・窓終了で停止します。親独立Docker試験はDebug95/95・ASan/UBSan95/95成功。実辞典音声の取得と実GUIでの音出しは利用者確認待ちです。再生にはUbuntu／Debianの `ffmpeg` パッケージが提供する64bit x86-64 `/usr/bin/ffplay` が必要です。installerはsystem rootへの適用前に存在と形式を確認しますが、パッケージの自動導入は行いません。製品試験用Docker runtimeの依存取得はイメージ作成時のみです。
+
 2026-10-22: 追加電子辞典の読み取りを汎用化。辞典名・拡張子・要求token・観測済み件数への依存を除き、書き込み拒否と形式・サイズ・応答照合を維持しました。隔離Docker／Xvfbで `KOUJIEN.DRT`（広辞苑 第六版）のGUI追加・有効化・保存・設定再表示・井桁の本文取得を確認。CTest 53/53、Python 220件（2 skip）、C32・ASan/UBSan回帰はPASS。実デスクトップへの導入・入力経路別受入は別途必要です。証跡と試験ハーネスの誤判定に関する訂正は `docs/evidence/REPORT.md` を参照してください。
 
 2026-10-22: 電子辞典リンク・異体字参照・CONTENTS表示とタブ名追従に対応しました。駅名／異体字のリンクは候補や入力文字列を変えずに辞典内を参照し、地図リンクは明示クリック時だけHTTP(S)を開きます。親独立Docker CTest 53/53、Python 220件（2 skip）、readonly C32／ASan/UBSan、fresh-store実LEの多段参照・同語再検索・該当なし後の復帰・全57候補回帰はPASS。実Wayland／XWaylandのGUI受入とホスト導入は未実施です。手順は `docs/detail-window-desktop-test.md`、証跡はREPORT末尾を参照してください。

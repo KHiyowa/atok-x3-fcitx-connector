@@ -1,5 +1,21 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 ②音声の最終検証完了（以下の途中記録より優先）
+
+- ①は `cabeaa3` にコミット済み。②は通常候補19／辞典内リンク21／現在変換語22の音声を分割転送し、4MiB以内のMP3／WAVだけをクリック時に別の固定ffplayプロセスで再生する。同時1件、候補変更・タブ変更・窓終了で停止。保持本文の再クリック後も停止通知を省略しない。通常frame／画像／queueの既存上限は維持し、音声合計は1要求8MiBまで。
+- 親独立の最終Docker検証は **Debug95/95・178.77秒、ASan/UBSan・LSan全95/95・186.88秒 PASS**。ログは `/tmp/opencode/atok-audio-parent-final-{debug,asan}-test-20261024-16.log`。C32／C32 sanitizer、Python225件（2 skip）、fresh-store実LEで津4辞典取得とraw拒否の非回帰も成功。性能修正は一時コピー・重複escape走査の削減で、deadlineや安全検査は緩めていない。
+- installerはUbuntu/Debianの`ffmpeg`提供の64bit `/usr/bin/ffplay`を適用前にread-only検査し、自動導入しない。ホスト導入・実GUI／音出し・pushは未実施。実辞典音声の取得とWayland／XWaylandでの再生・停止は利用者確認待ち（`docs/detail-window-desktop-test.md`）。既存AGENTS削除とswapは保持しコミット対象外。
+- 画像`turn=true`は意味未確定のため描画変更なし。page0同音語用例、native変換済みno-hit等の以前の未確認事項も完了扱いしない。証跡はREPORT末尾に追記し、途中の失敗記録も残した。
+
+## 2026-10-24 ②音声実装中（最新）
+
+- 旧版の親Debug **95/95 PASS・182.83秒**に対しASanは2件の音声表示期限に達した。coderがsource runtime profilingでbridgeの4MiB chunk生成約2.19秒を特定し、一時コピーとJSON escape再走査を省く同等変換で約0.27秒へ短縮。最終コードのcoder ASan全体は **95/95 PASS**（`/tmp/opencode/atok-audio-asan-performance-20261024-15/`）。親の最終ASan／Debug全体はログ16で再試験中、成功前は②をcommitしない。deadline／caps／sanitizerは維持。
+- buildはホスト `/tmp` の容量不足を避け、repo外物理disk `investigation/connector-audio-build-20261024-12` をDockerの `/tmp/build` へbindして行う。cacheはASanON、helper安全検査に合わせdirectory ownerはコンテナ実行UID0。ホスト導入や製品・既存設定の所有権変更はない。保存済み証跡を消さない。
+- ①非表示Endは `cabeaa3` にコミット済み。ホスト導入・pushなし。無関係なAGENTS削除とswapを保持。
+- ②の親REDから、SOUNDモデルのクリック用asset／4MiB境界、別QProcess player（fake playerでDebug／ASan成功）、111 chunk codec／再構成、worker collectorと音声runtime preflightをcoderへ分割委譲。ViewerとFE／bridgeの統合は進行中、未commit。
+- backendは親がcollector経由で4MiB×2資源＝8MiB合算・各64分割と、4MiB超を転送しないことをC32 full runnerで確認（`atok-audio-collection-boundaries-parent-20261024-01.log`）。Viewerの一般資源capを音声のために広げず、専用chunkの完成後にassetへ渡す設計。未完成・別identity・重複・逆順・予算超過を拒否する。
+- 再生は固定 `/usr/bin/ffplay`、必要パッケージはDebian/Ubuntuの`ffmpeg`。インストーラは書込前に形式・権限を検査し、自動apt導入や試験再生はしない。別の依存確認専用Dockerでffplayのhelp/versionだけを確認済み。実GUI／音出しは利用者が行う。
+
 ## 2026-10-24 非表示Endの最終検証（以下の途中記録より優先）
 
 - 親独立Docker検証: Debug **89/89・170.50秒**、ASan/UBSan・LSan関連 **70/70・165.32秒**、readonly C32、C32 collectorのsanitizer、Python **222件（2 skip）**が成功。最終ログは `/tmp/opencode/atok-page0-parent-final-{debug,asan}-ctest-20261024-01.log`、関連証跡はREPORT末尾。

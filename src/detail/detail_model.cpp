@@ -277,6 +277,13 @@ bool styleCss(const Attributes &a, std::string &css) {
 }
 }
 
+bool validSound(const std::string &format, const std::vector<unsigned char> &data) {
+    if(data.empty() || data.size()>4*1024*1024)return false;
+    if(format=="MP3")return mp3Payload(data);
+    if(format=="WAV")return wavPayload(data);
+    return false;
+}
+
 RenderResult renderMarkup(const std::string &s) {
     return renderMarkup(s, {});
 }
@@ -285,6 +292,7 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
     if (s.size() > maxMarkup) throw std::length_error("markup too large");
     validateUtf8(s);
     RenderResult r; r.html = "<div style=\"white-space: pre-wrap\">";
+    std::map<std::uint32_t,std::size_t> soundIndexes;
     std::map<std::pair<std::uint32_t,std::uint32_t>,const MarkupResource*> resourceMap;
     for(const auto &resource:resources) {
         if(resource.text.size()>4096 || resource.data.size()>16*1024*1024) { r.unsupported=true; continue; }
@@ -504,11 +512,11 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                  auto it=good?resourceMap.find({3,source}):resourceMap.end();
                  if(good&&it!=resourceMap.end()) {
                      const auto &resource=*it->second;
-                     good=(resource.format==17&&mp3Payload(resource.data))||
-                          (resource.format==16&&wavPayload(resource.data));
+                      good=(resource.format==17&&validSound("MP3",resource.data))||
+                           (resource.format==16&&validSound("WAV",resource.data));
                  } else good=false;
                  if(!good){r.unsupported=true;auto sub=a.find("subst");if(sub!=a.end())emitText(decodeEntitiesOnce(sub->second));opening=unsupportedTag(rawName);}
-                 else {auto sub=a.find("subst");const std::string format=it->second->format==17?"MP3":"WAV";opening="<span>[音声 "+format+(sub==a.end()?std::string():" "+escape(decodeEntitiesOnce(sub->second)))+"]</span>";}
+                  else {auto sub=a.find("subst");const std::string format=it->second->format==17?"MP3":"WAV";auto index=soundIndexes.find(source);if(index==soundIndexes.end()){const auto n=r.sounds.size()+1;r.sounds.push_back({format,it->second->data});index=soundIndexes.emplace(source,n).first;}opening="<a href=\"atok-sound:"+std::to_string(index->second)+"\">[音声 "+format+(sub==a.end()?std::string():" "+escape(decodeEntitiesOnce(sub->second)))+"]</a>";}
              }
              else if(name=="br" && !hasAttrs) { opening="<br>";ending=""; }
               else if(name=="hr") { Attributes a; if(!parseAttributes(tag,space==std::string::npos?tag.size():space+1,a)||a.size()>(a.count("size")?1U:0U)+(a.count("color")?1U:0U)){r.unsupported=true;opening=unsupportedTag(rawName);ending="</span>";}else {std::string attrs; bool bad=false; auto z=a.find("size");unsigned n=1;if(z!=a.end()&&(!decimal(z->second,n)||n>16)){r.unsupported=true;bad=true;n=1;} if(z!=a.end()&&!bad)attrs=" style=\"height:"+std::to_string(n)+"px\"";auto c=a.find("color");std::string col;if(c!=a.end()){if(!cssColor(c->second,col)){r.unsupported=true;bad=true;}else if(!bad)attrs=" style=\""+(z==a.end()?std::string():"height:"+std::to_string(n)+"px;")+"background-color:"+col+";border:0\"";}opening=(bad?unsupportedTag(rawName):std::string())+"<hr"+attrs+">";} }

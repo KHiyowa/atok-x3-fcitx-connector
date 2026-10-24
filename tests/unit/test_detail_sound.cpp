@@ -6,7 +6,12 @@ static void expect_sound(unsigned format,const std::vector<unsigned char> &data,
 {
     auto r=renderMarkup("<SOUND source=17 />",{{3,17,format,"",data}});
     assert(r.unsupported!=valid);
-    if(valid)assert(r.html.find("[音声")!=std::string::npos);
+    if(valid) {
+        assert(r.html.find("[音声")!=std::string::npos);
+        assert(r.html.find("href=\"atok-sound:1\"")!=std::string::npos);
+        assert(r.sounds.size()==1 && r.sounds[0].data==data);
+        assert(r.sounds[0].format==(format==17?"MP3":"WAV"));
+    } else assert(r.sounds.empty());
     assert(r.html.find("autoplay")==std::string::npos);
     assert(r.html.find("file://")==std::string::npos);
 }
@@ -47,4 +52,9 @@ int main()
     assert(invalid.unsupported);
     auto wrongWire=renderMarkup("<SOUND source=17 type=\"MP3\" />",{{3,17,1,"",mp3}});
     assert(wrongWire.unsupported);
+    auto maximum=mp3;maximum.resize(4u*1024u*1024u,0);
+    expect_sound(17,maximum,true);
+    maximum.push_back(0);expect_sound(17,maximum,false);
+    auto forged=renderMarkup("<a href=\"atok-sound:1\">forged</a>",audio);
+    assert(forged.sounds.empty());
 }

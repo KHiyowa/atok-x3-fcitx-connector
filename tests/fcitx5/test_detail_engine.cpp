@@ -13,12 +13,24 @@ static void utf16Text(Bytes &out,const std::u16string &s)
     put(out,s.size());
     for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
 }
+static bool audioFixture=false;
+static void syntheticAudio(int fd,const Bytes &q,const std::string &id)
+{
+    for(uint32_t offset=0;offset<4194304;offset+=65536) {
+        auto p=integers({1});asciiText(p,id);
+        put(p,17);put(p,17);put(p,4194304);put(p,offset);put(p,65536);
+        p.resize(p.size()+65536,0);
+        if(!offset){p[p.size()-65536]=0xff;p[p.size()-65535]=0xf3;p[p.size()-65534]=0x80;}
+        writeBytes(fd,response(q,111,p));
+    }
+}
 static void syntheticResources(Bytes &out,bool image,bool large=false)
 {
-    put(out,1);put(out,image?3:1);put(out,image?99:10);put(out,image?1:0);
+    put(out,audioFixture&&!image?2:1);put(out,image?3:1);put(out,image?99:10);put(out,image?1:0);
     asciiText(out,image?"":"<EXT0A color=blue />");put(out,image?(large?98304:6):0);
     if(image)for(unsigned char c:std::string("GIF89a"))out.push_back(c);
     if(image&&large)out.insert(out.end(),98304-6,0);
+    if(audioFixture&&!image) { put(out,3);put(out,17);put(out,17);asciiText(out,"");put(out,0); }
 }
 static bool hiddenEndFixture=false;
 static bool hiddenSpanFixture=false;
@@ -39,7 +51,7 @@ static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
     put(b, shown ? 1 : 0);
     if (shown) put(b, 0);
     if (shown) asciiText(b, "ordinary-short-comment");
-    if(availabilityFlags && !hiddenEndFixture) { put(b,2); put(b,1); put(b,availabilityFlags); }
+    if(shown && availabilityFlags && !hiddenEndFixture) { put(b,2); put(b,1); put(b,availabilityFlags); }
     return b;
 }
 static int helperCapture()
@@ -91,6 +103,7 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
+    audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
     hiddenSpanFixture=mode.rfind("--end-hidden-span",0)==0;
     hiddenSpanFailure=mode=="--end-hidden-span-headword"?1:
         mode=="--end-hidden-span-caret"?2:mode=="--end-hidden-span-no-snapshot"?3:0;
@@ -123,10 +136,10 @@ int main(int argc, char **argv)
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
-    const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
+    const bool navigationMode = navigationStale || mode=="--navigation" || mode=="--audio-navigation";
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
-    const bool dictionaryMode = hiddenSpanFixture || resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
+    const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
         std::string(argv[1])=="--end-hidden-dictionaries"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
@@ -142,6 +155,7 @@ int main(int argc, char **argv)
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
             uint32_t disabledCachedFlags=3;
+            uint32_t cachedAvailabilityFlags=0;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -161,9 +175,10 @@ int main(int argc, char **argv)
                     usleep(250000);
                     auto b=integers({1});asciiText(b,hiddenSpanFailure==1?"b":"a");put(b,2);
                     asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
-                    asciiText(b,"dictionary-body-A");syntheticResources(b,false);
+                    asciiText(b,audioFixture?"dictionary-body-A<SOUND source=17 />":"dictionary-body-A");syntheticResources(b,false);
                     asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
                     asciiText(b,"dictionary-body-B");syntheticResources(b,true);
+                    if(audioFixture)syntheticAudio(fd,q,"electronic:0");
                     writeBytes(fd,response(q,110,b));
                     if(hiddenSpanFailure) {
                         if(hiddenSpanFailure!=3) {
@@ -286,6 +301,9 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
+                    if(audioFixture) {
+                        syntheticAudio(fd,q,"electronic:0");
+                    }
                     if(dictionaryOff) {
                         // Real LE search=off: availability has no dictionary
                         // bit and the optional body query returns E_ENGINE.
@@ -299,6 +317,7 @@ int main(int argc, char **argv)
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
                         std::u16string first=u"dictionary-body-A<A href=\"紀　 \">reference</A>";
+                        if(audioFixture)first+=u"<SOUND source=17 type=MP3 />";
                         if(resourceBudgetMode)first+=std::u16string(30000,u'字');
                         utf16Text(b,first);
                         syntheticResources(b,false);
@@ -313,7 +332,8 @@ int main(int argc, char **argv)
                     // Native availability refresh updates the cache used by
                     // later ordinary KEY snapshots; it must not revert on End.
                     if(disabledMode)disabledCachedFlags=0;
-                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:(endImmediate||dictionaryOff)?1u:0u)));
+                    cachedAvailabilityFlags=dictionaryMode?3u:(endImmediate||dictionaryOff)?1u:0u;
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,cachedAvailabilityFlags)));
                     writeBytes(fd,response(q,Done,integers({0})));
                     continue;
                 }
@@ -331,19 +351,24 @@ int main(int argc, char **argv)
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
                     }
                     auto b=integers({2,1});put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});asciiText(b,"electronic:1");
-                    asciiText(b,"Dictionary B");asciiText(b,"navigation-resolved-body");
-                    syntheticResources(b,true);
+                    asciiText(b,"Dictionary B");asciiText(b,audioFixture?
+                        "navigation-resolved-body<SOUND source=17 />":"navigation-resolved-body");
+                    if(audioFixture)syntheticAudio(fd,q,"electronic:1");
+                    syntheticResources(b,!audioFixture);
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if (type != Destroy && !(multisessionOnly && type==State))
-                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:0u)));
+                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags)));
                 if (multisessionAfter && type==State)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
         // The lifetime flow spans two native 1.5 s reservations plus the
         // replacement transaction, so it needs its own mock-child budget.
-        }, lifetime ? 20u : 5u);
+        // Audio has a bounded 4MiB stream in addition to the native delay.
+        // Keep the behaviour deadlines below unchanged; only the child's hang
+        // guard must outlive the test so it cannot masquerade as IPC EOF.
+        }, lifetime ? 20u : audioFixture ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
@@ -389,6 +414,20 @@ int main(int argc, char **argv)
             bool disabledEndObserved=false;
             bool openingEndRepeated=false;
             std::string retainedFrames;
+            std::ifstream captureInput(capture,std::ios::binary);
+            std::string captureCache;
+            auto readCapture=[&]() -> const std::string & {
+                captureInput.clear();char buffer[65536];
+                for(;;) {
+                    captureInput.read(buffer,sizeof buffer);
+                    const auto count=captureInput.gcount();
+                    check(!captureInput.bad(),"capture read");
+                    check(captureCache.size()+static_cast<size_t>(count)<=32u*1024u*1024u,"capture bound");
+                    captureCache.append(buffer,static_cast<size_t>(count));
+                    if(count<static_cast<std::streamsize>(sizeof buffer))break;
+                }
+                return captureCache;
+            };
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
@@ -421,8 +460,7 @@ int main(int argc, char **argv)
                     }
                     if (!engine.busy()) {
                         if(lifetime && (stage==3 || stage==4)) {
-                            std::ifstream input(capture,std::ios::binary);
-                              std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                             const auto &bytes=readCapture();
                             // Candidate operations reserve the native 1.5 s
                             // quiet interval before the next detail query is
                             // issued, so the retention observation must cover
@@ -451,8 +489,7 @@ int main(int argc, char **argv)
                             }
                             stage=1; ready=now;
                           } else if (stage==1) {
-                              std::ifstream input(capture,std::ios::binary);
-                              std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                              const auto &bytes=readCapture();
                               if(hiddenSpanFailure && injected && now-ready>2200000u) {
                                   check(openingEndRepeated,"repeat exercised while rejected span pending");
                                   check(bytes.find("\"action\":\"display\"")==std::string::npos,
@@ -474,7 +511,38 @@ int main(int argc, char **argv)
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                               bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
                                   (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
-                             if(dictionaryMode&&displayed){
+                              if(dictionaryMode&&displayed){
+                                  if(audioFixture && (!navigationMode || bytes.find("navigation-resolved-body")!=std::string::npos)) {
+                                       check(bytes.find("\"action\":\"audio-chunk\"")!=std::string::npos,
+                                           "audio bytes must reach helper in dedicated chunks");
+                                       check(bytes.find("\"type\":3,\"key\":17,\"format\":17,\"text\":\"\",\"data\":\"\"")!=std::string::npos,
+                                           "chunked audio must retain its matching empty resource declaration");
+                                       size_t offset=0;unsigned chunks=0;bool complete=true;
+                                      while(offset+4<=bytes.size()) {
+                                          const auto length=u32(reinterpret_cast<const uint8_t*>(bytes.data()+offset));
+                                          check(length>0&&length<=262144,"ordinary helper frame limit unchanged");
+                                           if(offset+4+length>bytes.size()) { complete=false;break; }
+                                           const auto json=bytes.substr(offset+4,length);
+                                           if(json.find("\"action\":\"audio-chunk\"")!=std::string::npos) {
+                                               ++chunks;
+                                               check(json.find("\"dictionaryId\":\"homonym\"},\"dictionaryId\":\"electronic:0\"")!=std::string::npos ||
+                                                   (hiddenSpanFixture && json.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                                                    json.find("\"dictionaryId\":\"electronic:0\"")!=std::string::npos) ||
+                                                   (navigationMode && json.find("\"requestToken\":\"fixture-1\"")!=std::string::npos &&
+                                                    json.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos),
+                                                   "chunk display identity differs from actual resource entry ID");
+                                           }
+                                           offset+=4+length;
+                                       }
+                                       if(!complete) {
+                                           check(now-ready<(atokManual?4500000u:2500000u),"complete helper frame before deadline");
+                                           event->setTime(now+10000);event->setOneShot();return true;
+                                       }
+                                        const bool resolved=bytes.find("navigation-resolved-body")!=std::string::npos;
+                                       check((navigationMode&&!resolved?(chunks>=64&&chunks<=128):
+                                           chunks==(navigationMode?128u:64u))&&bytes.size()>4194304,
+                                           "all 4MiB audio chunks precede display");
+                                  }
                                  check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
                                  if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
                                  else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
@@ -542,13 +610,11 @@ int main(int argc, char **argv)
                                           fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
                                           engine.keyEvent(entry,release);check(release.accepted(),"active End release consumed");
                                       }
-                                       std::ifstream tabs(capture,std::ios::binary);
-                                       std::string frames((std::istreambuf_iterator<char>(tabs)),{});
+                                        const auto &frames=readCapture();
                                        for(int wait=0;wait<20 && frames.find("\"action\":\"next\"")==std::string::npos;++wait) {
-                                           usleep(5000); tabs.clear(); tabs.seekg(0);
-                                           frames.assign(std::istreambuf_iterator<char>(tabs),{});
+                                            usleep(5000);readCapture();
                                        }
-                                       check(frames.find("\"action\":\"next\"")!=std::string::npos,
+                                        check(frames.find("\"action\":\"next\"")!=std::string::npos,
                                           "active End sends next to displayed helper");
                                        char unexpectedEnd;
                                        check(read(endPipe[0],&unexpectedEnd,1)<0 && (errno==EAGAIN || errno==EWOULDBLOCK),
@@ -564,9 +630,17 @@ int main(int argc, char **argv)
                                    ic.releases.size()==1 && ic.releases[0] : expectedForwards(),
                                    "only the expected pass-through release may be forwarded");
                               if(!unsupported && !crash && !expectNoDetail && !hiddenSpanFailure) {
-                                std::ifstream input(capture,std::ios::binary);
-                                std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                                const auto &bytes=readCapture();
                                 const auto lastBody=bytes.rfind(dictionaryMode?"dictionary-body-B":"detail-only");
+                                if(audioFixture)check(bytes.find("\"action\":\"stop-audio\"")!=std::string::npos,
+                                    "commit boundary must stop retained audio");
+                                if(audioFixture&&navigationMode) {
+                                    const auto stopped=bytes.rfind("\"action\":\"stop-audio\"");
+                                    const auto resolved=bytes.rfind("navigation-resolved-body");
+                                    check(stopped!=std::string::npos&&resolved!=std::string::npos&&stopped>resolved&&
+                                        bytes.find("\"dictionaryId\":\"electronic:1\"",stopped)!=std::string::npos,
+                                        "resolved navigation audio must receive its own stop identity");
+                                }
                                 if(bytes.rfind("hide")==std::string::npos || lastBody==std::string::npos ||
                                    bytes.rfind("hide")<=lastBody) {
                                     check(now-ready<3000000,"commit did not hide detail window");
