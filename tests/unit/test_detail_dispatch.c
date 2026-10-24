@@ -30,6 +30,8 @@ int host_basic_dictionary_select(uint32_t id,uint32_t ordinal,uint32_t sequence,
 { (void)id;(void)ordinal;(void)sequence;(void)index;(void)path;return -1; }
 int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t sequence,IMAuxDrawCallbackStruct **reply)
 { (void)id;(void)ordinal;(void)sequence;(void)reply;return -1; }
+int host_basic_dictionary_search(uint32_t id,uint32_t ordinal,uint32_t sequence,IMText *word)
+{ (void)id;(void)ordinal;(void)sequence;(void)word;return -1; }
 int host_aux_get(uint32_t id,int i,int ni,const int *v,int ns,IMText *t,IMAuxDrawCallbackStruct **r)
 { (void)id;(void)i;(void)ni;(void)v;(void)ns;(void)t;(void)r;return -1; }
 void host_aux_get_done(uint32_t id) { (void)id; }

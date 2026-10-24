@@ -52,5 +52,49 @@ int main() {
     bad=integers({1,1});text(bad,"chosen");put(bad,2);
     for(int i=0;i<2;++i){text(bad,"same");text(bad,"name");text(bad,"body");}assert(rejects(bad));
     bad=integers({1,1});text(bad,"chosen");put(bad,1);put(bad,1);bad.push_back(0xd8);bad.push_back(0x00);assert(rejects(bad));
+    // Narrow, explicit dictionary traversal; never an arbitrary AUX command.
+    auto search=integers({1,7});text(search,"electronic:0");
+    put(search,2);search.insert(search.end(),{0x7d,0x00,0x30,0x00});
+    auto request=encode({SearchDictionary,1,search},45);
+    assert(u32(request.data()+8)==21);
+    auto rejectSearch=[&](uint32_t sid,Bytes value) {
+        try { (void)encode({SearchDictionary,sid,value},46); }
+        catch(const std::runtime_error &) { return true; }
+        return false;
+    };
+    assert(rejectSearch(0,search));
+    auto brokenSearch=search;brokenSearch.push_back(0);assert(rejectSearch(1,brokenSearch));
+    brokenSearch=integers({1,0});text(brokenSearch,"electronic:0");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
+    brokenSearch=integers({1,7});text(brokenSearch,"file:/bad");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
+    brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,"");assert(rejectSearch(1,brokenSearch));
+    brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,std::string(257,'x').c_str());assert(rejectSearch(1,brokenSearch));
+    for(auto invalid:{"file:/bad","control\n","back\\slash","space word"}) {
+        brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,invalid);assert(rejectSearch(1,brokenSearch));
+    }
+    auto result=integers({1,7});put(result,2);result.insert(result.end(),{0x7d,0x00,0x30,0x00});
+    text(result,"electronic:1");text(result,"Resolved dictionary");text(result,"resolved body");
+    auto resolved=decode(encode({DictionarySearchReply,1,result},45));
+    assert(resolved.type==109&&resolved.dictionarySearch.ordinal==7);
+    assert(resolved.dictionarySearch.headword.utf8=="紀　");
+    assert(resolved.dictionarySearch.entry.id.utf8=="electronic:1");
+    assert(resolved.dictionarySearch.entry.body.utf8=="resolved body");
+    auto miss=integers({1,7});text(miss,"absent");text(miss,"");text(miss,"");text(miss,"");
+    assert(decode(encode({DictionarySearchReply,1,miss},47)).dictionarySearch.entry.body.utf8.empty());
+    result.push_back(0);bool badSearchReply=false;
+    try { (void)decode(encode({DictionarySearchReply,1,result},48)); }
+    catch(const std::runtime_error &) { badSearchReply=true; }
+    assert(badSearchReply);
+    auto rejectResult=[&](Bytes value) {
+        try { (void)decode(encode({DictionarySearchReply,1,value},49)); }
+        catch(const std::runtime_error &) { return true; }
+        return false;
+    };
+    auto partialMiss=integers({1,7});text(partialMiss,"target");text(partialMiss,"");text(partialMiss,"name");text(partialMiss,"");
+    assert(rejectResult(partialMiss));
+    partialMiss=integers({1,7});text(partialMiss,"target");text(partialMiss,"electronic:0");text(partialMiss,"name");text(partialMiss,"");
+    assert(rejectResult(partialMiss));
+    auto excessiveHeadword=integers({1,7});text(excessiveHeadword,std::string(257,'x').c_str());
+    text(excessiveHeadword,"");text(excessiveHeadword,"");text(excessiveHeadword,"");
+    assert(rejectResult(excessiveHeadword));
     return 0;
 }

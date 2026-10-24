@@ -6,7 +6,9 @@ persisted addon option `ShowExampleWindow` is enabled and the installed helper
 passes executable/parent-directory safety checks. This option defaults to false.
 The explicit `ATOK_FCITX_DETAIL_HELPER` override remains an independent development
 opt-in; normal installed use needs no environment edit. Electronic-dictionary
-retrieval is connected through the narrow readonly worker request; links and unsupported CONTENTS behavior remain explicitly deferred.
+retrieval is connected through the narrow worker requests. Explicit dictionary
+navigation and external links are described below; automatic resource loading
+remains prohibited.
 Send UTF-8 JSON over stdin in frames consisting of
 an unsigned 32-bit big-endian byte length followed by exactly that many bytes.
 The length must be 1..262144. Frames may be fragmented or coalesced. A malformed,
@@ -38,8 +40,8 @@ values inherit the message-level format. The selected dictionary can be changed
 using passive tabs in the viewer. The `next` action carries the complete current
 display identity and advances one tab only when it exactly matches the currently
 visible display. A stale or mismatched `next` is a successful no-op and cannot
-reopen a closed window. No link opens externally
-or as a dictionary navigation in this initial helper.
+reopen a closed window. Both the OS window title and the visible kind heading
+follow the selected tab's full name, independently of compact tab elision.
 
 An optional `sections` array is accepted only on the homonym dictionary
 (`id` = `homonym`) whose effective format is `plain`; other ids or formats with
@@ -72,13 +74,74 @@ the executable and parent directories, uses bounded nonblocking writes, and clos
 the channel on feature failure; helper failure does not stop normal input. No
 automatic reconnection or helper restart is implemented.
 
-The ATOK renderer recognizes `EXT01`, `EXT02`, `I1`, `I2`, `KWIC`, `URL`, `A`
+The ATOK renderer recognizes `CONTENTS`, `EXT01`, `EXT02`, `I1`, `I2`, `KWIC`, `URL`, `A`
 and a small HTML subset (`br`, `p`, `b`, `strong`, `i`, `em`, `ul`, `ol`, `li`),
 with no arbitrary attributes. Indentation/headings map to constrained Qt rich
 text styles. Unknown, mismatched, malformed, or excessive-nesting tags are
 marked visibly as unsupported while surrounding text is preserved; unsupported
-markup is never emitted as active HTML. Only HTTP(S) `URL` and relative
-dictionary `A` targets are retained as opaque link records, not active hrefs.
+markup is never emitted as active HTML. Only HTTP(S) `URL` and internal
+dictionary `A` targets are retained as opaque link records, not raw active hrefs.
+Attribute-free balanced top-level `CONTENTS` blocks delimit records without
+visible unsupported-tag labels. Internal newlines and nested links are preserved.
+
+## Explicit link actions (version 1)
+
+The bridge's anonymous socket is duplex: the helper receives the usual frames
+on stdin and sends reverse frames on that same socket, not on stdout. Both
+directions use the bounded length-prefixed UTF-8 JSON framing. Writes must be
+nonblocking and bounded; EOF, malformed frames, or transport failure disable the
+helper without breaking normal input. No arbitrary AUX payload crosses this channel.
+
+`URL` anchors open only after an explicit mouse click on a currently rendered
+handle. The viewer validates the current tab, visibility and render revision,
+then validates HTTP(S), a nonempty host, no user info, and no literal or decoded
+control/backslash bytes. Direct URLs presented as handles are rejected. Browser
+launch is separate from resource loading, which remains blocked.
+
+For `A` anchors, the viewer sends:
+
+```json
+{"version":1,"action":"navigate","token":"display-token",
+ "requestToken":"unique-click-token",
+ "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+             "ordinal":2,"dictionaryId":"electronic:0"},"word":"参照語　"}
+```
+
+The identity names the currently selected source tab. `token` is the original
+display token; `requestToken` binds the result to one explicit action. The word
+is 1..256 UTF-16 units and is preserved verbatim, including U+3000. It is not a
+relative URL or file path. Engine checks the current display and input identity
+before issuing worker request 21 and again after a matching successful DONE.
+
+```json
+{"version":1,"action":"navigation","token":"display-token",
+ "requestToken":"unique-click-token",
+ "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+             "ordinal":2,"dictionaryId":"electronic:0"},
+ "word":"参照語　","miss":false,
+ "dictionary":{"id":"electronic:1","name":"提供辞典の正式名",
+               "format":"atok","body":"restricted ATOK markup"}}
+```
+
+The response identity echoes the source action; the dictionary object identifies
+the resolved provider, which may differ from the source. A matching response
+updates/selects that provider's tab without rebuilding literal homonym sections
+or changing the selected candidate. At most ten electronic-dictionary tabs are
+kept alongside the optional homonym tab. A miss has `miss:true` and empty id,
+name and body, and is reported nonmodally rather than as a stale successful body.
+Unmatched, superseded or hidden-window responses are ignored. New display/hide,
+close and input lifetime boundaries invalidate pending actions. Rendered handles
+also change when a record is replaced within the same tab and sender generation.
+
+An engine-side rejection can return the same matching response with
+`cancel:true`, `miss:false`, and empty resolved dictionary fields. It clears
+only the pending action; it must not be presented as a dictionary miss. The
+viewer also abandons unanswered actions after four seconds and allows a newer
+explicit click to supersede the request token. Neither timeout nor cancellation
+issues an automatic retry. Reverse JSON identity numbers require canonical
+nonnegative integer digits (no fractional rounding), with nonzero session and
+ordinal 1..65535. The parser bounds depth, total nodes, object members and array
+elements before schema checking, in addition to the frame-byte limit.
 
 ## Build and current scope
 

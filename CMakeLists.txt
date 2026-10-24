@@ -121,6 +121,10 @@ if(BUILD_TESTING)
     target_include_directories(test_electronic_protocol PRIVATE src/fcitx5)
     target_compile_options(test_electronic_protocol PRIVATE -Wall -Wextra -Werror)
     add_test(NAME electronic_protocol COMMAND test_electronic_protocol)
+    add_executable(test_detail_navigation_parser tests/fcitx5/test_detail_navigation_parser.cpp)
+    target_link_libraries(test_detail_navigation_parser PRIVATE Fcitx5::Core)
+    target_compile_options(test_detail_navigation_parser PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME detail_navigation_parser COMMAND test_detail_navigation_parser)
     # Compile the same policy test in both build modes: ordinary and the
     # diagnostic bundle's default-on detail/lifecycle traces.
     add_executable(test_trace_flags_normal tests/unit/test_trace_flags.cpp)
@@ -302,6 +306,8 @@ if(BUILD_TESTING)
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     add_test(NAME detail_engine COMMAND test_detail_engine)
     add_test(NAME detail_engine_dictionaries COMMAND test_detail_engine --dictionaries)
+    add_test(NAME detail_engine_navigation COMMAND test_detail_engine --navigation)
+    add_test(NAME detail_engine_navigation_stale COMMAND test_detail_engine --navigation-stale)
     add_test(NAME detail_engine_unsupported COMMAND test_detail_engine --unsupported)
     add_test(NAME detail_engine_crash COMMAND test_detail_engine --crash)
     add_test(NAME detail_engine_stale COMMAND test_detail_engine --stale)
@@ -310,7 +316,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_release COMMAND test_detail_engine --release)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
     add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
-    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_unsupported detail_engine_crash detail_engine_stale
+    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_unsupported detail_engine_crash detail_engine_stale
         detail_engine_configured detail_engine_configured_off
         detail_engine_release detail_engine_release_fast detail_engine_lifetime PROPERTIES TIMEOUT 15)
     add_executable(test_electronic_real_engine tests/fcitx5/test_electronic_real_engine.cpp

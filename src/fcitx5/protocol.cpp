@@ -14,19 +14,17 @@ Bytes integers(std::initializer_list<uint32_t> values) {
     for (auto v : values) put(out, v);
     return out;
 }
-Bytes encode(const Request &r, uint32_t id) {
-    if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
-    if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
-    if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || (u32(r.payload.data())!=1 && u32(r.payload.data())!=2))) throw std::runtime_error("invalid detail request");
-    // Fixed narrow ensure request: schema 1 plus the selected ordinal that the
-    // worker must still observe. No AUX index, event or string crosses here.
-    if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
-        u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
-    Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
-    out.insert(out.end(), r.payload.begin(), r.payload.end());
-    return out;
-}
 namespace {
+// Internal-link words are a single visible word: no ASCII space/control and no
+// path/markup delimiter. U+3000 is data (field padding), so it must survive.
+bool dictionary_word_unit(uint32_t cp) {
+    return cp>0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
+}
+// Only the canonical electronic:N ids (N = single digit 0..9) cross this wire.
+bool dictionary_source_id(const std::string &value) {
+    return value.size()==12 && value.compare(0,11,"electronic:")==0 &&
+           value[11]>='0' && value[11]<='9';
+}
 struct Reader {
     const Bytes &data;
     size_t pos=20;
@@ -34,9 +32,10 @@ struct Reader {
         if (pos+4>data.size()) throw std::runtime_error("short payload");
         auto result=u32(data.data()+pos); pos+=4; return result;
     }
-    Text text() {
+    Text text(uint32_t *units=nullptr, bool (*unit_ok)(uint32_t)=nullptr) {
         auto count=word();
         if (count>32768 || pos+2*count>data.size()) throw std::runtime_error("invalid text length");
+        if (units) *units=count;
         Text out; out.offsets.push_back(0);
         for (uint32_t i=0; i<count; ++i) {
             uint32_t cp=uint32_t(data[pos])<<8 | data[pos+1]; pos+=2;
@@ -48,6 +47,7 @@ struct Reader {
                 cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
             } else if (cp>=0xdc00 && cp<=0xdfff) throw std::runtime_error("unpaired surrogate");
             if (!cp) throw std::runtime_error("NUL in text");
+            if (unit_ok && !unit_ok(cp)) throw std::runtime_error("invalid text unit");
             if (cp<0x80) out.utf8.push_back(cp);
             else {
                 unsigned n=cp<0x800 ? 2 : cp<0x10000 ? 3 : 4;
@@ -59,6 +59,33 @@ struct Reader {
         return out;
     }
 };
+}
+Bytes encode(const Request &r, uint32_t id) {
+    if (!id || r.payload.size()>MaxFrame-16) throw std::runtime_error("invalid request");
+    if ((r.type==AuxGet || r.type==AuxSave || r.type==CreateDicut || r.type==DicutInitial || r.type==DicutSet) && !r.session) throw std::runtime_error("invalid AUX request");
+    if (r.type==GetDetail && (!r.session || r.payload.size()!=4 || (u32(r.payload.data())!=1 && u32(r.payload.data())!=2))) throw std::runtime_error("invalid detail request");
+    // Fixed narrow ensure request: schema 1 plus the selected ordinal that the
+    // worker must still observe. No AUX index, event or string crosses here.
+    if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
+        u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
+    // Explicit dictionary traversal: schema, current ordinal, canonical source
+    // id, and one visible word. The source id is an identity token, never an
+    // AUX command, index or path.
+    if (r.type==SearchDictionary) {
+        if (!r.session) throw std::runtime_error("invalid search request");
+        Reader in{r.payload,0};
+        const auto schema=in.word();
+        const auto ordinal=in.word();
+        const auto source=in.text();
+        uint32_t units=0;
+        (void)in.text(&units,dictionary_word_unit);
+        if (schema!=1 || ordinal<1 || ordinal>65535 || in.pos!=r.payload.size() ||
+            !dictionary_source_id(source.utf8) || units<1 || units>256)
+            throw std::runtime_error("invalid search request");
+    }
+    Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
+    out.insert(out.end(), r.payload.begin(), r.payload.end());
+    return out;
 }
 Reply decode(const Bytes &frame) {
     if (frame.size()<20 || u32(frame.data())!=frame.size()-4 ||
@@ -173,6 +200,28 @@ Reply decode(const Bytes &frame) {
                 throw std::runtime_error("invalid dictionary entry");
             r.dictionaries.entries.push_back(std::move(entry));
         }
+        break;
+    }
+    case DictionarySearchReply: {
+        const auto schema=in.word();
+        r.dictionarySearch.ordinal=in.word();
+        if (schema!=1 || !r.dictionarySearch.ordinal || r.dictionarySearch.ordinal>65535)
+            throw std::runtime_error("invalid search reply header");
+        uint32_t headwordUnits=0;
+        r.dictionarySearch.headword=in.text(&headwordUnits,dictionary_word_unit);
+        auto &entry=r.dictionarySearch.entry;
+        entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
+        // The headword echoes the request word, so it carries the same 1..256
+        // unit bound and visible-word policy.
+        if (headwordUnits<1 || headwordUnits>256)
+            throw std::runtime_error("invalid search headword");
+        // A miss is a successful answer with every entry field empty. A hit
+        // must be complete; no partially populated entry is accepted.
+        const bool empty=entry.id.utf8.empty()&&entry.name.utf8.empty()&&entry.body.utf8.empty();
+        const bool full=!entry.id.utf8.empty()&&!entry.name.utf8.empty()&&!entry.body.utf8.empty();
+        if (!empty && !full) throw std::runtime_error("incomplete search entry");
+        if (full && !dictionary_source_id(entry.id.utf8))
+            throw std::runtime_error("invalid search dictionary id");
         break;
     }
     default: throw std::runtime_error("unknown reply");

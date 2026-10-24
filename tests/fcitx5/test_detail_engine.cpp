@@ -8,6 +8,11 @@ static void asciiText(Bytes &out, const std::string &s)
     put(out, s.size());
     for (unsigned char c : s) { out.push_back(0); out.push_back(c); }
 }
+static void utf16Text(Bytes &out,const std::u16string &s)
+{
+    put(out,s.size());
+    for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
+}
 static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
@@ -27,11 +32,41 @@ static int helperCapture()
     int fd = open(std::getenv("ATOK_TEST_DETAIL_CAPTURE"), O_WRONLY|O_APPEND|O_CLOEXEC);
     if (fd < 0) return 2;
     char data[4096];
+    std::string pending;
+    bool navigationSent=false;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         if (write(fd, data, n) != n) { close(fd); return 3; }
+        if(std::getenv("ATOK_TEST_DETAIL_NAVIGATION")&&!navigationSent) {
+            pending.append(data,n);
+            while(pending.size()>=4) {
+                auto length=u32(reinterpret_cast<const uint8_t *>(pending.data()));
+                if(pending.size()<length+4)break;
+                auto json=pending.substr(4,length);pending.erase(0,length+4);
+                if(json.find("dictionary-body-A")==std::string::npos)continue;
+                auto begin=json.find("\"identity\":{");auto end=json.find('}',begin);
+                auto tokenBegin=json.find("\"token\":\"")+9;auto tokenEnd=json.find('"',tokenBegin);
+                check(begin!=std::string::npos&&end!=std::string::npos,"helper identity");
+                auto identity=json.substr(begin,end-begin+1);
+                auto id=identity.find("\"dictionaryId\":\"homonym\"");check(id!=std::string::npos,"helper homonym identity");
+                identity.replace(id,24,"\"dictionaryId\":\"electronic:0\"");
+                auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                    json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"fixture-1\","+
+                    identity+",\"word\":\"紀　\"}";
+                auto obsolete=action;auto ordinal=obsolete.find("\"ordinal\":1");
+                check(ordinal!=std::string::npos,"helper selected ordinal");
+                obsolete.replace(ordinal,11,"\"ordinal\":2");
+                Bytes oldFrame;put(oldFrame,obsolete.size());oldFrame.insert(oldFrame.end(),obsolete.begin(),obsolete.end());
+                check(send(STDIN_FILENO,oldFrame.data(),oldFrame.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(oldFrame.size()),
+                      "helper obsolete action write");
+                Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                // Fragment the reverse frame to exercise the nonblocking reader.
+                for(auto byte:framed)check(send(STDIN_FILENO,&byte,1,MSG_NOSIGNAL)==1,"helper action write");
+                navigationSent=true;
+            }
+        }
     }
     close(fd);
     return 0;
@@ -47,16 +82,18 @@ int main(int argc, char **argv)
     const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
-    const bool dictionaryMode = argc > 1 && std::string(argv[1]) == "--dictionaries";
+    const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
+    const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
+    const bool dictionaryMode = navigationMode || (argc > 1 && std::string(argv[1]) == "--dictionaries");
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
         if(dictionaryMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
-        if(stale) {
+        if(stale||navigationStale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
@@ -111,7 +148,8 @@ int main(int argc, char **argv)
                 if (type == 19) {
                     auto b=integers({1,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
                     if(dictionaryMode) {
-                        asciiText(b,"electronic:0");asciiText(b,"Dictionary A");asciiText(b,"dictionary-body-A");
+                        asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
+                        utf16Text(b,u"dictionary-body-A<A href=\"紀　\">reference</A>");
                         asciiText(b,"electronic:1");asciiText(b,"Dictionary B");asciiText(b,"dictionary-body-B");
                     }
                     writeBytes(fd,response(q,108,b));
@@ -120,6 +158,19 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:0u)));
                     writeBytes(fd,response(q,Done,integers({0})));
                     continue;
+                }
+                if(type==21) {
+                    check(navigationMode,"search only after explicit helper action");
+                    auto expected=integers({1,1});asciiText(expected,"electronic:0");
+                    put(expected,2);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00});
+                    check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
+                    if(navigationStale) {
+                        char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
+                        check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
+                    }
+                    auto b=integers({1,1});put(b,2);b.insert(b.end(),{0x7d,0x00,0x30,0x00});asciiText(b,"electronic:1");
+                    asciiText(b,"Dictionary B");asciiText(b,"navigation-resolved-body");
+                    writeBytes(fd,response(q,109,b),true);
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
                 writeBytes(fd, response(q, Done, integers({0})));
@@ -143,6 +194,7 @@ int main(int argc, char **argv)
         std::filesystem::create_directory(configHome);
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
+        if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
@@ -180,6 +232,11 @@ int main(int argc, char **argv)
                         engine.keyEvent(entry,key);check(key.accepted(),"input while detail pending");
                         injected=true;
                         check(write(gatePipe[1],&signal,1)==1,"release obsolete detail after new input");
+                    }
+                    if(navigationStale&&stage==1&&!injected&&read(readyPipe[0],&signal,1)==1) {
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                        engine.keyEvent(entry,key);check(key.accepted(),"input while traversal pending");
+                        injected=true;check(write(gatePipe[1],&signal,1)==1,"release obsolete traversal");
                     }
                     if(releaseTest && !releaseFast && stage==1 && !injected && now-ready>50000) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a),true,321);
@@ -221,8 +278,13 @@ int main(int argc, char **argv)
                             std::ifstream input(capture,std::ios::binary);
                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
-                             bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
-                                 (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                              bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
+                                  (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                             if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
+                             if(navigationStale) {
+                                 check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
+                                 displayed=displayed&&injected;
+                             }
                              if(dictionaryMode && displayed)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
                                       "all homonym entries survive combined display");
@@ -303,11 +365,12 @@ int main(int argc, char **argv)
             check(stage==2,"detail lifecycle incomplete");
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
+        unsetenv("ATOK_TEST_DETAIL_NAVIGATION");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait(); unlink(capture.c_str());
-        if(stale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
+        if(stale||navigationStale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;

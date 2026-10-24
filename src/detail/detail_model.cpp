@@ -70,7 +70,12 @@ RenderResult renderMarkup(const std::string &s) {
             else { r.unsupported=true; r.html+=unsupportedTag("/"+rawName); }
         } else {
             std::string opening,ending;
-            if(name=="ext01" && !hasAttrs) { opening="<div style=\"font-weight: bold; margin-top: 0.35em\">";ending="</div>"; }
+            // CONTENTS is the attribute-free record frame the electronic
+            // dictionary emits only when several records are returned. It is
+            // structure, not visible text: balanced top-level blocks map to
+            // plain record containers so sibling records stay distinct.
+            if(name=="contents" && !hasAttrs && stack.empty()) { opening="<div>";ending="</div>"; }
+            else if(name=="ext01" && !hasAttrs) { opening="<div style=\"font-weight: bold; margin-top: 0.35em\">";ending="</div>"; }
             else if(name=="ext02" && !hasAttrs) { opening="<div style=\"font-weight: bold; margin-left: 0.5em\">";ending="</div>"; }
             else if(name=="i1" && !hasAttrs) { opening="<div style=\"margin-left: 1em\">";ending="</div>"; }
             else if(name=="i2" && !hasAttrs) { opening="<div style=\"margin-left: 2em\">";ending="</div>"; }

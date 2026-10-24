@@ -2,21 +2,62 @@
 #define ATOK_FCITX_DETAIL_BRIDGE_H
 #include <fcitx-utils/event.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 #include "protocol.h"
 
 namespace atok {
+// A user click on an internal electronic-dictionary A anchor, parsed from the
+// viewer's framed JSON request on the same duplex socket that carries display
+// frames. The word is the href target verbatim; a trailing U+3000 is data and
+// is never trimmed.
+struct DetailNavigationAction {
+    std::string token;
+    std::string requestToken;
+    uint32_t session=0;
+    uint64_t contextGeneration=0;
+    uint64_t compositionGeneration=0;
+    uint32_t ordinal=0;
+    std::string dictionaryId; // source dictionary selected in the viewer
+    std::string word;
+};
+
+// The engine's answer to one navigation action. For a miss the resolved
+// dictionary fields stay empty and only the miss flag is set.
+struct DetailNavigationResult {
+    std::string token;
+    std::string requestToken;
+    uint32_t session=0;
+    uint64_t contextGeneration=0;
+    uint64_t compositionGeneration=0;
+    uint32_t ordinal=0;
+    std::string dictionaryId; // original source identity, echoed verbatim
+    std::string word;         // echoed target, verbatim
+    bool miss=false;
+    // An engine-side rejection (worker error, stale identity at completion) is
+    // not a miss: the viewer clears its pending action and keeps prior content.
+    bool cancel=false;
+    std::string id,name,body; // resolved dictionary (format is always atok)
+};
+
 // Optional, event-loop driven stdin bridge for the standalone detail viewer.
 class DetailBridge {
 public:
+    using NavigationHandler = std::function<void(const DetailNavigationAction &)>;
     explicit DetailBridge(fcitx::EventLoop &loop);
     ~DetailBridge();
     DetailBridge(const DetailBridge &) = delete;
     DetailBridge &operator=(const DetailBridge &) = delete;
     bool start(const std::string &executable);
     bool enabled() const;
+    // Install the handler that receives validated viewer navigation actions.
+    // It runs on the Fcitx event-loop thread and must not block.
+    void setNavigationHandler(NavigationHandler handler);
+    // Send the result of the outstanding traversal back to the viewer. Writes
+    // only to the private helper socket, never to the process stdout.
+    bool navigationResult(const DetailNavigationResult &result);
     void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                  uint32_t ordinal, const std::string &title, const std::string &body);
     void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,

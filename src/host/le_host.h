@@ -33,6 +33,10 @@ int host_basic_dictionary_select(uint32_t id, uint32_t ordinal, uint32_t sequenc
                                  int dictionary_index, IMText *path);
 int host_basic_dictionary_availability(uint32_t id, uint32_t ordinal, uint32_t sequence,
                                       IMAuxDrawCallbackStruct **reply);
+/* Fixed BasicAux internal-link traversal (0x8c000003, type 2) used only by the
+ * worker's validated search path. The word is sent verbatim, never trimmed. */
+int host_basic_dictionary_search(uint32_t id, uint32_t ordinal, uint32_t sequence,
+                                 IMText *word);
 /* reply is borrowed and valid only until host_aux_get_done(id). */
 int host_aux_get(uint32_t id, int index, int integer_count, const int *integers,
                  int string_count, IMText *strings, IMAuxDrawCallbackStruct **reply);

@@ -169,6 +169,29 @@ wire frame上限内に収める。本文のない辞典は省略し、辞典な�
 操作中のCOMMIT/FORWARDは抑止し、候補・preedit/focus状態に差異が生じた場合はE_STATEで失敗する。
 この問い合わせを送らないclientには108を送らない。
 
+### 辞典内参照（21／109、2026-10-22追加）
+
+`SEARCH_DICTIONARY` (21) は明示クリック用の限定要求で、payloadは
+`schema:u32=1, expected_ordinal:u32, source_dictionary_id:text, word:text`。
+ordinalは1..65535、source IDは前の本文取得または参照で公開された `electronic:N`（N=0..9）。
+wordは1..256 UTF-16単位の厳密な文字列とし、NUL、ASCII空白・制御文字、DEL、backslash、colon、slashを拒否する。
+末尾U+3000を含めて逐語で送る。256はconnectorの安全上限であり、製品仕様の上限を意味しない。
+
+workerは通常入力session、focus、候補可視、有効page、現在ordinalと取得済み辞典identityを検査する。
+固定BasicAux index 1、整数 `[5,1,0x8c000003,nonzero_seq,2]` と語のUTF-16文字列1件だけを生成し、
+任意AUX index／command／eventや製品pathは公開しない。通常要求19の再取得は候補見出しへ戻るため、参照の代用には使わない。
+検索中のCOMMIT／FORWARDは抑止し、候補・preedit・comments・focus・page等の状態hashが変わった場合は失敗する。
+metadata／body両方の新通知と検索語に完全一致する見出しエコーを検査する。
+
+応答 `DICTIONARY_SEARCH_REPLY` (109) は
+`schema:u32=1, ordinal:u32, headword:text, id:text, name:text, body:text`。
+ヒットは各textが非空。ミスはheadwordだけ非空でid／name／bodyの3項目はすべて空とし、成功した該当なし応答として扱う。
+部分的な空項目、不正UTF-16、余剰byteは拒否する。提供辞典はクリック元と異なってよく、通知中にslot順が変わっても全文path照合で公開IDを維持する。
+成功応答後のSNAPSHOTとDONE、および要求／応答ID・session照合は既存transactionと同じ。
+
+Fcitxは表示identityと現在の入力世代を検査し、新入力・候補操作・focus離脱・終了後の応答を破棄する。
+viewerの描画済みハンドルからの明示操作だけを受け付ける。これは電子辞典の表示状態を変更する限定検索であり、GET_DETAILのowned cache読み取りとは区別する。
+
 電子辞典nameがLE通知で空でも、raw enabled=1かつ通知pathが既知systemdic直下の有効な`.drt`なら、workerは固定read-only prefixのheader名を復元して応答できる。復元元はDRT headerの正式name field（offset `0x40`、最大64 CP932 bytes、NUL終端）であり、任意の代替名・総称名は生成しない。固定path外、非ASCII/unsafe basename、symlink、非regular/短いfile、magic不一致、未終端または不正CP932はそのslotを省略する。headerのnameはそのquery内のlocal copyだけに使い、adapter metadata・LE field・wire pathへ書き戻さない。raw disabledまたはpath欠落slotは復元しない。
 
 2026-10-21追記: SNAPSHOT metadata schema 2の`detail_flags` bit1は、現在のfocused/visible

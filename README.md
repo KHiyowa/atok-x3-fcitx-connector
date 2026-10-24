@@ -1,5 +1,7 @@
 # ATOK X3 Fcitx Connector
 
+2026-10-22: 電子辞典リンク・異体字参照・CONTENTS表示とタブ名追従に対応しました。駅名／異体字のリンクは候補や入力文字列を変えずに辞典内を参照し、地図リンクは明示クリック時だけHTTP(S)を開きます。親独立Docker CTest 53/53、Python 220件（2 skip）、readonly C32／ASan/UBSan、fresh-store実LEの多段参照・同語再検索・該当なし後の復帰・全57候補回帰はPASS。実Wayland／XWaylandのGUI受入とホスト導入は未実施です。手順は `docs/detail-window-desktop-test.md`、証跡はREPORT末尾を参照してください。
+
 2026-10-22: 電子辞典本文queryでprepare後に無効化されたslotを復元してE_ENGINEとなり、収集済み本文まで失う問題を修正。旧workerの全候補試験ではno-hit候補でworker exit 139も再現した。親独立Docker C32／ASan／CTest 50/50／Python 220件、fresh-store実LE全57候補（normal・全name空注入）のmarker／本文整合・later-page本文・入力／注釈不変を確認。齋本文は旧worker scanでも取得成功しており、利用者報告を実GUIで再現したとはしていない。native Wayland／XWayland GUI確認は未実施。手順は `docs/detail-window-desktop-test.md`、詳細は `docs/HANDOFF.md` とREPORT末尾。
 
 2026-10-22 用例・電子辞典別窓: 選択中の同音語グループ全件を単一の「同音語情報」タブにまとめ、最大10件の電子辞典本文とともに読み取り専用IPCで別プロセスのQt6 viewerへ渡します。グループはLE cache順の非空項目で、ページ外の項目も含みます。語数上限9はadapter配列のlocal capacityであり製品仕様の上限ではなく、54候補すべてを取得するものでもありません。電子辞典タブは設定順を保ち、LE内部の順序変更に影響されません。
@@ -11,7 +13,7 @@ viewerを含む配布物では、FcitxのATOK設定「同音語用例を別ウ�
 用例あり候補には注釈の右側へ `▶`（U+25B6）、電子辞典あり候補には `＞`（U+FF1E）、両方なら `▶＞` を表示します。候補本文・コメント・確定文字列は変えません。
 一度表示した用例は候補移動中も維持し、用例なしの候補では直前の本文を残します。
 候補窓終了・確定／取消し・フォーカス喪失で閉じます。
-viewerには「同音語情報」と最大10件の電子辞典タブを表示します。長いタブ名は収まる場合はfull名を保持し、overflow時だけ省略します。タブ数や辞典名で窓幅は広がりません。Endは用例／辞典タブの次へ移動し、末尾から先頭へ循環します（旧来のLEコメント切替は行いません）。同音語タブ内のEndは語の切替ではなくタブ移動です。電子辞典本文は制限付きATOK書式表示で、画像等の資源取得・ネットワーク・リンク起動は行いません。隔離実LEの「対象」3項目／「代」2項目、辞典19後の再取得、Endなし候補移動、10 fixtureのASan/UBSan、full CTest 50/50・83.22秒、Python 220件（2 skip）・35.440秒は確認済みですが、実Qt GUI／実KWin／native Wayland／XWaylandでの受入は、同一版bundleを導入した利用者の手動確認待ちです。
+viewerには「同音語情報」と最大10件の電子辞典タブを表示します。長いタブ名は収まる場合はfull名を保持し、overflow時だけ省略します。タブ数や辞典名で窓幅は広がりません。Endは用例／辞典タブの次へ移動し、末尾から先頭へ循環します（旧来のLEコメント切替は行いません）。同音語タブ内のEndは語の切替ではなくタブ移動です。窓内見出しとOSタイトルには選択タブの正式名を表示します。電子辞典本文は制限付きATOK書式表示で、画像等の資源を自動取得しません。明示クリックによる辞典内参照と、検証済みHTTP(S)の外部起動だけに対応します。隔離実LEの同音語グループ・電子辞典・リンク参照とDocker回帰は確認済みですが、実Qt GUI／実KWin／native Wayland／XWaylandでの受入は、同一版bundleを導入した利用者の手動確認待ちです。
 設計と対応範囲は `docs/electronic-dictionary-popup-design.md`、通信は `docs/detail-viewer-protocol.md` を参照。
 実機の有効化・経路別確認・無効化は [用例窓の実機確認](docs/detail-window-desktop-test.md) を参照。
 表示中の無条件な最前面化（raise）は全ビルドで廃止しました。KWin／Waylandの表示直後のfocus喪失に対しては、

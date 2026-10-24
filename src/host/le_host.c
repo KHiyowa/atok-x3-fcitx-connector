@@ -273,6 +273,26 @@ int host_basic_dictionary_availability(uint32_t id,uint32_t ordinal,uint32_t seq
     *reply=event.auxget.toaux;
     return 0;
 }
+int host_basic_dictionary_search(uint32_t id,uint32_t ordinal,uint32_t sequence,IMText *word)
+{
+    host_session *s;
+    if (!sequence || !word || word->encoding!=UTF16_CODESET ||
+        word->char_length<1 || word->char_length>256 || !word->text.utf_chars ||
+        basic_dictionary_session(id,ordinal,&s)<0) return -1;
+    for (unsigned i=0;i<word->char_length;++i) {
+        UTFCHAR c=word->text.utf_chars[i];
+        if (!c || (c>=0xdc00 && c<=0xdfff)) return -1;
+        if (c>=0xd800 && c<=0xdbff) {
+            if (++i>=word->char_length || word->text.utf_chars[i]<0xdc00 ||
+                word->text.utf_chars[i]>0xdfff) return -1;
+        }
+    }
+    /* Exactly the observed native shape: [5,1,0x8c000003,seq,type=2] plus the
+       href word verbatim. No caller-controlled AUX index/event/string. */
+    int values[5]={5,1,0x8c000003,(int)sequence,2};
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,5,values,1,word};
+    return basic_dictionary_event(s,&aux);
+}
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
 {

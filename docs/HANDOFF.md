@@ -1,5 +1,24 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-22 リンク・異体字・CONTENTS・タブ名修正（親独立GREEN、実GUI確認待ち）
+
+- 電子辞典の内部 `A` を固定検索21／応答109でたどれる。単漢字情報の異体字も同じ経路で、通常の同音語グループや不透明IDを操作しない。hrefの末尾U+3000は逐語保存。複数レコードのCONTENTSを構造表示し、選択タブの正式名に窓内見出しとOSタイトルが追従する。外部URLは明示クリック時の検証済みHTTP(S)だけ許可し、自動資源取得は引き続き禁止。
+- 安定IDは初期metadata全pathを全文照合し、公開済みsource maskを別管理。未知pathへのID再割当て、未公開source、disabled provider、入力状態変化、古いordinal、未更新revision、見出しエコー不一致を拒否する。Viewerはタブ別描画revisionとrequestToken、Engineは表示identity／transaction ticketと現在状態を検査し、古い結果で上書き・再表示しない。missを非モーダル表示し、cancel／4秒timeoutで待機だけ解除する。Qtをaddonへリンクする追加依存はない。
+- 親独立Docker最終: `/tmp/opencode/atok-detail-links-20261022-01/parent-ctest-final-53.log` は53/53・88.35秒、`parent-python-final.log` は220件・2 skip・25.759秒。`parent-readonly-c32.log` はfull readonly C32、`parent-adapter-first.log` はadapter C32／ASanとhomonym layout、`parent-{renderer,collection,protocol,parser}-asan.log` は変更箇所のASan/UBSan（既定LSan）がPASS。新しいreverse JSON parserの小数丸め・不正Unicode・重複キー・過大object/treeのREDもcoder修正後にGREEN。
+- 親通常workerは `parent-worker-normal/atok-worker`（sha256 `5851e5d319734bef32084729c4731f6b36495ee0b1bfc8a62c6bcae640a3119b`）。実LE run rootは `/tmp/opencode/atok-sai-report-20261022-01/`。`navigation-final-{station,variant}-20261022-01/`、`navigation-repeat-{station,variant}-20261022-01/`、`navigation-miss-recovery-{station,variant}-20261022-01/` が駅名／斎→齋の多段・同語連続・miss後の再参照・入力不変をPASS。`navigation-regression-sai-20261022-01/` は57候補（43本文あり、14空、later-page 37本文）、`navigation-homonym-{taishou,dai}-20261022-01/` は従来group回帰もPASS。すべてnetwork none・製品ro・fresh store・実ホーム非接続。
+- 実GUIは利用者の手動確認待ち。手順は `docs/detail-window-desktop-test.md` の「電子辞典リンク・異体字・CONTENTS・選択タブ名」。コンテナ試験を実Wayland／XWaylandの入力成功とは扱わず、host導入・設定変更・pushはしていない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持する。以下の作業途中記録は経緯であり、この最終節が優先する。
+
+## 2026-10-22 リンク・異体字・CONTENTS修正の経緯（完了前の記録）
+
+- 起点HEADは`08e4f31`。前回の本文修正は利用者が表示成功を確認済み。今回の未コミット変更は選択タブ名へのOSタイトル／窓内見出し追従、明示クリックの外部リンク、CONTENTS構造表示、電子辞典内参照。既存の `D AGENTS.md` と `docs/.gui-trial.md.swp` は変更しない。
+- 直列disassembler解析は2段とも完了。管理外 `/tmp/opencode/atok-detail-links-20261022-01/analysis-{electronic,variants}/FINDINGS.md`。異体字は同音語IDではなく単漢字情報本文内の `EXT02 > KWIC > A`。駅名・異体字とも固定type 2検索で、hrefは末尾U+3000の有無を含め逐語保存する。実LEはmetadata／bodyを更新し、別辞典への解決、多段参照、空本文missを返す。通知間のslot番号は安定しないため全文pathを使う。
+- 新IPCは21／109。要求はschema 1・現在ordinal・source `electronic:N`・語1..256 UTF-16単位。応答はschema 1・ordinal・headword・id/name/body。missはheadwordのみ非空で後ろ3項目が空。GET_DETAILのschema 1/2は変えず、通常の同音語はliteralのまま。詳細は `docs/ipc-v1.md`、逆方向viewer actionは `docs/detail-viewer-protocol.md`。
+- CONTENTS-onlyのrenderer 2試験は `contents-only-green.log`、親ASan/UBSanは `parent-renderer-asan.log` がPASS。親の既存adapter C32／ASan・homonym layoutは `parent-adapter-first.log`、Python 220件・2 skipは `parent-python-resume-first.log` がPASS。これらは最終統合版full suiteの代わりではない。
+- backend初版はcoderが実装し、親の隔離実LE駅名2段参照は `/tmp/opencode/atok-sai-report-20261022-01/navigation-green-station-20261022-01/result.log` でPASS。variant側の同suffix初回FAILはcheckerのfirst-page限定探索で検索21未到達だったため、親がpage走査へ訂正済み。旧worker REDは同rootの `navigation-red-20261022-01/`。未知pathによるID上書きと未公開sourceの受理を親レビューで検出し、追加REDによるguard修正をcoderへ委譲中。backend buildはartifact rootの `backend-build/worker-build/atok-worker`。
+- viewer／bridge／Engineは別coderが統合中。親REDは `test_detail_dictionary_tabs.cpp` のnavigation結果・同一タブ更新後の古いhandle拒否・他タブ継続・miss表示・hidden/stale拒否、および `test_detail_engine --navigation`／`--navigation-stale`（CMake登録済み）。後者は逆方向frameの分割、古いordinalの拒否、Unicode＋U+3000のUTF-16保存、入力後の古い109破棄を検査する。
+- 次は最終backendを親がビルドし直して実LEの駅名／斎→齋、full readonly C32／sanitizers／CTest／Pythonを独立再実行し、front統合をreviewする。途中のPASSを全体GREENとして扱わない。実GUIは未実施、host導入・設定変更・commit・pushなし。利用者向け手順は `docs/detail-window-desktop-test.md` のリンク・異体字節。
+- 続報: backend guard修正は完了。親が `parent-worker-normal/atok-worker` を再ビルド（sha256 `5851e5d319734bef32084729c4731f6b36495ee0b1bfc8a62c6bcae640a3119b`）し、full readonly C32、collection検索fixture／protocolのASan/UBSanがPASS。実LE `navigation-final-{station,variant}-20261022-01/` の2段参照、`navigation-repeat-{station,variant}-20261022-01/` の同語連続検索を含む3段参照、Sai全57候補回帰、対象／代のgroup回帰も親独立PASS（各client／worker 0）。artifact rootとrun rootは上記と同じ。残りはfrontend coderの統合完了・親review・最終CTest／Python。まだ実GUI受入・commit・導入はしていない。
+
 ## 2026-10-22 電子辞典queryの無効slot復元修正（親独立GREEN、実GUI確認待ち）
 
 - 利用者報告は「電子辞典マークは表示されるが本文が出ない」。旧workerのfresh-store走査では、齋はordinal 21／page start 18でavailability flagを持ち、Query19は1本文を返したため、**齋そのものの本文欠落は旧workerで再現していない**。別候補ordinal 24/27では本文を1件収集した後、prepare後に無効になったslotのrestoreでE_ENGINEとなり、有効本文を含むreply全体が失われた。ordinal 6ではworker exit 139も再現した。したがってmarker表示不具合とは区別する。
