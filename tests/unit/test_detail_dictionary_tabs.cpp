@@ -273,5 +273,22 @@ int main(int argc,char **argv)
     assert(missVisible&&internal.windowTitle()==QStringLiteral("Kanji"));
     auto internalHide=linkedHide;assert(internal.message(internalHide));
     assert(internal.message(navigationResult)&&!internal.isVisible()); // stale success cannot reopen
+    // English multi-word references retain literal spaces through the viewer
+    // action, and must never be dispatched to the external URL opener.
+    std::vector<QJsonObject> phraseActions;
+    Viewer phrases([&](const QUrl &){assert(false);return false;},
+        [&](const QJsonObject &request){phraseActions.push_back(request);return true;});
+    auto phraseMessage=linked;
+    phraseMessage["dictionaries"]=QJsonArray{QJsonObject{{"id","links"},{"name","Synthetic English dictionary"},
+        {"format","atok"},{"body","<A href=\"synthetic phrase \">Phrase reference</A>"}}};
+    assert(phrases.message(phraseMessage));
+    auto *phraseBrowser=phrases.findChild<QTextBrowser*>();assert(phraseBrowser);
+    assert(!phraseBrowser->toPlainText().contains("unsupported:"));
+    auto phraseCursor=phraseBrowser->document()->find("Phrase reference");assert(!phraseCursor.isNull());
+    assert(QMetaObject::invokeMethod(phraseBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(phraseCursor.charFormat().anchorHref()))));
+    assert(phraseActions.size()==1);
+    assert(phraseActions[0]["word"].toString()==QStringLiteral("synthetic phrase "));
+    assert(phraseActions[0]["identity"]==phraseMessage["identity"]);
     return 0;
 }

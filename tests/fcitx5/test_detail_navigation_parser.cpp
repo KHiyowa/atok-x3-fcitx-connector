@@ -21,6 +21,8 @@ int main()
     assert(accepts(action(),&decoded)&&decoded.word=="紀　"&&decoded.ordinal==1);
     assert(accepts(action("1","\"\\ud840\\udc00\\u3000\""),&decoded));
     assert(decoded.word=="𠀀　");
+    assert(accepts(action("1","\"synthetic phrase \""),&decoded));
+    assert(decoded.word=="synthetic phrase ");
     assert(!accepts(action("1","\"\\ud840\"")));
     assert(!accepts(action("1","\"\\udc00\"")));
     assert(!accepts(action("1","\"bad\\u0000word\"")));

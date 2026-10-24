@@ -40,6 +40,7 @@ struct DetailNavigationResult {
     // not a miss: the viewer clears its pending action and keeps prior content.
     bool cancel=false;
     std::string id,name,body; // resolved dictionary (format is always atok)
+    std::vector<DictionaryResource> resources;
 };
 
 // Optional, event-loop driven stdin bridge for the standalone detail viewer.

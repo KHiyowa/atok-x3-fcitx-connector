@@ -41,7 +41,9 @@ int main() {
     assert(rejected);
     auto valid=integers({1,1});text(valid,"chosen");put(valid,0);
     assert(decode(encode({DictionariesReply,1,valid},44)).dictionaries.entries.empty());
-    auto bad=integers({2,1});text(bad,"chosen");put(bad,0);assert(rejects(bad));
+    auto enriched=integers({2,1});text(enriched,"chosen");put(enriched,0);
+    assert(decode(encode({DictionariesReply,1,enriched},44)).dictionaries.entries.empty());
+    auto bad=integers({3,1});text(bad,"chosen");put(bad,0);assert(rejects(bad));
     bad=integers({1,0});text(bad,"chosen");put(bad,0);assert(rejects(bad));
     bad=integers({1,1});text(bad,"");put(bad,0);assert(rejects(bad));
     bad=integers({1,1});text(bad,"chosen");put(bad,11);assert(rejects(bad));
@@ -68,9 +70,14 @@ int main() {
     brokenSearch=integers({1,7});text(brokenSearch,"file:/bad");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,"");assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,std::string(257,'x').c_str());assert(rejectSearch(1,brokenSearch));
-    for(auto invalid:{"file:/bad","control\n","back\\slash","space word"}) {
+    for(auto invalid:{"file:/bad","control\n","back\\slash","tab\tword"}) {
         brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,invalid);assert(rejectSearch(1,brokenSearch));
     }
+    auto phraseSearch=integers({1,7});text(phraseSearch,"electronic:0");text(phraseSearch,"synthetic phrase ");
+    assert(!encode({SearchDictionary,1,phraseSearch},50).empty());
+    auto phraseReply=integers({1,7});text(phraseReply,"synthetic phrase ");
+    text(phraseReply,"electronic:1");text(phraseReply,"Synthetic dictionary");text(phraseReply,"body");
+    assert(decode(encode({DictionarySearchReply,1,phraseReply},50)).dictionarySearch.headword.utf8=="synthetic phrase ");
     auto result=integers({1,7});put(result,2);result.insert(result.end(),{0x7d,0x00,0x30,0x00});
     text(result,"electronic:1");text(result,"Resolved dictionary");text(result,"resolved body");
     auto resolved=decode(encode({DictionarySearchReply,1,result},45));

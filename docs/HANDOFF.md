@@ -1,5 +1,74 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-23 京都修正の最終範囲（利用者決定）
+
+- 利用者は音声1件の大容量転送を一旦残件とすることを選択。今回の修正は書式／画像30警告の巻き添え省略解消とSOUND typeの共通構文対応まで。音声の上限・再生は変更せず、京都のSOUND1警告は可視のまま残す。未コミット・未導入。
+- Disassembler結果 `/tmp/opencode/atok-koujien-kyoto-20261023-02/FINDINGS.md` により、音声3621は376704bytes・26segmentsで単独128KiB超と確定。SOUND type属性はnativeが値を解釈せず、wire fmtが権威。free coderでMP3限定値制約を撤回し任意type値を許容、未知の他属性／不正bytes／欠落資源の警告は維持。最終全体試験は `atok-kyoto-parent-type-final-ctest-01.log` へ実行中。
+- 将来の上限／再生方式は利用者から相談あり。まだ実装依頼・上限変更の承認とは扱わない。広辞苑の観測最大MP3は384576bytes、JPEG226221bytesで512KiB/資源が候補だが、他辞典・全資源の上限保証ではない。worker→addonのIPC上限1MiBに加え、bridge/viewerの256KiB JSON／base64等の上限・合算予算も整合させる必要がある。
+- 任意のSOUND type値を許容する最終版の親独立全体CTestは61/61・90.83秒PASS（`/tmp/opencode/atok-kyoto-parent-type-final-ctest-01.log`）。今回の修正は完了、実GUI確認待ち。音声1警告は利用者指定の残件。commit／install／pushなし。
+
+## 2026-10-23 広辞苑「京都」資源一括省略の修正作業中
+
+- 実normal workerの京都Query19 schema2は3回同一・入力不変で本文取得成功、KOUJIEN資源0件。`decoded-resource-cap` により全資源が省略され、EXT30×4／EXT20×1／I1×23／IMG×2の警告。別にSOUND type="MP3"属性も未対応。診断は `/tmp/opencode/atok-koujien-kyoto-20261023-01/FINDINGS.md`。
+- 親は超過binaryで無関係のBASE／EXTを捨てないREDを `test_electronic_collection.c` に追加し、C32 `/tmp/opencode/atok-kyoto-parent-style-retention-red-02.log` でresources==2失敗を確認。01のQt imageでは32bitヘッダ不足でbuildできず、RED根拠は02のみ。
+- free coderへ安全上限を緩めない分割取得・書式保持を委譲。DisassemblerはSOUND typeのnative意味と個別資源サイズを別途調査中。警告の非表示化・上限拡大retryは行わない。実装・試験・実GUIは未完了、commit／install／pushなし。
+- 続報: free coderのbatch最大8キー・同一128KiB capの分割取得実装が到着。query-wide64回・合算96KiB予算を維持。親の実取得 `/tmp/opencode/atok-kyoto-parent-capture-20261023-01/capture/query.json` は3回一致・入力不変でKOUJIEN10資源を取得、SOUND3621は未添付。実資源Qt再描画と親独立試験を実行中。coderが役割を誤解し再帰委譲で停止した初回は未実装、その後coder本人へ委譲済みと明確化して実装再開した。
+- 親独立検証: Qt有効Debug CTest61/61・90.62秒（`/tmp/opencode/atok-kyoto-parent-batch-ctest-01.log`）、full readonly C32（`atok-kyoto-parent-readonly-c32-01.log`）、collection C32／ASan・UBSan・LSan（`atok-kyoto-parent-collection-{c32,asan}-01.log`）PASS。実資源再描画・SOUND解析は引き続き結果待ち。
+- 実資源Qt再描画 `/tmp/opencode/atok-kyoto-batched-render-20261023-01/FINDINGS.md` で京都のEXT/I/IMG警告30件が解消、リンク19件・画像2件、他3タブ警告0を確認。SOUND1件は残る。親RED後free coderが観測済みtype="MP3"を受理する最小修正を追加、資源欠落／不正bytes／未知属性の警告を維持。親の最終全体試験を再実行中、個別音声資源サイズのDisassembler解析待ちで全警告解消とはしない。
+- SOUND type修正後の親最終全体CTestは61/61・90.24秒PASS（`/tmp/opencode/atok-kyoto-parent-final-ctest-01.log`）。未コミット・未導入、Disassemblerの音声資源解析は継続中。
+
+## 2026-10-23 ATOK補助窓3値設定の取得方法調査
+
+- Disassemblerの成果物はGit外 `/tmp/opencode/atok-douon-window-setting-20261023-01/FINDINGS.md`。`[入力・変換] 同音語用例の表示`／`同音語用例の遅延表示` の2つのラベル値で、しない=(しない,しない)、する=(する,しない)、する（自動）=(する,する)。解説表示は別設定。
+- 既存のBasicAux index4 GetProperty `0x04200003`（idle通常roleまたはnative GUI role）を利用できる見込み。既存matrixは各keyの保存・再読・worker再起動後の保持を確認しているが、3値組合せの動的試験・欠落値のGUI既定・実入力への効果は未確認。今回の解析では製品実行なし。設定連動の実装はまだ行っていない。
+- 利用者は `ebfd576` のEnd即時表示修正を実環境で確認済み。新たな依頼の広辞苑「京都」Unsupported多発を、free coderで実本文・資源の取得から調査中。既存D AGENTS.md・swapは維持する。
+
+## 2026-10-23 詳細窓の初回表示前Endを即時表示要求へ
+
+- 候補窓が表示中で、選択候補のmetadataに用例または電子辞典がある場合、初回表示前のEndで既存の詳細取得を即時化する。進行中のEnsureは完了を待ち、その後も1500msへ戻さない。表示済みEndは従来どおり次タブへ進む。
+- Endのpress/release転送、通常の自動初回1500ms、候補／世代／lifecycle stale guardを維持。候補窓非表示時の挙動、ATOK 3値設定との連動、音声は対象外。
+- Docker Debug full CTestは50/50 PASS（`/tmp/opencode/atok-end-immediate-final-ctest.log`）。同音語のみ・辞典＋同音語の初回End即時回帰を含む。実Wayland／KWin／XWayland GUIは未確認。
+- 親の独立再buildではQt viewerを有効化し61/61・90.01秒PASS（`/tmp/opencode/atok-end-parent-final-ctest-01.log`）。Ensureを250ms遅延させた間のEnd再押下で、Ensure／本文／辞典要求が各1回であることと初回next未送信も確認。ATOK表示設定の取得方法はDisassemblerが調査中で、設定連動は未実装。
+- commit／install／pushなし。作業開始時からの `D AGENTS.md` と `docs/.gui-trial.md.swp` は維持。
+
+## 2026-10-23 英和tailのA警告（修正・実本文比較完了、実GUI未確認）
+
+- 実本文確認完了: free版coderのコンテキスト上限で新規セッションへ引き継いだ後、GENIUSEJのtailに空白を含む6つのA参照があると確認。現在ソースを親が再buildして保存済み実本文に適用し、内部リンク10件・Aおよび閉じAの警告0を確認（`/tmp/opencode/atok-tail-parent-actual-render-20261023-02.log`）。本文全体にはIMG1件・SOUND4件の警告が残り、全警告解消ではない。本文取得probeは状態不変・readonly書込0を記録した後、終了時dlcloseで異常終了しており、公開worker経由の検索・実GUI受入は未確認。詳細はREPORT末尾。未コミット・未導入。
+- 続報: 内部検索語のASCII空白をmodel／viewer／bridge／engine／protocol／workerの全経路で保持する修正済み。親独立の全体CTestは64/64・91.30秒（`/tmp/opencode/atok-tail-parent-ctest-final-20261023-01.log`）、full readonly C32・collection ASan/UBSan・LSan・Python220件2skipもPASS。親通常workerは `/tmp/opencode/atok-tail-parent-worker-20261023-01/atok-worker`。実tailの本文照合は継続中で、報告された警告の解消はまだ未確認。未コミット・未導入。
+- 起点は追加辞典対応をコミット済みの `b54f827`。利用者がGENIUSEJのtailでA警告を報告。実本文の取得・照合はfree版coderで進行中。既存のAGENTS削除・swapは維持する。
+- 親の合成回帰で、辞典内Aの英語複合語と末尾ASCII空白をURL同様に拒否することを再現。model修正後の親ASan/UBSan・LSanはPASS（`/tmp/opencode/atok-tail-parent-model-asan-20261023-01.log`）。Qtのクリック経路にも同じ拒否が残り、恒久fixtureでREDとなったためviewer修正を同じfree版coderへ委譲中。実tailの警告解消と合成試験の成功は区別する。
+- 音声再生は実現見込みを説明したのみで、今回の実装対象には含めない。現状は検証済みMP3／WAVの表示まで。Qt開発イメージにはQt6Multimediaがなく、再生対応時にはDocker依存追加・明示クリックの再生設計・実デスクトップ手動確認が必要。ホストへの導入・設定変更・音声アクセスは行っていない。
+
+## 2026-10-23 追加辞典の書式終端・タブ設定順（自動試験完了、未コミット）
+
+- 最終更新: 以下の途中記録より本項を優先。SOUND source収集漏れ、ID3付きMP3／WAVの音声表示、px・空値・BASE単位flag継承、IMG type／fold配置は修正済み。最終workerは `/tmp/opencode/atok-extra-responses-20261023-01/parent-sound-worker-01/atok-worker`。親full readonly C32・collection ASan/UBSan・LSan・Python220件2skip（20.534秒）PASS。最終Qt `parent-real-values-fold-final-03.log` は津／花各6辞典の全タブ警告0、日国の326×300図版、新明解の音声indicatorを確認。追加5辞典全256 EXT＋BASE／Iの定義を使った合成描画も警告0。英和の実headword本文と実Wayland／XWayland受入は未確認。turn=true・純正の細かな図版margin・音声再生は未対応／未確定として残す。コピー禁止と未知タグ警告は維持し、commit／push／導入は未実施。最終全体CTest `parent-fold-unit-ctest-final-01.log` は64/64・90.99秒PASS。既存井筒図版の再描画も `parent-igeta-regression-final-03.log` でPASS。
+- 続報: 追加辞典のpx／空値／BASE継承とID3付きMP3・WAVの音声表示をmodelへ実装。音声再生・外部コマンド起動は追加しない。未知属性・不正値の警告、画像copycontrolは維持。新native_values／sound fixtureを含む `parent-values-sound-ctest-01.log` は64/64・90.68秒、5つのモデルfixtureの親ASan/UBSan・LSanもPASS。workerのSOUND source収集漏れの修正・実辞書最終描画は進行中。mixed-frame疑惑はprobe抽出ファイルの別path試験による上書きと判明し、production codecの変更は不要。裸font-sizeをptとした過去の描画説明は撤回し、単位flagの継承条件を追加解析中。詳細はREPORT末尾。
+- `6ec7798` 後の追修正。MYPAEDIAの正常なBASE定義末尾 `>` を拒否する問題をBASE／EXT／I1〜I3で修正。styleの許可表・未知タグ警告は維持する。親の実LE＋最新Qt描画で「津」の4辞典を確認し、MYPAEDIAは20pt・警告0。
+- タブ順は一時的なLE通知順ではなく、現storeの保存済み日本語・英語各30枠の数値順に一意のbasenameで対応付ける。同名basenameの異なるpathは曖昧として未対応付け、未登録辞典はLE順で末尾へ。設定不正／読取不能時はLE順へ戻る。設定によるprovider有効化はせず、本文IDとリンクpath対応も同じ順序へそろえる。
+- 親独立worker `/tmp/opencode/atok-mypaedia-order-20261023-01/parent-order-worker-01/atok-worker`。`parent-order-green-01/` は「津」8回連続で単漢字→駅名→広辞苑→MYPAEDIA、入力不変をPASS。`parent-order-navigation-green-02/` は2回収集後の駅名リンクが同じID・辞典へ解決してPASS。同応答の最新Qt描画も4辞典警告0。
+- `parent-order-backend-01.log` はfull readonly C32、新しい数値slot／重複／Unicode／不正設定／権限拒否fixture、ASan/UBSan・LSan、Python220件2skipをPASS。collection sanitizerも `parent-order-collection-asan-01.log` でPASS。最新全体CTestは62/62・89.88秒（`parent-order-ctest-01.log`）。
+- SINMEIKAI／GENIUSJE／NIKKOKU／GENIUSEJのEXT・SOUNDはdisassemblerで解析中。全辞典対応完了とはしない。実Wayland／XWayland確認・ホスト導入・commit/pushは未実施。製品資産・本文・設定はGit外、既存AGENTS削除・swapは維持。詳細はREPORT末尾。
+
+## 2026-10-23 先頭以外の候補で電子辞典本文が出ない問題
+
+- マークアップ対応は `44767f8` でコミット済み。利用者は図版表示を確認したが、柘・大勝・大正の本文欠落を報告。これらは誤マークではなく、hostのrawdic認可がordinal=1固定で、書式付きschema2だけ失敗する不具合だった。
+- `src/host/le_host.c` の認可へ現在ordinalを渡す最小修正と、`test_rawdic_host.c` のordinal3／次ページ14・不正状態拒否の回帰を追加。期待ordinal、focus／page、readonly、応答照合の安全検査は維持。今回の追修正は未コミット・未導入・未push。
+- 親の独立workerは `/tmp/opencode/atok-markup-20261022-01/parent-marker-worker-20261023-01/atok-worker`。`parent-marker-backend-20261023-01.log` はfull readonly C32、host ASan/UBSan・LSan、Python220件2skipをPASS。`parent-marker-fixed-{tsuge,win,era,tsu,target}-20261023-01/` は実LEでschema2→1→2の本文一致・入力不変と、隔離Qtの全タブ描画・警告0をPASS。大正の駅名本文649 UTF-16 units・赤字16ptを確認。実Wayland／XWaylandの確認は利用者手動で別途必要。詳細はREPORT末尾。
+- 最終全体CTest `parent-marker-ctest-20261023-01.log` は62/62・90.84秒PASS。
+
+## 2026-10-22 辞典マークアップの共通描画（作業中・未コミット）
+
+2026-10-23更新: 以下の途中記録よりこの更新を優先。共通書式・画像・図版・表・KWIC・DLU字下げは実装済み。最終レビューのreply解放中COMMIT漏れもcoder修正済みで、親 `parent-cleanup-backend-20261023-01.log` のfull C32／64bit ASan・UBSan・LSan／Python220件2skipがPASS。修正後workerは `parent-worker-cleanup-20261023-01/atok-worker`。実LE再試験 `parent-cleanup-real-{tsu,igeta}-20261023-01/` とQt再描画もPASS（48pt、赤字16pt、514×158図版、対象警告0）。最新全体CTest `parent-cleanup-ctest-20261023-01.log` は62/62・91.24秒PASS。fold/turn/vsourceの視覚効果など未確定項目は解析レポート参照。未知タグ警告は維持し、実デスクトップ受入・導入・commit/pushは未実施。
+
+- 利用者の `img/駅名.png`・`単漢字.png`・`広辞苑.png`・`広辞苑_現状実装.png` が起点。辞書名別の例外ではなく、LEの書式定義・埋め込み資源を読み共通描画する。**デバッグ中の未対応警告は残す**。先行の警告抑制案は利用者指示で撤回済み。
+- HEADは `9da1318` のまま。codec・host・worker・protocol・bridge・model・viewerと回帰試験に未コミット変更あり。既存 `D AGENTS.md`／swapは今回対象外。製品本文・画像・参考画像・同梱sourceはGitに入れない。
+- 解析は `.../atok-markup-20261022-01/analysis-{01,02-rawdic,03-layout}/FINDINGS.md`。rawdic要求は **type/keyの2整数組**、応答seqは0固定、CMWは15bit/unitの非圧縮搬送符号。前段の3整数組・16bit長さ式は誤りとしてREPORTで訂正。EXTの意味は辞書内の定義で異なり、番号別の太字／色hardcodeは不可。
+- schema2の本文／検索応答へ、pathを公開せずentry単位の書式・画像を添付する。schema1は保持。hostはindex1の固定rawdic読み取りfamilyだけを検証後に通し、workerはコピー済みmetadata path・応答相関・状態不変・FOP書込拒否を検査する。codecのlimitは破損と区別し、上限を広げる再decodeはしない。bridgeはframe超過時、本文／styleを保持しbinary添付だけ省略。欠落はviewerの代替文字＋可視警告で分かる。
+- 親の実LE＋隔離Qt確認で津の駅名赤字16pt、単漢字48pt、広辞苑の埋め込みGIFが描画できた。`parent-real-tsu-04/`・`parent-real-igeta-02/` のresult／render-result／tab画像。井桁→井筒の図版は `parent-real-igeta-navigation-04/` でGIF8493 bytes取得まで成功、copycontrol属性の描画・clipboard制御を実装中。これを図版表示完了とはしない。
+- copycontrol・表／入れ子表・HR・SOUND icon・KWIC（表示本文とコピーsubst）・EXT状態（openでOR、closeでBASE）は実装・対象fixtureで確認中。親がKWICのblock終端／EOF／同一表示文字の別subst／本文と内部markerの衝突もRED化し修正した。backendの合成EXT定義／signed画像ID収集は親C32・ASan確認済み。最後のindent換算と表セル内のローカルstyle文脈を修正してから全体最終試験へ進む（model fileの同時編集はしない）。
+- **indent訂正**: `analysis-04-indent/FINDINGS.md` により「裸整数=u16なのでpx」は誤りと確定。native消費側はDLU値にGetDialogBaseUnits().LOWORDを乗じ、このX11版は定数8。従ってI1=2→16px、I2=4→32px、I3=6→48px。未定義時は32/64/96px、多ビット同時は0px。親RED `test_detail_indent.cpp` はこの換算・全行margin・多重scopeを検証する。n<=256はnative由来ではなく、正の257等も有効。以前のREPORT中のpx直用は時点別記録で、後段の訂正を優先する。
+- artifact rootは `/tmp/opencode/atok-markup-20261022-01/`。tmp満杯に対し完了済analysis02を `investigation/evidence/atok-markup-20261022-01/` へ移動、元pathはsymlink維持。親persistent Qt buildは同evidence配下 `parent-build-03/`。既存試験は前段57/57・Python220件2skip PASSだが、その後の新layout/copycontrol REDはまだ未解決。最新の親backend full C32は `parent-readonly-rich-04.log`、collection／host／codec ASan・UBSan・LSanは `parent-rich-backend-asan-04.log` がPASS。実Wayland／XWayland受入・ホスト導入・commit/pushは未実施。
+
 ## 2026-10-22 追加電子辞典の汎用読み取り修正（広辞苑・隔離GUI成功）
 
 - `KOUJIEN.DRT` の「広辞苑 第六版」をprivate Xvfbの「電子辞典検索→ファイルから追加」で登録し、日本語／英語の有効化、保存、設定画面の再表示とON読み戻し、井桁の本文636 UTF-16 units取得を親独立確認。入力不変・製品3資産hash不変。最新証跡は `/tmp/opencode/atok-koujien-fix-20261022-01/parent-gui-final-05/`（04もPASS）。最終workerは `parent-worker-final-02/atok-worker`、sha256 `dd871a7e1a2173c134275751a8dff68d4f32936bb7724810c4039c641fa355d9`。実Wayland／XWaylandでの利用者受入やホスト導入とは区別する。

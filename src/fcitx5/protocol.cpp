@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include <stdexcept>
 #include <unordered_set>
+#include <set>
 
 namespace atok {
 uint32_t u32(const uint8_t *p) {
@@ -18,7 +19,7 @@ namespace {
 // Internal-link words are a single visible word: no ASCII space/control and no
 // path/markup delimiter. U+3000 is data (field padding), so it must survive.
 bool dictionary_word_unit(uint32_t cp) {
-    return cp>0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
+    return cp>=0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
 }
 // Only the canonical electronic:N ids (N = single digit 0..9) cross this wire.
 bool dictionary_source_id(const std::string &value) {
@@ -79,7 +80,7 @@ Bytes encode(const Request &r, uint32_t id) {
         const auto source=in.text();
         uint32_t units=0;
         (void)in.text(&units,dictionary_word_unit);
-        if (schema!=1 || ordinal<1 || ordinal>65535 || in.pos!=r.payload.size() ||
+        if ((schema!=1&&schema!=2) || ordinal<1 || ordinal>65535 || in.pos!=r.payload.size() ||
             !dictionary_source_id(source.utf8) || units<1 || units>256)
             throw std::runtime_error("invalid search request");
     }
@@ -185,7 +186,7 @@ Reply decode(const Bytes &frame) {
     case DictionariesReply: {
         const auto schema=in.word();
         r.dictionaries.ordinal=in.word();
-        if (schema!=1 || !r.dictionaries.ordinal || r.dictionaries.ordinal>65535)
+        if ((schema!=1&&schema!=2) || !r.dictionaries.ordinal || r.dictionaries.ordinal>65535)
             throw std::runtime_error("invalid dictionaries header");
         r.dictionaries.title=in.text();
         if (r.dictionaries.title.utf8.empty()) throw std::runtime_error("empty dictionaries title");
@@ -198,6 +199,22 @@ Reply decode(const Bytes &frame) {
             if (entry.id.utf8.empty() || entry.name.utf8.empty() || entry.body.utf8.empty() ||
                 !ids.insert(entry.id.utf8).second)
                 throw std::runtime_error("invalid dictionary entry");
+            if(schema==2) {
+                const auto rc=in.word(); if(in.pos>frame.size() || rc>(frame.size()-in.pos)/20) throw std::runtime_error("too many dictionary resources");
+                std::set<std::pair<uint32_t,uint32_t>> keys;
+                for(uint32_t j=0;j<rc;++j) {
+                    DictionaryResource x; x.type=in.word();x.key=in.word();x.format=in.word();
+                    if(!((x.type==1&&x.key<=255)||(x.type==2&&x.key>=1&&x.key<=3)||(x.type==3)||(x.type==4&&x.key==0)) || !keys.emplace(x.type,x.key).second) throw std::runtime_error("invalid dictionary resource key");
+                    x.text=in.text(); const auto n=in.word();
+                    if(in.pos>frame.size() || n>frame.size()-in.pos) throw std::runtime_error("invalid dictionary resource blob");
+                    x.data.assign(frame.begin()+in.pos,frame.begin()+in.pos+n); in.pos+=n;
+                    const bool textResource=x.type==1 || x.type==2 || x.type==4;
+                    if((textResource && (x.format!=0 || !x.data.empty())) ||
+                       (x.type==3 && (!x.text.utf8.empty() || (x.format==0 && !x.data.empty()))))
+                        throw std::runtime_error("invalid dictionary resource format");
+                    entry.resources.push_back(std::move(x));
+                }
+            }
             r.dictionaries.entries.push_back(std::move(entry));
         }
         break;
@@ -205,7 +222,7 @@ Reply decode(const Bytes &frame) {
     case DictionarySearchReply: {
         const auto schema=in.word();
         r.dictionarySearch.ordinal=in.word();
-        if (schema!=1 || !r.dictionarySearch.ordinal || r.dictionarySearch.ordinal>65535)
+        if ((schema!=1 && schema!=2) || !r.dictionarySearch.ordinal || r.dictionarySearch.ordinal>65535)
             throw std::runtime_error("invalid search reply header");
         uint32_t headwordUnits=0;
         r.dictionarySearch.headword=in.text(&headwordUnits,dictionary_word_unit);
@@ -222,6 +239,11 @@ Reply decode(const Bytes &frame) {
         if (!empty && !full) throw std::runtime_error("incomplete search entry");
         if (full && !dictionary_source_id(entry.id.utf8))
             throw std::runtime_error("invalid search dictionary id");
+        if(schema==2) {
+            const auto count=in.word(); if(in.pos>frame.size() || count>(frame.size()-in.pos)/20) throw std::runtime_error("too many dictionary resources");
+            std::set<std::pair<uint32_t,uint32_t>> keys;
+            for(uint32_t j=0;j<count;++j) { DictionaryResource x; x.type=in.word();x.key=in.word();x.format=in.word(); if(!((x.type==1&&x.key<=255)||(x.type==2&&x.key>=1&&x.key<=3)||(x.type==3)||(x.type==4&&x.key==0))||!keys.emplace(x.type,x.key).second)throw std::runtime_error("invalid dictionary resource key"); x.text=in.text();auto n=in.word();if(in.pos>frame.size()||n>frame.size()-in.pos)throw std::runtime_error("invalid dictionary resource blob");x.data.assign(frame.begin()+in.pos,frame.begin()+in.pos+n);in.pos+=n;const bool textResource=x.type==1||x.type==2||x.type==4;if((textResource&&(x.format!=0||!x.data.empty()))||(x.type==3&&(!x.text.utf8.empty()||(x.format==0&&!x.data.empty()))))throw std::runtime_error("invalid dictionary resource format");entry.resources.push_back(std::move(x)); }
+        }
         break;
     }
     default: throw std::runtime_error("unknown reply");

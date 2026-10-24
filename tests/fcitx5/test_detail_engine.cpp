@@ -13,6 +13,13 @@ static void utf16Text(Bytes &out,const std::u16string &s)
     put(out,s.size());
     for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
 }
+static void syntheticResources(Bytes &out,bool image,bool large=false)
+{
+    put(out,1);put(out,image?3:1);put(out,image?99:10);put(out,image?1:0);
+    asciiText(out,image?"":"<EXT0A color=blue />");put(out,image?(large?98304:6):0);
+    if(image)for(unsigned char c:std::string("GIF89a"))out.push_back(c);
+    if(image&&large)out.insert(out.end(),98304-6,0);
+}
 static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
@@ -54,7 +61,7 @@ static int helperCapture()
                 identity.replace(id,24,"\"dictionaryId\":\"electronic:0\"");
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
                     json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"fixture-1\","+
-                    identity+",\"word\":\"紀　\"}";
+                    identity+",\"word\":\"紀　 \"}";
                 auto obsolete=action;auto ordinal=obsolete.find("\"ordinal\":1");
                 check(ordinal!=std::string::npos,"helper selected ordinal");
                 obsolete.replace(ordinal,11,"\"ordinal\":2");
@@ -84,7 +91,9 @@ int main(int argc, char **argv)
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
-    const bool dictionaryMode = navigationMode || (argc > 1 && std::string(argv[1]) == "--dictionaries");
+    const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
+    const bool endImmediate=argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym");
+    const bool dictionaryMode = resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
@@ -93,10 +102,11 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,
+        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
+            unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -120,6 +130,7 @@ int main(int argc, char **argv)
                     } else shown = true;
                 }
                 if (type == GetDetail) {
+                    if(endImmediate) check(++detailCount==1,"repeated opening End must not duplicate detail reads");
                     check(!configuredOff,"disabled installed detail feature must not query worker");
                     if(stale && inputCount==1) {
                         char signal='1';
@@ -146,30 +157,43 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
-                    auto b=integers({1,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
+                    if(endImmediate) check(++dictionaryCount==1,"repeated opening End must not duplicate dictionary queries");
+                    check(u32(q.data()+20)==2,"rich dictionary request schema");
+                    auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
-                        utf16Text(b,u"dictionary-body-A<A href=\"紀　\">reference</A>");
-                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");asciiText(b,"dictionary-body-B");
+                        std::u16string first=u"dictionary-body-A<A href=\"紀　 \">reference</A>";
+                        if(resourceBudgetMode)first+=std::u16string(30000,u'字');
+                        utf16Text(b,first);
+                        syntheticResources(b,false);
+                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
+                        if(resourceBudgetMode)utf16Text(b,u"dictionary-body-B"+std::u16string(30000,u'字'));
+                        else asciiText(b,"dictionary-body-B");
+                        syntheticResources(b,true,resourceBudgetMode);
                     }
                     writeBytes(fd,response(q,108,b));
                 }
                 if(type==QueryDictionaryAvailability) {
-                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:0u)));
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:endImmediate?1u:0u)));
                     writeBytes(fd,response(q,Done,integers({0})));
                     continue;
                 }
+                if(type==EnsureDetail && endImmediate) {
+                    check(++ensureCount==1,"repeated opening End must not duplicate ensure");
+                    usleep(250000);
+                }
                 if(type==21) {
                     check(navigationMode,"search only after explicit helper action");
-                    auto expected=integers({1,1});asciiText(expected,"electronic:0");
-                    put(expected,2);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00});
+                    auto expected=integers({2,1});asciiText(expected,"electronic:0");
+                    put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
                     check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
                     if(navigationStale) {
                         char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
                     }
-                    auto b=integers({1,1});put(b,2);b.insert(b.end(),{0x7d,0x00,0x30,0x00});asciiText(b,"electronic:1");
+                    auto b=integers({2,1});put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});asciiText(b,"electronic:1");
                     asciiText(b,"Dictionary B");asciiText(b,"navigation-resolved-body");
+                    syntheticResources(b,true);
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
@@ -222,6 +246,7 @@ int main(int argc, char **argv)
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
             bool outsideEndSent=false;
+            bool openingEndRepeated=false;
             std::string retainedFrames;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
@@ -274,12 +299,32 @@ int main(int argc, char **argv)
                                 engine.keyEvent(entry,release);check(release.accepted(),"queued key release accepted");
                             }
                             stage=1; ready=now;
-                        } else if (stage==1) {
-                            std::ifstream input(capture,std::ios::binary);
-                            std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                         } else if (stage==1) {
+                             std::ifstream input(capture,std::ios::binary);
+                             std::string bytes((std::istreambuf_iterator<char>(input)),{});
+                             if(endImmediate && !injected && now-ready>100000 && ic.inputPanel().candidateList()) {
+                                 check(bytes.find("detail-only")==std::string::npos,"End exercised before automatic display");
+                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                 engine.keyEvent(entry,end);check(end.accepted(),"End requests initial detail immediately");
+                                 fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
+                                 engine.keyEvent(entry,release);check(release.accepted(),"initial End release consumed");
+                                 injected=true;
+                             }
+                             if(endImmediate && injected && !openingEndRepeated && now-ready>200000) {
+                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                 engine.keyEvent(entry,end);check(end.accepted(),"End during ensure consumed");
+                                 fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,323);
+                                 engine.keyEvent(entry,release);check(release.accepted(),"repeated opening End release consumed");
+                                 openingEndRepeated=true;
+                             }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
                               bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
                                   (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                             if(dictionaryMode&&displayed){
+                                 check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
+                                 if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
+                                 else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
+                             }
                              if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
                              if(navigationStale) {
                                  check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
@@ -292,14 +337,19 @@ int main(int argc, char **argv)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\""+
                                       std::string(stale ? "detail-only-new" : "detail-only <not-html>")+"\"}")!=std::string::npos,
                                       "homonym group survives dictionary-query fallback");
-                            if (!unsupported && !crash && !configuredOff && !displayed) {
-                                check(now-ready<(stale ? 4500000 : 2500000),"no structured detail delivered to helper");
+                             if (!unsupported && !crash && !configuredOff && !displayed) {
+                                 check(now-ready<(endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
                             } else if (now-ready>100000) {
+                                if(endImmediate) {
+                                    check(openingEndRepeated,"exercise End during delayed ensure");
+                                    check(bytes.find("\"action\":\"next\"")==std::string::npos,"opening End must not skip first tab");
+                                }
                                 check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
                                    check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
-                                        (dictionaryMode ? "ordinary-short-comment ▶＞" : "ordinary-short-comment"),
-                                        "existing candidate comment preserved");
+                                         (dictionaryMode ? "ordinary-short-comment ▶＞" :
+                                          endImmediate ? "ordinary-short-comment ▶" : "ordinary-short-comment"),
+                                         "existing candidate comment preserved");
                                   if(lifetime) {
                                      retainedFrames=bytes;
                                      fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));

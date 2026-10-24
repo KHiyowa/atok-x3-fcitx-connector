@@ -184,6 +184,7 @@ private:
     // of losing the description or refreshing an older snapshot.
     std::unique_ptr<fcitx::EventSourceTime> detailQueryTimer_;
     bool detailQueryPending_=false;
+    bool detailImmediateRequested_=false;
     uint64_t detailPendingEpoch_=0;
     uint32_t detailPendingSession_=0;
     uint32_t detailPendingOrdinal_=0;

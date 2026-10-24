@@ -9,12 +9,16 @@ using namespace atok::detail;
 int main()
 {
     // Synthetic data only: product descriptions must remain outside Git.
-    auto r = renderMarkup("<EXT01>見出し</EXT01>\n<I1>読み　よみ</I1>\n<KWIC>字</KWIC>");
+    const std::vector<MarkupResource> definitions={
+        {1,1,0,"<EXT01 font-weight=bold />",{}},{1,2,0,"",{}},
+        {2,1,0,"<I1 text-indent=1 />",{}},{2,2,0,"<I2 text-indent=2 />",{}}};
+    auto r = renderMarkup("<EXT01>見出し</EXT01>\n<I1>読み　よみ</I1>\n<KWIC>字</KWIC>",definitions);
     assert(r.html.find("見出し") != std::string::npos);
     assert(r.html.find("読み　よみ") != std::string::npos);
     assert(r.html.find("<EXT01>") == std::string::npos);
     assert(r.html.find("<I1>") == std::string::npos);
-    assert(r.html.find("<strong>字</strong>") != std::string::npos);
+    assert(r.html.find("字") != std::string::npos);
+    assert(r.html.find("<strong>字</strong>") == std::string::npos);
     assert(r.html.find("white-space: pre-wrap") != std::string::npos);
     auto links = renderMarkup("<URL href=\"https://example.invalid/map?q=x&amp;y=z\">地図</URL> <A href=\"架空線　\">路線</A>");
     assert(links.links.size() == 2);
@@ -35,6 +39,21 @@ int main()
     auto unknown = renderMarkup("before<UNKNOWN>keep me</UNKNOWN>after");
     assert(unknown.unsupported);
     assert(unknown.html.find("keep me") != std::string::npos);
+    // During markup implementation, unsupported presentation must stay visible
+    // so missing formatting cannot silently pass acceptance.
+    assert(unknown.html.find("[unsupported: UNKNOWN]") != std::string::npos);
+    assert(unknown.html.find("[unsupported: /UNKNOWN]") != std::string::npos);
+    auto future = renderMarkup("<CONTENTS><FUTURE appearance=\"not HTML\">before"
+        "<KWIC>important</KWIC>after</FUTURE><KWIC>next</KWIC></CONTENTS>");
+    assert(future.unsupported);
+    assert(future.html.find("[unsupported: FUTURE]") != std::string::npos);
+    assert(future.html.find("[unsupported: /FUTURE]") != std::string::npos);
+    assert(future.html.find("important") != std::string::npos);
+    assert(future.html.find("next") != std::string::npos);
+    assert(future.html.find("<strong>") == std::string::npos);
+    assert(future.html.find("appearance=") == std::string::npos);
+    assert(future.html.find("before") < future.html.find("important"));
+    assert(future.html.find("important") < future.html.find("after"));
     auto entities = renderMarkup("&lt;script&gt;&amp; \"quoted\"\n　spaces");
     assert(entities.html.find("<script>") == std::string::npos);
     assert(entities.html.find("&lt;script&gt;") != std::string::npos);
@@ -49,7 +68,7 @@ int main()
     // Entry containers are structure, not visible unsupported-tag messages.
     auto contents=renderMarkup("<CONTENTS><EXT01>Synthetic first entry</EXT01>"
         "<URL href=\"https://example.invalid/map\">Map</URL></CONTENTS>"
-        "<CONTENTS><EXT01>Synthetic second entry</EXT01>second body</CONTENTS>");
+        "<CONTENTS><EXT01>Synthetic second entry</EXT01>second body</CONTENTS>",definitions);
     assert(!contents.unsupported);
     assert(contents.html.find("unsupported: CONTENTS")==std::string::npos);
     assert(contents.html.find("unsupported: /CONTENTS")==std::string::npos);
@@ -57,7 +76,7 @@ int main()
     assert(contents.links.size()==1&&contents.links[0].kind==LinkKind::External);
     assert(renderMarkup("<CONTENTS>unclosed").unsupported);
     auto records=renderMarkup("<CONTENTS>first line\n<I2><A href=\"合成線　\">Railway</A></I2>"
-        "</CONTENTS><CONTENTS>second line</CONTENTS>");
+        "</CONTENTS><CONTENTS>second line</CONTENTS>",definitions);
     assert(!records.unsupported);
     assert(records.html.find("first line\n")!=std::string::npos);
     assert(records.html.find("</div><div",records.html.find("Railway"))!=std::string::npos);
@@ -67,7 +86,7 @@ int main()
     assert(renderMarkup("<CONTENTS><I1>text</CONTENTS></I1>").unsupported);
     // Variant references are dictionary anchors nested inside KWIC, not
     // actionable homonym IDs or arbitrary markup in plain-text sections.
-    auto variant=renderMarkup("<EXT02><KWIC><A href=\"齋\">齋</A></KWIC></EXT02>");
+    auto variant=renderMarkup("<EXT02><KWIC><A href=\"齋\">齋</A></KWIC></EXT02>",definitions);
     assert(!variant.unsupported&&variant.links.size()==1);
     assert(variant.links[0].kind==LinkKind::Dictionary&&variant.links[0].target=="齋");
 

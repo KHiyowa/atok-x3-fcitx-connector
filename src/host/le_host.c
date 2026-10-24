@@ -297,10 +297,38 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **reply)
 {
     host_session *s=host_find(id);
-    if (!s || (index!=4 && index!=5) || integer_count<1 || integer_count>4096 ||
+    if (!s || (index!=1 && index!=4 && index!=5) || integer_count<1 || integer_count>4096 ||
         string_count<0 || string_count>4096 || !integers ||
         (string_count && !strings) || !reply) return -1;
-    IMAuxDrawCallbackStruct aux={index==5 ? "jp.co.justsystem.atokx3.DicUTAux" : "jp.co.justsystem.atokx3.PropertyAux",index,
+    if (index==1) {
+        host_session *authorized=NULL;
+        /* Authorize against the current candidate, not the first candidate.
+           basic_dictionary_session() still enforces focused/visible and the
+           valid 1..65535 ordinal/page relationship. */
+        if (basic_dictionary_session(id,(uint32_t)s->ui.ordinal,&authorized)<0 || authorized!=s ||
+            integer_count<7 || integers[0]!=integer_count || integers[1]!=string_count ||
+            (uint32_t)integers[2]!=0x8c200011u || !integers[3] || integers[4]<1 ||
+            integers[4]>(4096-5)/2 || integer_count!=5+2*integers[4] ||
+            string_count!=1 || !strings || strings[0].encoding!=UTF16_CODESET ||
+            strings[0].char_length<1 || strings[0].char_length>32768 ||
+            !strings[0].text.utf_chars) return -1;
+        unsigned path_length=(unsigned)strings[0].char_length;
+        for (unsigned i=0;i<path_length;++i) {
+            UTFCHAR c=strings[0].text.utf_chars[i];
+            if (!c || (c>=0xdc00 && c<=0xdfff)) return -1;
+            if (c>=0xd800 && c<=0xdbff) {
+                if (++i>=path_length || strings[0].text.utf_chars[i]<0xdc00 ||
+                    strings[0].text.utf_chars[i]>0xdfff) return -1;
+            }
+        }
+        for (int i=0;i<integers[4];++i) {
+            uint32_t type=(uint32_t)integers[5+2*i], key=(uint32_t)integers[6+2*i];
+            if ((type==1 && key>255) || (type==2 && (key<1 || key>3)) ||
+                (type!=1 && type!=2 && type!=3 && type!=4) || (type==4 && key!=0)) return -1;
+        }
+    }
+    IMAuxDrawCallbackStruct aux={index==5 ? "jp.co.justsystem.atokx3.DicUTAux" :
+        index==1 ? "jp.co.justsystem.atokx3.BasicAux" : "jp.co.justsystem.atokx3.PropertyAux",index,
         integer_count,(int *)integers,string_count,strings};
     IMInputEvent event={0};
     event.auxget.type=IM_EventAuxGet; event.auxget.fromaux=&aux; event.auxget.toaux=NULL;
