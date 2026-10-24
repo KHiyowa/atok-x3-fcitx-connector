@@ -1,0 +1,309 @@
+ATOK detail component=lifecycle name=activate event=4106 session=0 tracked=0 focus=1 active=0 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=cursor event=sample reason=activate frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=0 snapshot_visible=0 time_us=23484835889
+ATOK detail component=settings event=refresh reason=none session=2 request=0 generation=4 epoch=3 active=1 focus=1 busy=1 created=0 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=settings_changed kind=-1 request=0 session=2 generation=35 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23484835915
+ATOK detail component=settings event=probe_queued reason=ok session=2 request=0 generation=5 epoch=3 active=1 focus=1 busy=1 created=0 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=36 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23484870438
+ATOK detail component=settings event=probe_done reason=ok session=2 request=0 generation=5 epoch=3 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=query_queued reason=ok session=2 request=0 generation=5 epoch=3 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=helper reason=helper_started kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23484872007
+ATOK detail component=settings event=query_done reason=ok session=2 request=48 generation=5 epoch=3 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=1 detail_ready=1 helper_available=1 deferred_keys=0
+ATOK detail component=viewer event=startup backend=layer layer_protocol=1 layer_shell=1
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=viewer event=placement status=adjacent reason=lease backend=layer source=kwin window_id=1 candidate_x=582.0 candidate_y=627.0 candidate_width=48.0 candidate_height=34.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=638.0 margin_y=627.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=37 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23485116793
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=38 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23486175011
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=39 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23486771715
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=40 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23486899553
+ATOK detail component=lifecycle name=deactivate event=4106 session=2 tracked=1 focus=1 active=1 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=2 generation=41 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23487192713
+ATOK detail component=engine event=hide reason=feature_off kind=-1 request=0 session=2 generation=42 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23487192731
+ATOK detail component=lifecycle name=activate event=4106 session=2 tracked=1 focus=1 active=0 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=cursor event=sample reason=activate frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=0 snapshot_visible=0 time_us=23487363820
+ATOK detail component=settings event=refresh reason=none session=2 request=0 generation=6 epoch=4 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=settings_changed kind=-1 request=0 session=2 generation=43 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23487363853
+ATOK detail component=settings event=probe_queued reason=ok session=2 request=0 generation=7 epoch=4 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=44 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23487367524
+ATOK detail component=settings event=probe_done reason=ok session=2 request=0 generation=7 epoch=4 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=query_queued reason=ok session=2 request=0 generation=7 epoch=4 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=helper reason=helper_started kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23487369168
+ATOK detail component=settings event=query_done reason=ok session=2 request=56 generation=7 epoch=4 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=1 detail_ready=1 helper_available=1 deferred_keys=0
+ATOK detail component=viewer event=startup backend=layer layer_protocol=1 layer_shell=1
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=viewer event=placement status=adjacent reason=lease backend=layer source=kwin window_id=1 candidate_x=582.0 candidate_y=627.0 candidate_width=48.0 candidate_height=34.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=638.0 margin_y=627.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=45 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23487892586
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=46 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23488279892
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=47 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23488315505
+ATOK detail component=lifecycle name=deactivate event=4100 session=2 tracked=1 focus=0 active=1 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=2 generation=48 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23490101223
+ATOK detail component=engine event=hide reason=feature_off kind=-1 request=0 session=2 generation=49 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23490101296
+ATOK detail component=lifecycle name=activate event=4099 session=2 tracked=1 focus=1 active=0 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=cursor event=sample reason=activate frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=0 snapshot_visible=0 time_us=23490970139
+ATOK detail component=settings event=refresh reason=none session=2 request=0 generation=8 epoch=5 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=settings_changed kind=-1 request=0 session=2 generation=50 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23490970164
+ATOK detail component=settings event=probe_queued reason=ok session=2 request=0 generation=9 epoch=5 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=51 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23490973479
+ATOK detail component=settings event=probe_done reason=ok session=2 request=0 generation=9 epoch=5 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=query_queued reason=ok session=2 request=0 generation=9 epoch=5 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=helper reason=helper_started kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23490975553
+ATOK detail component=settings event=query_done reason=ok session=2 request=64 generation=9 epoch=5 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=1 detail_ready=1 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=gui_open reason=ok session=2 request=0 generation=9 epoch=5 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=1 detail_ready=1 helper_available=1 deferred_keys=0
+ATOK detail component=viewer event=startup backend=layer layer_protocol=1 layer_shell=1
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=lifecycle name=deactivate event=4100 session=2 tracked=1 focus=0 active=1 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=2 generation=52 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23492068314
+ATOK detail component=engine event=hide reason=feature_off kind=-1 request=0 session=2 generation=53 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23492068336
+ATOK detail component=settings event=save_callback reason=ok session=2 request=0 generation=10 epoch=6 active=0 focus=0 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=refresh reason=none session=2 request=0 generation=10 epoch=6 active=0 focus=0 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=settings_changed kind=-1 request=0 session=2 generation=54 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23493305445
+ATOK detail component=lifecycle name=destroy event=4098 session=2 tracked=0 focus=0 active=0 busy=0 epoch=6 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=lifecycle name=activate event=4099 session=2 tracked=1 focus=1 active=0 busy=0 epoch=6 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0 frontend=wayland
+ATOK detail component=cursor event=sample reason=activate frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=0 snapshot_visible=0 time_us=23493316865
+ATOK detail component=settings event=refresh reason=none session=2 request=0 generation=11 epoch=6 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=1 settings_pending=0 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=settings_changed kind=-1 request=0 session=2 generation=55 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23493316888
+ATOK detail component=settings event=probe_queued reason=ok session=2 request=0 generation=12 epoch=6 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=1 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=56 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23493321762
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=57 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23493322539
+ATOK detail component=settings event=probe_done reason=ok session=2 request=0 generation=12 epoch=6 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=settings event=query_queued reason=ok session=2 request=0 generation=12 epoch=6 active=1 focus=1 busy=1 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=1 settings_attempted=0 detail_ready=0 helper_available=1 deferred_keys=0
+ATOK detail component=engine event=helper reason=helper_started kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23493325004
+ATOK detail component=settings event=query_done reason=ok session=2 request=124 generation=12 epoch=6 active=1 focus=1 busy=0 created=1 failed=0 reset_pending=0 composition_active=0 mode_pending=0 settings_pending=0 settings_attempted=1 detail_ready=1 helper_available=1 deferred_keys=0
+ATOK detail component=viewer event=startup backend=layer layer_protocol=1 layer_shell=1
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=58 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23494347450
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=59 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=2 displayed=0 time_us=23494847568
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=60 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=2 displayed=0 time_us=23497029299
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=1 snapshot_visible=0 time_us=23497427295
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+ATOK detail component=cursor event=sample reason=display frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=0 time_us=23497443615
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=viewer event=show backend=layer visible=1 active=0
+ATOK detail component=viewer event=display reason=displayable backend=layer session=2.0 context=6.0 generation=61.0 ordinal=0.0 visible=0 shown=1
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23499279365
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23501528927
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23503779017
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=0 time_us=23504587454
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23506029149
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23508279401
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23510528797
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=2 generation=62 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=1 time_us=23512307536
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=63 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23512307578
+ATOK detail component=viewer event=hide reason=action backend=layer session=2.0 context=6.0 generation=62.0 ordinal=0.0 visible=1 shown=0
+ATOK detail component=viewer event=hidden backend=layer visible=0 active=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=64 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=0 time_us=23512778784
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=65 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23513427337
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=66 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23514130990
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=67 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23514325760
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=68 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=0 time_us=23515029287
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=69 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23515437141
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=0 snapshot_valid=1 snapshot_visible=0 time_us=23516267505
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+ATOK detail component=cursor event=sample reason=display frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=0 time_us=23516279925
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=viewer event=show backend=layer visible=1 active=0
+ATOK detail component=viewer event=display reason=displayable backend=layer session=2.0 context=6.0 generation=70.0 ordinal=0.0 visible=0 shown=1
+ATOK detail component=engine event=retain reason=hidden_heartbeat kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=1 time_us=23517278821
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=71 ordinal=0 ticket=0
+ATOK detail component=viewer event=hidden backend=layer visible=0 active=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=72 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=0 time_us=23519529210
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=73 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23521778962
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=74 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23522258718
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=75 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23523314681
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=76 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23523676629
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=2 generation=71 ordinal=2 ticket=71 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23524012032
+ATOK detail component=viewer event=placement status=adjacent reason=lease backend=layer source=kwin window_id=1 candidate_x=590.0 candidate_y=627.0 candidate_width=78.0 candidate_height=274.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=676.0 margin_y=627.0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23524531393
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=2 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23524531435
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=2 generation=77 ordinal=1 ticket=77 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23524532384
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=2 generation=77 ordinal=1 ticket=77 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23524534694
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=2 generation=78 ordinal=1 ticket=78 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23526033490
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=155 session=2 generation=78 ordinal=0 ticket=78 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=0 time_us=23526033650
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=2 ordinal=1 ticket=78 entries=0 reply=0 code=0 current_valid=1
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+ATOK detail component=engine event=dictionary_query state=reply request=156 session=2 ordinal=1 ticket=78 entries=6 reply=1 code=0 current_valid=1
+dictionary query result=ok count=8 emitted=6
+ATOK detail component=engine event=dictionary_query state=done request=156 session=2 ordinal=1 ticket=78 entries=6 reply=1 code=0 current_valid=1
+ATOK detail component=cursor event=sample reason=display frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=1 time_us=23526043573
+ATOK detail component=engine event=display reason=displayable kind=0 request=155 session=2 generation=78 ordinal=1 ticket=78 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=6 displayed=1 time_us=23526043582
+ATOK detail component=engine event=dictionary_query state=display request=156 session=2 ordinal=1 ticket=78 entries=6 reply=1 code=0 current_valid=1
+ATOK detail component=viewer event=placement status=adjacent reason=lease backend=layer source=kwin window_id=1 candidate_x=590.0 candidate_y=627.0 candidate_width=78.0 candidate_height=274.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=676.0 margin_y=627.0
+ATOK detail component=viewer event=show backend=layer visible=1 active=0
+ATOK detail component=viewer event=display reason=displayable backend=layer session=2.0 context=6.0 generation=78.0 ordinal=1.0 visible=0 shown=1
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=1 time_us=23530754927
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=1 time_us=23531010722
+ATOK detail component=cursor event=sample reason=end frontend=wayland coordinate_space=unspecified relative_rect=0 scale=1.0 rect_valid=0 rect_x=0 rect_y=0 rect_width=0 rect_height=0 session=2 focus=1 displayed=1 snapshot_valid=1 snapshot_visible=1 time_us=23531210665
+ATOK detail component=viewer event=hide reason=action backend=layer session=2.0 context=6.0 generation=79.0 ordinal=0.0 visible=1 shown=0
+ATOK detail component=viewer event=hidden backend=layer visible=0 active=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=2 generation=79 ordinal=1 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=1 time_us=23531852152
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=80 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23531852198
+ATOK detail component=viewer event=placement status=fixed reason=no-lease backend=layer source=kwin window_id=0 candidate_x=0.0 candidate_y=0.0 candidate_width=0.0 candidate_height=0.0 work_x=0.0 work_y=0.0 work_width=1920.0 work_height=1080.0 viewer_width=280.0 viewer_height=420.0 margin_x=12.0 margin_y=12.0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=81 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=6 displayed=0 time_us=23532779255
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=82 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23533354533
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=2 generation=83 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=6 displayed=0 time_us=23533962755
