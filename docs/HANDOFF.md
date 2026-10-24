@@ -1,5 +1,48 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 初回表示の端へのちらつき（追加修正）
+
+- `08bce5c` 導入後、利用者から「一瞬端に出てからカーソル追従する」と報告。viewerは位置leaseなしでも固定位置へshowし、非同期geometry到着後に移動していた。
+- 初回mapのみ、表示境界後の認証済geometry受理→配置適用→showの順にする。event loopは止めず最大1000msで固定位置fallback。表示済みの内容更新はremapしない。待機中のhide／close／不正messageは取消し、更新で期限を延長しない。詳細は `docs/detail-window-kwin-placement.md` とdesktop-testの初回表示確認項目。
+- ホストへの導入・GUI操作・設定変更・pushは行わない。画面上のちらつきが解消したかは利用者のKate／Konsole別の目視確認が必要。
+- 最終freeze後の親独立Docker検証は **Debug112/112・228.26秒、ASan/UBSan112/112・239.49秒 PASS**。機能OFFのaddon／viewer build＋対象3/3、待機・取消し・期限・再表示の10回反復、Python239件（2 skip）、製品なし実KWin2/2も成功。詳細ログと制約はREPORT末尾。次は同一版bundleへ更新後、desktop-testの「初回表示の順序」を利用者が確認する。
+
+## 2026-10-24 hidden Wayland anchor実装・隔離検証完了、実機受入待ち（最新）
+
+- 利用者が「動く、もしくは実機確認を要するところまで走ってコミット」を承認。先行調査の差分と今回の実装・試験・文書を同じfeatureコミットの対象とする。ホスト導入・設定変更・GUI操作・pushはしない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持・対象外。
+- `ATOK_DETAIL_KWIN_PLACEMENT=ON` 時だけ、native frontend `wayland`＋`classicui` の非表示詳細に透明1×1・空input regionのinput-panel v1 overlayを使う。既存Fcitx接続をFocusGroupで一意に照合し、借用displayをdisconnect／dispatch／roundtripしない。viewer／geometry script／leaseの認証・期限・曖昧時拒否は変更なし。通常接続の権限制限も緩めていない。v2／XWayland／custom UI等ではanchorだけ無効。
+- 候補・aux・server-side preeditが非空なら作成しない。取得時はICのInputPanelを一度同期flushし、戻った後に現在のpolicy／接続を再検査してからmap。event dispatcherの順序だけに依存しない。同じownerにはprepared latchを使い、STATEで毎回再生成しない。候補UIのflush前にunmap、確定／取消し／focus／接続終了／詳細失敗／teardownで破棄。音声・既存消失修正・通常候補の本文保持は維持。
+- 製品なし実KWin **6.6.6** でproduction低level backend自体を使用し、caret移動・窓移動・候補相当160×40→anchor1×1→候補相当の復帰、active維持、disable／破棄後panel0、teardownを親独立でも確認。**合成client／候補相当窓の試験であり、実Fcitx classicui＋LE＋Kate／Konsoleの受入ではない**。次は利用者が `docs/detail-window-desktop-test.md` のanchor受入手順で実機確認する段階。新診断 `component=anchor` のeligible／connections／mapped／UI分類とviewerのplacementを合わせて判断する。
+- 最終親独立Docker検証: **Debug110/110・227.21秒、ASan/UBSan110/110・239.77秒、実KWin2/2・3.892秒、Python239件・2 skip・21.505秒 PASS**。feature OFFのaddon build＋対象3/3、Node observer／既存production script回帰もPASS。新lowlevelのC/C++とaddonがsanitizer付きであること、addonへQtをlinkしていないことも確認。ログは `/tmp/opencode/atok-detail-anchor-parent-{debug-final,asan-final,kwin-final}-20261024-01.log`、`atok-detail-anchor-parent-python-final-20261024-02.log`、詳細はREPORT末尾。
+- CMakeの公開protocol生成依存 `wayland-protocols`／`libwayland-bin` はDockerfile.detailのpassive-developmentだけに追加。利用者が古いlayer開発imageを使い続けないよう再buildする。実機へ隔離試験専用observer／move scriptを読み込まない。page0同音語／画像turn等は今回触らない。
+
+## 2026-10-24 実機レポート取り込み後の候補非依存配置調査（最新）
+
+- 利用者承認で実機レポート2件をfast-forward merge、HEAD `29300db`。最新採取は `docs/evidence/electronic-detail-runs/20261024T085743Z-0bb6a36e/`。cursor 13件すべて `wayland / unspecified / rect_valid=0`。最初のhidden表示は確定まで約14.8639秒保持、hidden STATE保持7件。候補ありは横配置、なしはno-lease固定配置。アプリ別目視結果はないためKate／Konsole別の受入とは扱わない。
+- 利用者の「始めて」に従い隔離調査を開始。公開ソース上、通常Wayland接続からinput-panel v1へはKWinのglobal filterで到達できない。Fcitx既存接続をaddonで受け取る公開callbackはあるが、KWinは単一panelで追加panelが前panelを破棄する。独立した2枚目のanchorを即実装しない。詳細・参照SHAは `docs/detail-window-kwin-placement.md`。
+- 新しい `tests/probe/test_kwin_registry_isolated.py` と専用runner／`Dockerfile.kwin-isolated` を追加。製品なし実KWin **6.6.6** のregistry比較は親独立でも成功。`--network none --cap-drop ALL --security-opt no-new-privileges`、UID1000、repoRO、ホストdisplay／bus／device／HOME mountなし。通常接続ではv1 input-panel／input-methodなし、専用inputmethod接続では両方あり、v2 managerは両接続でなし。通常の試験では明示opt-inがなくskipする。既存Node mock試験と混同しない。
+- 次は合成text-input clientと単一panelの所有権切替を隔離検証する段階。registry比較はcaret追従・候補共存・focus保持の成功を意味しない。実機での再採取はまだ依頼していない。
+- 最終親独立試験は実KWin registry **1/1・0.466秒 PASS**、Python **236件・2 skip・21.233秒 PASS**（新offline安全試験4件を含む）。ログ `/tmp/opencode/atok-kwin-registry-parent-real-final-20261024-02.log` と `atok-kwin-registry-python-final-20261024-02.log`。再実行手順は配置調査文書、詳細はREPORT末尾。製品C++コードは変更していないため全体buildは再実行していない。
+- 製品コード／音声／消失修正は変更しない。ホスト導入・設定変更・GUI操作・pushなし。調査差分は未commit。既存 `D AGENTS.md` とswapは保持。
+
+## 2026-10-24 native Wayland配置診断の拡張と消失修正を同時コミット（最新）
+
+- 利用者の依頼で非表示Endの消失修正と配置診断拡張を同じコミットへまとめる。カーソル位置への配置そのものは未実装。Kate／Konsoleのnative Waylandが調査対象で、XWayland横配置は対象外。ホスト導入・GUI操作・設定変更・pushは行わない。
+- `component=cursor` で固定分類frontend、RelativeRectと座標系（relative／unspecified）、実scaleFactor、edge差分からの矩形、focus／表示状態、単調時計を採取する。幅0caretとscaleだけの変更も扱う。診断無効時は出力せず、変化通知の重複抑制とactivation／display境界でリセットするサンプル上限を設けた。無条件に画面絶対座標とはみなさない。
+- viewerの既存placement／startup／show／hidden等をcollectorが許可表で保存できるようにし、同じ配置でも再表示境界で再採取する。hiddenの保持処理は変えず、実際のSTATE応答の保持だけ `retain / hidden_heartbeat` と記録する。本文・候補・タイトル・path・生のjournal・任意frontend名は保存しない。
+- 利用者の採取は、同一版の診断bundleへ更新後に `python3 tools/probe/collect_electronic_detail.py --placement --commit`。5秒静止・候補窓有無・窓移動前後・終了境界を利用者が手動確認する。新cursor／placement行が欠けた採取を成功扱いしない。手順は `docs/electronic-detail-report.md`。配置profileは従来の電子辞典用観察promptを実行しない。
+- 最終親独立Docker検証はlayer／KWin配置ONで **Debug108/108・227.97秒、ASan/UBSan・LSan108/108・238.10秒 PASS**（`/tmp/opencode/atok-cursor-diag-parent-final-{debug,asan}-20261024-04.log`）。Python **232件・2 skip・23.966秒 PASS**。下記106件は診断拡張前の結果。配置trace再表示境界はsource reviewで確認し、実GUI／KWinでの再採取は利用者待ち。
+- コミット対象はこの追加修正・診断・試験・文書のみ。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は引き続き保持・対象外。
+
+## 2026-10-24 非表示Endの消失修正・位置は未解決（最新）
+
+- 利用者が発生アプリを **Kate／Konsole、両方native Wayland** と追加確認。配置対応はnative Waylandに絞り、現状未対応のXWayland候補窓横配置は今回の範囲外とする。通常入力・音声をXWaylandで無効化する意味ではない。アプリのWayland使用とFcitx frontend種別は同一視しない。
+- 利用者が実音声再生の成功を報告。非表示Endはカーソル位置に出ず約1秒で消えるが再表示可能との報告を受けた。消失は2秒周期STATEが非表示候補snapshotで無条件hideする問題として親REDで3経路再現。
+- coder実装で表示時の認証済snapshotを別に保持し、同じhidden identityの状態更新だけ詳細を保持する。preedit／caret／feedback／focus／page／ordinal変更、確定等では従来どおり閉じる。visible候補の旧本文保持仕様は維持。配置ONで音声viewer試験がbuildできない構成不整合も修正した。
+- 最終版の親独立Docker検証は、layer／KWin配置ONで **Debug106/106・217.61秒、ASan/UBSan・LSan106/106・228.34秒 PASS**。ログ `/tmp/opencode/atok-hidden-parent-final-{debug,asan}-20261024-04.log`。Python225件（2 skip）もPASS。既存cacheへの並行再構成による途中build不整合と、最初のpage／ordinal否定fixture不備は修正し、失敗ログを保存。最終試験は独立したDebug／ASan cacheで実施した。
+- **位置は未修正**。現viewerはKWinの表示中候補窓geometryに依存し、候補窓なしでは固定配置。Fcitx Wayland v1のカーソル座標受信やKWin内部cursorRectangleの公開経路は現方式になく、相対座標・マウスポインタ・古い矩形を推測で代用しない。調査は `docs/detail-window-kwin-placement.md`。利用者にはアプリ名／native Wayland・XWaylandの別、5秒静止して消えないか、確定／取消し／focus移動で閉じるかの確認が必要。
+- この時点では未commitだった追加修正を、上記の診断拡張と同じコミットへまとめる。ホスト導入・設定変更・GUI確認・pushなし。既存 `D AGENTS.md` とswapは保持し対象外。① `cabeaa3`、② `1ce77cf` はそのまま。
+
 ## 2026-10-24 ②音声の最終検証完了（以下の途中記録より優先）
 
 - ①は `cabeaa3` にコミット済み。②は通常候補19／辞典内リンク21／現在変換語22の音声を分割転送し、4MiB以内のMP3／WAVだけをクリック時に別の固定ffplayプロセスで再生する。同時1件、候補変更・タブ変更・窓終了で停止。保持本文の再クリック後も停止通知を省略しない。通常frame／画像／queueの既存上限は維持し、音声合計は1要求8MiBまで。

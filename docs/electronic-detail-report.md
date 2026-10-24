@@ -1,5 +1,33 @@
 # 電子辞典・詳細表示の手動診断レポート
 
+## native Waylandの配置・非表示Endを調べる
+
+候補窓がない状態のEndについて、カーソル矩形の取得可否と座標系、固定配置へ戻る理由、静止中の詳細窓の寿命を調べる専用手順です。対象はnative WaylandのKate／Konsoleです。XWaylandの横配置は対象外で、配置機能そのものの修正ではありません。
+
+利用者が同一版のaddon／worker／viewerを導入し、通常のログアウト／ログインで更新した後に採取します。新しい収集スクリプトだけでは、古い実行バイナリに診断を追加できません。診断は既存の `ATOK_FCITX_TRACE_DETAIL` が有効なときだけ出ます。既定ONの診断bundleは `ATOK_BUILD_TRACE_DETAIL=1` で作成できます。収集スクリプトは環境変数・自動起動・KWin／Fcitx設定を変更せず、サービスも再起動しません。
+
+```sh
+python3 tools/probe/collect_electronic_detail.py --placement --commit
+```
+
+1. 試験用profileで同音語用例の表示「する」・遅延表示「しない」を使う。変更前の値を記録し、試験後に戻す。実ホームの辞書・設定へエージェントが接続することはありません。
+2. Kate、続けてKonsoleで別々に試す。「つ」をSpace1回で「津」にし、候補窓がないままEndを押す。5秒以上静止して消えないか、カーソル付近か固定位置かを観察する。Endのタブ巡回とEnter確定後の終了も確認する。
+3. 変換をやり直し、Escape取消しと入力先からのfocus移動で詳細が閉じることを別々に確認する。古い本文が再表示されないことも確認する。
+4. 候補窓を一度表示してから隠した場合と、一度も表示しなかった場合を比べる。入力位置を変える／アプリ窓を移動する前後でもやり直し、以前の位置に取り残されるか観察する。GUI操作はすべて利用者が行う。
+5. 採取後は元のATOK設定へ戻すか試験用profileを破棄する。目視結果は、Kate／Konsoleのどちらかと各操作の成否を別途共有する。配置profileは診断採取のみで、自由記述や従来の電子辞典用観察promptは求めません。既存入力メソッドやWayland環境の切替は不要です。
+
+過去ログだけを採取する場合は `--placement --since '2026-10-24 12:00:00'` のように指定できます。`--commit` の保存・commit対象は従来どおり今回生成した2ファイルだけです。
+
+診断の読み方:
+
+- `component=cursor`: 固定分類したFcitx frontend、`relative_rect`、`coordinate_space`、scale、数値のカーソル矩形、focus／snapshot／表示状態を採取する。`relative` の原点は未特定であり、`unspecified` は画面絶対座標を意味しない。`rect_valid=1` も数値矩形としての有効性だけで、正しい画面上のカーソル位置を保証しない。
+- `component=viewer event=placement`: 候補窓のlease、固定位置へのfallback理由、画面の作業領域と余白を記録する。`reason=no-lease` は表示中候補窓の座標を使えていないことを表す。
+- `component=anchor event=state`: 非表示End用の透明基準窓の状態。固定分類frontend／UI、`eligible`、同じFocusGroupの `connections`、`mapped`、`panel_empty`、単調時計だけを保存する。`mapped=1` とviewerの `status=adjacent` は別の段階であり、両方を確認する。`ui=kimpanel`／`other`、接続0件や複数、panel非空等では安全のためanchorを作らない。実機の設定を推測で切り替えず、該当metadataとアプリ別目視結果を共有する。
+- `component=engine event=retain reason=hidden_heartbeat`: 同一の非表示変換について、定期STATEで閉じずに詳細を保持したことを表す。実機で5秒静止した目視結果とは分けて判断する。
+- `time_us` は単調増加時計の数値で、UTCや個人情報ではない。記録された行同士の時間差を調べるための情報です。
+
+cursor行・placement行・期待する保持イベントがない場合、診断が無効／古いbundle／未対応backend等を切り分ける必要があります。行がないことやスクリプト正常終了を、取得成功・配置成功・消失修正の実GUI成功と扱わないでください。入力本文、候補、辞書名、アプリのタイトル、path、環境変数の値やraw journalは保存しません。
+
 ## 新しい手動試験を実施
 
 リポジトリのルートで、次の1コマンドを実行します。
@@ -40,7 +68,7 @@ python3 tools/probe/collect_electronic_detail.py --since '2026-10-21 18:00:00' -
 
 ## プライバシーと検証境界
 
-収集対象は既知のengine／adapter／worker診断行だけです。既知keyの値も数値範囲・真偽値・列挙値で検証し、
+収集対象は既知のengine／cursor／viewer／lifecycle／adapter／worker診断行だけです。既知keyの値も数値範囲・真偽値・列挙値で検証し、
 未知keyや不正値の行は破棄します。辞書名、path、本文、候補title、入力文字、一般のLEエラー行、
 ユーザー設定、raw journalは保存しません。journalctl出力はメモリ上でallowlist projectionした後に破棄します。
 

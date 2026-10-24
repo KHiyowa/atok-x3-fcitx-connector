@@ -1,0 +1,47 @@
+#include "detail_anchor_policy.h"
+#include <cstdlib>
+#include <iostream>
+
+static void check(bool value, const char *message) {
+    if (!value) { std::cerr << message << '\n'; std::exit(1); }
+}
+
+int main() {
+    atok::DetailAnchorState eligible{};
+    eligible.placementEnabled=true;
+    eligible.detailDisplayed=true;
+    eligible.active=true;
+    eligible.focused=true;
+    eligible.snapshotValid=true;
+    eligible.snapshotFocused=true;
+    eligible.connectionMatches=true;
+    eligible.panelEmpty=true;
+    eligible.frontend="wayland";
+    eligible.ui="classicui";
+    check(atok::useDetailAnchor(eligible), "hidden native v1 detail needs anchor");
+    for (auto member : {&atok::DetailAnchorState::placementEnabled,
+                        &atok::DetailAnchorState::detailDisplayed,
+                        &atok::DetailAnchorState::active,
+                        &atok::DetailAnchorState::focused,
+                        &atok::DetailAnchorState::snapshotValid,
+                        &atok::DetailAnchorState::snapshotFocused,
+                        &atok::DetailAnchorState::connectionMatches,
+                        &atok::DetailAnchorState::panelEmpty}) {
+        auto state=eligible; state.*member=false;
+        check(!atok::useDetailAnchor(state), "missing anchor precondition must fail closed");
+    }
+    for (auto member : {&atok::DetailAnchorState::snapshotVisible,
+                        &atok::DetailAnchorState::clientSidePanel,
+                        &atok::DetailAnchorState::customPanel}) {
+        auto state=eligible; state.*member=true;
+        check(!atok::useDetailAnchor(state), "visible or externally owned UI forbids anchor");
+    }
+    for (auto frontend : {"wayland_v2", "xim", "dbus", "ibus", "", "other"}) {
+        auto state=eligible; state.frontend=frontend;
+        check(!atok::useDetailAnchor(state), "other frontends must not acquire v1 panel");
+    }
+    for (auto ui : {"kimpanel", "", "other"}) {
+        auto state=eligible; state.ui=ui;
+        check(!atok::useDetailAnchor(state), "only known classicui ownership is supported");
+    }
+}

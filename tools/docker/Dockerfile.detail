@@ -52,6 +52,7 @@ RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       qt6-base-dev qt6-wayland liblayershellqtinterface-dev libwayland-dev \
+      wayland-protocols libwayland-bin \
       fonts-noto-cjk sway wayland-utils; \
     rm -rf /var/lib/apt/lists/*
 RUN set -eux; \

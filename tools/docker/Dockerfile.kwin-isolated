@@ -1,0 +1,19 @@
+# Real, product-free KWin virtual-backend registry probe.
+# Build-time apt access only; the probe container itself must run --network none.
+FROM atok-x3-fcitx5:detail-layer-qt6
+USER root
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      kwin-wayland wayland-utils dbus-daemon dbus-x11 wayland-protocols libwayland-dev libwayland-bin \
+      libgl1-mesa-dri mesa-vulkan-drivers mesa-utils xwayland; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    # Ubuntu marks KWin CAP_SYS_NICE; remove it so Docker can launch it under
+    # the unprivileged probe UID (no container capabilities are needed here).
+    setcap -r /usr/bin/kwin_wayland; \
+    kwin_wayland --version; \
+    wayland-info --version || true; \
+    dpkg-query -W -f='${Package}=${Version}\n' kwin-wayland wayland-utils dbus-daemon
+WORKDIR /work
+USER 1000:1000

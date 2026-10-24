@@ -6,6 +6,9 @@
 #include "connector_config.h"
 #include "native_worker.h"
 #include "detail_bridge.h"
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+#include "wayland_detail_anchor_controller.h"
+#endif
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -53,11 +56,12 @@ private:
         Displayable, KindEmpty, InvalidOrdinal, SnapshotNotCurrent, NoReply,
         StaleTicket, StaleEpoch,
         DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply,
-        EnsureIssued, EnsureComplete
+        EnsureIssued, EnsureComplete, HiddenHeartbeat
     };
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,
                      uint32_t ordinal=0, uint64_t generation=0, uint64_t ticket=0);
+    void traceCursor(const char *reason, fcitx::InputContext *ic);
     // Fixed, content-private settings readback/GUI diagnostics.  Event and
     // reason are caller-selected fixed literals/enums; no dynamic error text,
     // mode value, profile label, path or user setting is emitted.
@@ -78,6 +82,10 @@ private:
     // candidate movement; hideDetail() is reserved for real close boundaries.
     void clearDetailFetch();
     void hideDetail(DetailReason);
+    void syncDetailAnchor();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    DetailAnchorRequest detailAnchorRequest();
+#endif
     void stopDetailAudio();
     void failDetailClosed(DetailReason);
     void maybeQueryDetail(const Request &);
@@ -110,6 +118,9 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    std::unique_ptr<WaylandDetailAnchor> waylandDetailAnchor_;
+#endif
     // An explicit helper path selects the executable only; ATOK's detail mode
     // readback remains authoritative and may still disable the feature.
     bool detailEnvExplicit_=false;
@@ -175,6 +186,8 @@ private:
     // The body currently shown by the helper is retained independently of the
     // in-flight request.  An empty/invalid reply never tears it down.
     bool detailDisplayed_=false;
+    SnapshotData detailDisplaySnapshot_;
+    bool detailDisplaySnapshotValid_=false;
     bool endCycleReleasePending_=false;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
@@ -228,6 +241,9 @@ private:
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> cursorWatcher_;
+    std::string lastCursorSample_;
+    uint32_t cursorSamples_=0;
     std::unique_ptr<fcitx::EventSourceTime> heartbeat_;
     // Nonblocking, bounded waitpid observation for native-worker diagnostics.
     std::unique_ptr<fcitx::EventSourceTime> workerExitTimer_;

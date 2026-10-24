@@ -1,4 +1,9 @@
 #include "engine.h"
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+#include <fcitx/inputpanel.h>
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx/userinterfacemanager.h>
+#endif
 #include "keymap.h"
 #include "kana_save_policy.h"
 #include "trace_flags.h"
@@ -9,6 +14,8 @@
 #include <fcitx/statusarea.h>
 #include <fcitx-config/iniparser.h>
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -152,6 +159,19 @@ bool coherentCurrentSpan(const SnapshotData &state) {
     if (!state.focused || state.visible || state.total || state.ordinal || state.pageOrdinal || state.pageStart ||
         !state.candidates.empty() || state.preedit.utf8.empty() || state.feedback.size()+1!=state.preedit.offsets.size()) return false;
     return std::all_of(state.feedback.begin(),state.feedback.end(),[](uint32_t value){ return value==1; });
+}
+bool sameDisplayedDetailIdentity(const SnapshotData &shown, const SnapshotData &heartbeat, bool currentSpan) {
+    // Hidden heartbeat STATE snapshots may repeat the conversion behind an
+    // explicitly requested detail window. The caller permits retention only
+    // when both the displayed snapshot and heartbeat are hidden.
+    const bool sameCommon=shown.focused && heartbeat.focused && shown.visible==heartbeat.visible &&
+        shown.preedit.utf8==heartbeat.preedit.utf8 && shown.cursor==heartbeat.cursor &&
+        shown.feedback==heartbeat.feedback && shown.detailFlags==heartbeat.detailFlags;
+    const bool sameCandidate=sameCommon && coherentDetailCandidate(shown,true) &&
+        coherentDetailCandidate(heartbeat,true) && shown.ordinal==heartbeat.ordinal &&
+        snapshotPageKey(shown)==snapshotPageKey(heartbeat);
+    const bool sameSpan=sameCommon && coherentCurrentSpan(shown) && coherentCurrentSpan(heartbeat);
+    return currentSpan ? sameSpan : sameCandidate;
 }
 // Report the status already collected by waitpid/NativeWorker. The failure
 // path observes it from a bounded event-loop timer, never by sleeping on the
@@ -350,6 +370,7 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::UnexpectedReply: return "unexpected_reply";
     case DetailReason::EnsureIssued: return "ensure_issued";
     case DetailReason::EnsureComplete: return "ensure_complete";
+    case DetailReason::HiddenHeartbeat: return "hidden_heartbeat";
     }
     return "unknown";
 }
@@ -481,12 +502,22 @@ Engine::Engine(fcitx::Instance *instance)
         fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
             destroyContext(static_cast<fcitx::InputContextEvent &>(event).inputContext());
         });
+    cursorWatcher_=instance_->watchEvent(fcitx::EventType::InputContextCursorRectChanged,
+        fcitx::EventWatcherPhase::Default, [this](fcitx::Event &event) {
+            auto *ic=static_cast<fcitx::InputContextEvent &>(event).inputContext();
+            if (detailDisplayed_ && ic==context_.get()) traceCursor("cursor_changed",ic);
+        });
     heartbeat_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC)+2000000, 0,
         [this](fcitx::EventSourceTime *timer, uint64_t) {
             if (created_ && session_ && client_.alive() && !client_.busy())
                 client_.enqueue({State, session_, {}, epoch_});
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    waylandDetailAnchor_=std::make_unique<WaylandDetailAnchor>(instance_, [this]() {
+        return detailAnchorRequest();
+    }, traceDetail_);
+#endif
 }
 bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                              bool allowDicut, bool installed) {
@@ -561,7 +592,12 @@ void Engine::openDicUT() {
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
+Engine::~Engine() {
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    waylandDetailAnchor_.reset();
+#endif
+    clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
+}
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -597,11 +633,18 @@ void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::Ev
     // Same grep-able prefix as the detail lifetime trace.  Every field is
     // metadata: no preedit/commit body, key value, window title, path or user
     // setting is included.
+    const auto frontendName=ic->frontendName();
+    const char *frontend="other";
+    if(frontendName=="wayland") frontend="wayland";
+    else if(frontendName=="wayland_v2") frontend="wayland_v2";
+    else if(frontendName=="dbus") frontend="dbus";
+    else if(frontendName=="xim") frontend="xim";
+    else if(frontendName=="ibus") frontend="ibus";
     FCITX_INFO() << "ATOK detail component=lifecycle name=" << name
                  << " event=" << static_cast<uint32_t>(type)
                  << " session=" << session_ << " tracked=" << (context_.get()==ic)
                  << " focus=" << ic->hasFocus() << " active=" << active_
-                 << " busy=" << client_.busy() << " frontend=" << ic->frontendName()
+                 << " busy=" << client_.busy() << " frontend=" << frontend
                  << " epoch=" << epoch_ << " resetPending=" << resetChecking_
                  << " deferredKeys=" << deferredKeys_.size()
                  << " clientUnfocusCommit=" << ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientUnfocusCommit)
@@ -653,9 +696,47 @@ void Engine::hideDetail(DetailReason reason) {
     dictionaryAvailabilityPendingOrdinal_=0;
     dictionaryAvailabilityLastPage_.clear();
     detailEnsureSent_=false;
-    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
+    detailDisplayed_=false; detailDisplaySnapshot_=SnapshotData{}; detailDisplaySnapshotValid_=false;
+    detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
     detailDisplayDictionaryIds_.clear();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
+#endif
 }
+void Engine::syncDetailAnchor() {
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->sync();
+#endif
+}
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+DetailAnchorRequest Engine::detailAnchorRequest() {
+    DetailAnchorRequest request;
+    auto *ic = context_.get();
+    request.context = ic;
+    if (!ic) return request;
+    request.focusGroup = ic->focusGroup();
+    auto &state = request.state;
+    state.placementEnabled = true;
+    state.detailDisplayed = detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
+    state.active = active_ && !failed_ && !resetChecking_;
+    state.focused = ic->hasFocus();
+    state.snapshotValid = latestSnapshotValid_;
+    state.snapshotFocused = latestSnapshot_.focused;
+    state.snapshotVisible = latestSnapshot_.visible;
+    state.frontend = std::string(ic->frontendName());
+    state.ui = instance_->userInterfaceManager().currentUI();
+
+    const auto &panel = ic->inputPanel();
+    const auto candidates = panel.candidateList();
+    const bool hasCandidates = candidates && !candidates->empty();
+    state.panelEmpty = panel.preedit().empty() && panel.auxUp().empty() &&
+        panel.auxDown().empty() && !hasCandidates;
+    state.clientSidePanel = ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientSideInputPanel);
+    state.customPanel = static_cast<bool>(panel.customInputPanelCallback()) ||
+        static_cast<bool>(panel.customVirtualKeyboardCallback());
+    return request;
+}
+#endif
 void Engine::failDetailClosed(DetailReason reason) {
     traceDetail("fail_closed",reason);
     if (detailBridge_) {
@@ -670,8 +751,12 @@ void Engine::failDetailClosed(DetailReason reason) {
     }
     clearDetailFetch();
     detailEnsureSent_=false;
-    detailDisplayed_=false; detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
+    detailDisplayed_=false; detailDisplaySnapshot_=SnapshotData{}; detailDisplaySnapshotValid_=false;
+    detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
     detailDisplayDictionaryIds_.clear();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
+#endif
 }
 void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
                          uint32_t ordinal, uint64_t generation, uint64_t ticket) {
@@ -680,12 +765,54 @@ void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint3
     std::fprintf(stderr,
         "ATOK detail component=engine event=%s reason=%s kind=%d request=%u session=%u "
         "generation=%llu ordinal=%u ticket=%llu snapshot_valid=%d snapshot_visible=%d "
-        "snapshot_focused=%d context_generation=%llu displayed=%d\n",
+        "snapshot_focused=%d context_generation=%llu displayed=%d time_us=%llu\n",
         event,detailReasonName(reason),kind,request,session_,(unsigned long long)generation,
         ordinal,(unsigned long long)ticket,latestSnapshotValid_ ? 1 : 0,
         latestSnapshotValid_ && latestSnapshot_.visible ? 1 : 0,
         latestSnapshotValid_ && latestSnapshot_.focused ? 1 : 0,
-        (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0);
+        (unsigned long long)detailContextGeneration_,detailDisplayed_ ? 1 : 0,
+        (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    std::fflush(stderr);
+}
+void Engine::traceCursor(const char *reason, fcitx::InputContext *ic) {
+    if (!traceDetail_ || !ic || context_.get()!=ic || !active_) return;
+    const auto rect=ic->cursorRect();
+    const bool relative=ic->capabilityFlags().test(fcitx::CapabilityFlag::RelativeRect);
+    const auto frontend=ic->frontendName();
+    const char *classified="other";
+    if(frontend=="wayland") classified="wayland";
+    else if(frontend=="wayland_v2") classified="wayland_v2";
+    else if(frontend=="dbus") classified="dbus";
+    else if(frontend=="xim") classified="xim";
+    else if(frontend=="ibus") classified="ibus";
+    const auto bounded=[](int value){return value>=-10000000 && value<=10000000;};
+    // fcitx::Rect stores edges; report the origin and derived dimensions.
+    const int64_t x=rect.left(),y=rect.top();
+    const int64_t w=static_cast<int64_t>(rect.right())-rect.left();
+    const int64_t h=static_cast<int64_t>(rect.bottom())-rect.top();
+    const double scale=ic->scaleFactor();
+    const bool scaleValid=std::isfinite(scale)&&scale>0.0&&scale<=16.0;
+    const bool valid=scaleValid&&bounded(x)&&bounded(y)&&w>=0&&h>0&&w<=10000000&&h<=10000000;
+    if(cursorSamples_>=512) return;
+    if(std::strcmp(reason,"cursor_changed")==0) {
+        char signature[128];
+        std::snprintf(signature,sizeof signature,
+            "%s:%d:%.9g:%d:%d:%d:%lld:%lld:%lld:%lld:%d:%d:%d:%d:%d",
+            classified,relative?1:0,scale,ic->hasFocus()?1:0,detailDisplayed_?1:0,
+            latestSnapshotValid_?1:0,(long long)(valid?x:0),(long long)(valid?y:0),
+            (long long)(valid?w:0),(long long)(valid?h:0),
+            latestSnapshotValid_&&latestSnapshot_.visible?1:0,
+            latestSnapshotValid_&&latestSnapshot_.focused?1:0,session_,active_?1:0,valid?1:0);
+        if(lastCursorSample_==signature || cursorSamples_>=128) return;
+        lastCursorSample_=signature; ++cursorSamples_;
+    }
+    const auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    ++cursorSamples_;
+    std::fprintf(stderr,"ATOK detail component=cursor event=sample reason=%s frontend=%s coordinate_space=%s relative_rect=%d scale=%.6g rect_valid=%d rect_x=%d rect_y=%d rect_width=%d rect_height=%d session=%u focus=%d displayed=%d snapshot_valid=%d snapshot_visible=%d time_us=%llu\n",
+        reason,classified,relative?"relative":"unspecified",relative?1:0,scaleValid?scale:1.0,valid?1:0,
+        valid?static_cast<int>(x):0,valid?static_cast<int>(y):0,valid?static_cast<int>(w):0,valid?static_cast<int>(h):0,
+        session_,ic->hasFocus()?1:0,detailDisplayed_?1:0,latestSnapshotValid_?1:0,
+        latestSnapshotValid_&&latestSnapshot_.visible?1:0,(unsigned long long)now);
     std::fflush(stderr);
 }
 void Engine::traceSettings(const char *event, const char *reason, uint32_t request) {
@@ -1095,6 +1222,7 @@ void Engine::showCandidates(const SnapshotData &state) {
     if (!ic) return;
     if (!candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
+        syncDetailAnchor();
         return;
     }
     auto generation=candidateGeneration_;
@@ -1103,6 +1231,7 @@ void Engine::showCandidates(const SnapshotData &state) {
         [this, lifetime, generation](uint32_t action, uint32_t ordinal) {
             if (lifetime.lock()) lookup(generation, action, ordinal);
         }, context_, detailMode_!=DetailMode::Disabled));
+    syncDetailAnchor();
 }
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
@@ -1292,6 +1421,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (!client_.enqueue({Create, session_, {}})) return;
     }
     active_=true;
+    lastCursorSample_.clear(); cursorSamples_=0;
+    traceCursor("activate",ic);
     handoffReady_=false;
     if (!resetChecking_) {
         client_.enqueue({Focus, session_, integers({1}), epoch_});
@@ -1395,6 +1526,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     auto raw=event.rawKey();
     const bool plainEnd=raw.sym()==FcitxKey_End &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat));
+    if (plainEnd && !event.isRelease()) traceCursor("end",event.inputContext());
     if(plainEnd && event.isRelease() && endCycleReleasePending_) {
         endCycleReleasePending_=false; event.filterAndAccept(); return;
     }
@@ -1583,6 +1715,10 @@ void Engine::reply(const Request &q, const Reply &r) {
                 detailBridge_->display(session_,detailContextGeneration_,detailTicket_,0,
                     pendingDictionaries_.title.utf8,{},pendingDictionaries_.entries,false,{},true);
                 detailDisplayed_=true; detailDisplayCurrentSpan_=true; detailDisplayGeneration_=detailTicket_;
+                syncDetailAnchor();
+                detailDisplaySnapshot_=authenticatedSpan; detailDisplaySnapshotValid_=true;
+                lastCursorSample_.clear(); cursorSamples_=0;
+                traceCursor("display",context_.get());
                 detailDisplayOrdinal_=0; detailDisplayDictionary_=pendingDictionaries_.entries.front().id.utf8;
                 clearDetailFetch();
                 latestSnapshot_=authenticatedSpan; latestSnapshotValid_=true;
@@ -1862,8 +1998,10 @@ void Engine::reply(const Request &q, const Reply &r) {
                     if(!dictionaryQueryActive_) traceDictionary("fallback",0,detailExpectedOrdinal_,0,0,0,detailTicket_);
                     if(!dictionaryQueryActive_ && pendingDetail_.kind==1) {
                         detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
-                                                pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
+                                               pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
                         detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=pendingDetail_.ordinal;
+                        syncDetailAnchor();
+                        detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
                         detailDisplayDictionary_="homonym";
                         retainDisplayedDictionaries({},true);
                     }
@@ -1930,6 +2068,10 @@ void Engine::reply(const Request &q, const Reply &r) {
             else if(hasDictionaries) retainDisplayedDictionaries(pendingDictionaries_.entries,false);
             else retainDisplayedDictionaries({},true);
             detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=detailExpectedOrdinal_;
+            syncDetailAnchor();
+            detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
+            lastCursorSample_.clear(); cursorSamples_=0;
+            traceCursor("display",context_.get());
             traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
                         detailExpectedOrdinal_,detailTicket_,detailTicket_);
             detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
@@ -2113,23 +2255,31 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (r.type==Snapshot) compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
     auto *ic=context_.get();
     if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && active_) {
-        // The latest authoritative snapshot closes the window when the
-        // candidate list is gone or LE focus was lost.  A visible snapshot with
-        // an empty candidate list is the same user-visible closed state as
-        // visible=0 (the protocol permits it), while an ordinary kind=0 detail
-        // reply with a non-empty candidate list keeps the retained body.  This
-        // also invalidates the pending fetch, so an older GetDetail cannot
-        // restore the window.
+        const bool retainedHiddenHeartbeat=detailDisplayed_ && detailDisplaySnapshotValid_ &&
+            !detailDisplaySnapshot_.visible && !r.state.visible &&
+            sameDisplayedDetailIdentity(detailDisplaySnapshot_,r.state,detailDisplayCurrentSpan_);
+        // Hidden heartbeat snapshots normally close the window when conversion
+        // identity changes. Only the exact hidden identity captured at display
+        // time is retained. A visible snapshot with an empty candidate list is
+        // the same user-visible closed state as visible=0 (the protocol permits
+        // it). Ordinary visible snapshots keep the retained body until a new
+        // valid detail replaces it; kind=0 does not close it.
         if (!r.state.visible || r.state.candidates.empty()) {
             const bool hiddenConversion=!r.state.visible && !r.state.preedit.utf8.empty() &&
                 coherentDetailCandidate(r.state,true);
             // A completed conversion can have no candidate page at all. Keep
-            // only an authenticated, focused all-current span snapshot for
-            // the subsequent explicit End span query; hideDetail() still
-            // invalidates any in-flight detail fetch as usual.
+            // only an authenticated, focused all-current span snapshot for the
+            // subsequent explicit End span query. A displayed span survives only
+            // the exact identity check above; all other cases close/invalidate.
             const bool hiddenCurrentSpan=!r.state.visible && coherentCurrentSpan(r.state);
-            hideDetail(DetailReason::SnapshotHidden);
-            if (hiddenConversion || hiddenCurrentSpan) { latestSnapshot_=r.state; latestSnapshotValid_=true; }
+            if (retainedHiddenHeartbeat) {
+                if(q.type==State) traceDetail("retain",DetailReason::HiddenHeartbeat);
+                latestSnapshot_=r.state;
+                latestSnapshotValid_=true;
+            } else {
+                hideDetail(DetailReason::SnapshotHidden);
+                if (hiddenConversion || hiddenCurrentSpan) { latestSnapshot_=r.state; latestSnapshotValid_=true; }
+            }
         }
         else if (!r.state.focused) hideDetail(DetailReason::SnapshotUnfocused);
     }

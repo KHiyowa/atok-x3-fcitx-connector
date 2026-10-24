@@ -1,5 +1,6 @@
 #include "detail_model.h"
 #include "audio_player.h"
+#include "first_show_gate.h"
 #include "../fcitx5/trace_flags.h"
 
 #include <QApplication>
@@ -16,6 +17,7 @@
 #include <QTextBrowser>
 #include <QTabBar>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QResizeEvent>
 #include <QScopedValueRollback>
@@ -35,6 +37,7 @@
 #include <QRegularExpression>
 #include <QTextCursor>
 #include <QWidget>
+#include <QWindow>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -503,6 +506,14 @@ bool layerShellProtocolAdvertised()
 
 class Viewer final : public QWidget {
 public:
+#if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
+    void testConfigureFirstShow(std::function<bool()> applyPlacement, int timeoutMs) {
+        testPlacementApply_=std::move(applyPlacement);
+        firstShowTimeoutMs_=std::max(1,timeoutMs);
+        if(firstShowTimer_) firstShowTimer_->setInterval(firstShowTimeoutMs_);
+    }
+    void testNotifyFirstShowPlacement() { refreshAndReleaseFirstShow(); }
+#endif
     // The external opener handles validated user-clicked http/https anchors.
     // The navigation handler receives a structured `navigate` request when the
     // user clicks an internal electronic-dictionary anchor (an A href inside
@@ -556,6 +567,11 @@ public:
             }
         });
         configureBackend();
+        firstShowClock_.start();
+        firstShowTimer_=new QTimer(this);
+        firstShowTimer_->setSingleShot(true);
+        firstShowTimer_->setTimerType(Qt::PreciseTimer);
+        connect(firstShowTimer_,&QTimer::timeout,this,[this]{ refreshAndReleaseFirstShow(); });
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
         screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenAdded,this,[this](QScreen *){
             attachScreenSignals();
@@ -577,6 +593,10 @@ public:
     // feature optional and fail-graceful.
     void setNavigationHandler(NavigationHandler handler) { navigationHandler_=std::move(handler); }
     void stopAudio() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; }
+    void hide() {
+        cancelFirstShow();
+        QWidget::hide();
+    }
 
     bool message(const QJsonObject &o) {
         auto reject=[this]() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; hide(); return false; };
@@ -806,13 +826,81 @@ public:
         // reconsider focus; the first display or a re-show after close is the
         // only path that maps the window.
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        if(!wasVisible) updateAdjacentPlacement();
+        if(!wasVisible) {
+            // A new display boundary is a deliberate diagnostic sample, even
+            // when the same placement was last observed earlier in this
+            // helper's lifetime. Subsequent unchanged geometry remains deduped.
+            lastPlacementTrace_.clear();
+            updateAdjacentPlacement();
+        }
 #endif
-        if(!wasVisible) show();
-        traceIdentity("display","displayable",session,context,generation,ordinal,wasVisible?1:0,wasVisible?0:1);
+        if(!wasVisible) {
+            const bool gated=firstShowShouldGate();
+            if(gated) {
+                const bool newBoundary=!firstShowGate_.pending();
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+                if(newBoundary) {
+                    firstShowPlacementRevision_=placementBus_ ? placementBus_->acceptedRevision() : 0;
+                    firstShowBoundarySet_=true;
+                }
+#else
+                (void)newBoundary;
+#endif
+                firstShowGate_.begin(static_cast<std::uint64_t>(firstShowClock_.elapsed()),
+                                     static_cast<std::uint64_t>(firstShowTimeoutMs_));
+                refreshAndReleaseFirstShow();
+                if(firstShowGate_.pending() && !firstShowTimer_->isActive()) {
+                    const auto remaining=firstShowGate_.remaining(static_cast<std::uint64_t>(firstShowClock_.elapsed()));
+                    firstShowTimer_->start(static_cast<int>(std::max<std::uint64_t>(1,remaining)));
+                }
+            } else show();
+        }
+        traceIdentity("display","displayable",session,context,generation,ordinal,wasVisible?1:0,(!wasVisible && isVisible())?1:0);
         return true;
     }
 private:
+    bool firstShowShouldGate() const {
+#if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
+        if(testPlacementApply_) return true;
+#endif
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        return layerShell_ && backend_==Backend::Layer && placementBus_ && placementBus_->started();
+#else
+        return false;
+#endif
+    }
+    void cancelFirstShow() {
+        firstShowGate_.cancel();
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        firstShowBoundarySet_=false;
+#endif
+        if(firstShowTimer_) firstShowTimer_->stop();
+    }
+    void refreshAndReleaseFirstShow() {
+        if(!firstShowGate_.pending()) return;
+        bool placed=false;
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+        bool freshAccepted=false;
+#endif
+#if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
+        if(testPlacementApply_) placed=testPlacementApply_();
+        else
+#endif
+        {
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+            updateAdjacentPlacement();
+            freshAccepted=placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_;
+            placed=placementApplied_ && freshAccepted;
+#endif
+        }
+        if(firstShowGate_.takeReady(static_cast<std::uint64_t>(firstShowClock_.elapsed()),placed)) {
+            firstShowTimer_->stop();
+            show();
+        } else if(firstShowGate_.pending() && firstShowTimer_ && !firstShowTimer_->isActive()) {
+            const auto remaining=firstShowGate_.remaining(static_cast<std::uint64_t>(firstShowClock_.elapsed()));
+            firstShowTimer_->start(static_cast<int>(std::max<std::uint64_t>(1,remaining)));
+        }
+    }
     void setTabContent(std::size_t index) {
         if(index>=contents_.size() || index>=images_.size()) return;
         auto *oldDocument=text_->document();
@@ -1148,6 +1236,7 @@ private:
     void startPlacementReceiver() {
         auto bus=std::make_unique<atok::detail::PlacementBus>(this);
         bus->setChangeHandler([this]{ updateAdjacentPlacement(); });
+        bus->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
         QString error;
         if (!bus->start(&error)) {
             tracePlacement("fixed","bus-unavailable",false,QPointF(12,12),0,nullptr,nullptr,
@@ -1180,7 +1269,9 @@ private:
         bool placed=false;
         QPointF local(12,12);
         const char *reason="no-lease";
-        const auto candidate=placementBus_ ? placementBus_->current() : std::nullopt;
+        const bool leaseAfterBoundary=!firstShowBoundarySet_ ||
+            (placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_);
+        const auto candidate=placementBus_ && leaseAfterBoundary ? placementBus_->current() : std::nullopt;
         const std::uint32_t windowId=candidate && placementBus_
             ? placementBus_->currentWindowId().value_or(0) : 0;
         const auto screens=QGuiApplication::screens();
@@ -1288,6 +1379,7 @@ protected:
     // (for example with the window manager's close button). Keep the process
     // alive so the next valid display can reveal the same window again.
     void closeEvent(QCloseEvent *event) override {
+        cancelFirstShow();
         event->accept();
         audioPlayer_.stop();
         pendingNavigation_=false;
@@ -1388,6 +1480,13 @@ private:
     double navSession_=0,navContext_=0,navGeneration_=0,navOrdinal_=0;
     QLabel *miss_=nullptr;
     QTimer *navigationTimer_=nullptr;
+    QTimer *firstShowTimer_=nullptr;
+    QElapsedTimer firstShowClock_;
+    atok::detail::FirstShowGate firstShowGate_;
+    int firstShowTimeoutMs_=1000;
+#if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
+    std::function<bool()> testPlacementApply_;
+#endif
     double generation_=0;
     double displaySession_=0,displayContext_=0,displayGeneration_=0,displayOrdinal_=0;
     QString displayDictionary_;
@@ -1401,6 +1500,8 @@ private:
     QVector<QMetaObject::Connection> screenConnections_;
     QVector<QMetaObject::Connection> screenWatchConnections_;
     bool placementApplied_=false;
+    bool firstShowBoundarySet_=false;
+    std::uint64_t firstShowPlacementRevision_=0;
     bool placementUpdating_=false;
     QPointF placementLocal_{12,12};
     QString lastPlacementTrace_;

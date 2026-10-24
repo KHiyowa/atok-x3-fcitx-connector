@@ -1,0 +1,978 @@
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=1 epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=549 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=1 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=550 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=551 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=552 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=553 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=554 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=555 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=556 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=557 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=558 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=559 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=560 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=561 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=562 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=563 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=564 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=565 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=566 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=567 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=568 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=569 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=570 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=571 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=572 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=573 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=574 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=575 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=576 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=577 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=578 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=579 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=580 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=581 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=582 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=0 focus=1 active=0 busy=0 epoch=6 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=context_change kind=-1 request=0 session=1 generation=583 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=584 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=585 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=7 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=586 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=helper reason=helper_started kind=-1 request=0 session=0 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=0 tracked=0 focus=1 active=0 busy=0 epoch=1 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=2 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=3 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=4 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=5 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=6 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=7 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=8 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=9 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=10 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=11 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=1 ordinal=2 ticket=1 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=12 ordinal=2 ticket=12 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=12 ordinal=2 ticket=12 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=13 ordinal=2 ticket=13 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=15 session=1 generation=13 ordinal=0 ticket=13 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=2 ticket=13 entries=0 reply=0 code=0 current_valid=1
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+dictionary query result=ok count=8 emitted=5
+ATOK detail component=engine event=dictionary_query state=reply request=16 session=1 ordinal=2 ticket=13 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=16 session=1 ordinal=2 ticket=13 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=display reason=displayable kind=0 request=15 session=1 generation=13 ordinal=2 ticket=13 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=1
+ATOK detail component=engine event=dictionary_query state=display request=16 session=1 ordinal=2 ticket=13 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=1
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=14 ordinal=1 ticket=14 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=1
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=20 session=1 generation=14 ordinal=0 ticket=14 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=1
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=1 ticket=14 entries=0 reply=0 code=0 current_valid=1
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+dictionary query result=ok count=8 emitted=4
+ATOK detail component=engine event=dictionary_query state=reply request=21 session=1 ordinal=1 ticket=14 entries=4 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=21 session=1 ordinal=1 ticket=14 entries=4 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=display reason=displayable kind=0 request=20 session=1 generation=14 ordinal=1 ticket=14 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=15 ordinal=1 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=16 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=17 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=18 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=19 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=20 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=21 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=22 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=23 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=24 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=2 ordinal=2 ticket=2 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=25 ordinal=3 ticket=25 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=25 ordinal=3 ticket=25 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=26 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=27 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=28 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=29 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=30 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=31 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=32 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=33 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=34 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=3 ordinal=2 ticket=3 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=35 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=36 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=37 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=38 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=39 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=40 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=41 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=42 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=43 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=44 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=45 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=46 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=47 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=48 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=49 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=50 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=4 ordinal=2 ticket=4 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=51 ordinal=3 ticket=51 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=51 ordinal=3 ticket=51 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=52 ordinal=3 ticket=52 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=72 session=1 generation=52 ordinal=0 ticket=52 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=3 ticket=52 entries=0 reply=0 code=0 current_valid=1
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+dictionary query result=ok count=8 emitted=1
+ATOK detail component=engine event=dictionary_query state=reply request=73 session=1 ordinal=3 ticket=52 entries=1 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=73 session=1 ordinal=3 ticket=52 entries=1 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=display reason=displayable kind=0 request=72 session=1 generation=52 ordinal=3 ticket=52 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=1
+ATOK detail component=engine event=dictionary_query state=display request=73 session=1 ordinal=3 ticket=52 entries=1 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=53 ordinal=3 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=54 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=55 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=56 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=57 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=58 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=59 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=60 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=61 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=62 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=63 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=64 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=5 ordinal=2 ticket=5 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=65 ordinal=3 ticket=65 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=65 ordinal=3 ticket=65 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=66 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=67 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=68 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=69 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=70 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=71 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=72 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=73 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=74 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=75 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=76 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=77 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=78 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=79 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=80 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=81 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=82 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=6 ordinal=2 ticket=6 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=83 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=84 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=85 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=86 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=87 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=88 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=89 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=90 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=91 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=92 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=93 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=94 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=95 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=1 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=96 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=97 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=2 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=98 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=99 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=100 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=101 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=102 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=103 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=104 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=105 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=106 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=7 ordinal=2 ticket=7 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=1 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=1 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=107 ordinal=1 ticket=107 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=107 ordinal=1 ticket=107 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=108 ordinal=1 ticket=108 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=203 session=1 generation=108 ordinal=0 ticket=108 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=1 ticket=108 entries=0 reply=0 code=0 current_valid=1
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=0 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=1 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=2 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=3 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=4 name_empty=1 path_empty=0 enabled=1 usable=0
+LE adapter: electronic metadata slot=5 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=6 name_empty=1 path_empty=0 enabled=0 usable=0
+LE adapter: electronic metadata slot=7 name_empty=1 path_empty=0 enabled=0 usable=0
+dictionary query result=ok count=0 emitted=5
+ATOK detail component=engine event=dictionary_query state=reply request=204 session=1 ordinal=1 ticket=108 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=204 session=1 ordinal=1 ticket=108 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=display reason=displayable kind=0 request=203 session=1 generation=108 ordinal=1 ticket=108 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=1
+ATOK detail component=engine event=dictionary_query state=display request=204 session=1 ordinal=1 ticket=108 entries=5 reply=1 code=0 current_valid=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=109 ordinal=1 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=110 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=111 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=112 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=113 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=114 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=3 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=115 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=116 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=4 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=117 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=118 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=119 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=120 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=121 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=122 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=123 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=8 ordinal=2 ticket=8 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=3 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=3 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=124 ordinal=1 ticket=124 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=124 ordinal=1 ticket=124 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=125 ordinal=1 ticket=125 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=285 session=1 generation=125 ordinal=0 ticket=125 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=1 ticket=125 entries=0 reply=0 code=0 current_valid=1
+dictionary query result=error stage=prepare meta=18 body=18 selected=-1 count=0 emitted=0
+ATOK detail component=engine event=dictionary_query state=error request=286 session=1 ordinal=1 ticket=125 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=286 session=1 ordinal=1 ticket=125 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=reply_missing request=286 session=1 ordinal=1 ticket=125 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=126 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=127 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=128 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=129 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=130 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=131 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=132 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=133 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=134 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=9 ordinal=2 ticket=9 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=135 ordinal=1 ticket=135 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=135 ordinal=1 ticket=135 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=136 ordinal=1 ticket=136 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=302 session=1 generation=136 ordinal=0 ticket=136 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=1 ticket=136 entries=0 reply=0 code=0 current_valid=1
+dictionary query result=error stage=prepare meta=18 body=18 selected=-1 count=0 emitted=0
+ATOK detail component=engine event=dictionary_query state=error request=303 session=1 ordinal=1 ticket=136 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=303 session=1 ordinal=1 ticket=136 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=reply_missing request=303 session=1 ordinal=1 ticket=136 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=137 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=138 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=139 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=140 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=141 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=142 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=5 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=143 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=6 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=144 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=6 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=145 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 epoch=7 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=7 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=146 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=147 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=148 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=149 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=150 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=151 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=152 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=10 ordinal=2 ticket=10 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=5 displayed=0
+ATOK detail component=engine event=fetch_invalidated reason=lookup kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=5 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=153 ordinal=1 ticket=153 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=153 ordinal=1 ticket=153 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=154 ordinal=1 ticket=154 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=382 session=1 generation=154 ordinal=0 ticket=154 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=1 ticket=154 entries=0 reply=0 code=0 current_valid=1
+dictionary query result=error stage=prepare meta=18 body=18 selected=-1 count=0 emitted=0
+ATOK detail component=engine event=dictionary_query state=error request=383 session=1 ordinal=1 ticket=154 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=383 session=1 ordinal=1 ticket=154 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=reply_missing request=383 session=1 ordinal=1 ticket=154 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=155 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=156 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=157 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=158 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=159 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=160 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=161 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=7 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=162 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=8 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=163 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=164 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=165 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=166 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=167 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=168 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=169 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=170 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=171 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=172 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=173 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=174 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=175 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=176 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=8 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=177 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=9 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=178 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=179 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=180 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=181 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=182 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=183 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=184 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=185 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=186 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=187 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=188 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=189 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=190 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=191 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=192 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=193 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=194 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=195 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=196 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=197 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=198 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=199 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=200 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=201 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=202 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=203 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=204 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=205 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=206 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=207 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=208 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=209 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=210 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=211 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=212 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=213 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=214 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=215 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=216 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=217 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=218 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=219 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=220 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=221 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=222 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=223 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=224 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=225 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=226 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=227 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=228 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=229 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=230 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=231 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=232 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=233 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=234 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=235 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=236 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=237 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=238 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=239 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=240 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=241 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=242 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=243 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=244 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=245 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=246 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=247 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=248 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=249 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=250 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=251 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=252 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=253 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=254 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=255 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=256 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=257 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=258 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=259 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=260 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=261 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=262 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=263 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=264 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=265 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=266 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=267 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=268 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=269 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=270 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=271 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=272 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=273 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=274 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=275 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=276 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=277 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=278 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=279 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=280 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=281 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=282 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=283 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=284 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=285 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=286 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=287 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=288 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=289 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=290 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=291 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=292 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=293 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=294 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=295 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=296 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=297 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=298 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=299 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=300 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=301 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=302 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=303 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=304 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=305 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=306 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=307 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=308 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=309 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=310 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=311 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=312 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=313 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=314 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=315 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=316 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=317 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=318 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=319 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=320 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=321 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=322 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=323 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=324 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=325 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=326 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=327 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=328 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=329 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=330 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=331 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=332 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=333 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=334 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=335 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=336 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=337 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=338 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=339 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=340 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=341 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=342 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=343 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=344 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=345 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=346 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=347 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=348 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=349 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=350 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=351 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=352 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=353 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=354 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=355 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=356 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=357 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=358 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=359 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=360 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=361 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=362 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=363 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=364 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=365 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=366 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=367 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=368 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=369 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=370 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=371 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=372 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=373 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=374 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=375 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=376 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=377 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=378 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=379 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=380 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=381 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=382 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=383 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=384 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=385 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=386 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=387 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=388 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=389 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=390 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=391 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=392 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=393 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=394 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=395 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=396 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=397 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=398 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=399 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=400 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=401 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=402 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=403 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=404 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=405 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=406 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=407 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=408 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=409 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=410 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=411 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=412 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=413 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=414 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=415 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=416 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=417 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=418 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=419 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=420 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=421 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=422 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=423 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=424 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=425 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=426 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=427 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=428 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=429 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=430 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=431 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=432 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=433 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=434 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=435 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=436 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=437 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=438 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=439 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=440 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=441 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=442 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=443 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=444 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=445 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=9 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=446 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=10 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=447 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=10 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=448 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=0 focus=1 active=0 busy=0 epoch=11 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=context_change kind=-1 request=0 session=1 generation=449 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=450 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=451 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=452 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=453 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=454 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=455 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=456 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=457 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=458 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=459 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=460 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=461 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=462 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=463 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=464 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=465 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=466 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=467 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=468 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=469 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=470 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=471 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=472 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=473 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=474 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=475 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=12 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=476 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=13 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=477 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=478 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=479 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=480 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=481 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=482 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=483 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=484 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=485 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=486 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=487 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=488 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=489 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=490 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=491 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=492 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=493 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=494 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=495 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=496 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=497 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=498 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=7 displayed=0
+ATOK detail component=engine event=dictionary_availability reason=query_issued kind=-1 request=0 session=1 generation=11 ordinal=2 ticket=11 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=7 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_issued kind=-1 request=0 session=1 generation=499 ordinal=2 ticket=499 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=ensure reason=ensure_complete kind=-1 request=0 session=1 generation=499 ordinal=2 ticket=499 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=500 ordinal=2 ticket=500 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=744 session=1 generation=500 ordinal=0 ticket=500 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=2 ticket=500 entries=0 reply=0 code=0 current_valid=1
+dictionary query result=error stage=prepare meta=18 body=18 selected=-1 count=0 emitted=0
+ATOK detail component=engine event=dictionary_query state=error request=745 session=1 ordinal=2 ticket=500 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=745 session=1 ordinal=2 ticket=500 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=reply_missing request=745 session=1 ordinal=2 ticket=500 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=fetch_invalidated reason=key_press kind=-1 request=0 session=1 generation=0 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=query reason=query_issued kind=-1 request=0 session=1 generation=501 ordinal=4 ticket=501 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=detail_reply reason=reply_received kind=0 request=750 session=1 generation=501 ordinal=0 ticket=501 snapshot_valid=1 snapshot_visible=1 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=dictionary_query state=issued request=0 session=1 ordinal=4 ticket=501 entries=0 reply=0 code=0 current_valid=1
+dictionary query result=error stage=prepare meta=18 body=18 selected=-1 count=0 emitted=0
+ATOK detail component=engine event=dictionary_query state=error request=751 session=1 ordinal=4 ticket=501 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=done request=751 session=1 ordinal=4 ticket=501 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=dictionary_query state=reply_missing request=751 session=1 ordinal=4 ticket=501 entries=0 reply=0 code=5 current_valid=1
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=502 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=503 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=504 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=505 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=506 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=507 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=508 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=509 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=510 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=511 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=512 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=513 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=514 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=515 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=13 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=516 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=14 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=517 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=518 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=519 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=520 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=521 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=522 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=523 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=14 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=524 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=15 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=525 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=15 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=526 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 epoch=16 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=16 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=1 epoch=16 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=527 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=1 epoch=17 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=528 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=529 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=530 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=531 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=17 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=532 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=18 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=533 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=534 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=535 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=536 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=537 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=538 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=539 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=540 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=541 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=542 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=543 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=544 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=545 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=18 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=546 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=19 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=547 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=548 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=549 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=550 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=551 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=19 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=552 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4106 session=1 tracked=1 focus=1 active=0 busy=0 epoch=20 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=553 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=554 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=555 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=556 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=557 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=558 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=559 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=560 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=561 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=562 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=563 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=564 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=565 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=566 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=567 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=568 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=569 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=570 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=571 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=572 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=573 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=574 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=575 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=576 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=577 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=578 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=579 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=580 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=581 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=582 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=583 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=584 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=585 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=586 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=587 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=588 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=589 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=590 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=591 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=592 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=593 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=594 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=595 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=596 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=597 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=598 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=599 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=600 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=601 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=602 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=603 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=604 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=605 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=606 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=607 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=608 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=609 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=610 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=611 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=612 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=613 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=20 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=614 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=0 focus=1 active=0 busy=1 epoch=21 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=0 focus=0 active=0 busy=1 epoch=21 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=0 focus=1 active=0 busy=1 epoch=21 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=context_change kind=-1 request=0 session=1 generation=615 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=616 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=22 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=617 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=23 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=618 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=0 epoch=23 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=619 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=destroy event=4098 session=1 tracked=0 focus=0 active=0 busy=0 epoch=24 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=0 epoch=24 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=lifecycle name=deactivate event=4100 session=1 tracked=1 focus=0 active=1 busy=1 epoch=24 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=620 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=activate event=4099 session=1 tracked=1 focus=1 active=0 busy=1 epoch=25 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=621 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=622 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=623 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=624 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=625 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=626 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=627 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=628 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=629 ordinal=0 ticket=0 snapshot_valid=1 snapshot_visible=0 snapshot_focused=1 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=commit kind=-1 request=0 session=1 generation=630 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=631 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=632 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=633 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=634 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=engine event=hide reason=snapshot_hidden kind=-1 request=0 session=1 generation=635 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0
+ATOK detail component=lifecycle name=deactivate event=4106 session=1 tracked=1 focus=1 active=1 busy=0 epoch=25 resetPending=0 deferredKeys=0 clientUnfocusCommit=1 preeditBytes=0
+ATOK detail component=engine event=hide reason=deactivate kind=-1 request=0 session=1 generation=636 ordinal=0 ticket=0 snapshot_valid=0 snapshot_visible=0 snapshot_focused=0 context_generation=13 displayed=0

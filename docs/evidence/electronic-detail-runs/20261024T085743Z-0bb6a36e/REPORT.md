@@ -1,0 +1,20 @@
+# 電子辞典・詳細表示 手動診断レポート
+
+- Repository HEAD: `6d18828ed364f52910b10d92fc75aa425a5c5214`
+- Collection mode: native Wayland placement manual profile
+- Collection start (UTC): 2026-10-24T08:56:49+00:00
+- Collection end (UTC): 2026-10-24T08:57:43+00:00
+- journalctl since: `provided (redacted)`
+- journalctl until: `provided (redacted)`
+- journalctl exit status: 0
+- Sanitized diagnostic line count: 309
+
+> これは自動GUI検証ではありません。利用者が手動で操作し、目視した結果の記録です。
+> 入力・表示・タブ切替の成功を自動判定したものではなく、PASSを主張しません。
+> journalctlエラー、診断行0件、期待イベントの欠落はPASSを意味しません。
+
+## 保存範囲
+
+辞書名、path、本文、候補title、入力文字、ユーザー設定、生のjournal行は保存しません。
+`diagnostics.log` には、許可した固定fieldを数値・列挙値として検証し、
+既知の診断行だけを再構築した内容を記録します。
