@@ -304,6 +304,16 @@ _CURSOR_FIELDS = (
     ("snapshot_visible", _bool),
     ("time_us", _uint64),
 )
+_ANCHOR_FIELDS = (
+    ("event", _enum_value(frozenset({"state"}))),
+    ("frontend", _enum_value(CURSOR_FRONTENDS)),
+    ("ui", _enum_value(frozenset({"classicui", "kimpanel", "other", "unknown"}))),
+    ("eligible", _bool),
+    ("connections", _int_value(0, 32)),
+    ("mapped", _bool),
+    ("panel_empty", _bool),
+    ("time_us", _uint64),
+)
 _PLACEMENT_FIELDS = (
     ("event", _enum_value(frozenset({"placement"}))),
     ("status", _enum_value(PLACEMENT_STATUSES)),
@@ -431,6 +441,12 @@ def _sanitize_line(raw):
         if parsed["coordinate_space"] != ("relative" if parsed["relative_rect"] else "unspecified"): return None
         if parsed["rect_valid"] and parsed["rect_height"] <= 0: return None
         return _format_fields("ATOK detail component=cursor", [n for n,_ in _CURSOR_FIELDS], parsed)
+
+    if "ATOK detail component=anchor" in line:
+        parsed = _parse_fields(line.split("ATOK detail component=anchor", 1)[1], _ANCHOR_FIELDS)
+        if not parsed or len(parsed) != len(_ANCHOR_FIELDS): return None
+        return _format_fields("ATOK detail component=anchor",
+                              [name for name, _ in _ANCHOR_FIELDS], parsed)
 
     if "ATOK detail component=viewer" in line:
         segment = line.split("ATOK detail component=viewer", 1)[1]

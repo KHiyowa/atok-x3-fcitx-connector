@@ -6,6 +6,9 @@
 #include "connector_config.h"
 #include "native_worker.h"
 #include "detail_bridge.h"
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+#include "wayland_detail_anchor_controller.h"
+#endif
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
@@ -79,6 +82,10 @@ private:
     // candidate movement; hideDetail() is reserved for real close boundaries.
     void clearDetailFetch();
     void hideDetail(DetailReason);
+    void syncDetailAnchor();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    DetailAnchorRequest detailAnchorRequest();
+#endif
     void stopDetailAudio();
     void failDetailClosed(DetailReason);
     void maybeQueryDetail(const Request &);
@@ -111,6 +118,9 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    std::unique_ptr<WaylandDetailAnchor> waylandDetailAnchor_;
+#endif
     // An explicit helper path selects the executable only; ATOK's detail mode
     // readback remains authoritative and may still disable the feature.
     bool detailEnvExplicit_=false;

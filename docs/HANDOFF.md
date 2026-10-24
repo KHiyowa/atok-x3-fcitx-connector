@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-24 hidden Wayland anchor実装・隔離検証完了、実機受入待ち（最新）
+
+- 利用者が「動く、もしくは実機確認を要するところまで走ってコミット」を承認。先行調査の差分と今回の実装・試験・文書を同じfeatureコミットの対象とする。ホスト導入・設定変更・GUI操作・pushはしない。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持・対象外。
+- `ATOK_DETAIL_KWIN_PLACEMENT=ON` 時だけ、native frontend `wayland`＋`classicui` の非表示詳細に透明1×1・空input regionのinput-panel v1 overlayを使う。既存Fcitx接続をFocusGroupで一意に照合し、借用displayをdisconnect／dispatch／roundtripしない。viewer／geometry script／leaseの認証・期限・曖昧時拒否は変更なし。通常接続の権限制限も緩めていない。v2／XWayland／custom UI等ではanchorだけ無効。
+- 候補・aux・server-side preeditが非空なら作成しない。取得時はICのInputPanelを一度同期flushし、戻った後に現在のpolicy／接続を再検査してからmap。event dispatcherの順序だけに依存しない。同じownerにはprepared latchを使い、STATEで毎回再生成しない。候補UIのflush前にunmap、確定／取消し／focus／接続終了／詳細失敗／teardownで破棄。音声・既存消失修正・通常候補の本文保持は維持。
+- 製品なし実KWin **6.6.6** でproduction低level backend自体を使用し、caret移動・窓移動・候補相当160×40→anchor1×1→候補相当の復帰、active維持、disable／破棄後panel0、teardownを親独立でも確認。**合成client／候補相当窓の試験であり、実Fcitx classicui＋LE＋Kate／Konsoleの受入ではない**。次は利用者が `docs/detail-window-desktop-test.md` のanchor受入手順で実機確認する段階。新診断 `component=anchor` のeligible／connections／mapped／UI分類とviewerのplacementを合わせて判断する。
+- 最終親独立Docker検証: **Debug110/110・227.21秒、ASan/UBSan110/110・239.77秒、実KWin2/2・3.892秒、Python239件・2 skip・21.505秒 PASS**。feature OFFのaddon build＋対象3/3、Node observer／既存production script回帰もPASS。新lowlevelのC/C++とaddonがsanitizer付きであること、addonへQtをlinkしていないことも確認。ログは `/tmp/opencode/atok-detail-anchor-parent-{debug-final,asan-final,kwin-final}-20261024-01.log`、`atok-detail-anchor-parent-python-final-20261024-02.log`、詳細はREPORT末尾。
+- CMakeの公開protocol生成依存 `wayland-protocols`／`libwayland-bin` はDockerfile.detailのpassive-developmentだけに追加。利用者が古いlayer開発imageを使い続けないよう再buildする。実機へ隔離試験専用observer／move scriptを読み込まない。page0同音語／画像turn等は今回触らない。
+
+## 2026-10-24 実機レポート取り込み後の候補非依存配置調査（最新）
+
+- 利用者承認で実機レポート2件をfast-forward merge、HEAD `29300db`。最新採取は `docs/evidence/electronic-detail-runs/20261024T085743Z-0bb6a36e/`。cursor 13件すべて `wayland / unspecified / rect_valid=0`。最初のhidden表示は確定まで約14.8639秒保持、hidden STATE保持7件。候補ありは横配置、なしはno-lease固定配置。アプリ別目視結果はないためKate／Konsole別の受入とは扱わない。
+- 利用者の「始めて」に従い隔離調査を開始。公開ソース上、通常Wayland接続からinput-panel v1へはKWinのglobal filterで到達できない。Fcitx既存接続をaddonで受け取る公開callbackはあるが、KWinは単一panelで追加panelが前panelを破棄する。独立した2枚目のanchorを即実装しない。詳細・参照SHAは `docs/detail-window-kwin-placement.md`。
+- 新しい `tests/probe/test_kwin_registry_isolated.py` と専用runner／`Dockerfile.kwin-isolated` を追加。製品なし実KWin **6.6.6** のregistry比較は親独立でも成功。`--network none --cap-drop ALL --security-opt no-new-privileges`、UID1000、repoRO、ホストdisplay／bus／device／HOME mountなし。通常接続ではv1 input-panel／input-methodなし、専用inputmethod接続では両方あり、v2 managerは両接続でなし。通常の試験では明示opt-inがなくskipする。既存Node mock試験と混同しない。
+- 次は合成text-input clientと単一panelの所有権切替を隔離検証する段階。registry比較はcaret追従・候補共存・focus保持の成功を意味しない。実機での再採取はまだ依頼していない。
+- 最終親独立試験は実KWin registry **1/1・0.466秒 PASS**、Python **236件・2 skip・21.233秒 PASS**（新offline安全試験4件を含む）。ログ `/tmp/opencode/atok-kwin-registry-parent-real-final-20261024-02.log` と `atok-kwin-registry-python-final-20261024-02.log`。再実行手順は配置調査文書、詳細はREPORT末尾。製品C++コードは変更していないため全体buildは再実行していない。
+- 製品コード／音声／消失修正は変更しない。ホスト導入・設定変更・GUI操作・pushなし。調査差分は未commit。既存 `D AGENTS.md` とswapは保持。
+
 ## 2026-10-24 native Wayland配置診断の拡張と消失修正を同時コミット（最新）
 
 - 利用者の依頼で非表示Endの消失修正と配置診断拡張を同じコミットへまとめる。カーソル位置への配置そのものは未実装。Kate／Konsoleのnative Waylandが調査対象で、XWayland横配置は対象外。ホスト導入・GUI操作・設定変更・pushは行わない。

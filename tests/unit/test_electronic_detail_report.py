@@ -12,6 +12,28 @@ SPEC.loader.exec_module(REPORT)
 
 
 class ElectronicDetailReportTest(unittest.TestCase):
+    def test_anchor_metadata_is_bounded_content_private_and_roundtrips(self):
+        raw = (
+            "ATOK detail component=anchor event=state frontend=wayland ui=classicui "
+            "eligible=1 connections=1 mapped=1 panel_empty=1 time_us=123456 "
+            "title=SECRET text=SECRET"
+        )
+        lines = REPORT.sanitize_journal(raw)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("mapped=1", lines[0])
+        self.assertNotIn("SECRET", lines[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = REPORT.write_report(tmp, lines, "29300db")
+            self.assertIn("component=anchor", (Path(result) / "diagnostics.log").read_text())
+        for old, new in (("ui=classicui", "ui=SECRET"),
+                         ("frontend=wayland", "frontend=SECRET"),
+                         ("connections=1", "connections=33"),
+                         ("mapped=1", "mapped=2"),
+                         ("eligible=1", "eligible=-1"),
+                         ("panel_empty=1 ", "")):
+            self.assertEqual(REPORT.sanitize_journal(raw.replace(old, new)), [])
+        self.assertEqual(REPORT.sanitize_journal(raw + " mapped=0"), [])
+
     def test_cursor_diagnostics_preserve_coordinate_space_without_content(self):
         raw = (
             "ATOK detail component=cursor event=sample reason=end frontend=wayland "

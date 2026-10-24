@@ -82,6 +82,18 @@ native WaylandアプリとXWaylandアプリで以下を別々に確認します�
 
 ## 手動診断を1回で採取する
 
+### 非表示EndのWayland anchorを実機確認する際の手順
+
+この手順は、anchor実装の隔離試験結果を確認した後に利用者が実施する。エージェントはホストへの導入・ログアウト・入力操作・設定変更を行わない。対象はnative WaylandのKate／Konsoleで、アプリごとに結果を分ける。
+
+- **更新前**: 現在動いているbundleと試験用ATOK設定を保持する。layer開発imageは更新された `tools/docker/Dockerfile.detail` の `passive-development` stageで再buildする。追加の `wayland-protocols`／`libwayland-bin` はDocker内のbuild依存で、ホストへ導入する必要はない。
+- **更新**: 従来のbuild／導入手順で、`ATOK_BUILD_DETAIL_VIEWER=1`、`ATOK_BUILD_DETAIL_LAYER_SHELL=1`、`ATOK_BUILD_DETAIL_KWIN_PLACEMENT=1`、`ATOK_BUILD_TRACE_DETAIL=1` を指定した同一版のaddon／worker／viewerを使う。通常のログアウト／ログインで古いprocessが残らないようにする。KWin scriptは従来どおりviewer管理のものを使い、**`kwin_panel_observer.js`／`kwin_panel_move_once.js` は実機に読み込まない**。これらは隔離試験専用。
+- **採取**: `python3 tools/probe/collect_electronic_detail.py --placement --commit` を実行して案内に従う。試験用profileで同音語用例の表示「する」・遅延「しない」を使う場合は変更前の値を控える。
+- **期待結果**: 「つ」→Space1回で「津」にし、候補窓なしでEndを押すと、詳細が文字入力カーソル付近に出る。5秒以上静止しても消えず、入力先の窓を動かしてやり直しても古い位置に残らない。候補一覧を出した場合は通常の候補窓とその横の詳細表示に戻り、透明anchorが候補窓を消さない。Endのタブ巡回、Enter／Escape／focus移動による終了、再表示を個別確認する。
+- **非回帰**: 通常入力、候補選択、辞典本文、MP3／WAVの明示クリック再生と停止を確認する。XWaylandの通常入力・音声は維持するが、今回XWaylandの横配置成功は要求しない。
+- **共有する情報**: Kate／Konsoleの別、上記各操作の成否、候補窓が勝手に消えたり入力focusが移ったりしなかったか、収集したsanitizedレポート。本文・ウインドウタイトル・raw journalは不要。
+- **戻す場合**: 保持した前のbundleを従来の手順で再導入し、通常のログアウト／ログインで戻す。試験用ATOK設定も控えた元の値へ戻す。入力メソッド・環境変数・KWin設定を別方式へ切り替える必要はない。
+
 native WaylandのKate／Konsoleで非表示Endの配置・5秒静止中の寿命を調べる場合は、同一版の診断bundleへ更新後に `python3 tools/probe/collect_electronic_detail.py --placement --commit` を使います。詳細は [配置・非表示Endの診断手順](electronic-detail-report.md#native-waylandの配置非表示endを調べる) を参照してください。採取だけで設定変更やGUI自動操作は行いません。
 
 利用者がGUI試験を行い、その前後のjournalから許可済み診断行だけを抽出して報告します。

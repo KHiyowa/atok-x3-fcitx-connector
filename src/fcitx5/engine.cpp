@@ -1,4 +1,9 @@
 #include "engine.h"
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+#include <fcitx/inputpanel.h>
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx/userinterfacemanager.h>
+#endif
 #include "keymap.h"
 #include "kana_save_policy.h"
 #include "trace_flags.h"
@@ -508,6 +513,11 @@ Engine::Engine(fcitx::Instance *instance)
                 client_.enqueue({State, session_, {}, epoch_});
             timer->setNextInterval(2000000); timer->setOneShot(); return true;
         });
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    waylandDetailAnchor_=std::make_unique<WaylandDetailAnchor>(instance_, [this]() {
+        return detailAnchorRequest();
+    }, traceDetail_);
+#endif
 }
 bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                              bool allowDicut, bool installed) {
@@ -582,7 +592,12 @@ void Engine::openDicUT() {
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
 }
-Engine::~Engine() { clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop(); }
+Engine::~Engine() {
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    waylandDetailAnchor_.reset();
+#endif
+    clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
+}
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
         FCITX_WARN() << "ATOK connector layout change rejected: finish input and wait until idle"; return;
@@ -684,7 +699,44 @@ void Engine::hideDetail(DetailReason reason) {
     detailDisplayed_=false; detailDisplaySnapshot_=SnapshotData{}; detailDisplaySnapshotValid_=false;
     detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
     detailDisplayDictionaryIds_.clear();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
+#endif
 }
+void Engine::syncDetailAnchor() {
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->sync();
+#endif
+}
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+DetailAnchorRequest Engine::detailAnchorRequest() {
+    DetailAnchorRequest request;
+    auto *ic = context_.get();
+    request.context = ic;
+    if (!ic) return request;
+    request.focusGroup = ic->focusGroup();
+    auto &state = request.state;
+    state.placementEnabled = true;
+    state.detailDisplayed = detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
+    state.active = active_ && !failed_ && !resetChecking_;
+    state.focused = ic->hasFocus();
+    state.snapshotValid = latestSnapshotValid_;
+    state.snapshotFocused = latestSnapshot_.focused;
+    state.snapshotVisible = latestSnapshot_.visible;
+    state.frontend = std::string(ic->frontendName());
+    state.ui = instance_->userInterfaceManager().currentUI();
+
+    const auto &panel = ic->inputPanel();
+    const auto candidates = panel.candidateList();
+    const bool hasCandidates = candidates && !candidates->empty();
+    state.panelEmpty = panel.preedit().empty() && panel.auxUp().empty() &&
+        panel.auxDown().empty() && !hasCandidates;
+    state.clientSidePanel = ic->capabilityFlags().test(fcitx::CapabilityFlag::ClientSideInputPanel);
+    state.customPanel = static_cast<bool>(panel.customInputPanelCallback()) ||
+        static_cast<bool>(panel.customVirtualKeyboardCallback());
+    return request;
+}
+#endif
 void Engine::failDetailClosed(DetailReason reason) {
     traceDetail("fail_closed",reason);
     if (detailBridge_) {
@@ -702,6 +754,9 @@ void Engine::failDetailClosed(DetailReason reason) {
     detailDisplayed_=false; detailDisplaySnapshot_=SnapshotData{}; detailDisplaySnapshotValid_=false;
     detailDisplayGeneration_=0; detailDisplayOrdinal_=0; detailDisplayDictionary_="homonym"; detailDisplayCurrentSpan_=false;
     detailDisplayDictionaryIds_.clear();
+#ifdef ATOK_DETAIL_KWIN_PLACEMENT
+    if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
+#endif
 }
 void Engine::traceDetail(const char *event, DetailReason reason, int kind, uint32_t request,
                          uint32_t ordinal, uint64_t generation, uint64_t ticket) {
@@ -1167,6 +1222,7 @@ void Engine::showCandidates(const SnapshotData &state) {
     if (!ic) return;
     if (!candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
+        syncDetailAnchor();
         return;
     }
     auto generation=candidateGeneration_;
@@ -1175,6 +1231,7 @@ void Engine::showCandidates(const SnapshotData &state) {
         [this, lifetime, generation](uint32_t action, uint32_t ordinal) {
             if (lifetime.lock()) lookup(generation, action, ordinal);
         }, context_, detailMode_!=DetailMode::Disabled));
+    syncDetailAnchor();
 }
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
@@ -1658,6 +1715,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 detailBridge_->display(session_,detailContextGeneration_,detailTicket_,0,
                     pendingDictionaries_.title.utf8,{},pendingDictionaries_.entries,false,{},true);
                 detailDisplayed_=true; detailDisplayCurrentSpan_=true; detailDisplayGeneration_=detailTicket_;
+                syncDetailAnchor();
                 detailDisplaySnapshot_=authenticatedSpan; detailDisplaySnapshotValid_=true;
                 lastCursorSample_.clear(); cursorSamples_=0;
                 traceCursor("display",context_.get());
@@ -1942,6 +2000,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                         detailBridge_->display(q.session,detailContextGeneration_,detailTicket_,pendingDetail_.ordinal,
                                                pendingDetail_.title.utf8,pendingDetail_.body.utf8,{},true,pendingDetail_.homonyms);
                         detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=pendingDetail_.ordinal;
+                        syncDetailAnchor();
                         detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
                         detailDisplayDictionary_="homonym";
                         retainDisplayedDictionaries({},true);
@@ -2009,6 +2068,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             else if(hasDictionaries) retainDisplayedDictionaries(pendingDictionaries_.entries,false);
             else retainDisplayedDictionaries({},true);
             detailDisplayed_=true; detailDisplayGeneration_=detailTicket_; detailDisplayOrdinal_=detailExpectedOrdinal_;
+            syncDetailAnchor();
             detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
             lastCursorSample_.clear(); cursorSamples_=0;
             traceCursor("display",context_.get());
