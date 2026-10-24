@@ -52,3 +52,38 @@ Wayland/XWaylandそれぞれの受入を代替しません。診断行が0件、
 診断bundleが古い場合、電子辞典の新しいdiagnostic eventがjournalに出ないことがあります。
 `--since` は既存ログの採取に利用できますが、新fieldの検証には現行診断bundleへの更新が必要です。
 bundleの更新・導入・ログアウト/ログイン等は利用者が既存の確認手順に従って行い、このスクリプトは実行しません。
+
+## 設定readback診断 (component=settings)
+
+`ATOK_FCITX_TRACE_DETAIL=1`（または既定ON bundle）では、設定readback・GUI起動判定の固定metadataが
+`ATOK detail component=settings` として出力されます。収集対象は `component=settings` の allowlist に
+限定され、設定値、入力、本文、path、生のerror文字列、mode名・数値は収集しません。`detail_ready`
+は取得状態（ready）のみを表し、実際の表示modeは出力しません。
+
+主なevent/reason:
+- `save_callback`: `ok` / `save_failed`
+- `refresh`: `none`
+- `probe_queued`: `ok` / `enqueue_failed`
+- `probe_done`: `ok` / `not_idle` / `focus_lost` / `worker_failed`
+- `query_queued`: `ok` / `enqueue_failed`
+- `query_done`: `ok` / `invalid_reply` / `not_idle` / `worker_failed`
+- `gui_open`: `ok`
+- `gui_blocked`: `input_busy` / `worker_failed` / `reset_pending` / `composition_active` / `not_ready` / `unavailable`
+- `client_failure`: `worker_failed`
+
+真偽値フラグは `active`, `focus`, `busy`, `created`, `failed`, `reset_pending`,
+`composition_active`, `mode_pending`, `settings_pending`, `settings_attempted`,
+`detail_ready`, `helper_available` です。`deferred_keys` はbounded queue長です。
+`helper_available` はviewer helperの利用可否であり、`detail_ready` はreadback取得状態です。
+GUI起動成功はプロセスspawn要求までを意味し、実GUI表示成功を意味しません。
+
+Repository HEAD はこのcheckoutのソースrevisionです。実行中のbinary revisionとは異なる場合があります。
+
+### 保存後の不具合を再採取する場合
+
+新しい診断に対応したbundleを利用者が導入した後、収集を開始し、未確定入力のない状態で
+ATOK設定を自動→手動→無効→手動の順に保存してください。各保存後に設定画面を開き直せるか、
+手動では2秒待っても自動表示されずEndで開くか、無効では開かないかを確認します。
+異常が出たらそれ以上の設定変更はせず収集を終了し、生成レポートと、失敗した操作・
+native Wayland／XWaylandのどちらかを共有してください。設定値そのものは診断ログには記録されません。
+実ホームの辞書・設定を使った試験はエージェントから実行せず、利用者が試験用プロファイルで行います。

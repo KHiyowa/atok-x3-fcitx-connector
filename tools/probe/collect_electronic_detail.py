@@ -61,6 +61,7 @@ ENGINE_REASONS = frozenset({
     "helper_unavailable",
     "feature_off",
     "key_press",
+    "settings_changed",
     "lookup",
     "snapshot_hidden",
     "snapshot_unfocused",
@@ -89,6 +90,35 @@ ENGINE_REASONS = frozenset({
     "ensure_issued",
     "ensure_complete",
     "unknown",
+})
+
+SETTINGS_EVENTS = frozenset({
+    "save_callback",
+    "refresh",
+    "probe_queued",
+    "probe_done",
+    "query_queued",
+    "query_done",
+    "gui_open",
+    "gui_blocked",
+    "client_failure",
+})
+
+SETTINGS_REASONS = frozenset({
+    "ok",
+    "none",
+    "not_idle",
+    "invalid_reply",
+    "input_busy",
+    "worker_failed",
+    "save_failed",
+    "focus_lost",
+    "enqueue_failed",
+    "worker_error",
+    "unavailable",
+    "not_ready",
+    "reset_pending",
+    "composition_active",
 })
 
 LIFECYCLE_NAMES = frozenset({"activate", "deactivate", "reset", "destroy"})
@@ -186,6 +216,28 @@ _ENGINE_FIELDS = (
     ("current_valid", _bool),
 )
 
+_SETTINGS_FIELDS = (
+    ("event", _enum_value(SETTINGS_EVENTS)),
+    ("reason", _enum_value(SETTINGS_REASONS)),
+    ("session", _uint32),
+    ("request", _uint32),
+    ("generation", _uint64),
+    ("epoch", _uint64),
+    ("active", _bool),
+    ("focus", _bool),
+    ("busy", _bool),
+    ("created", _bool),
+    ("failed", _bool),
+    ("reset_pending", _bool),
+    ("composition_active", _bool),
+    ("mode_pending", _bool),
+    ("settings_pending", _bool),
+    ("settings_attempted", _bool),
+    ("detail_ready", _bool),
+    ("helper_available", _bool),
+    ("deferred_keys", _queue),
+)
+
 _LIFECYCLE_FIELDS = (
     ("name", _enum_value(LIFECYCLE_NAMES)),
     ("event", _event_code),
@@ -277,6 +329,14 @@ def _sanitize_line(raw):
         return None
     if not line.strip():
         return None
+
+    if "ATOK detail component=settings" in line:
+        segment = line.split("ATOK detail component=settings", 1)[1]
+        parsed = _parse_fields(segment, _SETTINGS_FIELDS)
+        if not parsed or "event" not in parsed or "reason" not in parsed:
+            return None
+        return _format_fields("ATOK detail component=settings",
+                              [name for name, _ in _SETTINGS_FIELDS], parsed)
 
     if "ATOK detail component=engine" in line:
         segment = line.split("ATOK detail component=engine", 1)[1]

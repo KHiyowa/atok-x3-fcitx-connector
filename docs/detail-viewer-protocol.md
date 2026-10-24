@@ -1,12 +1,14 @@
 # Detail viewer stdin protocol (schema version 1)
 
-The optional `atok-detail-viewer` is a separate-process helper. The experimental
-Fcitx bridge connects it to the worker's readonly homonym and electronic-dictionary exports when the
-persisted addon option `ShowExampleWindow` is enabled and the installed helper
-passes executable/parent-directory safety checks. This option defaults to false.
-The explicit `ATOK_FCITX_DETAIL_HELPER` override remains an independent development
-opt-in; normal installed use needs no environment edit. Electronic-dictionary
-retrieval is connected through the narrow worker requests. Explicit dictionary
+The optional `atok-detail-viewer` is a separate-process helper. The Fcitx bridge
+connects it to the worker's readonly homonym and electronic-dictionary exports when
+the ATOK PropertyAux settings `[入力・変換] 同音語用例の表示` and
+`同音語用例の遅延表示` select manual or automatic display, and the installed helper
+passes executable/parent-directory safety checks. The former Fcitx addon option
+`ShowExampleWindow` is removed and old saved values are ignored. The explicit
+`ATOK_FCITX_DETAIL_HELPER` override selects the helper executable only; it cannot
+bypass ATOK's disabled setting. Electronic-dictionary retrieval is connected
+through the narrow worker requests. Explicit dictionary
 navigation and external links are described below. External file/network
 resource loading remains prohibited; dictionary-owned bytes may be supplied
 explicitly with an entry as described below.

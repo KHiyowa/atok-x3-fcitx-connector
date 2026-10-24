@@ -50,6 +50,9 @@ struct Request {
     bool internal=false;
     uint64_t auxTag=0; // Local AuxService routing token; never encoded.
     bool inputModeQuery=false; // Client-local classification for mode readback.
+    bool detailSettingsProbe=false; // Idle STATE probe for the ATOK detail preference.
+    bool detailSettingsQuery=false; // Read-only GetProperty; errors fail only the detail feature.
+    uint64_t detailSettingsGeneration=0; // Local stale-result guard; never encoded.
 };
 struct Reply {
     uint32_t type=0, request=0, session=0, code=0;
@@ -66,5 +69,9 @@ void put(Bytes &out, uint32_t value);
 Bytes integers(std::initializer_list<uint32_t> values);
 Bytes encode(const Request &request, uint32_t id);
 Reply decode(const Bytes &frame);
+// Used only for the optional detail-settings readback. It validates the IPC
+// frame envelope but leaves the AUX payload opaque for the engine's strict,
+// feature-local validator, so a malformed setting cannot tear down input.
+Reply decodeDetailSettingsAuxReply(const Bytes &frame);
 } // namespace atok
 #endif

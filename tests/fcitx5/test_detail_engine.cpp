@@ -84,29 +84,48 @@ int main(int argc, char **argv)
     const bool unsupported = argc > 1 && std::string(argv[1]) == "--unsupported";
     const bool crash = argc > 1 && std::string(argv[1]) == "--crash";
     const bool stale = argc > 1 && std::string(argv[1]) == "--stale";
-    const bool configuredOff = argc > 1 && std::string(argv[1]) == "--configured-off";
-    const bool configured = configuredOff || (argc > 1 && std::string(argv[1]) == "--configured");
+    const bool atokDisabled = argc > 1 && std::string(argv[1]) == "--atok-disabled";
+    const bool dictionaryOff = argc > 1 && (std::string(argv[1]) == "--dictionary-off" ||
+        std::string(argv[1]) == "--dictionary-off-manual");
+    const bool atokManual = argc > 1 && (std::string(argv[1]) == "--atok-manual" ||
+        std::string(argv[1]) == "--dictionary-off-manual");
+    const bool settingsInvalid=argc>1&&std::string(argv[1])=="--settings-invalid";
+    const bool settingsError=argc>1&&std::string(argv[1])=="--settings-error";
+    const bool settingsNoReply=argc>1&&std::string(argv[1])=="--settings-no-reply";
+    const bool settingsMalformed=argc>1&&std::string(argv[1])=="--settings-malformed";
+    const bool settingsWrongToken=argc>1&&std::string(argv[1])=="--settings-wrong-token";
+    const bool settingsMissing=argc>1&&std::string(argv[1])=="--settings-missing";
+    const bool settingsReordered=argc>1&&std::string(argv[1])=="--settings-reordered";
+    const bool settingsWrongKey=argc>1&&std::string(argv[1])=="--settings-wrong-key";
+    const bool settingsWrongSection=argc>1&&std::string(argv[1])=="--settings-wrong-section";
+    const bool multisessionAfter=argc>1&&std::string(argv[1])=="--settings-multisession-after";
+    const bool multisessionOnly=argc>1&&std::string(argv[1])=="--settings-multisession-only";
+    const bool configured = argc > 1 && std::string(argv[1]) == "--configured";
+    const bool disabledMode=atokDisabled||configured;
+    const bool expectNoDetail=disabledMode||multisessionOnly||settingsInvalid||settingsError||settingsNoReply||settingsMalformed||settingsWrongToken||
+        settingsWrongKey||settingsWrongSection;
     const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationMode = navigationStale || (argc > 1 && std::string(argv[1]) == "--navigation");
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
-    const bool endImmediate=argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym");
+    const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
     const bool dictionaryMode = resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
-        if(dictionaryMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
+        if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(stale||navigationStale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,configuredOff,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
+            uint32_t disabledCachedFlags=3;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -115,10 +134,75 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                // A settings GUI or another live session also receives a
+                // snapshot in ordinary STATE/GetProperty transactions.
+                // It must not invalidate the active input session's readback.
+                if((type==State || type==AuxGet) && !multisessionAfter)
+                    writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
+                if(type==AuxGet) {
+                    check(u32(q.data()+40)==0x04200003,"settings query is read-only");
+                    const auto token=u32(q.data()+44);
+                    size_t offset=52;
+                    auto readString=[&]() {
+                        auto count=u32(q.data()+offset);offset+=4;
+                        std::u16string value;
+                        for(uint32_t i=0;i<count;++i){value.push_back(char16_t(q[offset])<<8|q[offset+1]);offset+=2;}
+                        return value;
+                    };
+                    std::vector<std::u16string> strings;
+                    while(offset<q.size()) strings.push_back(readString());
+                    check(!strings.empty()&&strings[0]==u"入力・変換","settings section correlation");
+                    if(strings.size()==2&&strings[1]==u"漢字入力モード") {
+                        check(u32(q.data()+24)==5&&u32(q.data()+28)==2&&u32(q.data()+48)==1,
+                              "single-key input mode getter envelope");
+                        auto aux=integers({4,7,3,7,3,0x04300003,token,1,0,1});
+                        utf16Text(aux,strings[0]);utf16Text(aux,strings[1]);utf16Text(aux,u"Ｒ漢");
+                        writeBytes(fd,response(q,AuxReply,aux));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
+                    check(strings.size()==3&&strings[1]==u"同音語用例の表示"&&strings[2]==u"同音語用例の遅延表示",
+                          "two requested ATOK detail keys");
+                    check(u32(q.data()+24)==5&&u32(q.data()+28)==3&&u32(q.data()+32)==5&&
+                          u32(q.data()+36)==3&&u32(q.data()+48)==2,
+                          "detail GetProperty count envelope");
+                    if(settingsError) {
+                        writeBytes(fd,response(q,Error,integers({3})));
+                        writeBytes(fd,response(q,Done,integers({3})));continue;
+                    }
+                    if(settingsNoReply) {
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
+                    if(settingsMalformed) {
+                        auto malformed=integers({4,1,1,4});
+                        writeBytes(fd,response(q,AuxReply,malformed));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
+                    std::u16string display=disabledMode?u"しない":u"する";
+                    std::u16string delay=atokManual?u"しない":u"する";
+                    if(settingsInvalid)display=u"不明";
+                    if(settingsMissing)display.clear(),delay.clear();
+                    auto aux=integers({4,7,5,7,5,0x04300003,token+(settingsWrongToken?1u:0u),1,0,2});
+                    utf16Text(aux,settingsWrongSection?u"辞書引き":strings[0]);
+                    if(settingsReordered) {
+                        utf16Text(aux,settingsWrongKey?u"不正なキー":strings[2]);utf16Text(aux,delay);
+                        utf16Text(aux,strings[1]);utf16Text(aux,display);
+                    } else {
+                        utf16Text(aux,settingsWrongKey?u"不正なキー":strings[1]);utf16Text(aux,display);
+                        utf16Text(aux,strings[2]);utf16Text(aux,delay);
+                    }
+                    writeBytes(fd,response(q,AuxReply,aux));
+                    if(!multisessionOnly) writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                    if(multisessionAfter)
+                        writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
+                    writeBytes(fd,response(q,Done,integers({0})));continue;
+                }
                 if (type == Key) {
                     ++inputCount;
                     auto code = u32(q.data()+20);
-                    if(dictionaryMode && (code==0x23 || code==0xff57)) {
+                    if((dictionaryMode||disabledMode) && (code==0x23 || code==0xff57)) {
                         char mark='E';
                         ssize_t written;
                         do { written=write(endWrite,&mark,1); } while(written<0 && errno==EINTR);
@@ -131,7 +215,7 @@ int main(int argc, char **argv)
                 }
                 if (type == GetDetail) {
                     if(endImmediate) check(++detailCount==1,"repeated opening End must not duplicate detail reads");
-                    check(!configuredOff,"disabled installed detail feature must not query worker");
+                    check(!expectNoDetail,"disabled/failed detail settings must not query worker");
                     if(stale && inputCount==1) {
                         char signal='1';
                         check(write(readyWrite,&signal,1)==1,"signal pending old detail");
@@ -157,6 +241,13 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
+                    if(dictionaryOff) {
+                        // Real LE search=off: availability has no dictionary
+                        // bit and the optional body query returns E_ENGINE.
+                        writeBytes(fd,response(q,Error,integers({5})));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,1)));
+                        writeBytes(fd,response(q,Done,integers({5})));continue;
+                    }
                     if(endImmediate) check(++dictionaryCount==1,"repeated opening End must not duplicate dictionary queries");
                     check(u32(q.data()+20)==2,"rich dictionary request schema");
                     auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
@@ -174,7 +265,10 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,108,b));
                 }
                 if(type==QueryDictionaryAvailability) {
-                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:endImmediate?1u:0u)));
+                    // Native availability refresh updates the cache used by
+                    // later ordinary KEY snapshots; it must not revert on End.
+                    if(disabledMode)disabledCachedFlags=0;
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(shown,dictionaryMode?3u:(endImmediate||dictionaryOff)?1u:0u)));
                     writeBytes(fd,response(q,Done,integers({0})));
                     continue;
                 }
@@ -196,7 +290,10 @@ int main(int argc, char **argv)
                     syntheticResources(b,true);
                     writeBytes(fd,response(q,109,b),true);
                 }
-                if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
+                if (type != Destroy && !(multisessionOnly && type==State))
+                    writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:0u)));
+                if (multisessionAfter && type==State)
+                    writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
         // The lifetime flow spans two native 1.5 s reservations plus the
@@ -211,6 +308,7 @@ int main(int argc, char **argv)
         check(size > 0, "resolve fixture executable"); executable[size] = 0;
         setenv("ATOK_FCITX_SOCKET", mock.path.c_str(), 1);
         setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
+        if(atokDisabled || atokManual)setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
         const char *externalHelper=std::getenv("ATOK_TEST_REAL_DETAIL_HELPER");
         if(configured) unsetenv("ATOK_FCITX_DETAIL_HELPER");
         else setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable, 1);
@@ -231,21 +329,19 @@ int main(int argc, char **argv)
             };
             Engine engine(&instance);
             if(configured) {
+                fcitx::RawConfig legacy;legacy.setValueByPath("ShowExampleWindow","True");
+                engine.setConfig(legacy);engine.reloadConfig();
                 fcitx::RawConfig initial;engine.getConfig()->save(initial);
                 auto option=initial.get("ShowExampleWindow");
-                check(bool(option) && option->value()=="False","installed detail option must exist and default off");
-                if(!configuredOff) {
-                    fcitx::RawConfig enable;enable.setValueByPath("ShowExampleWindow","True");
-                    engine.setConfig(enable);engine.reloadConfig();
-                    fcitx::RawConfig saved;engine.getConfig()->save(saved);
-                    check(saved.get("ShowExampleWindow")->value()=="True","detail config persists without environment override");
-                }
+                check(!option,"Fcitx detail enable option must be removed; ATOK owns the setting");
             }
             fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
             bool outsideEndSent=false;
+            bool disabledEndSent=false;
+            bool disabledEndObserved=false;
             bool openingEndRepeated=false;
             std::string retainedFrames;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
@@ -302,7 +398,8 @@ int main(int argc, char **argv)
                          } else if (stage==1) {
                              std::ifstream input(capture,std::ios::binary);
                              std::string bytes((std::istreambuf_iterator<char>(input)),{});
-                             if(endImmediate && !injected && now-ready>100000 && ic.inputPanel().candidateList()) {
+                              if(atokManual && !injected)check(bytes.find("detail-only")==std::string::npos,"manual mode must not display automatically after selection delay");
+                              if(endImmediate && !injected && now-ready>(atokManual?1700000u:100000u) && ic.inputPanel().candidateList()) {
                                  check(bytes.find("detail-only")==std::string::npos,"End exercised before automatic display");
                                  fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
                                  engine.keyEvent(entry,end);check(end.accepted(),"End requests initial detail immediately");
@@ -310,7 +407,7 @@ int main(int argc, char **argv)
                                  engine.keyEvent(entry,release);check(release.accepted(),"initial End release consumed");
                                  injected=true;
                              }
-                             if(endImmediate && injected && !openingEndRepeated && now-ready>200000) {
+                              if(endImmediate && injected && !openingEndRepeated && now-ready>(atokManual?1800000u:200000u)) {
                                  fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
                                  engine.keyEvent(entry,end);check(end.accepted(),"End during ensure consumed");
                                  fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,323);
@@ -326,31 +423,54 @@ int main(int argc, char **argv)
                                  else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
                              }
                              if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
-                             if(navigationStale) {
+                              if(navigationStale) {
                                  check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
-                                 displayed=displayed&&injected;
-                             }
+                                  displayed=displayed&&injected;
+                              }
+                              if(disabledMode&&!disabledEndSent&&now-ready>100000&&ic.inputPanel().candidateList()) {
+                                  fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                  engine.keyEvent(entry,end);check(end.accepted(),"disabled ATOK mode leaves End to input");
+                                  fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
+                                  engine.keyEvent(entry,release);check(release.accepted(),"disabled End release passes through");
+                                  disabledEndSent=true;
+                                  event->setTime(now+10000);event->setOneShot();return true;
+                              }
+                              if(disabledMode&&disabledEndSent&&!disabledEndObserved) {
+                                  char marker;
+                                  if(read(endPipe[0],&marker,1)==1) disabledEndObserved=true;
+                                  else {event->setTime(now+10000);event->setOneShot();return true;}
+                              }
                              if(dictionaryMode && displayed)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\"detail-only <not-html>\"},{\"heading\":\"other\",\"body\":\"other-entry-body\"},{\"heading\":\"another\",\"body\":\"another-entry-body\"}]")!=std::string::npos,
                                       "all homonym entries survive combined display");
-                             if(!dictionaryMode && displayed)
+                              if(!dictionaryMode && displayed)
                                   check(bytes.find("\"sections\":[{\"heading\":\"a\",\"body\":\""+
                                       std::string(stale ? "detail-only-new" : "detail-only <not-html>")+"\"}")!=std::string::npos,
-                                      "homonym group survives dictionary-query fallback");
-                             if (!unsupported && !crash && !configuredOff && !displayed) {
-                                 check(now-ready<(endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
-                            } else if (now-ready>100000) {
+                                       "homonym group survives dictionary-query fallback");
+                              if(dictionaryOff && displayed) {
+                                  check(bytes.find("electronic:")==std::string::npos,
+                                      "search off must not publish electronic dictionary tabs");
+                                  check(bytes.find("dictionary-body")==std::string::npos,
+                                      "search off must keep only the homonym body");
+                              }
+                              if (!unsupported && !crash && !expectNoDetail && !displayed) {
+                                  check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
+                              } else if (now-ready>(disabledMode||atokManual?1800000u:100000u)) {
+                                 if(disabledMode)check(disabledEndObserved,"disabled mode End pass-through exercised");
                                 if(endImmediate) {
                                     check(openingEndRepeated,"exercise End during delayed ensure");
                                     check(bytes.find("\"action\":\"next\"")==std::string::npos,"opening End must not skip first tab");
                                 }
-                                check(ic.commits.empty() && expectedForwards(),"description must not commit or synthesize forwarded presses");
+                                 check(ic.commits.empty() && (disabledMode ?
+                                     ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
+                                     ic.releases.size()==1 && ic.releases[0] : expectedForwards()),
+                                     "detail query must not commit or synthesize forwarded presses");
                                 check(ic.inputPanel().candidateList()!=nullptr,"candidates preserved");
                                    check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
-                                         (dictionaryMode ? "ordinary-short-comment ▶＞" :
-                                          endImmediate ? "ordinary-short-comment ▶" : "ordinary-short-comment"),
-                                         "existing candidate comment preserved");
-                                  if(lifetime) {
+                                          (dictionaryMode ? "ordinary-short-comment ▶＞" :
+                                            (endImmediate||dictionaryOff) ? "ordinary-short-comment ▶" :
+                                             "ordinary-short-comment"),
+                                         "existing candidate comment preserved");                                  if(lifetime) {
                                      retainedFrames=bytes;
                                      fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
                                      engine.keyEvent(entry,next);check(next.accepted(),"candidate without detail accepted");
@@ -382,20 +502,16 @@ int main(int argc, char **argv)
                             }
                         } else if (stage==2 && ic.commits.size()==1) {
                             check(ic.commits[0]=="a","only genuine commit reaches application");
-                            check(expectedForwards(),"only the genuine key release may be forwarded");
-                            if(!unsupported && !crash && !configuredOff) {
+                             check(disabledMode ? ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
+                                   ic.releases.size()==1 && ic.releases[0] : expectedForwards(),
+                                   "only the expected pass-through release may be forwarded");
+                             if(!unsupported && !crash && !expectNoDetail) {
                                 std::ifstream input(capture,std::ios::binary);
                                 std::string bytes((std::istreambuf_iterator<char>(input)),{});
                                 if(bytes.rfind("hide")==std::string::npos || bytes.rfind("hide")<=bytes.rfind("detail-only")) {
                                     check(now-ready<3000000,"commit did not hide detail window");
                                     event->setTime(now+10000);event->setOneShot();return true;
                                 }
-                            }
-                            if(configured) {
-                                fcitx::RawConfig disable;disable.setValueByPath("ShowExampleWindow","False");
-                                engine.setConfig(disable);engine.reloadConfig();
-                                fcitx::RawConfig saved;engine.getConfig()->save(saved);
-                                check(saved.get("ShowExampleWindow")->value()=="False","detail can be disabled after input");
                             }
                             if(dictionaryMode && !outsideEndSent) {
                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));

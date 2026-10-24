@@ -83,7 +83,7 @@ void AsyncClient::connected() {
 bool AsyncClient::enqueue(Request r) {
     if (!alive()) return false;
     if (queue_.size()>=256) {
-        if (r.auxTag) return false;
+        if (r.auxTag || r.detailSettingsProbe || r.detailSettingsQuery) return false;
         abort("IPC queue limit exceeded"); return false;
     }
     const auto session=r.session, type=static_cast<uint32_t>(r.type);
@@ -157,8 +157,11 @@ void AsyncClient::frames() {
         if (incoming_.size()<length+4) return;
         Bytes frame(incoming_.begin(), incoming_.begin()+length+4);
         incoming_.erase(incoming_.begin(), incoming_.begin()+length+4);
-        auto r=decode(frame);
-        if (!current_ || sent_!=outgoing_.size() || r.request!=serial_)
+        if (!current_ || sent_!=outgoing_.size())
+            throw std::runtime_error("unexpected request ID / unsolicited reply");
+        auto r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
+            ? decodeDetailSettingsAuxReply(frame) : decode(frame);
+        if (r.request!=serial_)
             throw std::runtime_error("unexpected request ID / unsolicited reply");
         if ((r.type==Done || r.type==Error) && r.session!=current_->session)
             throw std::runtime_error("wrong completion session");

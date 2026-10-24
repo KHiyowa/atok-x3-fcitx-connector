@@ -335,6 +335,8 @@ if(BUILD_TESTING)
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     add_test(NAME fcitx_ipc COMMAND test_fcitx_ipc)
+    add_test(NAME fcitx_ipc_unsolicited_after_done COMMAND test_fcitx_ipc --unsolicited-after-done)
+    set_tests_properties(fcitx_ipc_unsolicited_after_done PROPERTIES TIMEOUT 15)
     set_tests_properties(fcitx_ipc PROPERTIES TIMEOUT 30)
     add_test(NAME fcitx_installed_menu COMMAND test_fcitx_ipc --installed-menu)
     set_tests_properties(fcitx_installed_menu PROPERTIES TIMEOUT 10)
@@ -370,6 +372,25 @@ if(BUILD_TESTING)
         ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    add_executable(test_detail_save_engine tests/fcitx5/test_detail_save_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    target_link_libraries(test_detail_save_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
+    target_compile_options(test_detail_save_engine PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(test_detail_save_engine PRIVATE
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_save_engine>"
+        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    add_test(NAME detail_save_engine COMMAND test_detail_save_engine)
+    add_test(NAME detail_save_engine_inactive COMMAND test_detail_save_engine --inactive)
+    add_test(NAME detail_save_engine_early_key COMMAND test_detail_save_engine --early-key)
+    add_test(NAME detail_save_engine_probe_failure COMMAND test_detail_save_engine --probe-failure)
+    add_test(NAME detail_save_engine_late_destroy COMMAND test_detail_save_engine --late-destroy)
+    add_test(NAME detail_save_engine_dictionary_toggle COMMAND test_detail_save_engine --dictionary-toggle)
+    add_test(NAME detail_save_engine_disabled_stale_dictionary COMMAND test_detail_save_engine --disabled-stale-dictionary)
+    set_tests_properties(detail_save_engine detail_save_engine_inactive detail_save_engine_early_key
+        detail_save_engine_probe_failure detail_save_engine_late_destroy detail_save_engine_dictionary_toggle
+        detail_save_engine_disabled_stale_dictionary PROPERTIES TIMEOUT 30)
     add_test(NAME detail_engine COMMAND test_detail_engine)
     add_test(NAME detail_engine_dictionaries COMMAND test_detail_engine --dictionaries)
     add_test(NAME detail_engine_end_immediate COMMAND test_detail_engine --end-immediate)
@@ -381,12 +402,31 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_crash COMMAND test_detail_engine --crash)
     add_test(NAME detail_engine_stale COMMAND test_detail_engine --stale)
     add_test(NAME detail_engine_configured COMMAND test_detail_engine --configured)
-    add_test(NAME detail_engine_configured_off COMMAND test_detail_engine --configured-off)
+    add_test(NAME detail_engine_atok_manual COMMAND test_detail_engine --atok-manual)
+    add_test(NAME detail_engine_atok_disabled COMMAND test_detail_engine --atok-disabled)
+    add_test(NAME detail_engine_dictionary_off COMMAND test_detail_engine --dictionary-off)
+    add_test(NAME detail_engine_dictionary_off_manual COMMAND test_detail_engine --dictionary-off-manual)
+    add_test(NAME detail_engine_settings_missing COMMAND test_detail_engine --settings-missing)
+    add_test(NAME detail_engine_settings_reordered COMMAND test_detail_engine --settings-reordered)
+    add_test(NAME detail_engine_settings_invalid COMMAND test_detail_engine --settings-invalid)
+    add_test(NAME detail_engine_settings_error COMMAND test_detail_engine --settings-error)
+    add_test(NAME detail_engine_settings_no_reply COMMAND test_detail_engine --settings-no-reply)
+    add_test(NAME detail_engine_settings_malformed COMMAND test_detail_engine --settings-malformed)
+    add_test(NAME detail_engine_settings_wrong_token COMMAND test_detail_engine --settings-wrong-token)
+    add_test(NAME detail_engine_settings_wrong_key COMMAND test_detail_engine --settings-wrong-key)
+    add_test(NAME detail_engine_settings_wrong_section COMMAND test_detail_engine --settings-wrong-section)
+    add_test(NAME detail_engine_settings_multisession_after COMMAND test_detail_engine --settings-multisession-after)
+    add_test(NAME detail_engine_settings_multisession_only COMMAND test_detail_engine --settings-multisession-only)
     add_test(NAME detail_engine_release COMMAND test_detail_engine --release)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
     add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
     set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_unsupported detail_engine_crash detail_engine_stale
-        detail_engine_configured detail_engine_configured_off
+        detail_engine_configured detail_engine_atok_manual detail_engine_atok_disabled
+        detail_engine_settings_missing detail_engine_settings_reordered detail_engine_settings_invalid
+        detail_engine_settings_error detail_engine_settings_malformed detail_engine_settings_wrong_token
+        detail_engine_settings_no_reply
+        detail_engine_settings_wrong_key detail_engine_settings_wrong_section
+        detail_engine_settings_multisession_after detail_engine_settings_multisession_only
         detail_engine_release detail_engine_release_fast detail_engine_lifetime PROPERTIES TIMEOUT 15)
     add_executable(test_electronic_real_engine tests/fcitx5/test_electronic_real_engine.cpp
         src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp
@@ -433,7 +473,7 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_loader COMMAND test_fcitx_loader)
     set_tests_properties(fcitx_loader PROPERTIES TIMEOUT 10)
     if(ATOK_SANITIZE)
-        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_detail_engine test_detail_lifetime_engine test_fcitx_loader)
+        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_detail_engine test_detail_lifetime_engine test_detail_save_engine test_fcitx_loader)
             target_compile_options(${target} PRIVATE -fno-pie)
             target_link_options(${target} PRIVATE -no-pie)
         endforeach()
