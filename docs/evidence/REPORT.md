@@ -7223,3 +7223,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者手動ssにより、PropertyAuxPID31954 fd10（socket inode378554）とfcitx5PID31336 fd35（inode378555、aux.sock名）が相互のpeerとしてESTAB、RecvQ／SendQは両側0。fcitx5fd29にはaux.sockのlistenerもある。PropertyAuxfd8／fd9は別socketpair。fd2も共通socketでlauncher／worker／Fcitx等と共用している。本文・認証情報・ユーザーデータは採取していない。
 - この証拠により、最初のGUIが「初期接続失敗で既に切断済み」のままという説明は一致しない。ソース上の失敗時close動作と、実機でロードされたbridge世代も含め再評価する。Disassemblerの前報告にあったCREATE失敗の断定を採用せず、管理外FOLLOWUPへ訂正するよう依頼した。親が指摘したpreflight probe→child接続の競合も別のコード上候補に留め、今回の生存接続を無視して主因扱いしない。
 - socket ESTABとqueue0だけではCREATE成功、イベントdispatch成功、GetWinInfo完了やGUI表示成功を意味しない。最初のGUI起動が直近10分の採取窓より古ければ、初回PAUX_BRIDGE APIが漏れる可能性があるため、次は既存collectorで採取範囲をtodayへ広げる。新コード・デバッグbinary導入・プロセス終了・store操作は不要。この追加観測をcommit／通常pushする。
+
+### 2026-10-26 全日採取レポートの確認
+
+- 利用者の依頼でreport branchをfetchしHEAD `41526e2` を確認。最新 `20261025T164620Z-160e793b` はcheckout HEAD `128bff2`、journalctl終了0、sanitized496行。gui_launchの採取結果はlock_active7件のみで、bridge_apiやX接続エラーは含まれない。既報の採取窓と重複するため7件を新たな独立試行7回と解釈しない。
+- todayへの期間拡大だけでは初回bridge APIは得られなかった。元journalにPAUX_BRIDGEが無いのか、存在するが未対応形状なのか、稼働bridge世代やstderr配送が違うのかは不明。接続生存／native起動フラグありという既存の実機証拠を優先し、CREATE失敗や通信切断へ結論を戻さない。
+- Disassemblerへ新reportを共有した。次の最小確認として利用者側でPAUX_BRIDGE prefixの行数だけを数え、生ログ全体や環境変数、認証情報は提出しない方針。機能コードやcollectorを再変更する前に、この観測境界を確認する。記録をcommit／通常pushする。
