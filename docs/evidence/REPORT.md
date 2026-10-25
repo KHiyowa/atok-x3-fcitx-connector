@@ -7181,3 +7181,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者が「OKコミットして」と承認。起点 `f0cda5b` からのcollector拡張・親RED・採取手順・調査結果をまとめてcommitする。検証済みのcollectorコードは変更しない。
 - 既存 `D AGENTS.md` と `docs/.gui-trial.md.swp`、管理外の製品資産・調査実行物は含めない。push・ホスト導入・実機操作は行わず、追加採取による原因の確定を待つ。
+
+### 2026-10-26 追加レポート確認とcommit／pushの継続承認
+
+- `origin/report/abbreviation-prediction` の `ed47b0e` をfetchして確認。新レポート `20261025T151802Z-7a4ec81e` は採取時checkout HEAD `0937557`、journalctl終了0、76行。設定queryとgui_openは確認できるが、当該branchのcollectorにgui_launch分類はまだ含まれない。採取拡張 `1e53c2f` をこちらが未pushだったため、原因判別の追加情報は未取得として扱う。レポートbranchのmergeはしていない。
+- 利用者が、private branchでテスト環境との接続はgitのみのため、今後は常にcommit・pushするよう明示承認した。`feature/abbreviation-prediction` の検証済みエージェント変更を `origin` 同名branchへ通常pushする運用をHANDOFFに記録する。今回の採取拡張と運用記録もpush対象。force-push・既存変更破棄・ホスト導入・実機操作は行わない。
