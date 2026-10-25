@@ -7104,3 +7104,51 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者が「OK。コミットしておいて」と承認。起点 `78fce03` の `feature/abbreviation-prediction` に、今回の実装・RED／回帰試験・文書をまとめてコミットする。文書の最新状態だけを更新し、検証済み機能コードは変更しない。
 - 既存の `AGENTS.md` 削除と `docs/.gui-trial.md.swp` はstage対象外として保持する。管理外の製品資産・ユーザーデータ・調査実行物を含めず、pushやホスト導入は行わない。実GUI受入は引き続き利用者確認待ち。
+
+### 2026-10-25 省入力データ設定の空Get修正依頼とRED
+
+- 利用者が既調査の省入力用辞書の空リスト問題を修正するよう依頼。起点HEAD `16b43eb`、作業ツリーの既存AGENTS削除・swapを確認して保持した。以前の静的根拠と親実測を読み直し、保存成功／読戻し空成功／空Saveによる消去を区別する。実ホームの値を読む・復元する・GUI設定を変更する承認とは解釈しない。
+- Disassemblerへ残るGUI codec4受理形式と表示名補完だけの限定確認を新規委譲。既知Ar formatterは `ON/OFF,1,basename,` で、ラベル付きSave値をそのまま返す案は採用しない。内部block初期化の全追跡や予測候補の機能拡張へ広げない。新解析成果は管理外 `investigation/atok-abbrev-settings-consumer-20261025-01/`。
+- 親が合成worker RED `tests/unit/test_abbrev_readback_worker.c` を追加し、C32 compile成功後、非空保存値に対するGetが空でruntime134となることを確認（管理外 `atok-abbrev-settings-parent-20261025-01/red-{build,run}.log`）。本物のAUX_GET経路、GUI限定、全30枠、キー別対応、ユーザーデータ／未知key保持、OFF／live update／明示削除／missing、応答照合と安全なprofile fileを検査する。
+- local-coder0は前taskの利用上限エラーで使用不可のためcloud-codersへ限定実装を委譲した。既存のlive pinned profile読取と安全検査を維持し、Saveや製品バイナリを変更せず、GUI向けの確認済みsystem30枠だけを補正する。現段階は未修正で、GUI再表示や通常worker実LE成功はまだ主張しない。
+
+### 2026-10-25 親の独立実LE受入準備・RED
+
+- 管理外 `investigation/atok-abbrev-settings-parent-20261025-01/acceptance.py` に独立CLI検査を追加。新規隔離storeでbulk31読戻し／正規formatter／Get前後profile byte不変、ラベル付き1枠保存、OFF、1枠明示削除、同storeで3世代workerを検査し、対象以外の全section／全key保持も比較する。旧調査scriptの全枠空Saveは実行しない。
+- 既存通常workerを用いた実行は `cli-red/` に保存。製品RO／network none／UID1000／synthetic passwd／private tmpfs fresh storeの環境で、factory `システムデータ１=ON,1,atokkh.dar,慣用表現データ` にGet空を観測して期待どおり失敗した。後続Saveはassert前なので未実行。これはテスト自体の起動不良ではなく独立した実LEのREDである。
+- Python全体の初回は239件中3failure／2error／2skip。実行コンテナのsynthetic passwd／IIIMF_SOURCE_DIRを指定していなかったことに起因する既存native-worker／PropertyAux build試験の失敗で、これを機能回帰成功とは扱わない。必要なpasswd・外部source RO・専用build RWを補った2回目を実行する。失敗logも上書きせず保持する。
+- 2回目は **239件・2skip・21.934秒PASS**（`python-unit-02.log`）。PropertyAux native bridgeの実build／style query contractも成功。現時点の既存Python回帰であり、未到着のbackend実装や純正GUI受入の成功を意味しない。
+
+### 2026-10-25 省入力Get補正到着・親の独立GREEN
+
+- backendは `dicset_profile_abbrev_key/value` と `abbrev_get_reply` を追加し、正規全角system30のみをGUI roleのGetで補正。label付き保存値を検証してAr formatterへ変換し、ユーザーデータ／未知key／他section／通常roleは保持する。返信全体のtoken・status・名前順序・個数と重複を検査し、existing live pinned profileの安全検査を再利用。明示空値はstale LE値を消し、missingは保持する。Saveや予測候補処理の変更はない。
+- 親が別Docker実行でreadonly-FOP一式と通常 `tools/build_worker.sh` を再実行して成功、新REDはGREEN。新テスト単独のC32 ASan／UBSan／LSanもPASS（親 `green-build/{readonly.log,worker-build.log,abbrev-asan.log}`）。製品・外部headersはRO、repo RO＋専用build RW、network none／UID1000／synthetic passwdを維持した。
+- 親通常worker SHA256 `15d07828722957cef3c4dd9607c319d546244d16856d5e2f55fb073bde5019a7` で独立 `acceptance.py` が完走（`cli-green/{summary.json,ipc.jsonl,container.log,worker-*.log,*.aen}`）。factory5項目の正規Get、全31keyの順序・相関とON/OFF、空の第6枠へのlabel付き駅名保存、同store新worker再表示、OFF、明示空削除、3代目で削除保持を確認。対象外のfactory第5枠の駅名OFFと他4枠は保持した。
+- 各Getの前後でprofile全byte不変、各1枠Saveの前後で全section／全keyを比較し、その枠以外は不変をassertした。これはCLI経路の受入であり、GUIのlabel補完／追加dialog／checkbox／削除clickの成功とは区別する。隔離純正GTK2担当へ修正版通常workerを連絡し、最終GUI受入を依頼した。parser不正grammarの追加回帰もcoderへ依頼中。未commit・未push、実ホーム・ホスト導入は未実施。
+- 同じ親通常workerで既存の省入力・推測候補のfresh-store実LE受入も再実行しPASS（親 `prediction-regression/result.json`）。候補取得・ATOK自身の確定・二重選択拒否と、その後の通常変換を確認した。GUI-only補正が通常入力や直前の予測候補対応を壊していないことを、C合成回帰だけでなく実LE側でも確認した。
+- 追加parser回帰は `tests/unit/test_dicset_profile.c` に登録。全30canonicalキー／別名拒否／flag・第2field・comma・空basename・制御文字label拒否、Unicode／空白を含む不透明表示dataと空label許可、missingと明示空を確認。coderのC32＋ASan／UBSan・更新readonly runner成功に加えて、親も別Dockerでこの最終parserをASan／UBSan／LSan付き再build・実行してPASS（`green-build/profile-final-asan.log`）。この追加はproductionコードを変更していない。
+
+### 2026-10-25 純正GTK2の一覧表示は確認、編集dialog受入はblock
+
+- GUI担当が新規通常worker／addonをDockerでbuildして隔離GTK2で確認。製品RO・network none・UID1000・private Xvfb／D-Bus／homeを維持した。GUI worker SHA256 `f2ef1b5da836faaac14a99293899da30cee5fda61d89f09ac0078fcd4a2bd42f`、addon `752acce4a310a3c29d737c5a2ba768e3480da15b89a3dc7f544f270de5032d98`。親独立buildとはbuild path等が異なり、hashを同一と主張しない。
+- 親も `current-worker-abbrev-page/fullframe-abbrev-data.png` と `acceptance-summary.json` を確認。省入力データのTreeViewに慣用表現／英単語・文例ON、経済・ビジネス／コンピュータ・インターネット／乗換案内駅名OFFの5件が表示された。担当は実GTK modelとGetの30slotを照合し、label空の正規Ar Getから純正名称を復元したことを確認。GUI初回Get前後のfresh store全47 entryのfingerprint一致も確認した。
+- ただし追加・削除buttonのXTest click後にmain画面が消え、dialogのtop-levelもSave wireも観測できないため、GUI編集の成功とは扱わない。画面消失の原因が座標／harnessか、純正GUI processの異常かは未確定。担当へbutton位置・focus操作・process exit/signal／stderr・window treeでの限定切分けと、独立した既存行ON/OFF保存再表示を追加依頼した。後続成功はまだ主張しない。証跡は管理外 `atok-abbrev-settings-gui-20261025-01/{REPORT.md,acceptance-summary.json}` と各run。
+
+### 2026-10-25 GUIのOFF保存再表示成功と追加・削除の既存SIGSEGV
+
+- GUI担当が限定切分けを完了。画像とGTK allocationでbuttonを照合し、Tab focusが「追加・削除(_A)...」であることを観測してSpaceでactivateしても、launcherが起動した純正GUI childはreturncode **-11／SIGSEGV**。xwininfo tree／psに別dialogはなく、Fcitxは稼働したまま。座標誤操作やwindow title pollだけの失敗ではない。
+- 修正前worker（SHA256 `e3cabebb53187d8eaa04407995e13a54df4c97b561f7c50a1e13f7851a9fcc0b`、一覧は空だがAdd/Remove有効）でも同じfocus＋Space操作でSIGSEGVを再現。今回のGUI-only readback backendとは独立した従来の隔離環境上の不具合と判断する。クラッシュ内部原因や実ホストでの再現は未特定で、製品バイナリの変更やcrashの根本修正は行わない。
+- 別fresh storeの `factory-row-toggle-cycle-04/` では、純正GUIの「慣用表現データ」をON→OFFにしてOK保存し、Save ACKと正常終了を確認。新GUIのGet／TreeView／画面でOFFのまま保持し、他4件も変わらない。続いてOFF→ONへ戻すcheckbox操作とSave request／ACK／正常終了も確認したが、その後の画面再表示は未確認。親も更新済み `acceptance-summary.json` のfocus／wait status／OFF再表示／Save値を確認した。
+- GUIの追加／削除、新workerを用いたGUI再表示、ON復元後の表示は未受入。これらをCLIでの追加／削除／3worker再起動成功で置き換えて完成扱いしない。一覧読戻しと通常GUIのOFF保存再表示は確認済みとして、未検証範囲を `docs/settings-coverage.md` に明記した。実ホーム・ホスト導入・commit／pushは未実施。
+
+### 2026-10-25 Consumer静的解析の完了とcodec呼称訂正
+
+- Disassemblerの限定解析が完了。成果は管理外 `investigation/atok-abbrev-settings-consumer-20261025-01/FINDINGS.md` と関数dump。Docker内で製品RO／network none／UID1000の静的解析のみを行い、今回LEやGUIを新規実行していない。保存GNU／LLVM disassemblyの整形差を全文一致と扱わず、引用箇所の命令・即値を再生成GNU側と照合した。
+- 当初依頼の「GUI codec4」呼称を訂正する。実際の `ReceiveAAPAbbrevProperty` → `packProfItem` は `g_PathInfoProfItem` の **codec7** でcomma分割し、末尾label空を受理する。nameはbasename化し、`GetAbbrevDataTitle` がDAR registryのkind-1 recordと照合してtitleを補完する。registry miss時はprofile label／basename／空へfallbackする。現行の純正Ar形式 `ON/OFF,1,basename,` は受理され、factory5件の実GUI観測と整合する。
+- name空は表示行を作らずSave空文字、OFFは行を保持して無効にする。Save system30枠はON/OFF・1・basename・labelをjoinし、label空なら末尾commaを維持する。ユーザーデータはSave30枠から除外され、今回の補正から分離する方針と一致した。静的根拠は既存formatter・明示空／missingのテスト期待を支持し、productionの追加変更は不要。
+- ユーザー側DARのregistry kind差によるlabel fallbackやserver Save parser全体、Add/RemoveのSIGSEGV内部原因は今回未解析。factory辞書でのGUI受入を任意外部DARや追加dialogの互換完成へ一般化しない。これで当初の限定consumer確認は完了、既知のGUI追加削除blockerは残件として保持する。
+
+### 2026-10-25 省入力データ読戻し修正のコミット承認
+
+- 利用者が「OK。コミットしておいて」と承認。起点 `16b43eb` からのGUI限定読戻し修正・合成／parser回帰テスト・runner登録・検証文書をまとめてコミットする。機能コードは検証済みの状態から変更しない。
+- 既存の `AGENTS.md` 削除と `docs/.gui-trial.md.swp`、管理外の製品資産・ユーザーデータ・調査実行物はstage対象外。push・ホスト導入なし。GUI追加削除の既存SIGSEGVと未受入範囲は文書に残す。
