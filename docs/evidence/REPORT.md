@@ -7235,3 +7235,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者手動確認で、user journalの当日・当該bootにあるPAUX_BRIDGE行は0件。collectorの許可形式から漏れただけという説明を裏付ける行も得られていない。出力先や稼働buildは未確定で、診断0件を初期API未実行の証明にはしない。
 - PropertyAux PID31954のmapsにあるlibiiimcfは `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3`、`(deleted)` なし。想定配置先と一致するが、同じpathの別buildまで除外したわけではない。既報のGUI↔Fcitx接続生存と併せてDisassemblerへ共有した。
 - 追加の限定follow-up待ち。実機のプロセス終了・再起動、library差替え、store変更は依頼も実施もしていない。端末からの一時診断起動は候補として評価中で、実施済みとは記録しない。今回は観測記録のみをcommit／通常pushする。
+
+### 2026-10-26 Follow-up受領と次の観測計画
+
+- Disassembler成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md` とprobe_race配下。通常70試行は接続成立、collision試行でも拒否を再現せず別ERRが残った。probe handoffを今回の原因とは扱わない。実機ESTABと矛盾するCREATE失敗の先行断定も撤回された。接続状態だけで具体的な後続APIの完了を証明しない。
+- 親によるsource照合: follow-upの「ATOK_IPC_DIAG未設定だからbridge診断0件が期待どおり」という説明は誤り。`src/propertyaux/shim.c` の `api_diag()` は無条件fprintfで、追加 `api_trace()` の変数による制御とは異なる。稼働build同一性・stderr配送は引き続き未確定とする。
+- 次の利用者操作として、本人確認したlauncherへ通常TERMを送り、launcherとchildの終了を確認後、一回限り `ATOK_IPC_DIAG=1` でinstalled launcherを端末から起動する案を提示する。handlerはchildへTERM後5秒待ち、未終了ならkillするので、完全な無変更観測ではなく既存GUIセッションを終了する操作である。Fcitx／workerの再起動、lock削除、store初期化は不要。read-only起動は保存を防ぐが元の保存権限・端末環境との差を含む補助試験とし、成功しても元の根因を確定しない。生ログ全体の提出は求めない。機能コード変更なし、文書のみcommit／通常push。

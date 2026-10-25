@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- Disassembler follow-up完了: 管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md`。probe接続競合は通常70試行で成立、collision試行でも拒否再現なし（別ERRあり）。今回の原因と確定せず別候補へ分離する。CREATE失敗断定も撤回。報告の「ATOK_IPC_DIAG未設定なので診断0件」は採用しない: `shim.c` の `api_diag()` は無条件stderr出力であり、変数が制御する追加traceとは別。次は利用者操作でlauncherのみ通常TERM→終了確認→一回限り診断変数を付けた端末起動を提案。read-onlyなら保存権限と端末環境が元起動と異なることを明示し、結果を同条件の再現とは扱わない。
 - 追加実機確認: `journalctl --user -b --since today -o cat` のPAUX_BRIDGE件数は0。PropertyAux PID31954のmapsには `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` があり、`(deleted)` なし。想定の配置先だが、pathだけでは稼働bridgeのbuild/hashを証明しない。Disassemblerへ共有済みで限定follow-upを待つ。同じjournal再採取は求めず、実機プロセスは引き続き保持する。端末からの一時診断起動は検討中で、まだ終了・再起動の操作は依頼していない。
 - 全日採取の最新reportは `origin/report/abbreviation-prediction` HEAD `41526e2`、`20261025T164620Z-160e793b`（496行）。gui_launchはlock_active7件のみでbridge_apiは0件。期間拡大だけでは初回APIを取得できなかった。生journalにPAUX_BRIDGEが存在するか、実ロードbridgeの世代が何かは未知。これ以上同じcollector採取を繰り返す前に、利用者側でprefixの件数だけを確認する。source修正はまだ行わない。
 - 最優先の実機追加証拠: workerPID31771の親はfcitx5PID31336で、`--native-store`／`--native-gui`／`--native-dicut` が全て付いている。user手動ssではPropertyAuxPID31954 fd10（inode378554）とfcitx5fd35（inode378555）がaux.sock上でESTAB、両側RecvQ／SendQ=0。listenerもfcitx5fd29で存在。このため前解析の「CREATE失敗で切断済みに固定」という推定は採用せず、現在の接続生存と整合する初期通信／dispatch／show抑制を見直す。Disassemblerへ訂正評価を依頼済み。最初のGUI起動時APIが直近10分採取から漏れた可能性があるので、次は既存collectorの `--since today --commit` で期間を広げる。新binary導入／実機変更は不要。
