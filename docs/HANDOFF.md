@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最新の実機手動確認: `lslocks` でPID31950 python3がlockを実保持。launcher argvは `atokx3-tool.py --socket …/aux.sock --owner-pid 31336`、親PID26331、子PID31954 PropertyAux。`ps` はfcitx5 31336=Sl／ep_poll、launcher=S／hrtimer_nanosleep、PropertyAux=Sl／poll_schedule_timeout.constprop.0。X treeには「ATOK プロパティ」200x200+0+0（id0x1c0001e）とPropertyAux200x200、10x10のwindow objectがある。MapStateは未採取で、viewable／初期化完了とは断定しない。これでロック残骸ではなく、実プロセスが保持して後続起動を拒否する構図を確認した。最初のGUIが見えない根因は未確定。
+- Disassembler新session `ses_e8c437d34ffeDeBWR9F16KFUPc` に、既定200x200の窓作成からmain map/showまでの初期化・AUX通信の限定追跡を依頼。前回のプリspawn拒否／X認証優先説は実機window object確認に応じて見直す。新成果先は管理外 `investigation/atok-propertyaux-invisible-analysis-20261026-01/`。実機のプロセスはそのまま残し、kill／lock削除／ストア変更は求めていない。
 - 2026-10-26追加採取: report branchをfetchしHEAD `128bff2` を確認。最新 `20261025T153609Z-58ea9113`（210行）に `gui_launch event=refused reason=lock_active tool=unknown` が3件。launcherがflock取得に失敗し別GUI稼働中と報告する分岐へ進んだことを確認。権限／open／hardlink拒否の分類ではない。実際のholderと最初のGUIが見えない理由は不明で、次は保持プロセスを利用者側で確認する。ロックファイルを削除して排他を回避しない。採取窓は旧reportと重複し得るため件数を足し合わせない。
 - 2026-10-26最新: report branchをfetchし、新HEAD `10b87b2` を確認（利用者側で履歴更新され、旧report commitとhashが変わった。こちらでforce-pushはしていない）。新collector `1e53c2f` を含む履歴で採取された最新 `20261025T152340Z-6b99e723` は146行、`gui_launch event=refused reason=lock tool=unknown` が2件。これでロックに関するlauncher拒否を実機で確認したが、現在の分類では競合／open失敗／不正owner・mode／hardlinkを区別できない。ロックファイル削除や権限変更はしない。
 - 親が同collectorのlock分類を細分化するREDを書き、Dockerで失敗確認。復旧済みlocal-coder0へこの単純なRED→GREENのみ委譲（前回中止した探索診断は再開しない）。launcher／ロック挙動・安全検査自体は変更しない。既存journalの再採取だけで分類できるようにし、生成変更は継続承認に従いcommit／pushする。

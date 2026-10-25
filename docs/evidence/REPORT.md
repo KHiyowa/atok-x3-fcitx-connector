@@ -7201,3 +7201,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者の依頼でreport branchをfetchし、新HEAD `128bff2` を確認。remoteでreport履歴が更新されているが、こちらではforce-push／merge／既存作業の破棄は行わない。最新レポート `20261025T153609Z-58ea9113` は採取時checkout HEAD `1503d16`、journalctl終了0、sanitized210行。
 - 新分類 `ATOK detail component=gui_launch event=refused reason=lock_active tool=unknown` を3件確認。設定queryは成功し、gui_openも記録されている。launcherがflock取得に失敗して「another ATOK settings GUI is already active」と報告する分岐を、権限／lock open／hardlink拒否と区別できた。実際の保持PIDやtoolは採取していないので、個々の拒否を設定／辞書のどちらかへ推測で帰属させない。
 - 次に必要なのは保持プロセスの確認。見えない既存GUIやlauncherの残存は候補だが、launcherがflockのOSError全般を同じ分岐で扱う制限も残るため、live holderを証明済みとはしない。最初のGUIが見えない原因も未特定。ロックファイル削除・権限変更・プロセス強制終了・ストア再初期化は実施せず、この段階の確認結果を文書としてcommit／通常pushする。
+
+### 2026-10-26 実機でロック保持プロセスとPropertyAuxのX窓を確認
+
+- 利用者が手動 `lslocks` でPID31950 python3を確認。続く手動psでlauncherは `atokx3-tool.py --socket …/aux.sock --owner-pid 31336`、親PID26331、子PID31954 PropertyAuxと報告した。pathは記録上省略し、認証情報や環境変数の値は採取しない。
+- 利用者出力: fcitx5 PID31336はSTAT Sl／WCHAN ep_poll、python3 PID31950はS／hrtimer_nanosleep、PropertyAux PID31954はSl／poll_schedule_timeout.constprop.0。launcherと製品GUIが実際に生存しlockを保持することを確認した。通常のpoll待ちをこの情報だけでデッドロックやhangと断定しない。
+- X treeにはid0x1c0001e「ATOK プロパティ」200x200+0+0、id0x1c00003「PropertyAux」200x200+0+0、id0x1c00001「PropertyAux」10x10+10+10が存在。window objectの作成までは進んでいるが、MapState／描画完了／viewableは未知。前段の「プロセスが起動しない／X接続前拒否」だけでは、この最初のGUIが見えない状況を説明できない。後続起動のlock_activeは、生存中のこの系統と整合する二次症状として扱う。
+- Disassemblerへ新contextで、純正GUIの既定窓作成からmain map/showまでの初期化・bridge／AUX通信を限定調査するよう依頼した。成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/`。実機プロセス・store・lockは変更せず、追加観測を必要最小で判断する。今回の記録変更も継続承認に従いcommit／通常pushする。
