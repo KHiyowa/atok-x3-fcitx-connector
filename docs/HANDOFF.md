@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最新: 利用者がmain id0x1c0001eの `Map State: IsUnMapped` を確認。Disassembler完了（管理外 `atok-propertyaux-invisible-analysis-20261026-01/FINDINGS.md`）。純正GUIはGetWinInfo成功処理でmainをshowし、窓生成だけでは未表示。隔離EOF endpointでcreate_context失敗→未mapのまま36秒以上生存・lock保持・後続両tool拒否を再現。実機の初期通信失敗は未観測なので、この再現との一致だけでCREATE失敗に確定しない。次はworker argvの `--native-store`／`--native-gui`／`--native-dicut` と親子関係を利用者に確認する。
+- 解析記録訂正: 前回Disassemblerの「stand-inでもtop-levelをmapした」はX treeの存在をmapと混同した誤り。今回per-window MapStateで未mapと確認し訂正。negotiate無応答試験では約10秒後終了したが、他のすべての未map原因を排除したわけではない。純正GetWinInfoの特定エラーでshowをskipする経路も残る。機能コードの修正・実機kill・ストア変更はしていない。
 - 最新の実機手動確認: `lslocks` でPID31950 python3がlockを実保持。launcher argvは `atokx3-tool.py --socket …/aux.sock --owner-pid 31336`、親PID26331、子PID31954 PropertyAux。`ps` はfcitx5 31336=Sl／ep_poll、launcher=S／hrtimer_nanosleep、PropertyAux=Sl／poll_schedule_timeout.constprop.0。X treeには「ATOK プロパティ」200x200+0+0（id0x1c0001e）とPropertyAux200x200、10x10のwindow objectがある。MapStateは未採取で、viewable／初期化完了とは断定しない。これでロック残骸ではなく、実プロセスが保持して後続起動を拒否する構図を確認した。最初のGUIが見えない根因は未確定。
 - Disassembler新session `ses_e8c437d34ffeDeBWR9F16KFUPc` に、既定200x200の窓作成からmain map/showまでの初期化・AUX通信の限定追跡を依頼。前回のプリspawn拒否／X認証優先説は実機window object確認に応じて見直す。新成果先は管理外 `investigation/atok-propertyaux-invisible-analysis-20261026-01/`。実機のプロセスはそのまま残し、kill／lock削除／ストア変更は求めていない。
 - 2026-10-26追加採取: report branchをfetchしHEAD `128bff2` を確認。最新 `20261025T153609Z-58ea9113`（210行）に `gui_launch event=refused reason=lock_active tool=unknown` が3件。launcherがflock取得に失敗し別GUI稼働中と報告する分岐へ進んだことを確認。権限／open／hardlink拒否の分類ではない。実際のholderと最初のGUIが見えない理由は不明で、次は保持プロセスを利用者側で確認する。ロックファイルを削除して排他を回避しない。採取窓は旧reportと重複し得るため件数を足し合わせない。

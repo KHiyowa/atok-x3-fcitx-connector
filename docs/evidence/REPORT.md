@@ -7208,3 +7208,11 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者出力: fcitx5 PID31336はSTAT Sl／WCHAN ep_poll、python3 PID31950はS／hrtimer_nanosleep、PropertyAux PID31954はSl／poll_schedule_timeout.constprop.0。launcherと製品GUIが実際に生存しlockを保持することを確認した。通常のpoll待ちをこの情報だけでデッドロックやhangと断定しない。
 - X treeにはid0x1c0001e「ATOK プロパティ」200x200+0+0、id0x1c00003「PropertyAux」200x200+0+0、id0x1c00001「PropertyAux」10x10+10+10が存在。window objectの作成までは進んでいるが、MapState／描画完了／viewableは未知。前段の「プロセスが起動しない／X接続前拒否」だけでは、この最初のGUIが見えない状況を説明できない。後続起動のlock_activeは、生存中のこの系統と整合する二次症状として扱う。
 - Disassemblerへ新contextで、純正GUIの既定窓作成からmain map/showまでの初期化・bridge／AUX通信を限定調査するよう依頼した。成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/`。実機プロセス・store・lockは変更せず、追加観測を必要最小で判断する。今回の記録変更も継続承認に従いcommit／通常pushする。
+
+### 2026-10-26 未mapの実機確認と純正GUI初期通信の限定解析
+
+- 利用者が `xwininfo -id 0x1c0001e` で `Map State: IsUnMapped` を確認。実際にこのmain窓が画面外／背面へ表示されている説明は成立しない。ただし単一時点の観測なので、未mapのままか、一度map後にunmapされたかまでは断定しない。
+- Disassemblerの新静的根拠では、純正 `CAtutDlg::OnAAPGetWinInfo` がpending bitをクリアし、各タブ初期化後にShowWindowを行う。特定応答エラー0x1dではshowをskipする経路もある。通常の初期往復はCREATE→START／登録→negotiate→各一覧・設定取得→GetWinInfo。成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/`。
+- Dockerのaccept即close endpointでbridge create_context失敗後、純正GUIが既定窓未mapのまま36秒以上生存し、launcher lock保持と後続PropertyAux／DicUTの拒否を再現した。CREATE成功後にnegotiate応答を保持した別試験は約10秒後に製品が終了しlockを解放した。正常fullFcitx経路は以前の証跡で720x534／IsViewableを確認済み。隔離・製品RO・private fresh store方針を維持し、実機は変更していない。
+- **訂正**: 以前の起動解析にあった「stand-in通信不全でもtop-levelがmapされた」は、X treeのwindow object存在を表示成功と取り違えた記録だった。今回per-window MapStateで未mapと確認し、正しくは「window objectが生成されるだけ」と訂正する。通信失敗の再現を、実機でもCREATE失敗が確定した証拠として一般化しない。実機の初期通信結果は未採取で、後段の別エラー経路もすべて排除したわけではない。
+- 次は利用者側でworker argvのGUI／辞書role起動フラグと親子関係を確認する。まだ原因修正は行わず、lock削除・kill・権限変更・store初期化は求めない。この調査結果と訂正を継続承認に従いcommit／通常pushする。
