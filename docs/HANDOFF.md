@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最優先の実機追加証拠: workerPID31771の親はfcitx5PID31336で、`--native-store`／`--native-gui`／`--native-dicut` が全て付いている。user手動ssではPropertyAuxPID31954 fd10（inode378554）とfcitx5fd35（inode378555）がaux.sock上でESTAB、両側RecvQ／SendQ=0。listenerもfcitx5fd29で存在。このため前解析の「CREATE失敗で切断済みに固定」という推定は採用せず、現在の接続生存と整合する初期通信／dispatch／show抑制を見直す。Disassemblerへ訂正評価を依頼済み。最初のGUI起動時APIが直近10分採取から漏れた可能性があるので、次は既存collectorの `--since today --commit` で期間を広げる。新binary導入／実機変更は不要。
 - 最新: 利用者がmain id0x1c0001eの `Map State: IsUnMapped` を確認。Disassembler完了（管理外 `atok-propertyaux-invisible-analysis-20261026-01/FINDINGS.md`）。純正GUIはGetWinInfo成功処理でmainをshowし、窓生成だけでは未表示。隔離EOF endpointでcreate_context失敗→未mapのまま36秒以上生存・lock保持・後続両tool拒否を再現。実機の初期通信失敗は未観測なので、この再現との一致だけでCREATE失敗に確定しない。次はworker argvの `--native-store`／`--native-gui`／`--native-dicut` と親子関係を利用者に確認する。
 - 解析記録訂正: 前回Disassemblerの「stand-inでもtop-levelをmapした」はX treeの存在をmapと混同した誤り。今回per-window MapStateで未mapと確認し訂正。negotiate無応答試験では約10秒後終了したが、他のすべての未map原因を排除したわけではない。純正GetWinInfoの特定エラーでshowをskipする経路も残る。機能コードの修正・実機kill・ストア変更はしていない。
 - 最新の実機手動確認: `lslocks` でPID31950 python3がlockを実保持。launcher argvは `atokx3-tool.py --socket …/aux.sock --owner-pid 31336`、親PID26331、子PID31954 PropertyAux。`ps` はfcitx5 31336=Sl／ep_poll、launcher=S／hrtimer_nanosleep、PropertyAux=Sl／poll_schedule_timeout.constprop.0。X treeには「ATOK プロパティ」200x200+0+0（id0x1c0001e）とPropertyAux200x200、10x10のwindow objectがある。MapStateは未採取で、viewable／初期化完了とは断定しない。これでロック残骸ではなく、実プロセスが保持して後続起動を拒否する構図を確認した。最初のGUIが見えない根因は未確定。

@@ -7216,3 +7216,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - Dockerのaccept即close endpointでbridge create_context失敗後、純正GUIが既定窓未mapのまま36秒以上生存し、launcher lock保持と後続PropertyAux／DicUTの拒否を再現した。CREATE成功後にnegotiate応答を保持した別試験は約10秒後に製品が終了しlockを解放した。正常fullFcitx経路は以前の証跡で720x534／IsViewableを確認済み。隔離・製品RO・private fresh store方針を維持し、実機は変更していない。
 - **訂正**: 以前の起動解析にあった「stand-in通信不全でもtop-levelがmapされた」は、X treeのwindow object存在を表示成功と取り違えた記録だった。今回per-window MapStateで未mapと確認し、正しくは「window objectが生成されるだけ」と訂正する。通信失敗の再現を、実機でもCREATE失敗が確定した証拠として一般化しない。実機の初期通信結果は未採取で、後段の別エラー経路もすべて排除したわけではない。
 - 次は利用者側でworker argvのGUI／辞書role起動フラグと親子関係を確認する。まだ原因修正は行わず、lock削除・kill・権限変更・store初期化は求めない。この調査結果と訂正を継続承認に従いcommit／通常pushする。
+
+### 2026-10-26 実機でworkerのroleフラグとGUI接続生存を確認
+
+- 利用者手動psにより、workerPID31771はfcitx5PID31336の子で、`--native-store`／`--native-gui`／`--native-dicut` が全てあると確認。製品・store・socketのpath全文はここでは再掲しない。単純なGUI role起動フラグ欠落を除外した。
+- 利用者手動ssにより、PropertyAuxPID31954 fd10（socket inode378554）とfcitx5PID31336 fd35（inode378555、aux.sock名）が相互のpeerとしてESTAB、RecvQ／SendQは両側0。fcitx5fd29にはaux.sockのlistenerもある。PropertyAuxfd8／fd9は別socketpair。fd2も共通socketでlauncher／worker／Fcitx等と共用している。本文・認証情報・ユーザーデータは採取していない。
+- この証拠により、最初のGUIが「初期接続失敗で既に切断済み」のままという説明は一致しない。ソース上の失敗時close動作と、実機でロードされたbridge世代も含め再評価する。Disassemblerの前報告にあったCREATE失敗の断定を採用せず、管理外FOLLOWUPへ訂正するよう依頼した。親が指摘したpreflight probe→child接続の競合も別のコード上候補に留め、今回の生存接続を無視して主因扱いしない。
+- socket ESTABとqueue0だけではCREATE成功、イベントdispatch成功、GetWinInfo完了やGUI表示成功を意味しない。最初のGUI起動が直近10分の採取窓より古ければ、初回PAUX_BRIDGE APIが漏れる可能性があるため、次は既存collectorで採取範囲をtodayへ広げる。新コード・デバッグbinary導入・プロセス終了・store操作は不要。この追加観測をcommit／通常pushする。
