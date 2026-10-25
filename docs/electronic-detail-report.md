@@ -83,6 +83,27 @@ bundleの更新・導入・ログアウト/ログイン等は利用者が既存�
 
 ## 設定readback診断 (component=settings)
 
+### 設定・辞書画面が開かない場合
+
+`gui_open` はaddonが起動を指示する直前の記録であり、製品GUIの起動・描画成功を意味しません。
+また、現在のDicUT起動gateには設定側と同じ構造化traceがないため、設定側の記録を辞書側の成功へ読み替えないでください。
+
+collectorは既存journal内のlauncher拒否、製品名付きGTKのdisplay接続エラー、bridgeの固定初期APIを
+`component=gui_launch` に分類して保存します。元のerror文、path、ユーザー名、認証情報や環境変数の値は保存しません。
+一般launcher拒否の `tool=unknown` は設定／辞書のどちらから出たか不明という意味です。
+`bridge_api` のstatus=0も、そのAPIの返却値でありGUI描画成功の証拠ではありません。
+
+設定と辞書の起動をそれぞれ一度試した後、リポジトリ直下で実行します。
+
+```sh
+python3 tools/probe/collect_electronic_detail.py --since '10 minutes ago' --commit
+```
+
+この追加分類だけならcollectorの更新で使え、稼働addon／workerの再ビルド・ストア再初期化・設定変更は不要です。
+実機GUI操作は利用者が行います。collectorはGUIを起動せず、生成した2filesだけをcommitし、pushはしません。
+launcherのstderrがuser journalに届いていなければ分類は0件になり得ます。0件は成功を意味せず、子の終了状態や
+X接続の成否が依然不明な場合は、必要な次の採取を別途判断します。生journal全体をgitへ保存しないでください。
+
 `ATOK_FCITX_TRACE_DETAIL=1`（または既定ON bundle）では、設定readback・GUI起動判定の固定metadataが
 `ATOK detail component=settings` として出力されます。収集対象は `component=settings` の allowlist に
 限定され、設定値、入力、本文、path、生のerror文字列、mode名・数値は収集しません。`detail_ready`

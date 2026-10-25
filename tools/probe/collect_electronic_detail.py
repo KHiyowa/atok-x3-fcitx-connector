@@ -394,6 +394,116 @@ _DICTIONARY_FAILED_FIELDS = (
 
 _FIELD_TOKEN = re.compile(r"(?<!\S)([A-Za-z][A-Za-z0-9_]*)=(\S*)")
 
+GUI_LAUNCH_EVENTS = frozenset({"refused", "x_error", "bridge_api"})
+GUI_LAUNCH_TOOLS = frozenset({"unknown", "propertyaux", "dicut"})
+GUI_LAUNCH_APIS = frozenset({
+    "initialize", "create_handle", "create_context", "create_context_connect",
+    "create_context_worker_create", "create_context_alias",
+})
+GUI_LAUNCH_REASONS = frozenset({
+    "xauthority", "display", "endpoint", "owner", "private_home", "lock",
+    "layout", "installation", "dependencies", "root", "other",
+    "cannot_open_display", "initialize", "create_handle",
+    "create_context", "create_context_connect", "create_context_worker_create",
+    "create_context_alias",
+})
+_GUI_LAUNCH_FIELDS = (
+    ("event", _enum_value(GUI_LAUNCH_EVENTS)),
+    ("reason", _enum_value(GUI_LAUNCH_REASONS)),
+    ("tool", _enum_value(GUI_LAUNCH_TOOLS)),
+    ("status", _int_value(0, 65535)),
+)
+
+
+def _gui_launch_projection(event, reason, tool="unknown", status=None):
+    fields = {"event": event, "reason": reason, "tool": tool}
+    if status is not None:
+        fields["status"] = status
+    parsed = _parse_fields(" ".join(f"{key}={value}" for key, value in fields.items()),
+                           _GUI_LAUNCH_FIELDS)
+    if parsed is None or not _valid_gui_launch(parsed):
+        return None
+    return _format_fields("ATOK detail component=gui_launch",
+                          [name for name, _ in _GUI_LAUNCH_FIELDS], parsed)
+
+
+def _valid_gui_launch(parsed):
+    event, reason = parsed.get("event"), parsed.get("reason")
+    if event == "refused":
+        return "status" not in parsed and reason in {
+            "xauthority", "display", "endpoint", "owner", "private_home", "lock",
+            "layout", "installation", "dependencies", "root", "other"}
+    if event == "x_error":
+        return "status" not in parsed and reason == "cannot_open_display"
+    if event == "bridge_api":
+        # API status is evidence of bridge entry/return only, never window
+        # creation, GUI readiness, or a successful user-visible launch.
+        return "status" in parsed and reason in {
+            "initialize", "create_handle", "create_context", "create_context_connect",
+            "create_context_worker_create", "create_context_alias"}
+    return False
+
+
+def _sanitize_gui_launch(line):
+    marker = "ATOK detail component=gui_launch"
+    if re.search(re.escape(marker) + r"(?=\s|$)", line):
+        parsed = _parse_fields(line.split(marker, 1)[1], _GUI_LAUNCH_FIELDS)
+        if not parsed or not {"event", "reason", "tool"}.issubset(parsed):
+            return None
+        if not _valid_gui_launch(parsed):
+            return None
+        return _format_fields(marker, [name for name, _ in _GUI_LAUNCH_FIELDS], parsed)
+
+    # Restrict these projections to known journal signatures. Never copy text
+    # from the source line; even generic launcher failures become `other`.
+    if re.search(r"(?<![A-Za-z0-9_.-])atokx3-tool\.py refuses to run as root$", line):
+        return _gui_launch_projection("refused", "root")
+
+    refused = re.search(r"(?<![A-Za-z0-9_.-])atokx3-tool\.py: (.+)$", line)
+    if refused:
+        message = refused.group(1)
+        if message.startswith("XAUTHORITY"):
+            reason = "xauthority"
+        elif message.startswith("DISPLAY"):
+            reason = "display"
+        elif message.startswith(("AUX endpoint", "socket parent", "--socket")):
+            reason = "endpoint"
+        elif message.startswith("--owner-pid"):
+            reason = "owner"
+        elif message.startswith("private GUI home"):
+            reason = "private_home"
+        elif message.startswith(("another ATOK settings GUI", "settings lock", "cannot open settings lock")):
+            reason = "lock"
+        elif message.startswith("missing installed GUI layout") or message.startswith("installed GUI layout"):
+            reason = "layout"
+        elif message.startswith(("bridge ", "protocol library", "PropertyAux product GUI", "DicUTAux product GUI")):
+            reason = "installation"
+        else:
+            reason = "other"
+        return _gui_launch_projection("refused", reason)
+
+    dependency = re.search(r"installed (PropertyAux|DicUTAux) prerequisites are missing:\s*$", line)
+    if dependency:
+        tool = "propertyaux" if dependency.group(1) == "PropertyAux" else "dicut"
+        return _gui_launch_projection("refused", "dependencies", tool)
+
+    product_error = re.search(
+        r"\((PropertyAux|DicUTAux):[0-9]+\): Gtk-WARNING \*\*: cannot open display(?::.*)?$", line)
+    if product_error:
+        tool = "propertyaux" if product_error.group(1) == "PropertyAux" else "dicut"
+        return _gui_launch_projection("x_error", "cannot_open_display", tool)
+
+    api_marker = "PAUX_BRIDGE event=api"
+    if re.search(re.escape(api_marker) + r"(?=\s|$)", line):
+        segment = line.split(api_marker, 1)[1]
+        spec = (("api", _enum_value(GUI_LAUNCH_APIS)),
+                ("status", _int_value(0, 65535)))
+        parsed = _parse_fields(segment, spec)
+        if not parsed or len(parsed) != 2:
+            return None
+        return _gui_launch_projection("bridge_api", parsed["api"], status=parsed["status"])
+    return None
+
 
 def _parse_fields(segment, spec):
     """Parse known fields from *segment*.
@@ -434,6 +544,10 @@ def _sanitize_line(raw):
         return None
     if not line.strip():
         return None
+
+    gui_launch = _sanitize_gui_launch(line)
+    if gui_launch:
+        return gui_launch
 
     if "ATOK detail component=cursor" in line:
         parsed = _parse_fields(line.split("ATOK detail component=cursor", 1)[1], _CURSOR_FIELDS)

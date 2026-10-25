@@ -7152,3 +7152,32 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者が「OK。コミットしておいて」と承認。起点 `16b43eb` からのGUI限定読戻し修正・合成／parser回帰テスト・runner登録・検証文書をまとめてコミットする。機能コードは検証済みの状態から変更しない。
 - 既存の `AGENTS.md` 削除と `docs/.gui-trial.md.swp`、管理外の製品資産・ユーザーデータ・調査実行物はstage対象外。push・ホスト導入なし。GUI追加削除の既存SIGSEGVと未受入範囲は文書に残す。
+
+### 2026-10-25 実環境の訂正と更新後のGUI未起動調査
+
+- 利用者は追加・削除が実環境ではクラッシュしないと報告。以前の純正GUI SIGSEGVは隔離環境に限定した観測であり、実環境の不具合原因へ一般化しない。追加した省入力辞書が親プロパティを閉じて開き直すと空になり、推測候補も出ないとの報告は、当時の試験環境commit不一致に利用者が気付いたため、修正版での失敗確定とは扱わず保留した。
+- 続いて更新とLEstore再作成・Fcitx5再起動後、通常日本語入力／変換は動くが、設定と辞書画面が無反応との報告。エージェントは実ホーム／ストア／GUI／設定に触れていない。利用者へ追加初期化や権限変更を求めず、既存collectorでの限定journal採取とレポートcommit／pushを案内した。
+- fetch対象の指定branch `report/gui-launch-20261025` はremoteに存在せず、report refsを列挙して `report/abbreviation-prediction` の `0937557` を取得した。親 `f0cda5b` に追加されたレポート2filesのみで、mergeは行わない。REPORTのcheckout HEADは `f0cda5b`、journalctl終了0、sanitized516行。ただしcheckout HEADは実行binaryの版証明ではない。
+- `settings gui_open reason=ok` 5件、`gui_blocked reason=input_busy` 1件と設定query成功を確認した。gui_openはstartProcessの直前であり、launcher実行成功やGUI描画の証拠ではない。既存collectorはlauncher stderr／子終了statusを保存しないので、これらの失敗がないとは判断できない。最新ソースに対する前段cloudの静的診断でもgate／launcher拒否／GUI初期Getをまだ区別できなかった。
+- 利用者がこちら側での調査を承認し、復旧したlocal-coder0へpingを送ってから使用するよう指定。新sessionで `pong` を受け取った後、localへsource・既存隔離harness中心の診断のみを依頼した。必要な最小RED／追加診断を提案させ、親は実装に先立ってテストを書く。現在のrepo機能コードは `f0cda5b` から変更せず、既存AGENTS削除・swapも保持している。
+- その後、利用者が本件はRED→GREEN実装よりDisassembler向きと指示し、coder0を停止した（cancel通知あり）。新Disassemblerへ直接引継ぎ、純正GUIの開始・bridge・初期通信・描画前終了とlauncherのpreflightを必要な範囲だけ調査する。production修正は依頼せず、隔離AddRemove SIGSEGVとの混同を禁止し、実機追加採取の要否を明示させる。管理外成果先は `investigation/atok-gui-launch-disassembler-20261025-01/`。この担当変更で機能コード・ホスト環境は変更していない。
+
+### 2026-10-25 Disassemblerの起動診断完了・観測不足を埋めるRED
+
+- DisassemblerはsourceとDocker内の実32bit製品／bridge ROを用いて、preflight成功、各安全検査の拒否、bridge初期通信失敗を分離した（管理外 `atok-gui-launch-disassembler-20261025-01/{FINDINGS.md,gate-repro.log,gate-repro-xauth.log}`）。network none／UID1000／private tmpfs／private Xvfbで実施。preflight拒否はstderr／終了1／窓なし。正常preflight後にプロトコルを返さないstand-inへ接続した試験では、bridgeのcontext失敗前にPropertyAux top-levelを観測した。このstand-in試験は本物workerでのGUI成功ではない。
+- `gui_open` がspawn前の記録であること、両toolの共有起動chain、辞書側の構造化起動trace欠落、collectorのlauncher／bridge一般stderr欠落を確定した。実機の真因は引き続き未確定。Xvfbのlocal接続信頼によりcookieなしでも接続したため、実機XWaylandの認証成功／失敗をこの試験から断定しない。
+- 最小の追加採取として、既存journalに既に存在し得る `atokx3-tool.py:` 拒否、製品名が明示されたGTK display error、`PAUX_BRIDGE event=api` の固定初期APIだけをcollectorで分類する方針を採った。root/path/環境/ユーザー名/認証cookie/生error/要求payloadを保存せず、固定enumとbounded statusのみを再構築する。stdoutや環境全dump、実GUI自動操作、実機ストアの読書きは追加しない。
+- 親が `tests/unit/test_gui_launch_report.py` を追加しDockerでRED確認（管理外 `atok-gui-launch-report-parent-20261025-01/red.log`）。各拒否分類、未知errorの内容破棄、dependencies／Xエラーのtool分類、context API statusの範囲・重複拒否、canonical再sanitizeとreport保存、秘密文字列の非保存を検査する。実観測したinitialize／create_handleの入口APIも追加した。
+- ユーザーが止めたcoder0に再診断は依頼せず、cloudへこの単純なcollector RED→GREENだけを委譲した。addon／worker／installed launcher／安全検査は変更対象外。既存 `--since ... --commit` の採取・生成2files限定commit・pushなしの契約を維持する。これは原因修正ではなく追加観測であり、stderrがjournalに届かなければ分類0件もあり得る。
+
+### 2026-10-25 GUI起動失敗の固定分類collector・親検証
+
+- cloudが `collect_electronic_detail.py` に固定分類を追加し親REDをGREEN化。親reviewでlauncher名・event名のsubstring誤認と実際のroot拒否文（colonなし）の未採取を追加REDで検出し、署名境界の修正後に成功した（`signature-red.log` とcoderの `signature-green.log`）。既存の一般error保存禁止やenum／数値範囲・重複field拒否、canonical再sanitizeを維持する。
+- 親はDisassemblerの実 `gate-repro*.log` をDocker内でメモリ上だけ投影し、`reason=xauthority` と `reason=create_context_worker_create status=1001` を採取できること、元の `/tmp/` pathを残さないことをassertした（親 `actual-log-projection.log`）。これは隔離ログの採取試験で、実機の原因確定ではない。
+- 親独立DockerのPython全体は **246件・2skip・20.929秒PASS**（`atok-gui-launch-report-parent-20261025-01/python-final.log`）。network none／UID1000／repo RO／synthetic passwd RO／外部IIIMF source RO／専用build RW／private tmpfsを維持し、既存native bridge buildとstyle query contractも成功した。`git diff --check` も成功。
+- 生journalの保存・実環境の認証情報や環境変数の採取・GUI自動起動・ストア操作・常駐プロセス再起動・ホスト導入は追加していない。次の実機採取はcollectorの更新だけで実行でき、稼働addon／workerを再ビルドする必要はない。変更は未commit／未pushで、利用者へ採取用変更を渡す承認を求める。根因の修正はまだ行っていない。
+
+### 2026-10-25 GUI起動診断の採取変更・コミット承認
+
+- 利用者が「OKコミットして」と承認。起点 `f0cda5b` からのcollector拡張・親RED・採取手順・調査結果をまとめてcommitする。検証済みのcollectorコードは変更しない。
+- 既存 `D AGENTS.md` と `docs/.gui-trial.md.swp`、管理外の製品資産・調査実行物は含めない。push・ホスト導入・実機操作は行わず、追加採取による原因の確定を待つ。

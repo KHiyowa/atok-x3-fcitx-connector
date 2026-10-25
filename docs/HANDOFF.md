@@ -1,5 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
+
+- 利用者は当初、追加直後は省入力辞書が見えるが親プロパティを閉じて開き直すと空、推測候補も出ないと報告。その時点では試験環境のcommit不一致に気付き、修正版での再現とは判断せず保留した。追加・削除は実環境ではクラッシュしないとの訂正あり。以前のSIGSEGVは隔離環境上の観測に限定する。
+- 更新後に利用者自身がLEstoreを初期化・再作成しFcitx5も再起動したところ、通常入力・変換は使えるが設定／辞書が無反応との新報告。エージェントは実ホームのstore・入力設定・実GUIに触れず、追加初期化を求めない。
+- 利用者レポートはfetchのみ実施。`origin/report/abbreviation-prediction` の `0937557`（親 `f0cda5b`）に `docs/evidence/electronic-detail-runs/20261025T124217Z-47557f04/{REPORT.md,diagnostics.log}` がある。mergeなし。516行中 `settings gui_open reason=ok` が5回、`gui_blocked reason=input_busy` が1回。設定readback queryも成功し、起動gateだけで全症状を説明できない。既存collectorはlauncher一般stderrとGUI子の終了状態を採取しないため、それらは未知。
+- 利用者が「こちら側で調べて。local-coder0はping疎通後に使う」と依頼。新sessionでping→pongを確認し、localへ起動指示後のinstalled launcher／private home／endpoint／環境／package差の限定診断を委譲。まだproduction実装は依頼していない。必要なら親RED後に診断採取または修正を委譲する。追加情報が必要な場合は、利用者がコピペできない試験環境で使えるcommit／push方式を維持する。
+- 最新の担当変更: 利用者が「単なるRED→GREEN実装ではなくDisassembler向き」と判断し、coder0を停止。cancel通知を確認した。新Disassembler session `ses_e8c9f19a1ffegHlwRnPRQo2jIJ` に起動指示後〜純正GUI初期化／bridge／初期AUX通信の調査を引継ぎ。実装は依頼せず、静的根拠・隔離再現・実機ログの境界を分け、追加採取が必要かを報告させる。成果先は管理外 `investigation/atok-gui-launch-disassembler-20261025-01/FINDINGS.md`。
+- Disassembler完了: `gui_open` はstartProcess前でlauncher／child終了を観測しない。設定と辞書のlauncher／endpoint／privatehome／依存検査は共通で、通常入力とは別経路。Dockerでpreflight拒否はstderr＋終了1＋窓なし、正常preflightとbridge初期APIの実行も確認。実機のlauncher拒否／X接続／初期通信のどれかは未知で追加採取が必要。辞書の起動gateに構造化traceが無いことも確認したが、現段階では稼働addonへ推測修正を加えない。
+- 親RED `tests/unit/test_gui_launch_report.py` を追加し、既存journal内のlauncher拒否／GTK display error／固定bridge初期APIを、pathや生errorを一切含まない `component=gui_launch` の固定分類へ変換するテストをDockerでRED確認。単純なcollector実装のみcloudへ委譲（coder0の診断は停止済み）。既存 `--since ... --commit`／生成2filesのみ／pushなしの手順を維持する。新binary導入なしに既存stderrを採取する拡張で、stderrがjournalに来ていなければ未取得のままと扱う。根因修正・ホスト操作は未実施。
+- collector拡張は実装・親検証済み、未commit。署名のlookalike拒否と実際のroot拒否文も親追加RED→GREEN。DockerのPython全体 **246件・2skip・20.929秒PASS**、Disassembler実ログから認証ファイル拒否とcontext失敗の分類も確認（管理外 `atok-gui-launch-report-parent-20261025-01/`）。採取手順は `docs/electronic-detail-report.md`。次は利用者承認後に採取変更をcommitして試験checkoutへ渡し、実機で設定／辞書を試して既存 `--since '10 minutes ago' --commit` で再採取・report branchへpushしてもらう。根因は追加採取待ち。
+- 利用者の「OKコミットして」に従い、採取collector・親RED・手順と調査記録をまとめてcommitする。既存AGENTS削除・swapは対象外、pushなし。以後はこの承認を最新状態として参照し、実機での追加採取を待つ。
+
 ## 2026-10-25 省入力データ設定の空リスト修正（読戻し修正済・GUI追加削除に制限）
 
 - 利用者が、既調査の「設定画面で省入力用辞書が空になる問題」の修正を依頼。起点は `16b43eb`／`feature/abbreviation-prediction`。既存 `D AGENTS.md` とswapを保持し、実ホームには接続しない。
