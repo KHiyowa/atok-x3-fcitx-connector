@@ -7195,3 +7195,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親REDで固定reasonを `lock_active`／`lock_open`／`lock_permissions`／`lock_hardlink` に細分化し、未知lockと過去canonicalreason=lockも保持するテストを追加。DockerでREDを確認（管理外 `atok-gui-lock-report-parent-20261026-01/red.log`）し、local-coder0へこの限定collector実装だけを依頼した。生のholder identityやpathは保持せず、launcher／worker／製品バイナリと安全検査は変更しない。これは原因判別の精密化であって修正完了ではない。
 - localの限定実装後、親reviewで編集範囲がcollectorのenum／組合せ検査／prefix分類だけであることを確認。親独立DockerのPython全体は **247件・2skip・20.655秒PASS**（同親証跡 `python-final.log`）。既存launcher lock単体も別実行でPASS（`launcher-lock-tests.log`）。network none／UID1000／repo RO／専用build RW／外部headersとsynthetic passwd ROを維持した。`git diff --check` も成功。
 - 利用者の継続承認に従い、採取精密化・RED・手順・調査記録をcommitして `origin/feature/abbreviation-prediction` へ通常pushする。既存AGENTS削除・swap・管理外成果は対象外。実機の元journalから再採取すれば分類できるため、稼働binary更新・LEstore初期化・lock削除は不要。新しい分類結果を待ち、根因をまだ断定しない。
+
+### 2026-10-26 最新実機レポートでlock_active分岐を確認
+
+- 利用者の依頼でreport branchをfetchし、新HEAD `128bff2` を確認。remoteでreport履歴が更新されているが、こちらではforce-push／merge／既存作業の破棄は行わない。最新レポート `20261025T153609Z-58ea9113` は採取時checkout HEAD `1503d16`、journalctl終了0、sanitized210行。
+- 新分類 `ATOK detail component=gui_launch event=refused reason=lock_active tool=unknown` を3件確認。設定queryは成功し、gui_openも記録されている。launcherがflock取得に失敗して「another ATOK settings GUI is already active」と報告する分岐を、権限／lock open／hardlink拒否と区別できた。実際の保持PIDやtoolは採取していないので、個々の拒否を設定／辞書のどちらかへ推測で帰属させない。
+- 次に必要なのは保持プロセスの確認。見えない既存GUIやlauncherの残存は候補だが、launcherがflockのOSError全般を同じ分岐で扱う制限も残るため、live holderを証明済みとはしない。最初のGUIが見えない原因も未特定。ロックファイル削除・権限変更・プロセス強制終了・ストア再初期化は実施せず、この段階の確認結果を文書としてcommit／通常pushする。

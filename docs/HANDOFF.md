@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 2026-10-26追加採取: report branchをfetchしHEAD `128bff2` を確認。最新 `20261025T153609Z-58ea9113`（210行）に `gui_launch event=refused reason=lock_active tool=unknown` が3件。launcherがflock取得に失敗し別GUI稼働中と報告する分岐へ進んだことを確認。権限／open／hardlink拒否の分類ではない。実際のholderと最初のGUIが見えない理由は不明で、次は保持プロセスを利用者側で確認する。ロックファイルを削除して排他を回避しない。採取窓は旧reportと重複し得るため件数を足し合わせない。
 - 2026-10-26最新: report branchをfetchし、新HEAD `10b87b2` を確認（利用者側で履歴更新され、旧report commitとhashが変わった。こちらでforce-pushはしていない）。新collector `1e53c2f` を含む履歴で採取された最新 `20261025T152340Z-6b99e723` は146行、`gui_launch event=refused reason=lock tool=unknown` が2件。これでロックに関するlauncher拒否を実機で確認したが、現在の分類では競合／open失敗／不正owner・mode／hardlinkを区別できない。ロックファイル削除や権限変更はしない。
 - 親が同collectorのlock分類を細分化するREDを書き、Dockerで失敗確認。復旧済みlocal-coder0へこの単純なRED→GREENのみ委譲（前回中止した探索診断は再開しない）。launcher／ロック挙動・安全検査自体は変更しない。既存journalの再採取だけで分類できるようにし、生成変更は継続承認に従いcommit／pushする。
 - 細分化は到着し、親独立DockerのPython全体 **247件・2skip・20.655秒PASS**。既存launcher lock単体もPASS。採取collector／テスト／手順と記録だけをcommit・pushし、実機で同じ既存コマンドを再実行してもらう。稼働binaryの更新やストア初期化は不要。古いcanonical `reason=lock` 自体にsubreason情報はないので、元journalからの再採取が必要。
