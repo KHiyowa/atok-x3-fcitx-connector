@@ -7229,3 +7229,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者の依頼でreport branchをfetchしHEAD `41526e2` を確認。最新 `20261025T164620Z-160e793b` はcheckout HEAD `128bff2`、journalctl終了0、sanitized496行。gui_launchの採取結果はlock_active7件のみで、bridge_apiやX接続エラーは含まれない。既報の採取窓と重複するため7件を新たな独立試行7回と解釈しない。
 - todayへの期間拡大だけでは初回bridge APIは得られなかった。元journalにPAUX_BRIDGEが無いのか、存在するが未対応形状なのか、稼働bridge世代やstderr配送が違うのかは不明。接続生存／native起動フラグありという既存の実機証拠を優先し、CREATE失敗や通信切断へ結論を戻さない。
 - Disassemblerへ新reportを共有した。次の最小確認として利用者側でPAUX_BRIDGE prefixの行数だけを数え、生ログ全体や環境変数、認証情報は提出しない方針。機能コードやcollectorを再変更する前に、この観測境界を確認する。記録をcommit／通常pushする。
+
+### 2026-10-26 元journalの診断件数とロード先を確認
+
+- 利用者手動確認で、user journalの当日・当該bootにあるPAUX_BRIDGE行は0件。collectorの許可形式から漏れただけという説明を裏付ける行も得られていない。出力先や稼働buildは未確定で、診断0件を初期API未実行の証明にはしない。
+- PropertyAux PID31954のmapsにあるlibiiimcfは `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3`、`(deleted)` なし。想定配置先と一致するが、同じpathの別buildまで除外したわけではない。既報のGUI↔Fcitx接続生存と併せてDisassemblerへ共有した。
+- 追加の限定follow-up待ち。実機のプロセス終了・再起動、library差替え、store変更は依頼も実施もしていない。端末からの一時診断起動は候補として評価中で、実施済みとは記録しない。今回は観測記録のみをcommit／通常pushする。
