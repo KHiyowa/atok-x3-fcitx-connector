@@ -402,6 +402,7 @@ GUI_LAUNCH_APIS = frozenset({
 })
 GUI_LAUNCH_REASONS = frozenset({
     "xauthority", "display", "endpoint", "owner", "private_home", "lock",
+    "lock_active", "lock_open", "lock_permissions", "lock_hardlink",
     "layout", "installation", "dependencies", "root", "other",
     "cannot_open_display", "initialize", "create_handle",
     "create_context", "create_context_connect", "create_context_worker_create",
@@ -432,6 +433,7 @@ def _valid_gui_launch(parsed):
     if event == "refused":
         return "status" not in parsed and reason in {
             "xauthority", "display", "endpoint", "owner", "private_home", "lock",
+            "lock_active", "lock_open", "lock_permissions", "lock_hardlink",
             "layout", "installation", "dependencies", "root", "other"}
     if event == "x_error":
         return "status" not in parsed and reason == "cannot_open_display"
@@ -472,7 +474,15 @@ def _sanitize_gui_launch(line):
             reason = "owner"
         elif message.startswith("private GUI home"):
             reason = "private_home"
-        elif message.startswith(("another ATOK settings GUI", "settings lock", "cannot open settings lock")):
+        elif message.startswith("another ATOK settings GUI"):
+            reason = "lock_active"
+        elif message.startswith("cannot open settings lock"):
+            reason = "lock_open"
+        elif message.startswith("settings lock is not a private same-UID file"):
+            reason = "lock_permissions"
+        elif message.startswith("settings lock is hardlinked"):
+            reason = "lock_hardlink"
+        elif message.startswith("settings lock"):
             reason = "lock"
         elif message.startswith("missing installed GUI layout") or message.startswith("installed GUI layout"):
             reason = "layout"

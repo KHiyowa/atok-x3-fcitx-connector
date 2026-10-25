@@ -7186,3 +7186,12 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - `origin/report/abbreviation-prediction` の `ed47b0e` をfetchして確認。新レポート `20261025T151802Z-7a4ec81e` は採取時checkout HEAD `0937557`、journalctl終了0、76行。設定queryとgui_openは確認できるが、当該branchのcollectorにgui_launch分類はまだ含まれない。採取拡張 `1e53c2f` をこちらが未pushだったため、原因判別の追加情報は未取得として扱う。レポートbranchのmergeはしていない。
 - 利用者が、private branchでテスト環境との接続はgitのみのため、今後は常にcommit・pushするよう明示承認した。`feature/abbreviation-prediction` の検証済みエージェント変更を `origin` 同名branchへ通常pushする運用をHANDOFFに記録する。今回の採取拡張と運用記録もpush対象。force-push・既存変更破棄・ホスト導入・実機操作は行わない。
+
+### 2026-10-26 新collectorで実機のロック関連拒否を確認
+
+- 利用者の依頼でreport branchをfetch。remote側の履歴が更新され、`origin/report/abbreviation-prediction` は `10b87b2`、親に `be32c5f`／`b8a1b8e`／`86cd543` と採取拡張 `1e53c2f` がある。こちらでremote履歴の書換えは行っていない。最新2report `20261025T151934Z-f35a78b3`（77行）と `20261025T152340Z-6b99e723`（146行）をgit showで確認した。checkout HEADと実行binary版は区別し、mergeはしない。
+- 最新146行には `ATOK detail component=gui_launch event=refused reason=lock tool=unknown` が2件。設定readback queryは成功し、設定のgui_openも観測された。今回初めてlauncherのロック関連拒否を実機レポートで確認できた。ただしreportの採取窓は重複するため、別reportの件数を足して独立試行回数とは扱わない。
+- 現collectorは `another ATOK settings GUI...`／`cannot open settings lock...`／private owner・mode不正／hardlink拒否をすべてreason=lockへまとめるため、競合やファイル状態のどれかは未特定。「古いロックファイルが原因」「実際にGUIが生存中」とはまだ断定せず、ロック削除・chmod・ユーザーデータ初期化は行わない。特にlauncherはflockのOSError全般でactiveという文を出すため、その文を分類してもlive holderの直接証明にはならない。
+- 親REDで固定reasonを `lock_active`／`lock_open`／`lock_permissions`／`lock_hardlink` に細分化し、未知lockと過去canonicalreason=lockも保持するテストを追加。DockerでREDを確認（管理外 `atok-gui-lock-report-parent-20261026-01/red.log`）し、local-coder0へこの限定collector実装だけを依頼した。生のholder identityやpathは保持せず、launcher／worker／製品バイナリと安全検査は変更しない。これは原因判別の精密化であって修正完了ではない。
+- localの限定実装後、親reviewで編集範囲がcollectorのenum／組合せ検査／prefix分類だけであることを確認。親独立DockerのPython全体は **247件・2skip・20.655秒PASS**（同親証跡 `python-final.log`）。既存launcher lock単体も別実行でPASS（`launcher-lock-tests.log`）。network none／UID1000／repo RO／専用build RW／外部headersとsynthetic passwd ROを維持した。`git diff --check` も成功。
+- 利用者の継続承認に従い、採取精密化・RED・手順・調査記録をcommitして `origin/feature/abbreviation-prediction` へ通常pushする。既存AGENTS削除・swap・管理外成果は対象外。実機の元journalから再採取すれば分類できるため、稼働binary更新・LEstore初期化・lock削除は不要。新しい分類結果を待ち、根因をまだ断定しない。

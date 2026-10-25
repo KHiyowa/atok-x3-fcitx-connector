@@ -7,6 +7,10 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 2026-10-26最新: report branchをfetchし、新HEAD `10b87b2` を確認（利用者側で履歴更新され、旧report commitとhashが変わった。こちらでforce-pushはしていない）。新collector `1e53c2f` を含む履歴で採取された最新 `20261025T152340Z-6b99e723` は146行、`gui_launch event=refused reason=lock tool=unknown` が2件。これでロックに関するlauncher拒否を実機で確認したが、現在の分類では競合／open失敗／不正owner・mode／hardlinkを区別できない。ロックファイル削除や権限変更はしない。
+- 親が同collectorのlock分類を細分化するREDを書き、Dockerで失敗確認。復旧済みlocal-coder0へこの単純なRED→GREENのみ委譲（前回中止した探索診断は再開しない）。launcher／ロック挙動・安全検査自体は変更しない。既存journalの再採取だけで分類できるようにし、生成変更は継続承認に従いcommit／pushする。
+- 細分化は到着し、親独立DockerのPython全体 **247件・2skip・20.655秒PASS**。既存launcher lock単体もPASS。採取collector／テスト／手順と記録だけをcommit・pushし、実機で同じ既存コマンドを再実行してもらう。稼働binaryの更新やストア初期化は不要。古いcanonical `reason=lock` 自体にsubreason情報はないので、元journalからの再採取が必要。
+
 - 利用者は当初、追加直後は省入力辞書が見えるが親プロパティを閉じて開き直すと空、推測候補も出ないと報告。その時点では試験環境のcommit不一致に気付き、修正版での再現とは判断せず保留した。追加・削除は実環境ではクラッシュしないとの訂正あり。以前のSIGSEGVは隔離環境上の観測に限定する。
 - 更新後に利用者自身がLEstoreを初期化・再作成しFcitx5も再起動したところ、通常入力・変換は使えるが設定／辞書が無反応との新報告。エージェントは実ホームのstore・入力設定・実GUIに触れず、追加初期化を求めない。
 - 利用者レポートはfetchのみ実施。`origin/report/abbreviation-prediction` の `0937557`（親 `f0cda5b`）に `docs/evidence/electronic-detail-runs/20261025T124217Z-47557f04/{REPORT.md,diagnostics.log}` がある。mergeなし。516行中 `settings gui_open reason=ok` が5回、`gui_blocked reason=input_busy` が1回。設定readback queryも成功し、起動gateだけで全症状を説明できない。既存collectorはlauncher一般stderrとGUI子の終了状態を採取しないため、それらは未知。

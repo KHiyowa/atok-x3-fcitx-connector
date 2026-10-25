@@ -93,6 +93,11 @@ collectorは既存journal内のlauncher拒否、製品名付きGTKのdisplay接�
 一般launcher拒否の `tool=unknown` は設定／辞書のどちらから出たか不明という意味です。
 `bridge_api` のstatus=0も、そのAPIの返却値でありGUI描画成功の証拠ではありません。
 
+ロックの拒否は `lock_active`（launcherが別GUI稼働中と報告）、`lock_open`（lockのopen失敗）、
+`lock_permissions`（owner／mode／file種別不正）、`lock_hardlink`（hardlink拒否）に分類します。
+`lock_active` は実際の生存holderを独立確認した意味ではありません。未知の拒否と旧レポートの `lock` も保持します。
+原因確定前にlock fileを削除したり、権限を変更して回避したりしないでください。
+
 設定と辞書の起動をそれぞれ一度試した後、リポジトリ直下で実行します。
 
 ```sh

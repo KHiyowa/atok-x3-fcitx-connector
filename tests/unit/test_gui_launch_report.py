@@ -29,8 +29,8 @@ class GuiLaunchReport(unittest.TestCase):
             'socket parent must be privately owned (0700): /SECRET': 'endpoint',
             '--owner-pid 200 is not a live process': 'owner',
             'private GUI home must be private (0700): /SECRET': 'private_home',
-            'another ATOK settings GUI is already active: pid=200 tool=SECRET': 'lock',
-            'settings lock is not a private same-UID file': 'lock',
+            'another ATOK settings GUI is already active: pid=200 tool=SECRET': 'lock_active',
+            'settings lock is not a private same-UID file': 'lock_permissions',
             'missing installed GUI layout /SECRET: denied': 'layout',
             'bridge launcher is unavailable: /SECRET': 'installation',
             'PropertyAux product GUI must be executable: /SECRET': 'installation',
@@ -87,6 +87,22 @@ class GuiLaunchReport(unittest.TestCase):
     def test_real_root_refusal_has_no_colon_after_program_name(self):
         self.assertEqual(REPORT.sanitize_journal('atokx3-tool.py refuses to run as root'),
                          [self.projected('refused', 'root')])
+
+    def test_lock_failure_classes_do_not_leak_holder_or_path(self):
+        samples = {
+            'another ATOK settings GUI is already active (the holder did not record its identity)': 'lock_active',
+            'cannot open settings lock: [Errno 13] Permission denied: /SECRET': 'lock_open',
+            'settings lock is hardlinked to another private file; refusing to write holder metadata into it': 'lock_hardlink',
+            'settings lock is not a private same-UID file': 'lock_permissions',
+            'settings lock has an unknown error /SECRET': 'lock',
+        }
+        for error, reason in samples.items():
+            expected = self.projected('refused', reason)
+            self.assertEqual(REPORT.sanitize_journal('atokx3-tool.py: ' + error), [expected])
+            self.assertEqual(REPORT.sanitize_journal(expected), [expected])
+        # Previously saved, deliberately coarse reports remain readable.
+        old = self.projected('refused', 'lock')
+        self.assertEqual(REPORT.sanitize_journal(old), [old])
 
     def test_projection_roundtrips_through_private_report_and_rejects_bad_enums(self):
         clean = self.projected('refused', 'xauthority')
