@@ -7329,3 +7329,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親のFcitx addon再buildとparser CTestもPASS（管理外 `parent-fcitx-*.log`）。最終commitは限定静的確認と文言レビューの完了後に行う。worker終了・再ログイン時の切替問題は今回未修正の別件として残す。
 - Disassembler最終成果を受領。system枠のname非空かつlabel slotがNULLならcodec7連結がlabel手前で打切られて3fieldを生成でき、空文字列labelなら末尾commaは残る。保存はverbatim。Get末尾commaは純正Ar formatterと同一で、consumerの末尾delimiter token化とbasenameだけのregistry照合に整合する。新たに失う情報はなく、profile無書換の読取互換として矛盾しない。実機の3fieldの生成元・内容の合法性は依然未知で、修正後にflag/type等の別拒否が残る可能性を明記する。成果 `atok-abbrev-three-field-compat-20261026-01/FINDINGS.md`。実機表示成功は利用者の手動確認待ち。
 - 最終文言レビューも完了。継続承認に従いparser最小修正・親RED・関連文書・証跡を選択してcommit／通常pushする。旧10947b9は診断版のみなので、新deploy commitを明示してworker再ビルド・導入とプロセス切替後の設定1回表示を依頼する。ストア初期化・lock削除は不要。既存AGENTS削除・swap・管理外資産／実行証跡はcommit対象外。
+
+### 2026-10-26 3field互換版案内後の実機復旧報告
+
+- 修正版 `b3d09f8` をcommit／pushし、worker再ビルド・導入・実行プロセス切替後の設定表示確認を案内した。その後、利用者から「設定画面出ました。省入力候補の保持、再表示も問題ないです」と報告を受けた。設定画面表示と省入力候補の保持・再表示は、利用者による実機手動確認済み。
+- この報告に伴うbinary hash・入力経路・新journalの採取は行っていない。辞書ツール単独表示、候補クリック確定、他アプリ／別入力経路など、報告のない操作の成功は主張しない。workerの終了・再ログインでの切替問題は今回の復旧報告と分け、未解決として維持する。追加のストア初期化や設定変更は依頼しない。

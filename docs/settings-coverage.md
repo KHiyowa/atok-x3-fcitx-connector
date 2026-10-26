@@ -405,7 +405,9 @@ profileの元bytes・成功時の診断無音・`detail=fieldcount` `fields=1|2|
 限定静的確認では、NULL label slotなら純正codec7 Saveで3fieldを生成でき、canonical
 Getの末尾commaも純正と整合する。実機値の生成元・flag/type/nameの合法性は未確定。
 Docker C32回帰と、隔離した純正GTK2の旧worker表示timeout／新worker表示・profile不変の
-対照試験はPASS。**利用者の実デスクトップでの表示は確認待ち**。
+対照試験はPASS。2026-10-26、修正版 `b3d09f8` の案内後に利用者から
+**設定画面表示と省入力候補の保持・再表示に問題なし**との実機手動確認を受領した。
+入力経路別や候補クリック確定など、報告のない操作は引き続き未確認。
 
 - 親のC32／ASan・UBSan・LSan、readonly-FOP回帰と通常worker buildが成功。
   全30canonical slot、応答相関、live更新、明示空とmissingの区別、不正profileの拒否を確認。

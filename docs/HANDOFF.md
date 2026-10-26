@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- **実機復旧の利用者確認あり（b3d09f8案内後）**: 「設定画面出ました。省入力候補の保持、再表示も問題ないです」と報告。設定画面表示と省入力候補の保持・再表示を手動確認済みとして扱う。稼働binaryのhashやWayland／XWayland経路は新たに採取していない。辞書ツール単独表示、候補クリック確定など未報告の操作まで成功と拡張しない。`fcitx5-remote -e`／再ログインでworkerが切り替わらない問題は別件として未解決。
 - **3field読取互換版をcommit／pushする段階**: 実装・静的整合・親独立試験・最終文言レビューが完了。新deploy commitのworkerを再ビルド・導入し、実行プロセスの切替を確認してから設定を1回開いてもらう。旧10947b9は診断版であり修正を含まない。ストア初期化不要。開かない場合は新collectorの固定detailで別拒否を確認する。実GUIの表示成功と終了問題の解決は未主張。
 - Disassembler最終確認: NULL label slot（空文字列ではない）でcodec7 Saveの連結が打切られ、name非空のsystem枠に3fieldを書ける。Getの末尾commaは純正Ar formatterと同じで、consumer token化とbasenameだけのregistry照合にも整合。実機値の生成元とflag/type/nameの合法性は未確定。成果 `atok-abbrev-three-field-compat-20261026-01/FINDINGS.md`。親は旧worker RED／新worker GUI GREENと独立試験成功を確認済みで、最後の文言修正後にcommit／pushする。実機では新deploy commitのworkerへ切替後、設定画面を1回開いて表示結果を確認する。ストア初期化不要。終了／再ログイン時のworker切替問題は別件のまま。
 - 3field互換の実装が到着し親独立検証: C32 runner22本、parser／abbrev worker／readonly scopeのASan・UBSan・LSan、parser C64、新通常worker buildと実LE fresh-store bulk31／保存／OFF／削除／3世代restart／profile不変がPASS。純正GTK2対照試験は旧worker `genuine-red-10947b9-01` がfields=3で表示待ちtimeout、新worker `genuine-green-compat-01` は **IsViewable／real_gui=true／get_only_store_unchanged=true**。同じprivate factory5枠の3field fixtureで比較した。実デスクトップの値が有効か・表示するかは未確認。Disassemblerの限定確認とaddon build結果を待ち、確定後commit／pushして新deploy commitを明示する。
