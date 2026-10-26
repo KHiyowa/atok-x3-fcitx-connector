@@ -7289,3 +7289,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - report側sourceには新workerのaux_failure出力とcollector allowlistが含まれることを確認した。一方、当該diagnosticsにはaux_failureが0件、settings gui_openが1件、gui_launch分類も0件。GUI表示成功や実行中workerのrevisionは証明しない。新workerのビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を利用者へ確認し、0件から過去のcode5が解消したとは推測しない。今回も実機変更はせず、観測記録のみcommit／通常pushする。
 
 - 続くfetchでreport HEAD `3eccb8a`、`20261026T072124Z-db6b3a05`（checkout `d65d6aa`、149行、journal終了0）を確認。aux_failureは引き続き0件。gui_openの1行は前レポートと同じgeneration3/epoch2で、追加末尾はanchor/lifecycleのみ。採取の追加は確認できるが、新たな設定起動試行やworker更新をこの差分から証明できない。更新後の設定起動操作の有無と再ビルド・導入・再起動の実施状況を確認する。表示成功／根因解消は主張しない。
+
+### 2026-10-26 OS再起動後の入力復帰とGUIロック拒否
+
+- 利用者は再ビルド・再導入を実施済みで、初回はreport branchの古いcollectorで採り、rebaseして再採取したと説明した。その後、日本語入力が未確定英字のみで設定／辞書メニューも消えたとの報告があり、親は追加の再導入・ストア変更を止めて状態確認を提案した。続いて利用者自身のOS再起動で日本語入力が復帰したと報告。中間状態のプロセス証拠は得ておらず、新診断sourceが原因とも、特定の設定問題とも断定しない。
+- 依頼に従いreportをfetchしHEAD `bab2519`、`20261026T072925Z-cedcaff0`（checkout `3eccb8a`、journal終了0、63行）を確認。settings query成功、gui_open1件、gui_launch lock_active1件、aux_failure0件。query成功は製品GUI初期化成功ではなく、lock拒否は最初のGUIが見えない根因ではない。
+- 新workerの診断不在を解消済みと扱わず、build bundleが生成する `build/worker/atok-worker` と既知の導入先workerのhash一致を次の最小確認とする。pathはビルドscriptと過去の実機psから既知であり、辞書・設定内容は読まない。異なるhashなら不一致、同一でもsourceとの一致・GUI成功まで証明したとはしない。実機lock削除・store初期化・追加再起動は求めない。記録のみcommit／通常pushする。
+- 続いて利用者が「デプロイするのb9f2384であってますよね?」と質問。今回の新worker固定reason診断は `7907172`、`b9f2384` は旧collectorのlock分類だけであると親が明示した。deploy対象commitの説明不足を謝罪し、hash確認より先に対象revisionを揃える方針へ変更。b9導入なら診断不在と整合するが、質問だけで実際の稼働revisionを確定しない。

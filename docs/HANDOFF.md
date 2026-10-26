@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最優先: 利用者がdeploy対象 `b9f2384` でよいか質問。親は**今回のworker診断版は `7907172` 以降**であり、b9f2384は旧collectorのlock分類のみと明示して訂正した。b9を導入していた場合はaux_failure不在を説明できるが、実際の導入commitは質問だけでは確定しない。対象revisionの明示不足を謝罪し、先のhash確認は保留。まず新診断版sourceをビルド・導入する。ストア初期化不要。
+- 利用者は再ビルド・再導入済みと説明。途中、日本語入力が未確定英字のみ・設定／辞書メニュー消失となったが、利用者によるOS再起動で日本語入力が復帰。原因をsource回帰と断定しない。再起動後report `bab2519`／`20261026T072925Z-cedcaff0`（63行）ではsettings query成功、gui_open1件、lock_active1件、aux_failure0件。更新版workerの実稼働はまだfile一致で確認していないため、次は `build/worker/atok-worker` と既知の導入先workerのhash一致を利用者へ確認する。GUIを繰り返し起動したりlockを削除したりしない。
 - 最新reportをfetch: remote HEAD `f7508bc`、`20261026T071847Z-6faed1d5`（採取checkout `4324e4e`、136行、journal終了0）。report側sourceにはaux_failure診断とcollector分類が含まれるが、ログにaux_failureは0件、settings gui_openは1件。source更新を実行中worker更新の証明にはせず、診断0件を成功とも扱わない。次は利用者にworker再ビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を確認する。reportはmergeせず、remoteの履歴更新のみ受け入れた。
 - 固定reason診断はcloud引継ぎ後に完成、親独立検証済み: Python **248件・2skip・22.332秒**、readonly runner **C32 22本**、abbrev／readonly scopeのC32 ASan・UBSan・LSan、通常worker buildが成功。新worker＋実LE fresh-storeのbulk31／保存／OFF／削除／3worker世代／Getのprofile不変／無関係設定保持もPASS。診断版worker SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。実機code5の具体分岐は未確定のままで、修正完了ではない。次は利用者側で新workerを再ビルド・導入してFcitxを再起動後、設定を1回開いて既存collectorで採取する。LEstore再作成不要。診断はATOK_IPC_DIAG不要で固定reasonのみ、旧workerのままでは出ない。
 - local-coder0はcontext上限（278875 > 262144）で停止、部分変更は保持した。新cloud-coders session `ses_e88fa8f18fferhKonj9J37xBSV` へ同じREDと残差分を引継ぎ、未完の宣言順・診断分類等を仕上げさせる。親Python全体は既存部分collectorで **248件・2skip・21.604秒GREEN**。C32／通常worker／native受入は仕上げ後の独立検証待ち。根因修正が完了したとは主張しない。
