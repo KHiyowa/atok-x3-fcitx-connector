@@ -7339,3 +7339,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者から「それはそうと入力中の省入力候補が出ないんですよ」と追加報告を受領。直前の保持・再表示成功は、入力途中の自動候補表示成功の根拠ではない。設定画面と保存データの復旧、および変換前の候補表示を明確に分け、後者を未解決として調査再開する。
 - source読取りではelectronic detail collectorにprediction専用診断がなく、既存のGUI復旧ログだけではLE未生成・adapterの形状拒否・FE query抑止・UI非表示のどこかを判別できない。単一type0のみの初期対応であること、fresh storeの短い入力で候補未生成の実測があることは既存検証範囲として維持し、今回の実機症状の原因とは断定しない。入力先アプリと推測設定・既知の候補生成条件を確認し、必要なら内容を保存しない固定診断のREDへ進む。実ホームの辞書／学習履歴を消す検証は行わない。
+
+### 2026-10-26 駅名省入力ON＋「なごや」の限定確認
+
+- 利用者は純正ATOKが動く比較実機を持たず、陽性読みを特定できないと説明し、駅名省入力データONで「なごや」なら「名古屋」が出るのではと提案。親は必ず出るとは断定せず、Disassemblerへfresh実LEでの候補生成／adapter取得の限定切分けを委譲した。
+- 成果 `atok-station-prediction-trigger-20261026-01/FINDINGS.md`。native GUI roleの既存codec7 saveで駅名省入力データをONにし、GetのON正準応答とworker再起動後保持、変更が該当slotだけであることを確認。既定の省入力候補追加／推測表示は有効。合成 `nagoya` の全prefixでは生LEのSetData／Showが0件で、query23は成功するがvisible0。実worker artifactでも同様だった。履歴を伴う別の既知対照では7unit後にtype0 SetData／Show→query23 visible1→選択のLE正規COMMIT一致が成功し、観測経路の陽性を確認した。
+- この試験条件の「なごや」はLEが候補を通知しておらず、FE表示障害を判定する陽性入力として使えるとは確認できない。駅名省入力データ.darの寄与も観測範囲では未証明。通常変換の駅名辞書.dicは別で本試験OFF、履歴はfresh、キーは合成、設定は純正ダイアログでなく既存codec saveを使用。純正実機の同条件の挙動や利用者環境のFE正常性を保証しない。追加trigger・type1対応・任意AUX拡張を導入する根拠とはしない。
+- network none、製品／runtime RO、fresh tmpfs store、UID1000とpasswd／peer検査を維持。実ホーム・実ユーザー辞書・実GUIには接続せず、probe／生profile／ログは管理外に保持。今回は文書のみcommit／pushし、利用者へ再ビルドや実機ストア初期化を求めない。

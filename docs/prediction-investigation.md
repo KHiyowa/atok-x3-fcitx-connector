@@ -60,6 +60,8 @@ MCPの `web-and-file.search_web` で検索し、`fetch_page_contents` で一次�
 
 ## 最終検証結果（上記の途中記録より優先）
 
+- 2026-10-26実機報告: 設定画面と保存データの保持・再表示は復旧したが、入力中の省入力候補は出ない。純正ATOKが動く比較実機はなく、陽性の読みは未確定。
+- 利用者提案の「駅名省入力データON＋なごや」をfresh storeで限定確認。native save／再起動後GetでONを確認しても、Space前の各prefixで生LE SetData／Showなし、query23もvisible0。既定の推測表示設定は有効。別の既知学習対照では7unit後にtype0通知・query23 visible1・選択の正規COMMIT一致が成功した。この条件の「なごや」は、候補表示の陽性試験に使えるとは確認できなかった。駅名省入力データ.darと通常変換辞書.dicは別で、後者は本試験OFF。fresh履歴・合成キー・CLI条件であり、純正実機の挙動や利用者のFE正常性を保証しない。成果は管理外 `investigation/atok-station-prediction-trigger-20261026-01/FINDINGS.md`。
 - 初期実装は単一type0候補・クリック確定に限定。未選択表示、数字ラベルなし、通常lookup優先、同一STATEで保持、入力変更／失焦／確定で破棄する。複数候補・独自キー選択・他typeの完全対応は含めない。
 - 親独立Dockerの配置ON Debug **122/122**、ASan／UBSan／LSan **122/122**、最終Python **239件（2 skip）**、最終adapter／readonly／wireのC32回帰と予測dispatchのC32 ASanが成功。テストの途中失敗と対処はREPORTに保持する。
 - 通常workerの実LE初回は過去lookup pageの残留で予測が抑止された。hidden全raw描画で過去pageだけを失効させ、reverse／mixed／表示中lookupを保持する修正とREDを追加した。worker／FEのpage-less安全条件は緩めていない。
