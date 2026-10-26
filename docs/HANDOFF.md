@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- **local停止・詳細引継ぎ完了**: `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` を受領しDisassemblerへ追送。localはコード読取り・証跡復元・既存ハーネス再利用設計・readonly InputPanel observer source準備までで、**GUI docker runは未実施**。所有process／container残存なし。よってGUI陽性／陰性はまだ確認されておらず、Disassemblerが実GTK2 XIMでitsumoo入力→23／112→候補窓Mapの段階実測を続ける。artifactのstrings確認は機能入りの参考であり、最新sourceと厳密revision一致の証明ではない点も伝えた。
 - **最新の実装・次調査承認（2026-10-27）**: 利用者が「表示経路の不具合が分かったら修正実装してコミット」「Disassemblerが空いたら校正支援の解説文表示取得経路を調べる」と指示。表示経路の原因判明後、親RED→coder実装→親独立検証→commit／通常pushへ進む。Disassembler現taskには原因・最小RED案を優先して返すよう通知済み。完了後に新taskで校正解説取得経路を調査させる（同時Disassemblerは1つ）。既存候補補助ウィンドウの再利用を基本案とするが、取得／更新／非表示契機・入力状態不変を調査し、既存ロジックを無検証で流用しない。解説表示の実装は取得調査と分ける。
 - Disassembler新task `ses_e86dfc0ebffexrtGZDlax5kQet` を開始し、確定済みCLI陽性条件・GUI未検証の境界・localの担当範囲を先に要約して渡した。localの停止／詳細HANDOFF受領までは既存証跡の照合と経由パス調査のみを独立開始し、local実行物を再実行しない。localからの詳細要約は到着後追送する。新成果先 `atok-prediction-gui-path-disassembler-20261027-01/FINDINGS.md`。解説表示残件はscope外。
 - 利用者が校正支援の解説文表示を残件化し、local-coder0で進行中のパス調査を要約してDisassemblerへ引き継ぐよう明示指示。localへ調査停止・取得済み証跡／unknown／再開手順の短い要約を管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に保存して返すよう依頼した。要約受領後に新Disassemblerへ限定引継ぎする。解説表示は `docs/backlog.md` のPROOFREAD-001で管理し、候補表示経路の調査と混同しない。

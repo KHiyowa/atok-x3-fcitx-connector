@@ -7372,3 +7372,4 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者が、表示経路の不具合が分かったら修正実装してcommitするよう明示承認。既存の通常push承認と合わせ、原因とREDが確定した範囲をcoderへ委譲し、独立検証後にcommit／pushする。Disassemblerにはproduction編集せず原因・根拠・最小RED案を返すよう通知した。原因未知のまま安全条件を緩める対応はしない。
 - Disassemblerが空いたら、校正支援の解説文取得経路を別の新taskで調べる指示も受領。現表示経路調査と混ぜず、Disassemblerの同時実行1つを維持する。表示側は利用者提案の既存候補補助ウィンドウ再利用を基本案とする。取得方法・訂正候補との関連付け・更新／消去契機・入力状態保持を先に調べ、既存ロジック再利用の可否はその証拠と分けて判断する。`PROOFREAD-001` を調査待ちへ更新した。
+- local停止の詳細要約を受領し、新Disassemblerへ追送した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に再開手順とunknownあり。localの到達点はコード読取り／証跡復元、既存GUIハーネス差替え設計、readonly InputPanel observer source準備までで、GUI docker runは未実施。所有process／containerは残っていない。Disassemblerへ実行競合懸念の解消と、GUIのKEY到達・query23／112・候補窓Mapはいずれも未実測と明示した。artifactのstringsで機能入りを確認したことを、厳密なbuild revision一致とは扱わない。
