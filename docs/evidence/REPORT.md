@@ -7248,3 +7248,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - create_context status=0。id2のnegotiate `0xff200000` はreply ni7/ns2、done code0。id3〜9の初期取得も成功し、launch result0。これで少なくとも今回の端末起動をCREATE失敗／初期negotiate失敗として説明する余地はなくなった。元Fcitx起動と保存権限・端末環境が異なる点は残る。
 - config03 `0x04200003` のid12はni5/ns32、token2、count31で、error code5／done code5、replyなし。wire定義上5はE_ENGINE。id10/11およびid13〜27の同commandはreply／done0で、後続token3〜17も取得している。id28/29のstyle05/06もreply／done0。提示範囲にGetWinInfo `0xff200006` はないが、提示が全文末尾かは未確認で、未送信と断定しない。
 - 当該失敗と未表示との因果は未確定。新Disassemblerへtoken2/count31グループのconsumer、workerの読戻し補正・E_ENGINE分岐、show前初期化への影響を限定依頼した。成果予定は管理外 `atok-propertyaux-config-error-20261026-01/FINDINGS.md`。追加実機操作・推測修正はせず、今回の観測をcommit／通常pushする。
+
+### 2026-10-26 省入力データ取得への特定と診断条件の訂正
+
+- Disassemblerの静的照合により、最初のcount31（token2）は `g_AbbrevDataProfItem`、省入力データのユーザーデータとシステムデータ１〜３０に対応すると判明。E_ENGINE発生はworker aux_getの複数の検証・読戻し補正・readonly検査のいずれかで、具体分岐は未特定。既存dicset／readonly／bitmask／edict／abbrevの隔離C32回帰は成功と報告されたが、実機profileの成功を意味しない。
+- id27もcount31だが同じsectionか未特定。同数であることだけから「同じ取得が後で成功したので恒久的な形不正ではない」とは結論しない。省入力読戻し補正が原因との確定や、過渡的な書込み試行との確定もしていない。
+- **親の誤りを訂正**: 前節の「api_diagは無条件fprintfでATOK_IPC_DIAGに制御されない」は誤り。親が関数本体のみを見て `shim.c:23` のfprintfマクロを見落とした。同マクロはdiagnostics_enabled()で全fprintfを制御するため、基本APIも診断変数が必要。利用者へ訂正した。変数未設定時のjournal 0件は想定と矛盾しないが、稼働buildや配送先の証明ではない。
+- pipe経路はworker error時に製品へ応答を書かない。これが純正pendingを残してmain showを止めるかは未確定で、純正consumerの失敗応答契約とGetWinInfo発火条件だけを次の限定解析へ依頼した。根拠のないerror frame実装や安全検査緩和はしない。追加実機操作は不要、文書のみcommit／通常pushする。

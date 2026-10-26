@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最新解析: token2/count31は省入力データ（ユーザーデータ＋システムデータ１〜３０）と特定。E_ENGINEの具体分岐は未特定で、既存C32読戻し等の隔離回帰は成功。id27もcount31だが別ページか不明なので「同一取得が後で成功」と解釈しない。shimのpipe経路でworker error時に製品へ返答しないことと、純正側のpending／main showとの因果を新Disassembler `ses_e89d45632ffesMQYvlMPeyX9Xt` へ限定依頼中。追加実機操作は不要。
+- **親の説明を訂正**: 下記の「api_diagは無条件出力」は誤り。親が `shim.c:23` のfprintfマクロを見落とした。基本API診断も `ATOK_IPC_DIAG=1` によって制御される。診断変数未設定ならjournal 0件は不自然ではない。ただし稼働build/hashの同一性やstderr配送自体を証明したことにはならない。
 - 端末診断の実測到着: Python経由の `ATOK_IPC_DIAG=1`／`--read-only` 起動も画面なし。create_context status=0、negotiate ff200000 reply／done=0、初期一覧取得も成功。config03 `0x04200003` のid12（token2、31件要求、ni5/ns32）だけerror／done code5=E_ENGINEでreplyなし。後続token3〜17、style05/06（id28/29）は成功している。提示範囲にはGetWinInfo ff200006なしだが全文欠落か未送信かは未確定。新Disassembler `ses_e89f6e916ffegE9J8nUQRedcAV` へ当該グループとworker読戻し処理・main showへの影響だけを限定委譲。元起動と保存権限・端末環境が異なる補助再現であることを維持し、追加実機操作は一旦不要とした。
 - Disassembler follow-up完了: 管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md`。probe接続競合は通常70試行で成立、collision試行でも拒否再現なし（別ERRあり）。今回の原因と確定せず別候補へ分離する。CREATE失敗断定も撤回。報告の「ATOK_IPC_DIAG未設定なので診断0件」は採用しない: `shim.c` の `api_diag()` は無条件stderr出力であり、変数が制御する追加traceとは別。次は利用者操作でlauncherのみ通常TERM→終了確認→一回限り診断変数を付けた端末起動を提案。read-onlyなら保存権限と端末環境が元起動と異なることを明示し、結果を同条件の再現とは扱わない。
 - 追加実機確認: `journalctl --user -b --since today -o cat` のPAUX_BRIDGE件数は0。PropertyAux PID31954のmapsには `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` があり、`(deleted)` なし。想定の配置先だが、pathだけでは稼働bridgeのbuild/hashを証明しない。Disassemblerへ共有済みで限定follow-upを待つ。同じjournal再採取は求めず、実機プロセスは引き続き保持する。端末からの一時診断起動は検討中で、まだ終了・再起動の操作は依頼していない。
