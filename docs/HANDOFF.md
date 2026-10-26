@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最終文言修正も受領し、追加のproductionロジック変更なし。検証済みのlocal-release修正版、親RED／追加回帰4case、手順・記録を選択してcommit／通常pushする段階。既存AGENTS削除・swap・管理外資産／ログを除外する。更新対象は新deploy commitのFcitx addon（worker／protocolは今回不変）。利用者には既存導入手順で実行addonを切り替え、「いつもお」をSpaceなしで入力して表示を確認してもらう。ストア初期化・lock削除は求めない。
+- **local-release欠落修正版の最終検証完了**: 親Debug全124／ASan・UBSan・LSan全124がPASS、追加2case込み予測14件をDebug／sanitizerで再検証PASS、Python249（2skip）／C32回帰PASS。新addon＋実LEの隔離GTK2 XIM／classicui GUIはitsumoo候補表示・3.5秒保持・正規一度確定・二重クリック拒否・Escape非表示が成功。レビューのF1追加欠落指摘は既存世代ガードの読み落としと確認され撤回、blockingなし。press毎の一度限り再評価予約という実態にコメントを整えてからcommit／pushする。実機主因の一致とnative Wayland復旧は未確認、ストア初期化不要。worker／LE／protocolは変更せず、更新対象はFcitx addon。
 - 校正解説の次段は取得不可で区切った。純正クリックイベントの静的形状と0x87本文形式は確認したが、fresh CLIではクリック相当イベントが本文ではなく訂正文COMMITを発生し、入力消去・履歴更新を伴う。受動取得として実装しない。内部の解説有効条件／純正full-stack実操作の対応が未確認。管理外 `atok-proofreading-native-explain-action-20261027-01/FINDINGS.md`。PROOFREAD-001にblocker追記、広範解析は再承認・範囲限定なしに続けない。予測local-release修正はcoderで並行継続中。
 - **通常版のlocal release待ちによる欠落をRED実証**: Disassembler最終確認で、最終press KEYのDone時にlocal release/passthroughがqueueに残るとbusy判定でqueryを見送り、local drain後の再開点がない経路を特定。親が同一callbackでpress＋releaseを送る `prediction_engine_release_pending` を追加、Docker build成功後0.66秒で候補なしassert失敗を確認。古い世代の再queryを要求しない正当なRED。失焦取消時queryなしの `release_cancel` も追加し、ping→pong後local-coder0へ最小実装を委譲した（最新世代だけ、不要なtimer/pollingなし、既存安全条件維持）。実機主因との一致はまだ未確認。
 - Disassemblerは空いたため、校正解説の次の限定task `ses_e86578e02ffeiI0s2VlVL7R6sd` で純正「解説表示」操作→固定イベント→0x87本文応答だけを調べる。見出しのみcacheでは完成しない。新成果先 `atok-proofreading-native-explain-action-20261027-01/FINDINGS.md`。production実装は依頼せず、推測イベント投入を禁止。

@@ -68,7 +68,16 @@ MCPの `web-and-file.search_web` で検索し、`fetch_page_contents` で一次�
 - 親独立Dockerの配置ON Debug **122/122**、ASan／UBSan／LSan **122/122**、最終Python **239件（2 skip）**、最終adapter／readonly／wireのC32回帰と予測dispatchのC32 ASanが成功。テストの途中失敗と対処はREPORTに保持する。
 - 通常workerの実LE初回は過去lookup pageの残留で予測が抑止された。hidden全raw描画で過去pageだけを失効させ、reverse／mixed／表示中lookupを保持する修正とREDを追加した。worker／FEのpage-less安全条件は緩めていない。
 - 修正後の通常worker＋fresh-store実LE受入は **2回成功**。いずれも7 training unit後のSpace前の候補をquery23で取得し、query前後のsnapshot／store不変、24で候補全文と一致する正規COMMIT、二重選択拒否、その後の通常変換、worker正常終了を確認。管理外 `investigation/atok-prediction-parent-native-20261025-02/` と `-03/` の `result.json`／`worker.log` を参照。network無効・製品RO・UID1000・private HOME・fresh tmpfs storeの隔離条件を維持した。
-- 実GUIの表示・クリック・focus保持は未確認。ホスト導入／設定変更／pushは行わない。手動受入は `docs/prediction-desktop-test.md`。利用者承認により初期実装・試験・文書を同じ機能コミットにまとめる。
+- 初期実装時点では実GUIの表示・クリック・focus保持は未確認だった。後日の隔離GUI検証は次節に記録する。実デスクトップの手動受入は `docs/prediction-desktop-test.md`。
+
+## キューdrainの再query（変換前候補の取得機会損失、2026-10-27）
+
+- Disassemblerの確定経路（管理外 `atok-prediction-production-path-review-20261027-01/FINDINGS.md`）: 最終KEYのDone到達時にclient queueへlocal work（release／passthrough）が残るとbusy guardで `maybeQueryPrediction` が見送り、その後drainしても再発火点がないため、最新有効snapshotへのquery23が恒久に出ない。通常heartbeatはbusy時queueしないためheartbeat原因説は撤回済み。
+- 最小修正: `AsyncClient` に既存idle/drain境界のone-shotフック（`setLocalDrainHook`、pumpのqueue空→idle遷移時だけ）を追加し、Engineが `retryPredictionLookup` を登録。フラグ（`predictionLookupPending_`）は、実pressのたびに、そのpress自体のKEY Done初回評価の予約を立てる（press内で世代++された後なので条件は常にtrue）。press直前の`clearPrediction`、`reset/deactivate/destroy/worker failure/予測処理`経由の`clearPrediction`、query発行、retry実行のいずれかで消費されone-shot。失焦経由の`clearPrediction`を伴わないfocus喪失ではフラグは保持されるが、retryはKEY Doneと同じ`hasFocus` gateにより不発行になる。retry自体はKEY Doneと同一のgateを合成Key requestで再実行のみで、KEY in-flight時は再queryしない。timer・ポーリング・visible0再試行・busy gateの全廃は皆無。
+- 維持: 表示中heartbeat広告の保持・revision照合・one-shot選択・二重select拒否・pageなし／rawfeedback条件は変更なし。worker／LE／protocol typeも不変。
+- 単位でpress+release同一コールバックREDと、直後focusOut／deactivateの取消REDの双方がDocker内GREEN。実機原因はdiag未採りのままなので「実機修復済」ではない。
+- 親独立のDebug全124件／ASan・UBSan・LSan全124件が成功。取得応答待ち中の次press＋release／取消の追加2caseを含む予測14件も、Debugとsanitizerで再実行して全成功。独立レビューでblockingなしを確認した。
+- 新addon＋実LEの隔離GTK2 XIM／classicui GUIで、「いつもお」から「いつもお世話になります。」を1件表示し、保持中に広告を更新せず、クリックで正規COMMITを1回だけ返すことを確認。二重クリックでは重複確定せず、Escapeで窓が消える。native Waylandと利用者の実デスクトップは別途確認待ち。管理外 `atok-prediction-gui-path-disassembler-20261027-01/parent-release-fix-green-02/` に証跡を保持。
 
 ## 実装前に確定・試験する事項
 

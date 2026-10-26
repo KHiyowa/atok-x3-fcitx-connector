@@ -7401,3 +7401,18 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - `atok-proofreading-native-explain-action-20261027-01/FINDINGS.md` を受領。純正consumerのクリックからLEイベントへの静的形状を両端照合し、0x87 ExplainViewの本文応答形式も確認した。ただしfresh CLIで同形状の操作を照合しても、0x87本文は一度も返らず、訂正候補の正規COMMITとhide群が返った。
 - この操作は受動取得でなく、preedit消去と履歴更新を伴う。profileは不変だが入力の副作用があるため、本文取得の新固定IPCや自動操作として流用しない。見出しだけのcacheを本文対応完了とも扱わない。解説を有効化する内部条件と、純正full-stackの実クリックとの対応が未確認。内部条件の追及は広範逆解析となるため停止した。
 - 成果は管理外のみ、production実装変更なし。Docker network none／製品・runtime RO／fresh store／UID・peer検査を維持し、実ホームには接続しない。PROOFREAD-001へblockerを追記し、再開時は内部条件の限定解析または純正full-stack実操作の観測のどちらかを明示する。予測のlocal-release欠落修正は別taskのcoderが継続中。
+
+### 2026-10-27 local-release修正到着と親独立検証開始
+
+- local-coder0が最小実装を返した。AsyncClientのlocal work drain後idle境界に再評価hookを追加し、Engineは最新入力の候補取得を一度だけ再検査する。timer・visible0時のポーリング・busy guard全廃・worker／protocol変更はない。23／24／112の診断名も固定名へ修正。coder側のprediction 12件はPASS、全体回帰の一部はhelper配置先の安全検査で環境失敗と報告されたため、親は安全なprivate build pathで独立全体検証を行う。
+- 親は新diffの安全性を独立Disassemblerレビューへ委譲し、Debug／ASan・UBSan・LSanの全CTestとPython／C32回帰を並列開始。buildはrootから祖先がgroup-writableな管理外outdirでなく、UID1000所有mode700のprivate tmpfs `/build` を使う。安全検査を緩めて回避しない。結果確認前は実機復旧や最終検証成功を主張しない。
+- 親独立Pythonは **249件・2skip・40.058秒PASS**、C32 runnerも成功。private `/build` のDebug全CTestは **124/124・231.64秒PASS**（helper安全検査による失敗なし）。サニタイザーと独立レビューは継続中。
+- 新addonの最初の隔離GUI実行 `parent-release-fix-green-01` は入力試験の前にaddonロード待ちでtimeout。新buildの既定prefix `/usr/local` と既存ハーネスの `/usr/lib/x86_64-linux-gnu` 配置前提が不一致で、addonとobserverともlibrary未発見だった。表示処理の回帰とは判定せず、既存と同じ `/usr`／multiarch libdirの別buildを開始し、原ログは保持した。親の当該一時workrootだけを削除して約1.9GiBを整理した。
+- 親ASan／UBSan／LSanの全CTestも **124/124・249.40秒PASS**。`/usr`／multiarch設定の別buildは予測12件PASSで、新artifactを使う隔離GUI再実行 `parent-release-fix-green-02` を開始。最終安全レビューとGUI結果の確認後に修正版をcommit／pushする。
+- `parent-release-fix-green-02` は新addon＋既存通常workerでGUI成功。itsumooの7KEY／7query、最終112 visible1、InputPanel実観測1候補「いつもお世話になります。」、候補窓 **IsViewable 180x58**、保持中再query0、クリックSELECT1／COMMIT1で本文一致・entry更新、二重クリックSELECT0／COMMIT0、Escape非表示、worker終了0を確認した。Xvfb＋GTK2 XIM／classicuiの隔離試験であり、利用者native Waylandの復旧は別途手動確認が必要。成果dirとsummaryを保持し、親所有の当該約1.9GiB一時workrootだけ整理した。
+- 独立レビューは単発local-release修正のdrain境界・取消・二重query防止を支持した一方、旧queryのstale Doneが次pressの予約まで消すF1を指摘。親は同期pipeでQ1受信を観測して保留→B press／releaseを投入→Q1返信再開→B応答を行う `query-overlap` と取消版を追加した。現実装のまま **2/2 PASS**（0.98／0.75秒、`overlap-red-test.log`）。通常版ではquery総数2・後者B世代・panel表示と正規一度確定、取消版では総数1・panelなしをassertした。指摘どおりの追加欠落は再現されていないため、F1を不具合と断定せずレビュー担当へ因果再確認を依頼した。
+- pressの予約条件について「前世代が未応答のときだけ」というcoderコメント／文書は不正確だった。実際は各press後の最新世代に対する一度限りの再評価予約なので、ロジック変更なしでこの文言だけをcoderへ修正依頼。追加testとレビューの最終整合確認後にcommitする。
+- 追加2caseを含む予測関連は親Debug **14/14・11.53秒**、ASan／UBSan／LSan **14/14・11.58秒PASS**。先の全124件成功に対して追加された2caseを再検証したもので、「全126件を同一実行で成功」とは記録しない。productionのロジック追加変更はしていない。
+- 独立review最終回答は **F1撤回・blockingなし**。QueryPrediction応答分岐冒頭の既存入力世代ガードで旧応答は即returnし、次pressの予約を消す後段clearには到達しない。親の追加2caseのGREENとも整合するため、推測による追加修正は不要。review成果の追記で訂正済み。予約bitの「未応答時だけ」という説明だけをpress毎の一度限り再評価に整える。
+- 最終成果は、通常版でpress＋releaseが重なった最新入力のquery機会をidle drain境界で一度だけ回復する狭い修正。追加のtimer／visible0ポーリング・古い世代query・安全gate撤去・worker／LE／protocol変更はない。実機の不表示主因との一致は未確認で、利用者は新Fcitx addonを既存手順で再ビルド・導入・実行プロセス切替後、「いつもお」をSpaceなしで確認する。ストア初期化は不要。worker終了切替問題・校正解説取得は別件のまま。
+- coderから最終コメント／文書修正を受領。実態の説明だけでproductionロジックは変えていない。親がdiff／whitespaceを最終確認し、承認どおり修正・親RED／追加回帰・手順／記録をcommit／通常pushする。既存AGENTS削除とswap、製品・管理外調査物は対象外。検証済みであるのは上記の隔離条件までで、利用者実デスクトップの候補復旧は未主張。

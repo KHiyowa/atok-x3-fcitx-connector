@@ -19,8 +19,10 @@ const char *typeName(uint32_t type) {
     case Lookup: return "LOOKUP"; case Destroy: return "DESTROY"; case State: return "STATE";
     case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case NativeAuxSave: return "NATIVE_SAVE";
     case CreateDicut: return "CREATE_DICUT"; case DicutInitial: return "DICUT_INITIAL"; case DicutSet: return "DICUT_SET"; case Snapshot: return "SNAPSHOT";
+    case QueryPrediction: return "QUERY_PREDICTION"; case SelectPrediction: return "SELECT_PREDICTION";
     case Commit: return "COMMIT"; case Forward: return "FORWARD"; case Error: return "ERROR";
-    case Done: return "DONE"; case AuxReply: return "AUX_REPLY"; default: return "UNKNOWN";
+    case Done: return "DONE"; case AuxReply: return "AUX_REPLY"; case PredictionReply: return "PREDICTION_REPLY";
+    default: return "UNKNOWN";
     }
 }
 void log(const char *event,uint32_t id=0,uint32_t session=0,uint32_t type=0,uint32_t code=0,size_t queue=0) {
@@ -104,7 +106,12 @@ bool AsyncClient::enqueueLocal(std::function<void()> callback) {
     if (queue_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
     queue_.push_back({{}, std::move(callback)}); pump(); return alive();
 }
+void AsyncClient::setLocalDrainHook(std::function<void()> hook) {
+    if (fd_>=0 && !connecting_ && !current_ && queue_.empty()) hook();
+    localDrainHook_=std::move(hook);
+}
 void AsyncClient::pump() {
+    const bool hadWork=!queue_.empty() || current_.has_value();
     if (!alive() || connecting_ || current_) return;
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
@@ -112,6 +119,12 @@ void AsyncClient::pump() {
         if (serial_==UINT32_MAX) { abort("request ID exhausted"); return; }
         current_=std::move(work.request); error_=0; sent_=0;
         outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;
+    }
+    if (hadWork && alive() && !connecting_ && !current_ && queue_.empty()) {
+        // The idle boundary was crossed inside this call. Give the owner a
+        // single chance to re-evaluate before the interest update; the hook
+        // may enqueue and trigger a new pump.
+        if (localDrainHook_) localDrainHook_();
     }
     interest();
 }

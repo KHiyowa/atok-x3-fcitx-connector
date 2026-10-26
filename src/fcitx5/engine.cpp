@@ -400,6 +400,7 @@ Engine::Engine(fcitx::Instance *instance)
     const auto traces = diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"), trace);
     traceLifecycle_ = traces.lifecycle;
     traceDetail_ = traces.detail;
+    client_.setLocalDrainHook([this] { retryPredictionLookup(); });
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // This selects the executable only. The ATOK property readback below
         // remains authoritative and can disable the detail feature.
@@ -1251,6 +1252,7 @@ void Engine::clearPrediction() {
     predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
     predictionSnapshot_=SnapshotData{};
     predictionExpectedSnapshot_=SnapshotData{}; predictionCandidate_=Text{}; predictionPoisoned_=false;
+    predictionLookupPending_=false; // Any pending one-shot belonged to this state.
     if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
@@ -1266,8 +1268,19 @@ void Engine::maybeQueryPrediction(const Request &q) {
     predictionInputGeneration_=dictionaryAvailabilityInputGeneration_;
     predictionSnapshot_=SnapshotData{}; predictionExpectedSnapshot_=s; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionPoisoned_=false; predictionCandidate_=Text{};
+    predictionLookupPending_=false;
     Request query{QueryPrediction,session_,integers({1}),epoch_};
     if (!client_.enqueue(std::move(query))) clearPrediction();
+}
+void Engine::retryPredictionLookup() {
+    if (!predictionLookupPending_) return;
+    // Runs only on the idle drain boundary (the caller guarantees no current
+    // request). A Key still in flight owns the first evaluation at its own
+    // Done, and an already displayed prediction is not re-queried (this is a
+    // retry of the skipped lookup, never a visible-0 retry of the old state).
+    if (client_.currentRequestType()!=Key && !predictionVisible_)
+        maybeQueryPrediction(Request{Key,session_,{},epoch_});
+    predictionLookupPending_=false;
 }
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
@@ -1661,6 +1674,19 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
             traceDetail("fetch_invalidated",DetailReason::KeyPress,-1,0,detailExpectedOrdinal_,
                         detailTicket_,detailTicket_);
         clearDetailFetch();
+        // Arm the one-shot drain retry once per press.  The generation bump
+        // above makes this condition unconditionally true (the recorded
+        // prediction generation always lags here), so this is a per-press
+        // reservation of a single re-evaluation of the latest valid snapshot
+        // for the drain hook: this press's initial lookup at its own KEY Done
+        // may be skipped by the busy guard and the hook is its only re-serve
+        // point.  The flag is single-shot: it is consumed by a
+        // clearPrediction (this press, reset/deactivate/destroy/worker
+        // failure/prediction handling), by a dispatched query, or by the
+        // retry itself.  A focus loss that does not run through one of those
+        // paths keeps it, but the retry's hasFocus gate withholds dispatch.
+        if (predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_)
+            predictionLookupPending_=true;
     }
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
