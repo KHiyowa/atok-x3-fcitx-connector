@@ -7,6 +7,9 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 固定reason診断はcloud引継ぎ後に完成、親独立検証済み: Python **248件・2skip・22.332秒**、readonly runner **C32 22本**、abbrev／readonly scopeのC32 ASan・UBSan・LSan、通常worker buildが成功。新worker＋実LE fresh-storeのbulk31／保存／OFF／削除／3worker世代／Getのprofile不変／無関係設定保持もPASS。診断版worker SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。実機code5の具体分岐は未確定のままで、修正完了ではない。次は利用者側で新workerを再ビルド・導入してFcitxを再起動後、設定を1回開いて既存collectorで採取する。LEstore再作成不要。診断はATOK_IPC_DIAG不要で固定reasonのみ、旧workerのままでは出ない。
+- local-coder0はcontext上限（278875 > 262144）で停止、部分変更は保持した。新cloud-coders session `ses_e88fa8f18fferhKonj9J37xBSV` へ同じREDと残差分を引継ぎ、未完の宣言順・診断分類等を仕上げさせる。親Python全体は既存部分collectorで **248件・2skip・21.604秒GREEN**。C32／通常worker／native受入は仕上げ後の独立検証待ち。根因修正が完了したとは主張しない。
+- 利用者が修正着手を承認。親は原因判別のREDを追加: worker enginefailureの固定reasonのみを常時1行で出し、collectorはallowlistの分類以外を保存しない。C32の相関不良／取得失敗／不正保存値／unsafe profileとreadonly cleanup拒否、Python投影でRED確認。local-coder0はping→pong後、この診断追加のRED→GREENのみ委譲中。根因修正や空応答fallbackはまだ行わない。実機code5の具体分岐は現情報では未確定であり、診断追加を修正完了と扱わない。
 - 静的追加解析完了 (`atok-propertyaux-config-error-20261026-01/FOLLOWUP-error-gate.md`): 純正はconfig03 token1〜16のpendingを一括設定し、各応答で対応bitを消し、全完了時のみGetWinInfoを送る。token2応答欠落はmain showへ進まない構造と実機ログが整合する。動的な失敗注入検証は未実施で、worker E_ENGINEの具体分岐は引き続き未知。空値の成功frame合成を根因修正として採用しない（設定消失の危険）。次の焦点はworker側の拒否理由の特定。以前のwininfo token0x1d「特定エラーでshow skip」は誤りで、既表示時の再表示variantと訂正された。
 - 最新解析: token2/count31は省入力データ（ユーザーデータ＋システムデータ１〜３０）と特定。E_ENGINEの具体分岐は未特定で、既存C32読戻し等の隔離回帰は成功。id27もcount31だが別ページか不明なので「同一取得が後で成功」と解釈しない。shimのpipe経路でworker error時に製品へ返答しないことと、純正側のpending／main showとの因果を新Disassembler `ses_e89d45632ffesMQYvlMPeyX9Xt` へ限定依頼中。追加実機操作は不要。
 - **親の説明を訂正**: 下記の「api_diagは無条件出力」は誤り。親が `shim.c:23` のfprintfマクロを見落とした。基本API診断も `ATOK_IPC_DIAG=1` によって制御される。診断変数未設定ならjournal 0件は不自然ではない。ただし稼働build/hashの同一性やstderr配送自体を証明したことにはならない。

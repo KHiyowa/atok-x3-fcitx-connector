@@ -12,6 +12,27 @@ SPEC.loader.exec_module(REPORT)
 
 
 class GuiLaunchReport(unittest.TestCase):
+    def test_fixed_aux_failure_reasons_without_private_payload(self):
+        reasons = ['allocation', 'readonly_begin', 'host_get', 'reply_shape',
+                   'reply_text', 'dicset_reply', 'bitmask_reply', 'edict_reply',
+                   'abbrev_reply', 'abbrev_profile', 'abbrev_value', 'encode',
+                   'readonly_end']
+        for reason in reasons:
+            canonical = f'ATOK detail component=aux_failure event=failed reason={reason}'
+            self.assertEqual(REPORT.sanitize_journal(
+                'worker[123]: ' + canonical + ' path=/SECRET value=SECRET'), [canonical])
+        for suffix in ['reason=SECRET', 'reason=abbrev_value reason=host_get',
+                       'reason=abbrev_valueX', 'reason=/SECRET']:
+            self.assertEqual(REPORT.sanitize_journal(
+                'ATOK detail component=aux_failure event=failed ' + suffix), [])
+        for raw in [
+            'ATOK detail component=aux_failureX event=failed reason=host_get',
+            'ATOK detail component=aux_failure event=failedX reason=host_get',
+            'ATOK detail component=aux_failure event=failed event=failed reason=host_get',
+            'ATOK detail component=aux_failure reason=host_get',
+        ]:
+            self.assertEqual(REPORT.sanitize_journal(raw), [])
+
     def projected(self, event, reason, tool='unknown', status=None):
         result = f'ATOK detail component=gui_launch event={event} reason={reason} tool={tool}'
         if status is not None:

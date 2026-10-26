@@ -349,6 +349,12 @@ static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint
     }
     dicset_profile_free(profile);return 0;
 }
+/* Last live-profile overlay failure kind, set on its failure path so the
+ * overlay helpers keep their plain int returns: abbrev_profile (the store file
+ * is unreadable or untrusted), abbrev_value (bad saved-value grammar or
+ * materialization) or the default abbrev_reply (correlation). Single-threaded
+ * worker; each helper resets it on entry. */
+static const char *overlay_failure_reason;
 /* Read back the live saved 省入力データ system slots in the genuine Ar-reader
  * form. LE's per-context Ar block can carry non-NULL empty path slots, which
  * suppress its INI fallback and render all 30 slots empty; the store is what
@@ -359,6 +365,7 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                             aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
                             aux_value *values,unsigned *emitted,uint16_t **allocated)
 {
+    overlay_failure_reason="abbrev_reply"; /* correlation failures are the default */
     *emitted=0;
     if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||request[2]!=0x04200003u||
        request[4]!=ns-1||!units_name_eq(&input[0],"省入力データ"))return 0;
@@ -380,7 +387,9 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
         for(uint32_t j=1;j<i;j++)if(units_same(&input[i],&input[j]))return -1;
     }
     dicset_profile *profile=NULL;
+    overlay_failure_reason="abbrev_profile"; /* file-level: unreadable or untrusted */
     if(read_profile(&profile,native_gui_session(sid))<0)return -1;
+    overlay_failure_reason="abbrev_value"; /* value-grammar / materialization */
     for(uint32_t i=1;i<ns;i++) {
         char *key=utf8_from_units(input[i].units,input[i].length);
         if(!key){dicset_profile_free(profile);return -1;}
@@ -396,7 +405,8 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                 const char *flag=saved.flag_length==3?"OFF":"ON";
                 size_t wire_size=strlen(flag)+saved.basename_length+5;
                 char *wire=malloc(wire_size);
-                if(!wire||*emitted>=ns-1){free(wire);free(key);dicset_profile_free(profile);return -1;}
+                if(!wire){free(key);dicset_profile_free(profile);overlay_failure_reason="allocation";return -1;}
+                if(*emitted>=ns-1){free(wire);free(key);dicset_profile_free(profile);return -1;}
                 int n=snprintf(wire,wire_size,"%s,1,%.*s,",flag,(int)saved.basename_length,saved.basename);
                 if(n<0||(size_t)n>=wire_size){free(wire);free(key);dicset_profile_free(profile);return -1;}
                 uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);
@@ -413,12 +423,19 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                             aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
                             aux_value *values,unsigned *emitted,uint16_t **allocated)
 {
+    overlay_failure_reason=NULL;
     *emitted=0;
     if (ni!=5 || ns<2 || request[0]!=5 || request[1]!=ns || request[2]!=0x04200003 || request[4]!=ns-1) return 0;
     char *section=utf8_from_units(input[0].units,input[0].length);
     if(!section)return -1;
     dicset_profile *profile=NULL;
-    if(read_profile(&profile,native_gui_session(sid))<0){free(section);return -1;}
+    /* A failed read for the abbreviation section is classified there; other
+     * sections keep this overlay's default reason. The read itself is
+     * unchanged and still fails closed for every section. */
+    if(read_profile(&profile,native_gui_session(sid))<0){
+        if(units_name_eq(&input[0],"省入力データ"))overlay_failure_reason="abbrev_profile";
+        free(section);return -1;
+    }
     const char *probe=NULL;
     if(dicset_profile_lookup(profile,section,"辞書セット名称",&probe)<0){free(section);dicset_profile_free(profile);return 0;}
     int targeted=0;
@@ -1978,12 +1995,24 @@ static int refresh_ordinary_sessions(uint32_t owner)
     }
     return 0;
 }
+/* Fixed-reason AUX_GET engine-failure diagnostics. Exactly one
+ * `ATOK detail component=aux_failure event=failed reason=<fixed>` line goes to
+ * stderr for an AUX_GET whose result maps to E_ENGINE (result -2), even with
+ * ATOK_IPC_DIAG disabled. Reasons name only the failing branch: no path,
+ * value, token or errno. The readonly guard close wins over an earlier
+ * reason; success, E_STATE (-3) and E_REQUEST (-1) stay silent. */
+static void aux_failure(const char *reason)
+{
+    fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s\n",reason);
+    fflush(stderr);
+}
 static int aux_get(const wire_message *m, int saving)
 {
     uint32_t index=0,ni=0,ns=0; aux_value *input=NULL,*output_values=NULL;
     uint32_t out_ni=0,out_ns=0; IMAuxDrawCallbackStruct *reply=NULL;
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
+    const char *failure_reason=NULL; /* NULL while no engine failure has been classified */
     uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
@@ -2001,7 +2030,7 @@ static int aux_get(const wire_message *m, int saving)
     if (!ni || ni>AUX_WIRE_MAX_VALUES || ns>AUX_WIRE_MAX_VALUES ||
         ni>(m->length-12)/4) goto done;
     integers=calloc(ni,sizeof(*integers));
-    if (!integers) { result=-2; goto done; }
+    if (!integers) { result=-2; failure_reason="allocation"; goto done; }
     for (uint32_t i=0;i<ni;++i) integers[i]=wire_u32(m->data+12+4*i);
     if (saving==2) {
         if (native_gui_session(m->session)) {
@@ -2054,31 +2083,31 @@ static int aux_get(const wire_message *m, int saving)
     if (readonly_style_query_shape(integers,ni,ns) &&
         !readonly_style_units(input[0].units,input[0].length)) goto done;
     texts=calloc(ns ? ns : 1,sizeof(*texts)); storage=calloc(ns ? ns : 1,sizeof(*storage));
-    if (!texts || !storage) { result=-2; goto done; }
+    if (!texts || !storage) { result=-2; failure_reason="allocation"; goto done; }
     for (uint32_t i=0;i<ns;++i) {
         texts[i].encoding=UTF16_CODESET; texts[i].char_length=input[i].length;
         if (input[i].length) {
             storage[i]=malloc((size_t)input[i].length*sizeof(UTFCHAR));
-            if (!storage[i]) { result=-2; goto done; }
+            if (!storage[i]) { result=-2; failure_reason="allocation"; goto done; }
             memcpy(storage[i],input[i].units,(size_t)input[i].length*sizeof(UTFCHAR));
             texts[i].text.utf_chars=storage[i];
         }
     }
     if (!saving && (integers[2]==0x04200003u || readonly_style_query_shape(integers,ni,ns))) {
-        if (host_readonly_begin(integers[2])<0) { result=-2; goto done; }
+        if (host_readonly_begin(integers[2])<0) { result=-2; failure_reason="readonly_begin"; goto done; }
         guard=1;
     }
     attempted=1;
-    if (host_aux_get(m->session,(int)index,(int)ni,(const int *)integers,(int)ns,texts,&reply)<0) { result=-2; goto done; }
+    if (host_aux_get(m->session,(int)index,(int)ni,(const int *)integers,(int)ns,texts,&reply)<0) { result=-2; failure_reason="host_get"; goto done; }
     called=1;
     if (!reply || reply->count_integer_values<0 || reply->count_integer_values>4096 ||
         reply->count_string_values<0 || reply->count_string_values>4096 ||
         (reply->count_integer_values && !reply->integer_values) ||
-        (reply->count_string_values && !reply->string_values)) { result=-2; goto done; }
+        (reply->count_string_values && !reply->string_values)) { result=-2; failure_reason="reply_shape"; goto done; }
     out_ni=(uint32_t)reply->count_integer_values; out_ns=(uint32_t)reply->count_string_values;
     if (out_ni) {
         out_integers=malloc((size_t)out_ni*sizeof(*out_integers));
-        if (!out_integers) { result=-2; goto done; }
+        if (!out_integers) { result=-2; failure_reason="allocation"; goto done; }
         for (uint32_t i=0;i<out_ni;++i) out_integers[i]=(uint32_t)reply->integer_values[i];
     }
     if (saving==1) {
@@ -2088,7 +2117,7 @@ static int aux_get(const wire_message *m, int saving)
             (command==0x0420000a && ((out_ni!=6 && out_ni!=7) || out_ns!=0)) ||
             out_ni<6 || out_integers[0]!=out_ni || out_integers[1]!=out_ns ||
             out_integers[2]!=command+0x00100000u || out_integers[4]!=1 || out_integers[5]!=0 ||
-            out_integers[3]!=integers[3]) { result=-2; goto done; }
+            out_integers[3]!=integers[3]) { result=-2; failure_reason="reply_shape"; goto done; }
         if (command==0x04200004 && !noop) {
             save_owner=m->session;
             save_expected_mode=(input[2].length==3 && input[2].units[0]==0x30ab) ? 1 : 0;
@@ -2097,34 +2126,39 @@ static int aux_get(const wire_message *m, int saving)
         uint32_t command=integers[2];
         if (out_ni!=6 || out_ns!=0 || out_integers[0]!=6 || out_integers[1]!=0 ||
             out_integers[2]!=command+0x00100000u || out_integers[3]!=integers[3] ||
-            out_integers[4]!=1 || out_integers[5]!=0) { result=-2; goto done; }
+            out_integers[4]!=1 || out_integers[5]!=0) { result=-2; failure_reason="reply_shape"; goto done; }
     }
     output_values=calloc(out_ns ? out_ns : 1,sizeof(*output_values));
-    if (!output_values) { result=-2; goto done; }
+    if (!output_values) { result=-2; failure_reason="allocation"; goto done; }
     for (uint32_t i=0;i<out_ns;++i) {
         IMText *t=&reply->string_values[i];
         if (t->encoding!=UTF16_CODESET || t->char_length>32768 ||
-            (t->char_length && !t->text.utf_chars)) { result=-2; goto done; }
+            (t->char_length && !t->text.utf_chars)) { result=-2; failure_reason="reply_text"; goto done; }
         output_values[i].length=(uint32_t)t->char_length;
         output_values[i].units=(uint16_t *)t->text.utf_chars;
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         profile_allocations=calloc(ns?ns:1,sizeof(*profile_allocations));
-        if (!profile_allocations) { result=-2; goto done; }
-        if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; goto done; }
+        if (!profile_allocations) { result=-2; failure_reason="allocation"; goto done; }
+        if (dicset_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&profile_emitted,profile_allocations)<0) { result=-2; failure_reason=overlay_failure_reason?overlay_failure_reason:"dicset_reply"; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
-        if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; goto done; }
+        if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; failure_reason="bitmask_reply"; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         edict_allocations=calloc(ns?ns:1,sizeof(*edict_allocations));
-        if (!edict_allocations || edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; goto done; }
+        if (!edict_allocations) { result=-2; failure_reason="allocation"; goto done; }
+        if (edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; failure_reason="edict_reply"; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         abbrev_allocations=calloc(ns?ns:1,sizeof(*abbrev_allocations));
-        if (!abbrev_allocations || abbrev_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&abbrev_emitted,abbrev_allocations)<0) { result=-2; goto done; }
+        if (!abbrev_allocations) { result=-2; failure_reason="allocation"; goto done; }
+        /* abbrev_get_reply keeps its plain int return; the file-level
+         * abbrev_profile / value-level abbrev_value split is carried by the
+         * file-scope reason set on its failure path. */
+        if (abbrev_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&abbrev_emitted,abbrev_allocations)<0) { result=-2; failure_reason=overlay_failure_reason; goto done; }
     }
-    if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; goto done; }
+    if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; failure_reason="encode"; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
     if (bitmask_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=bitmask_profile emitted=%u\n",bitmask_emitted);
     if (abbrev_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=abbrev_profile emitted=%u\n",abbrev_emitted);
@@ -2140,7 +2174,7 @@ static int aux_get(const wire_message *m, int saving)
             native_save_pending=0; native_property_pending=0; native_save_owner=0;
             refresh_poison=1;
             fprintf(stderr,"IPC settings refresh failed; input blocked\n");
-            result=-2; goto done;
+            result=-2; failure_reason="reply_shape"; goto done;
         }
     }
     if (saving==1 && integers[2]==0x0420000a) {
@@ -2161,7 +2195,7 @@ static int aux_get(const wire_message *m, int saving)
             for (int i=0;i<3;++i) {
                 IMText *t=&readback->string_values[i];
                 if (t->encoding!=UTF16_CODESET || t->char_length>32768 ||
-                    (t->char_length && !t->text.utf_chars)) break;
+                    (t->char_length && !t->text.utf_chars)) { failure_reason="reply_text"; break; }
                 values[i].length=(uint32_t)t->char_length;
                 values[i].units=(uint16_t *)t->text.utf_chars;
                 if (i==2 && kana_mode_from_reply(ints,7,values,3,19,&mode)==0 && mode==save_expected_mode)
@@ -2169,7 +2203,7 @@ static int aux_get(const wire_message *m, int saving)
             }
         }
         if (read_rc>=0) host_aux_get_done(m->session);
-        if (!valid) { save_unknown=1; result=-2; goto done; }
+        if (!valid) { save_unknown=1; result=-2; failure_reason="reply_shape"; goto done; }
         save_owner=0; save_expected_mode=-1;
     }
     if (saving==2) {
@@ -2201,7 +2235,10 @@ done:
     free(edict_allocations);
     for (size_t i=0;i<abbrev_emitted;++i) free(abbrev_allocations[i]);
     free(abbrev_allocations);
-    if (guard && host_readonly_end()<0) result=-2;
+    if (guard && host_readonly_end()<0) { result=-2; failure_reason="readonly_end"; }
+    /* result==-2 is exactly the dispatch E_ENGINE mapping; -1/-3 stay silent.
+     * readonly_end has already replaced any earlier reason above. */
+    if (result==-2 && failure_reason) aux_failure(failure_reason);
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);
     if (storage) { for (uint32_t i=0;i<ns;++i) free(storage[i]); }

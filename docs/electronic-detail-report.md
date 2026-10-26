@@ -133,6 +133,23 @@ GUI起動成功はプロセスspawn要求までを意味し、実GUI表示成功
 
 Repository HEAD はこのcheckoutのソースrevisionです。実行中のbinary revisionとは異なる場合があります。
 
+### AUX取得失敗の診断（component=aux_failure）
+
+workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail component=aux_failure event=failed reason=<fixed>` を標準エラーへ1行出します。`ATOK_IPC_DIAG` は不要です。**診断を追加したworkerの再ビルド・導入が必要**ですが、ストアの初期化・再作成は不要です。journalに届いた行は、既存の `--since ... --commit` で収集できます。
+
+`reason` は失敗箇所の固定分類です。パス・保存値・セクション名・キー・token・errno・要求内容は含みません。
+
+- `allocation`: メモリー割り当て失敗
+- `readonly_begin` / `readonly_end`: 書き込み防止検査の開始／終了失敗。終了失敗は他の分類より優先します。
+- `host_get`: LEのAUX取得処理の失敗
+- `reply_shape` / `reply_text`: LE応答の構造／文字列の検査失敗
+- `dicset_reply` / `bitmask_reply` / `edict_reply` / `abbrev_reply`: 各読み戻し補正での失敗。応答照合や保存データの検査を含みます。
+- `abbrev_profile`: 省入力データ取得時の設定ファイル読取失敗・安全性検査拒否。他のセクションでは `dicset_reply` です。
+- `abbrev_value`: 省入力データの保存値の形式不正、または返却値の生成失敗
+- `encode`: 応答のwire形式への変換失敗
+
+これは**原因判別の診断追加であり、根因修正ではありません**。分類で失敗範囲を絞れますが、LE内部の詳細までは判定しません。成功・不正要求・認可拒否（`E_REQUEST`／`E_STATE`）では出ません。診断0件は成功を意味せず、旧workerの稼働やjournalへの未配送も考慮してください。
+
 ### 保存後の不具合を再採取する場合
 
 新しい診断に対応したbundleを利用者が導入した後、収集を開始し、未確定入力のない状態で

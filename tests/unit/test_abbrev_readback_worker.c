@@ -12,12 +12,15 @@ static int reply_ints[7], tamper, stale_values;
 static IMText reply_texts[80];
 static unsigned char *captured;
 static uint32_t captured_length;
+static const char *expected_reason;
+static int host_failure;
 static UTFCHAR keep[]={'k','e','e','p'};
 static UTFCHAR old[]={'O','N',',','1',',','o','l','d','.','d','a','r',','};
 host_session *host_slot(int n) { return n==0?&fixture:NULL; }
 int host_aux_get(uint32_t sid,int index,int ni,const int *v,int ns,IMText *s,IMAuxDrawCallbackStruct **out)
 {
     assert(sid==2 && index==4 && ni==5 && ns>=2 && ns<=39);
+    if(host_failure)return -1;
     reply_ints[0]=7;reply_ints[1]=2*ns-1;reply_ints[2]=0x04300003;
     reply_ints[3]=v[3]+(tamper==1);reply_ints[4]=tamper==4?0:1;
     reply_ints[5]=0;reply_ints[6]=ns-1;
@@ -54,7 +57,24 @@ static void query(const char *section,const char *key,const char *expected,int b
     }
     uint32_t ints[]={5,4,0x04200003,0xfedcba98u,3};unsigned char *data=NULL;size_t bytes=0;
     assert(aux_wire_encode(4,ints,5,input,4,&data,&bytes)==0);
-    wire_message m={W_AUX_GET,1,2,(uint32_t)bytes,data};int rc=aux_get(&m,0);
+    wire_message m={W_AUX_GET,1,2,(uint32_t)bytes,data};
+    FILE *diagnostic=NULL;int saved_stderr=-1;
+    if(expected_reason) {
+        diagnostic=tmpfile();assert(diagnostic);
+        fflush(stderr);saved_stderr=dup(STDERR_FILENO);assert(saved_stderr>=0);
+        assert(dup2(fileno(diagnostic),STDERR_FILENO)>=0);
+    }
+    int rc=aux_get(&m,0);
+    if(expected_reason) {
+        fflush(stderr);assert(dup2(saved_stderr,STDERR_FILENO)>=0);close(saved_stderr);
+        rewind(diagnostic);char actual[512]={0},expected[256];
+        size_t count=fread(actual,1,sizeof(actual)-1,diagnostic);assert(!ferror(diagnostic));
+        assert(count<sizeof(actual)-1);fclose(diagnostic);
+        if(*expected_reason)snprintf(expected,sizeof(expected),"ATOK detail component=aux_failure event=failed reason=%s\n",expected_reason);
+        else expected[0]=0;
+        if(strcmp(actual,expected))fprintf(stderr,"failure diagnostic mismatch: expected=%s actual=%s",expected,actual);
+        assert(!strcmp(actual,expected));
+    }
     if(bad) assert(rc<0 && !captured);
     else {
         assert(!rc && captured);uint32_t index,ni,ns;aux_value *values=NULL;
@@ -78,6 +98,42 @@ static void profile(int directory,const char *contents)
     int fd=openat(directory,"atokx3.aen",O_WRONLY|O_TRUNC|O_NOFOLLOW);assert(fd>=0);
     assert(write(fd,contents,strlen(contents))==(ssize_t)strlen(contents));close(fd);
 }
+static void query_all_slots(int bad)
+{
+    const char *digits[]={"０","１","２","３","４","５","６","７","８","９"};
+    aux_value input[32];uint16_t *owned[32];
+    for(unsigned i=0;i<32;++i) {
+        char key[80];
+        if(i==0)snprintf(key,sizeof(key),"省入力データ");
+        else if(i==1)snprintf(key,sizeof(key),"ユーザーデータ");
+        else {unsigned n=i-1;snprintf(key,sizeof(key),"システムデータ%s%s",n>=10?digits[n/10]:"",digits[n%10]);}
+        uint32_t length=0;owned[i]=utf8_to_units(key,&length);assert(owned[i]);
+        input[i]=(aux_value){length,owned[i]};
+    }
+    uint32_t ints[]={5,32,0x04200003,2,31};unsigned char *data=NULL;size_t bytes=0;
+    assert(!aux_wire_encode(4,ints,5,input,32,&data,&bytes));
+    wire_message message={W_AUX_GET,12,2,(uint32_t)bytes,data};
+    int rc=aux_get(&message,0);
+    if(bad) {
+        assert(rc<0&&!captured);free(data);
+        for(unsigned i=0;i<32;++i)free(owned[i]);
+        return;
+    }
+    assert(!rc&&captured);
+    uint32_t index,ni,ns;aux_value *values=NULL;
+    assert(!aux_wire_decode(captured,captured_length,&index,&ni,&values,&ns));
+    assert(index==4&&ni==7&&ns==63&&units_same(&values[0],&input[0]));
+    for(unsigned i=1;i<32;++i) {
+        assert(units_same(&values[2*i-1],&input[i]));
+        char expected[80];
+        if(i==1)snprintf(expected,sizeof(expected),"keep");
+        else snprintf(expected,sizeof(expected),"ON,1,slot%u.dar,",i-1);
+        char *actual=utf8_from_units(values[2*i].units,values[2*i].length);
+        assert(actual&&!strcmp(actual,expected));free(actual);
+    }
+    aux_wire_values_free(values,ns);free(captured);captured=NULL;free(data);
+    for(unsigned i=0;i<32;++i)free(owned[i]);
+}
 int main(void)
 {
     char path[]="/tmp/abbrev-worker-XXXXXX";assert(mkdtemp(path));assert(!host_native_store(path));
@@ -95,6 +151,14 @@ int main(void)
     for(unsigned n=1;n<=30;++n) used+=(size_t)snprintf(complete+used,sizeof(complete)-used,
         "システムデータ%s%s=ON,1,slot%u.dar,合成%u\n",n>=10?digits[n/10]:"",digits[n%10],n,n);
     assert(used<sizeof(complete));profile(user,complete);
+    query_all_slots(0);
+    /* Reject a bad final slot after allocating the first 29 overlays, without
+     * emitting a partial reply or retaining allocations across the next Get. */
+    char malformed[8192];memcpy(malformed,complete,used+1);
+    char *last=strstr(malformed,"システムデータ３０=");assert(last);
+    strcpy(last,"システムデータ３０=ON,1,SECRET.dar,SECRET,invalid\n");
+    profile(user,malformed);query_all_slots(1);
+    profile(user,complete);query_all_slots(0);
     for(unsigned n=1;n<=30;++n) {
         char key[80],expected[80];snprintf(key,sizeof(key),"システムデータ%s%s",n>=10?digits[n/10]:"",digits[n%10]);
         snprintf(expected,sizeof(expected),"ON,1,slot%u.dar,",n);query("省入力データ",key,expected,0);
@@ -105,14 +169,27 @@ int main(void)
     query("省入力データ","システムデータ０１","",0);
     query("Other","システムデータ１","",0);
     gui_role[0]=ROLE_NORMAL;query("省入力データ","システムデータ１","",0);gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
+    /* Failure categories are fixed metadata even with IPC_DIAG disabled. No
+     * profile value, section, key, path, errno text or request payload is logged. */
+    ipc_diag=0;expected_reason="abbrev_reply";
     for(tamper=1;tamper<=4;++tamper)query("省入力データ","システムデータ１","",1);
+    tamper=0;expected_reason="host_get";host_failure=1;
+    query("省入力データ","システムデータ１","",1);host_failure=0;
+    expected_reason="abbrev_value";
+    profile(user,"[省入力データ]\nシステムデータ１=ON,1,SECRET.dar,SECRET,invalid\n");
+    query("省入力データ","システムデータ１","",1);
+    expected_reason=NULL;
     tamper=0;stale_values=1;
     profile(user,"[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR,変更した表示名\n");
     query("省入力データ","システムデータ１","OFF,1,Second Fixture.DAR,",0);
     profile(user,"[省入力データ]\nシステムデータ１=\n");query("省入力データ","システムデータ１","",0);
     profile(user,"[省入力データ]\nユーザーデータ=preserve\n");query("省入力データ","システムデータ１","ON,1,old.dar,",0);
     profile(user,"[省入力データ]\nシステムデータ１=ON,1,fixture.dar,合成\n");
+    expected_reason="";query("省入力データ","システムデータ１","ON,1,fixture.dar,",0);
+    expected_reason="abbrev_profile";
     assert(!fchmodat(user,"atokx3.aen",0644,0));query("省入力データ","システムデータ１","",1);
+    expected_reason="dicset_reply";query("Other","システムデータ１","",1);
+    expected_reason=NULL;
     close(user);close(users);close(root);
     puts("PASS abbreviation readback: 30 system slots, formatter, live update/deletion, role and correlation");
     return 0;

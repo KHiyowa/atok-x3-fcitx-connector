@@ -109,7 +109,14 @@ int main(void)
             assert(aux_wire_encode(4,ints,ni,text,ns,&payload,&length)==0);
             sent_count=0;
             wire_message m={W_AUX_GET,9,1,(uint32_t)length,payload};
+            FILE *diagnostic=tmpfile();assert(diagnostic);fflush(stderr);
+            int saved_stderr=dup(STDERR_FILENO);assert(saved_stderr>=0);
+            assert(dup2(fileno(diagnostic),STDERR_FILENO)>=0);
             assert(dispatch(&m)==0);
+            fflush(stderr);assert(dup2(saved_stderr,STDERR_FILENO)>=0);close(saved_stderr);
+            rewind(diagnostic);char line[256]={0};
+            assert(fread(line,1,sizeof(line)-1,diagnostic)>0);fclose(diagnostic);
+            assert(!strcmp(line,"ATOK detail component=aux_failure event=failed reason=readonly_end\n"));
             assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
             assert(sent_codes[0]==E_ENGINE && sent_codes[1]==E_ENGINE);
             free(payload);

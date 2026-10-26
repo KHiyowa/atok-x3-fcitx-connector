@@ -7261,3 +7261,24 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 管理外 `atok-propertyaux-config-error-20261026-01/FOLLOWUP-error-gate.md` を受領。純正 `SendGetAllProperty` はtoken1〜16のpending bitを一括設定。各config03応答ハンドラは自bitを消し、全bit完了時にのみGetWinInfo token0x1cを送る。token2応答が欠けると他の取得や独立したstyle取得が進んでもこの条件を満たさない。shimがworker errorを製品pipeへ返さない挙動と合わせ、今回の取得エラー→未表示という機構を静的に説明できる。実機の失敗注入による動的証明とは区別する。
 - LE側の通常config03はキーとtokenを相関させた成功shapeを返し、profile取得不能では空値を返すとの静的報告。これを理由にconnector検証失敗を空の成功frameで埋める修正は行わない。空設定が正規データとして保存される危険と、worker側の未特定不整合を隠す問題がある。まずE_ENGINEに至る具体分岐の特定が必要。
 - **訂正**: 以前の「GetWinInfo token0x1dは特定エラーでshowをskip」は誤り。追加解析では既表示時の再表示variantであり、初回showのtoken0x1cと異なる。今回のconfig03応答欠落gateとは無関係。今回も機能コード・製品・実機環境は変更せず、追加実機操作は求めない。記録のみcommit／通常pushする。
+
+### 2026-10-26 修正着手承認・worker拒否理由の固定分類RED
+
+- 利用者が「OK。修正進められます?」と着手を承認。実機code5の具体分岐を裏付ける情報が不足しているため、推測でgrammar／owner検査を緩めず、まず拒否理由を固定分類で区別する診断を追加する。これは根因修正完了ではない。
+- 親REDは `test_abbrev_readback_worker.c` のenginefailure診断（相関不正／host取得失敗／保存値grammar／unsafe profile）、`test_readonly_worker_scope.c` のcleanup時書込み拒否診断、`test_gui_launch_report.py` の固定reason投影・未知／重複／lookalike拒否。worker診断はipc_diag無効時も固定1行、path・設定値・キー・section・任意エラー本文なし。成功時は診断なしも検査する。実機と同じ31キー一括取得の合成回帰を補強した。
+- Docker C32でabbrevテストはビルド成功後、診断が空のためassert134。readonly scopeもビルド成功後、診断が空のためassert134。Python対象9件中、新規診断投影の1件のみ失敗してRED。初回build tmpfsはnoexecにより実行126だったためexecを明示して再実行した。安全検査を変更した結果ではない。
+- local-coder0へping→pongを確認し、このRED→GREENだけを委譲。外部製品・実機には接続しない。親は別途dicset parserのC32 ASan／UBSan／LSanを成功確認。Python全体の最初の実行は合成passwdとIIIMF/build環境を指定し忘れ、新規RED以外に既存試験の環境エラーを出したため、正式回帰成功としては扱わない。正しいコンテナ条件で再検証する。
+- 合成passwd・外部IIIMF RO・container内exec build tmpfsを整えた親Python再実行は **248件、2skip、新規REDの1件のみ失敗、23.159秒**。既存試験の前回環境エラーは再現しなかった。実装後に再度GREEN確認する。
+- 親が既存通常workerの隔離CLI受入も再確認。初回はproductを `/product` にだけmountし、既定資産参照先 `/opt/atokx3` が欠けたため、省入力sectionなしでharnessがKeyErrorとなった（管理外 `atok-aux-failure-parent-20261026-01/` に失敗時成果保持）。製品本体の正規参照先RO mountと既存server overlay ROを整えた別fresh-store実行は、省入力bulk31／ラベル付き保存／OFF／削除／3worker世代／Getのprofile不変／無関係設定保持をPASS。証跡は管理外 `atok-aux-failure-parent-native-baseline-20261026-02/`。旧workerのbaseline確認であり、新診断版の受入や実機原因の再現とは扱わない。
+- 関連Fcitx側も親が独立Dockerで再ビルドし、viewer／LayerShell／KWin配置ON Debug **122/122、238.26秒PASS**。source RO、network none、合成passwd、UID1000、buildはcontainer内exec tmpfsで実施。ログは管理外 `atok-aux-failure-parent-20261026-01/fcitx-{config,build,tests}.log`。実デスクトップの設定GUI表示成功を意味しない。
+- local-coder0はcontext上限（278875 > 262144）で停止。worker／collector／手順の部分変更は残っていたため破棄せず、新cloud-codersへ同じREDと実装残差分を引き継いだ。親レビューでabbrev_failure_reasonの宣言順などの未完箇所を指摘し、安全検査・返答内容を変えずに仕上げるscopeを維持した。
+- 親独立DockerのPython全体は、部分collectorを含め **248件・2skip・21.604秒PASS**。未知分類・重複field・lookalike拒否とprivate field非保存を含む。worker側GREEN／C32 sanitizer／新通常workerのnative受入は仕上げ後に別途行い、Python成功だけをもって診断版完成とはしない。
+
+### 2026-10-26 固定reason診断の完成・親独立GREEN
+
+- cloudが中断差分を完成。診断変数の宣言順を直し、enginefailureに一致する `result==-2` のみで固定1行を出す。readonly終了検査の失敗を優先し、要求不正・認可拒否・成功は無音。共有profileを先に読むdicset補正で失敗した場合も、省入力sectionに限り `abbrev_profile`、他sectionは `dicset_reply` と区別する。読取り・返答・保存・権限・安全検査の挙動は不変。
+- 親が中間sourceを検証した際のC32ログ `c32-tests.log` は最終unsafe profile分類の不一致で134となった。中断後の中間成果として保存し、完成版の失敗とは混同しない。親は他sectionの不正profileを省入力と誤分類しない追加REDも入れた。
+- 完成sourceに対する親独立Docker: `test_readonly_fop.sh` の **C32 22本PASS**（`c32-green.log`）。`test_abbrev_readback_worker` と `test_readonly_worker_scope` は **C32 ASan／UBSan／LSan PASS**。31件一括取得、30枠目不正で部分replyなし、割当済みoverlayの解放、復旧後取得、成功時無音、readonly cleanup拒否9通りの固定分類を確認した。
+- 親Python全体も完成後に **248件・2skip・22.332秒PASS**（`python-green.log`）。先行して関連Fcitx Debug 122/122も成功済み。新workerの通常build成功（`worker-build.log`）、SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。ログ・buildは管理外 `atok-aux-failure-parent-20261026-01/`。
+- 新workerで既存CLI受入を別fresh storeへ再実行し、省入力bulk31／ラベル付き保存／OFF／明示削除／3worker世代／Get前後profile bytes不変／無関係設定保持をPASS。network none、製品とruntime overlay RO、UID1000・合成passwd・private socketの既存方針を維持。証跡は管理外 `atok-aux-failure-parent-native-green-20261026-01/`、正常経路のworkerログにaux_failureなし。実機GUI成功や実機code5の根因解消とは扱わない。
+- 継続承認に従い診断・RED・手順・記録をcommit／通常pushする。実機ではこのworkerへの再ビルド・導入とFcitx再起動が必要で、collectorだけ更新しても新reasonは出ない。LEstoreの再作成・辞書消去・権限変更は不要。利用者が設定を1回開いた後、既存since採取で固定reasonを確認してから最小根因修正へ進む。

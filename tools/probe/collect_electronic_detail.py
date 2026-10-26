@@ -415,6 +415,21 @@ _GUI_LAUNCH_FIELDS = (
     ("status", _int_value(0, 65535)),
 )
 
+# AUX_GET engine-failure diagnostics emitted by the worker as exactly one fixed
+# line even when ATOK_IPC_DIAG is disabled. ``reason`` is the allowlisted
+# failure branch, never a path, value, token or errno; unknown fields on the
+# source line (path=, value=, ...) are dropped on re-build.
+AUX_FAILURE_REASONS = frozenset({
+    "allocation", "readonly_begin", "host_get", "reply_shape",
+    "reply_text", "dicset_reply", "bitmask_reply", "edict_reply",
+    "abbrev_reply", "abbrev_profile", "abbrev_value", "encode",
+    "readonly_end",
+})
+_AUX_FAILURE_FIELDS = (
+    ("event", _enum_value(frozenset({"failed"}))),
+    ("reason", _enum_value(AUX_FAILURE_REASONS)),
+)
+
 
 def _gui_launch_projection(event, reason, tool="unknown", status=None):
     fields = {"event": event, "reason": reason, "tool": tool}
@@ -546,6 +561,19 @@ def _format_fields(prefix, order, parsed):
     return " ".join(parts)
 
 
+def _sanitize_aux_failure(line):
+    marker = "ATOK detail component=aux_failure"
+    # The trailing boundary rejects lookalike components such as
+    # ``component=aux_failure_extra``; the field spec rejects unknown or
+    # duplicated ``event``/``reason`` values and every private field.
+    if re.search(re.escape(marker) + r"(?=\s|$)", line):
+        parsed = _parse_fields(line.split(marker, 1)[1], _AUX_FAILURE_FIELDS)
+        if not parsed or not {"event", "reason"}.issubset(parsed):
+            return None
+        return _format_fields(marker, [name for name, _ in _AUX_FAILURE_FIELDS], parsed)
+    return None
+
+
 def _sanitize_line(raw):
     if not isinstance(raw, str):
         return None
@@ -558,6 +586,10 @@ def _sanitize_line(raw):
     gui_launch = _sanitize_gui_launch(line)
     if gui_launch:
         return gui_launch
+
+    aux_failure = _sanitize_aux_failure(line)
+    if aux_failure:
+        return aux_failure
 
     if "ATOK detail component=cursor" in line:
         parsed = _parse_fields(line.split("ATOK detail component=cursor", 1)[1], _CURSOR_FIELDS)
