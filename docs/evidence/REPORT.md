@@ -7241,3 +7241,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - Disassembler成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md` とprobe_race配下。通常70試行は接続成立、collision試行でも拒否を再現せず別ERRが残った。probe handoffを今回の原因とは扱わない。実機ESTABと矛盾するCREATE失敗の先行断定も撤回された。接続状態だけで具体的な後続APIの完了を証明しない。
 - 親によるsource照合: follow-upの「ATOK_IPC_DIAG未設定だからbridge診断0件が期待どおり」という説明は誤り。`src/propertyaux/shim.c` の `api_diag()` は無条件fprintfで、追加 `api_trace()` の変数による制御とは異なる。稼働build同一性・stderr配送は引き続き未確定とする。
 - 次の利用者操作として、本人確認したlauncherへ通常TERMを送り、launcherとchildの終了を確認後、一回限り `ATOK_IPC_DIAG=1` でinstalled launcherを端末から起動する案を提示する。handlerはchildへTERM後5秒待ち、未終了ならkillするので、完全な無変更観測ではなく既存GUIセッションを終了する操作である。Fcitx／workerの再起動、lock削除、store初期化は不要。read-only起動は保存を防ぐが元の保存権限・端末環境との差を含む補助試験とし、成功しても元の根因を確定しない。生ログ全体の提出は求めない。機能コード変更なし、文書のみcommit／通常push。
+
+### 2026-10-26 端末診断でCREATE成功とconfig03の単独エラーを確認
+
+- 利用者の直接script実行はPermission deniedとなり、改行後の引数も別commandとして実行された。chmodは求めず、Python経由の1行起動へ修正。`ATOK_IPC_DIAG=1` と `--read-only` でbridge診断が出るが画面は出ないとの報告。その後、文字列本文なしの要求・応答metadataを受領した。
+- create_context status=0。id2のnegotiate `0xff200000` はreply ni7/ns2、done code0。id3〜9の初期取得も成功し、launch result0。これで少なくとも今回の端末起動をCREATE失敗／初期negotiate失敗として説明する余地はなくなった。元Fcitx起動と保存権限・端末環境が異なる点は残る。
+- config03 `0x04200003` のid12はni5/ns32、token2、count31で、error code5／done code5、replyなし。wire定義上5はE_ENGINE。id10/11およびid13〜27の同commandはreply／done0で、後続token3〜17も取得している。id28/29のstyle05/06もreply／done0。提示範囲にGetWinInfo `0xff200006` はないが、提示が全文末尾かは未確認で、未送信と断定しない。
+- 当該失敗と未表示との因果は未確定。新Disassemblerへtoken2/count31グループのconsumer、workerの読戻し補正・E_ENGINE分岐、show前初期化への影響を限定依頼した。成果予定は管理外 `atok-propertyaux-config-error-20261026-01/FINDINGS.md`。追加実機操作・推測修正はせず、今回の観測をcommit／通常pushする。

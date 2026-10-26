@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 端末診断の実測到着: Python経由の `ATOK_IPC_DIAG=1`／`--read-only` 起動も画面なし。create_context status=0、negotiate ff200000 reply／done=0、初期一覧取得も成功。config03 `0x04200003` のid12（token2、31件要求、ni5/ns32）だけerror／done code5=E_ENGINEでreplyなし。後続token3〜17、style05/06（id28/29）は成功している。提示範囲にはGetWinInfo ff200006なしだが全文欠落か未送信かは未確定。新Disassembler `ses_e89f6e916ffegE9J8nUQRedcAV` へ当該グループとworker読戻し処理・main showへの影響だけを限定委譲。元起動と保存権限・端末環境が異なる補助再現であることを維持し、追加実機操作は一旦不要とした。
 - Disassembler follow-up完了: 管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md`。probe接続競合は通常70試行で成立、collision試行でも拒否再現なし（別ERRあり）。今回の原因と確定せず別候補へ分離する。CREATE失敗断定も撤回。報告の「ATOK_IPC_DIAG未設定なので診断0件」は採用しない: `shim.c` の `api_diag()` は無条件stderr出力であり、変数が制御する追加traceとは別。次は利用者操作でlauncherのみ通常TERM→終了確認→一回限り診断変数を付けた端末起動を提案。read-onlyなら保存権限と端末環境が元起動と異なることを明示し、結果を同条件の再現とは扱わない。
 - 追加実機確認: `journalctl --user -b --since today -o cat` のPAUX_BRIDGE件数は0。PropertyAux PID31954のmapsには `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3` があり、`(deleted)` なし。想定の配置先だが、pathだけでは稼働bridgeのbuild/hashを証明しない。Disassemblerへ共有済みで限定follow-upを待つ。同じjournal再採取は求めず、実機プロセスは引き続き保持する。端末からの一時診断起動は検討中で、まだ終了・再起動の操作は依頼していない。
 - 全日採取の最新reportは `origin/report/abbreviation-prediction` HEAD `41526e2`、`20261025T164620Z-160e793b`（496行）。gui_launchはlock_active7件のみでbridge_apiは0件。期間拡大だけでは初回APIを取得できなかった。生journalにPAUX_BRIDGEが存在するか、実ロードbridgeの世代が何かは未知。これ以上同じcollector採取を繰り返す前に、利用者側でprefixの件数だけを確認する。source修正はまだ行わない。
