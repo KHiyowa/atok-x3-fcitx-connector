@@ -7296,3 +7296,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 依頼に従いreportをfetchしHEAD `bab2519`、`20261026T072925Z-cedcaff0`（checkout `3eccb8a`、journal終了0、63行）を確認。settings query成功、gui_open1件、gui_launch lock_active1件、aux_failure0件。query成功は製品GUI初期化成功ではなく、lock拒否は最初のGUIが見えない根因ではない。
 - 新workerの診断不在を解消済みと扱わず、build bundleが生成する `build/worker/atok-worker` と既知の導入先workerのhash一致を次の最小確認とする。pathはビルドscriptと過去の実機psから既知であり、辞書・設定内容は読まない。異なるhashなら不一致、同一でもsourceとの一致・GUI成功まで証明したとはしない。実機lock削除・store初期化・追加再起動は求めない。記録のみcommit／通常pushする。
 - 続いて利用者が「デプロイするのb9f2384であってますよね?」と質問。今回の新worker固定reason診断は `7907172`、`b9f2384` は旧collectorのlock分類だけであると親が明示した。deploy対象commitの説明不足を謝罪し、hash確認より先に対象revisionを揃える方針へ変更。b9導入なら診断不在と整合するが、質問だけで実際の稼働revisionを確定しない。
+
+### 2026-10-26 実機でabbrev_value分類を取得
+
+- 利用者から再取得依頼。report branchをfetchしHEAD `35cbd01`、`20261026T073603Z-1e5c03df`（checkout `618cd97`、journal終了0、69行）を確認。`ATOK detail component=aux_failure event=failed reason=abbrev_value` を1件取得した。settings gui_open1件、gui_launch lock_active1件も含む。これで新診断の実発行とcollector採取を確認できた。
+- abbrev_valueは、abbrev_get_replyで応答照合とprofile読取りを通過後の保存値解釈／返却値生成を指す。実際の不正形式や割当失敗までこの分類だけで断定しない。純正producerが許容する保存形式と現在の厳密4field parserとの不一致を、新Disassemblerへ管理外 `atok-abbrev-value-grammar-20261026-01/FINDINGS.md` の限定調査として委譲した。実機の設定値・辞書内容は読まず、grammarの推測緩和や空の成功応答は行わない。
+- 利用者は、この版では `fcitx5-remote -e` と再ログインでworkerが再起動せずOS再起動が必要とも報告。別の終了／再起動症状として記録し、PIDや親子・開始時刻を採っていないため機構は未特定。通常入力の復帰と新診断取得が済んだ段階で、更なるOS再起動を求めない。今回の実機分類をcommit／通常pushする。

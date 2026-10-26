@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- **最新実機の固定分類を取得**: report HEAD `35cbd01`／`20261026T073603Z-1e5c03df`（69行）に `aux_failure event=failed reason=abbrev_value` 1件。省入力取得は相関と安全profile読取り後、保存値grammar／返却値生成で失敗している。gui_open1件・lock_active1件もある。新Disassembler `ses_e88db1425ffe7S5nbahfcy4gsS` に純正producerの合法保存grammar（3/4field、空枠、flag/type、label内comma等）と現parserの整合を限定確認させる。根拠なしのgrammar緩和・空成功fallbackはしない。追加採取やOS再起動は現時点で不要。
+- 利用者は `fcitx5-remote -e` と再ログインではworkerが再起動せず、OS再起動が必要と報告。独立した終了／再起動症状として残し、今回の省入力値エラーと因果を混同しない。終了前後のPIDなどは未採取で、実際の残存／別インスタンス／更新失敗のどれかは未確定。
 - 最優先: 利用者がdeploy対象 `b9f2384` でよいか質問。親は**今回のworker診断版は `7907172` 以降**であり、b9f2384は旧collectorのlock分類のみと明示して訂正した。b9を導入していた場合はaux_failure不在を説明できるが、実際の導入commitは質問だけでは確定しない。対象revisionの明示不足を謝罪し、先のhash確認は保留。まず新診断版sourceをビルド・導入する。ストア初期化不要。
 - 利用者は再ビルド・再導入済みと説明。途中、日本語入力が未確定英字のみ・設定／辞書メニュー消失となったが、利用者によるOS再起動で日本語入力が復帰。原因をsource回帰と断定しない。再起動後report `bab2519`／`20261026T072925Z-cedcaff0`（63行）ではsettings query成功、gui_open1件、lock_active1件、aux_failure0件。更新版workerの実稼働はまだfile一致で確認していないため、次は `build/worker/atok-worker` と既知の導入先workerのhash一致を利用者へ確認する。GUIを繰り返し起動したりlockを削除したりしない。
 - 最新reportをfetch: remote HEAD `f7508bc`、`20261026T071847Z-6faed1d5`（採取checkout `4324e4e`、136行、journal終了0）。report側sourceにはaux_failure診断とcollector分類が含まれるが、ログにaux_failureは0件、settings gui_openは1件。source更新を実行中worker更新の証明にはせず、診断0件を成功とも扱わない。次は利用者にworker再ビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を確認する。reportはmergeせず、remoteの履歴更新のみ受け入れた。
