@@ -36,6 +36,40 @@ static void abbrev_profile_value(const char *saved_value,int expected)
 
 static void abbrev_profile_tests(void)
 {
+    /* Diagnostic metadata must describe rejection without changing the old
+     * -1 contract or retaining a prior failure on the next valid read. */
+    const struct { const char *value; enum dicset_abbrev_failure failure; unsigned fields; } cases[]={
+        {"ON,1,name",DICSET_ABBREV_FIELDCOUNT,3},
+        {"ON,1,name,label,extra",DICSET_ABBREV_FIELDCOUNT,5},
+        {"ON,1,name,label,a,b,c,d",DICSET_ABBREV_FIELDCOUNT,5},
+        {"on,1,name,label",DICSET_ABBREV_FLAG,4},
+        {"ON,2,name,label",DICSET_ABBREV_TYPE,4},
+        {"OFF,1,,",DICSET_ABBREV_BASENAME_EMPTY,4},
+        {"ON,1,tab\tname,label",DICSET_ABBREV_CONTROL,4},
+        {"ON,1,name,tab\tlabel",DICSET_ABBREV_CONTROL,4},
+        {"ON,1,name,del\177label",DICSET_ABBREV_CONTROL,4},
+    };
+    for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);++i) {
+        char data[2048];int bytes=snprintf(data,sizeof(data),
+            "[省入力データ]\nシステムデータ１=%s\nシステムデータ２=OFF,1,valid.dar,有効な表示名\nシステムデータ３=\n",cases[i].value);
+        assert(bytes>0&&(size_t)bytes<sizeof(data));
+        dicset_profile *p=dicset_profile_parse(data,(size_t)bytes);assert(p);
+        struct dicset_abbrev_fields f={0};
+        assert(dicset_profile_abbrev_value(p,"省入力データ","システムデータ１",&f)==-1);
+        assert(f.failure==cases[i].failure);
+        assert(f.field_count==cases[i].fields); /* capped at five */
+        assert(dicset_profile_abbrev_value(p,"省入力データ","システムデータ２",&f)==0);
+        assert(f.failure==DICSET_ABBREV_OK);
+        assert(f.field_count==4);
+        assert(dicset_profile_abbrev_value(p,"省入力データ","システムデータ１",&f)==-1);
+        assert(dicset_profile_abbrev_value(p,"省入力データ","システムデータ３",&f)==0);
+        assert(f.failure==DICSET_ABBREV_OK);
+        assert(f.field_count==0);
+        assert(dicset_profile_abbrev_value(p,"省入力データ","システムデータ４",&f)==1);
+        assert(f.failure==DICSET_ABBREV_OK);
+        assert(f.field_count==0);
+        dicset_profile_free(p);
+    }
     const char *digits[]={"０","１","２","３","４","５","６","７","８","９"};
     char key[64];
     for(unsigned n=1;n<=30;++n) {

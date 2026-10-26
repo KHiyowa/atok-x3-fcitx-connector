@@ -13,6 +13,8 @@ static IMText reply_texts[80];
 static unsigned char *captured;
 static uint32_t captured_length;
 static const char *expected_reason;
+static const char *expected_detail;
+static unsigned expected_fields;
 static int host_failure;
 static UTFCHAR keep[]={'k','e','e','p'};
 static UTFCHAR old[]={'O','N',',','1',',','o','l','d','.','d','a','r',','};
@@ -70,8 +72,9 @@ static void query(const char *section,const char *key,const char *expected,int b
         rewind(diagnostic);char actual[512]={0},expected[256];
         size_t count=fread(actual,1,sizeof(actual)-1,diagnostic);assert(!ferror(diagnostic));
         assert(count<sizeof(actual)-1);fclose(diagnostic);
-        if(*expected_reason)snprintf(expected,sizeof(expected),"ATOK detail component=aux_failure event=failed reason=%s\n",expected_reason);
+        if(*expected_reason)snprintf(expected,sizeof(expected),"ATOK detail component=aux_failure event=failed reason=%s%s%s\n",expected_reason,expected_detail?" detail=":"",expected_detail?expected_detail:"");
         else expected[0]=0;
+        if(expected_fields)snprintf(expected,sizeof(expected),"ATOK detail component=aux_failure event=failed reason=%s detail=%s fields=%u\n",expected_reason,expected_detail,expected_fields);
         if(strcmp(actual,expected))fprintf(stderr,"failure diagnostic mismatch: expected=%s actual=%s",expected,actual);
         assert(!strcmp(actual,expected));
     }
@@ -176,8 +179,25 @@ int main(void)
     tamper=0;expected_reason="host_get";host_failure=1;
     query("省入力データ","システムデータ１","",1);host_failure=0;
     expected_reason="abbrev_value";
+    expected_detail="fieldcount";
+    expected_fields=5;
     profile(user,"[省入力データ]\nシステムデータ１=ON,1,SECRET.dar,SECRET,invalid\n");
     query("省入力データ","システムデータ１","",1);
+    const struct { const char *value; const char *detail; } bad_values[]={
+        {"ON,1,SECRET.dar","fieldcount"},
+        {"INVALID,1,SECRET.dar,SECRET","flag"},
+        {"ON,2,SECRET.dar,SECRET","type"},
+        {"OFF,1,,","basename_empty"},
+        {"ON,1,SECRET.dar,SECRET\tlabel","control"},
+    };
+    for(size_t i=0;i<sizeof(bad_values)/sizeof(bad_values[0]);++i) {
+        char text[512];snprintf(text,sizeof(text),"[省入力データ]\nシステムデータ１=%s\n",bad_values[i].value);
+        profile(user,text);expected_detail=bad_values[i].detail;
+        expected_fields=i==0?3:0;
+        query("省入力データ","システムデータ１","",1);
+    }
+    expected_detail=NULL;
+    expected_fields=0;
     expected_reason=NULL;
     tamper=0;stale_values=1;
     profile(user,"[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR,変更した表示名\n");

@@ -7296,3 +7296,23 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 依頼に従いreportをfetchしHEAD `bab2519`、`20261026T072925Z-cedcaff0`（checkout `3eccb8a`、journal終了0、63行）を確認。settings query成功、gui_open1件、gui_launch lock_active1件、aux_failure0件。query成功は製品GUI初期化成功ではなく、lock拒否は最初のGUIが見えない根因ではない。
 - 新workerの診断不在を解消済みと扱わず、build bundleが生成する `build/worker/atok-worker` と既知の導入先workerのhash一致を次の最小確認とする。pathはビルドscriptと過去の実機psから既知であり、辞書・設定内容は読まない。異なるhashなら不一致、同一でもsourceとの一致・GUI成功まで証明したとはしない。実機lock削除・store初期化・追加再起動は求めない。記録のみcommit／通常pushする。
 - 続いて利用者が「デプロイするのb9f2384であってますよね?」と質問。今回の新worker固定reason診断は `7907172`、`b9f2384` は旧collectorのlock分類だけであると親が明示した。deploy対象commitの説明不足を謝罪し、hash確認より先に対象revisionを揃える方針へ変更。b9導入なら診断不在と整合するが、質問だけで実際の稼働revisionを確定しない。
+
+### 2026-10-26 実機でabbrev_value分類を取得
+
+- 利用者から再取得依頼。report branchをfetchしHEAD `35cbd01`、`20261026T073603Z-1e5c03df`（checkout `618cd97`、journal終了0、69行）を確認。`ATOK detail component=aux_failure event=failed reason=abbrev_value` を1件取得した。settings gui_open1件、gui_launch lock_active1件も含む。これで新診断の実発行とcollector採取を確認できた。
+- abbrev_valueは、abbrev_get_replyで応答照合とprofile読取りを通過後の保存値解釈／返却値生成を指す。実際の不正形式や割当失敗までこの分類だけで断定しない。純正producerが許容する保存形式と現在の厳密4field parserとの不一致を、新Disassemblerへ管理外 `atok-abbrev-value-grammar-20261026-01/FINDINGS.md` の限定調査として委譲した。実機の設定値・辞書内容は読まず、grammarの推測緩和や空の成功応答は行わない。
+- 利用者は、この版では `fcitx5-remote -e` と再ログインでworkerが再起動せずOS再起動が必要とも報告。別の終了／再起動症状として記録し、PIDや親子・開始時刻を採っていないため機構は未特定。通常入力の復帰と新診断取得が済んだ段階で、更なるOS再起動を求めない。今回の実機分類をcommit／通常pushする。
+
+### 2026-10-26 合法保存形式の照合と固定detailのRED
+
+- Disassembler追加成果 `atok-abbrev-value-grammar-20261026-01/FINDINGS.md` を受領。製品factoryの5行、GUI codec7 Save、Ar Get formatterの静的根拠を区別して照合し、現行 `ON|OFF,1,basename,label` parserを変更すべきproducer実例は得られなかった。37fixtureのC32 probeも期待通り。末尾commaなし3fieldの未実測可能性は残るが、これだけで実機値を合法としたり、形式を緩和したりしない。
+- 実機でどの拒否枝が走るかが未確定なため、親が次段の合成REDを追加した。parserは既存0/1/-1契約・判定を維持しつつ、拒否分類enumを返却structへ付ける。workerは既存reason=abbrev_valueに固定detail（fieldcount／flag／type／basename_empty／control／materialize／internal）だけを添える。raw値、キー、slot番号、パスを含めず、別reasonに変わった場合はdetailを残さない。成功・missing・明示空で診断状態が残らないことも検査する。
+- Docker RED: parserはenum／field未実装でcompile失敗、workerはビルド後にdetail欠落で134、Python対象10件中追加detailの1件fail。既存粗分類を失わず、未知・重複detailや他reasonとの不正組合せを拒否するテスト。localへping→pong後、parser2fileだけを委譲し、cloudへworker／collector／手順だけを並列委譲した。実機の新操作や保存値の採取は行わない。これは詳細診断追加であり根因修正ではない。
+- 同じREDに、区切り数エラーだけは固定整数 `fields=1/2/3/5` を添える契約を追加した。5は5以上に飽和し、3fieldと余分commaを次回の一度の観測で区別できる。文字数・値・slot番号は含めない。他のdetailではfieldsを出さず、未知数値・重複・不正組合せをcollectorが拒否する。成功／空／missing後の分類・件数のresetも検査する。
+
+### 2026-10-26 詳細診断の完成・親独立検証
+
+- localはparser header／実装だけを変更し、既存return 0/1/-1と4field grammarを維持してfailure enum／飽和field_countを追加。cloudはworker／collector／手順だけを変更した。workerはreason=abbrev_valueのときだけ固定detailを出し、fieldcount時だけ固定整数fieldsを添える。別reasonへの上書きや次の要求へ状態を持ち越さない。collectorは旧粗分類を受理しつつ、新fieldの未知値・重複・不正組合せを拒否する。親が両差分をレビューした。
+- 親独立Dockerの最終Python **249件・2skip・22.955秒PASS**、readonly runner **C32 22本PASS**。parser、abbrev worker、readonly worker scopeのC32 ASan／UBSan／LSanが成功。parserのC64回帰も成功。新headerを使うFcitx addonの再ビルドとparser CTestも成功。詳細版で新たにFcitx全122件を実行したわけではなく、前版の122件成功と区別する。
+- 新通常workerをbuildし、既存受入を新fresh storeで再実行。bulk31／ラベル付き保存／OFF／明示削除／3worker世代／Get前後profile bytes不変／無関係設定保持をPASS。network none、製品とruntime overlay RO、UID1000・合成passwd・private socketを維持。build／testログは管理外 `atok-abbrev-value-detail-parent-20261026-01/`、実LE受入は `atok-abbrev-value-detail-parent-native-green-20261026-01/`。実GUI表示成功や実機の不正形式の特定はまだ主張しない。
+- 継続承認に従い詳細診断・親RED・手順と記録をcommit／通常pushする。新workerへの再ビルド・導入とプロセス切替が必要で、7907172は粗分類までのため今回のdetailを出せない。対象deploy commitを利用者へ明示する。ストア初期化・権限変更・空成功fallbackは不要であり、未解決のworker終了症状に対してOS再起動を常設の解決手順として押し付けない。

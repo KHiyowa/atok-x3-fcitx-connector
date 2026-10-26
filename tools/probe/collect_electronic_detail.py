@@ -425,9 +425,17 @@ AUX_FAILURE_REASONS = frozenset({
     "abbrev_reply", "abbrev_profile", "abbrev_value", "encode",
     "readonly_end",
 })
+# Optional second fixed field carried only by reason=abbrev_value. It names the
+# rejected saved-value stage; no value, path, key, slot, token or errno.
+AUX_FAILURE_DETAILS = frozenset({
+    "fieldcount", "flag", "type", "basename_empty", "control",
+    "materialize", "internal",
+})
 _AUX_FAILURE_FIELDS = (
     ("event", _enum_value(frozenset({"failed"}))),
     ("reason", _enum_value(AUX_FAILURE_REASONS)),
+    ("detail", _enum_value(AUX_FAILURE_DETAILS)),
+    ("fields", _int_value(0, 0xFFFFFFFF)),
 )
 
 
@@ -569,6 +577,12 @@ def _sanitize_aux_failure(line):
     if re.search(re.escape(marker) + r"(?=\s|$)", line):
         parsed = _parse_fields(line.split(marker, 1)[1], _AUX_FAILURE_FIELDS)
         if not parsed or not {"event", "reason"}.issubset(parsed):
+            return None
+        if "detail" in parsed and parsed["reason"] != "abbrev_value":
+            return None
+        if "fields" in parsed and (parsed["reason"] != "abbrev_value"
+                                   or parsed.get("detail") != "fieldcount"
+                                   or parsed["fields"] not in (1, 2, 3, 5)):
             return None
         return _format_fields(marker, [name for name, _ in _AUX_FAILURE_FIELDS], parsed)
     return None
