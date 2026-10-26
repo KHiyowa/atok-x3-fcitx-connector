@@ -101,6 +101,12 @@ static void profile(int directory,const char *contents)
     int fd=openat(directory,"atokx3.aen",O_WRONLY|O_TRUNC|O_NOFOLLOW);assert(fd>=0);
     assert(write(fd,contents,strlen(contents))==(ssize_t)strlen(contents));close(fd);
 }
+static void assert_profile_bytes(int directory,const char *expected)
+{
+    int fd=openat(directory,"atokx3.aen",O_RDONLY|O_NOFOLLOW);assert(fd>=0);
+    char actual[8192];ssize_t n=read(fd,actual,sizeof(actual));assert(n>=0);
+    assert((size_t)n==strlen(expected)&&!memcmp(actual,expected,(size_t)n));close(fd);
+}
 static void query_all_slots(int bad)
 {
     const char *digits[]={"０","１","２","３","４","５","６","７","８","９"};
@@ -155,6 +161,13 @@ int main(void)
         "システムデータ%s%s=ON,1,slot%u.dar,合成%u\n",n>=10?digits[n/10]:"",digits[n%10],n,n);
     assert(used<sizeof(complete));profile(user,complete);
     query_all_slots(0);
+    /* Real-machine failure was a three-field saved value. Accept a missing
+     * display label without changing the stored bytes or the canonical Get. */
+    char short_values[8192]="[省入力データ]\n";size_t short_used=strlen(short_values);
+    for(unsigned n=1;n<=30;++n)short_used+=(size_t)snprintf(short_values+short_used,sizeof(short_values)-short_used,
+        "システムデータ%s%s=ON,1,slot%u.dar%s\n",n>=10?digits[n/10]:"",digits[n%10],n,(n&1)?"":",合成表示名");
+    assert(short_used<sizeof(short_values));profile(user,short_values);query_all_slots(0);
+    assert_profile_bytes(user,short_values);profile(user,complete);
     /* Reject a bad final slot after allocating the first 29 overlays, without
      * emitting a partial reply or retaining allocations across the next Get. */
     char malformed[8192];memcpy(malformed,complete,used+1);
@@ -184,7 +197,7 @@ int main(void)
     profile(user,"[省入力データ]\nシステムデータ１=ON,1,SECRET.dar,SECRET,invalid\n");
     query("省入力データ","システムデータ１","",1);
     const struct { const char *value; const char *detail; } bad_values[]={
-        {"ON,1,SECRET.dar","fieldcount"},
+        {"ON,1","fieldcount"},
         {"INVALID,1,SECRET.dar,SECRET","flag"},
         {"ON,2,SECRET.dar,SECRET","type"},
         {"OFF,1,,","basename_empty"},
@@ -193,13 +206,17 @@ int main(void)
     for(size_t i=0;i<sizeof(bad_values)/sizeof(bad_values[0]);++i) {
         char text[512];snprintf(text,sizeof(text),"[省入力データ]\nシステムデータ１=%s\n",bad_values[i].value);
         profile(user,text);expected_detail=bad_values[i].detail;
-        expected_fields=i==0?3:0;
+        expected_fields=i==0?2:0;
         query("省入力データ","システムデータ１","",1);
     }
     expected_detail=NULL;
     expected_fields=0;
     expected_reason=NULL;
     tamper=0;stale_values=1;
+    const char short_saved[]="[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR\nユーザーデータ=preserve\n[Other]\nkey=keep\n";
+    profile(user,short_saved);expected_reason="";
+    query("省入力データ","システムデータ１","OFF,1,Second Fixture.DAR,",0);
+    assert_profile_bytes(user,short_saved);expected_reason=NULL;
     profile(user,"[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR,変更した表示名\n");
     query("省入力データ","システムデータ１","OFF,1,Second Fixture.DAR,",0);
     profile(user,"[省入力データ]\nシステムデータ１=\n");query("省入力データ","システムデータ１","",0);

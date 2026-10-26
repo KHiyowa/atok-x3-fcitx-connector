@@ -150,7 +150,7 @@ workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail comp
 
 `reason=abbrev_value` の行だけは、失敗段階を示す任意の `detail=<fixed>` を同じ1行に追加できます。他のreasonには付きません。
 
-- `detail=fieldcount`: 保存値のfield数が4でない
+- `detail=fieldcount`: 保存値のfield数が3・4いずれでもない（2以下、5以上）
 - `detail=flag`: 先頭のON／OFFが不正
 - `detail=type`: 2番目の固定値が1でない
 - `detail=basename_empty`: 辞典名fieldが空
@@ -158,7 +158,7 @@ workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail comp
 - `detail=materialize`: 保存値の検査は通ったが、返却値の生成に失敗（`reason=allocation` の場合はメモリー割り当て失敗を優先し、`detail` は付きません）
 - `detail=internal`: 想定外の分類値など、上記に該当しない拒否
 
-`detail=fieldcount` のときだけ、field数 `fields=1|2|3|5` を同じ行へ追加できます。`5` は5以上（上限飽和）を表します。値そのもの・文字数・slotは記録しません。3fieldか余分なcommaかを実機で一度に区別するための固定整数です。
+`detail=fieldcount` のときだけ、field数 `fields=1|2|3|5` を同じ行へ追加できます。`5` は5以上（上限飽和）を表します。値そのもの・文字数・slotは記録しません。3fieldか余分なcommaかを実機で一度に区別するための固定整数です。3/4field読取互換の修正後は3fieldは受理されるため、`fields=3` を出すのは旧workerだけですがcollectorは従来どおり受理します。
 
 collectorは `detail` を上記の固定値だけに限定し、`reason=abbrev_value` 以外の行に付いた `detail`、未知の値、重複した `detail` を拒否します。`fields` は任意ですが、付く場合は `reason=abbrev_value` かつ `detail=fieldcount` かつ `1|2|3|5` のときだけ受理し、それ以外の組合せや重複、`fields` 単独は拒否します。従来の `detail` も `fields` もない行はそのまま受理します。値・パス・キー・slot・token・errno・任意テキストは記録されません。
 

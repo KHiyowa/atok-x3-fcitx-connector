@@ -22,10 +22,13 @@ int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
  * validation; the asset name is opaque read-only data, never an open target. */
 int dicset_profile_edict_value(const dicset_profile *p, const char *key,
                                const char **flag, const char **basename);
-/* 省入力データ system slots １..３０ only. The saved value is
- * ON|OFF,1,<basename>,<label>; the genuine Ar reader emits only
- * ON|OFF,1,<basename>, (no label), so expose the two wire fields separately.
- * The basename is opaque display data, never an open/stat target. */
+/* 省入力データ system slots １..３０ only. Read compatibility for both
+ * ON|OFF,1,<basename>,<label> (four fields) and ON|OFF,1,<basename>
+ * (three fields, stored label omitted, read as an empty label); a
+ * three-field rejection was observed on the live machine on 2026-10-26.
+ * The Save path remains unchanged, and the canonical wire Get only
+ * sends ON|OFF,1,<basename>,; expose only the two wire fields. The
+ * basename is opaque display data, never an open/stat target. */
 enum dicset_abbrev_failure {
     DICSET_ABBREV_OK,
     DICSET_ABBREV_FIELDCOUNT,

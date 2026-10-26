@@ -39,7 +39,7 @@ static void abbrev_profile_tests(void)
     /* Diagnostic metadata must describe rejection without changing the old
      * -1 contract or retaining a prior failure on the next valid read. */
     const struct { const char *value; enum dicset_abbrev_failure failure; unsigned fields; } cases[]={
-        {"ON,1,name",DICSET_ABBREV_FIELDCOUNT,3},
+        {"ON,1",DICSET_ABBREV_FIELDCOUNT,2},
         {"ON,1,name,label,extra",DICSET_ABBREV_FIELDCOUNT,5},
         {"ON,1,name,label,a,b,c,d",DICSET_ABBREV_FIELDCOUNT,5},
         {"on,1,name,label",DICSET_ABBREV_FLAG,4},
@@ -48,6 +48,10 @@ static void abbrev_profile_tests(void)
         {"ON,1,tab\tname,label",DICSET_ABBREV_CONTROL,4},
         {"ON,1,name,tab\tlabel",DICSET_ABBREV_CONTROL,4},
         {"ON,1,name,del\177label",DICSET_ABBREV_CONTROL,4},
+        {"on,1,name",DICSET_ABBREV_FLAG,3},
+        {"ON,2,name",DICSET_ABBREV_TYPE,3},
+        {"ON,1,",DICSET_ABBREV_BASENAME_EMPTY,3},
+        {"ON,1,tab\tname",DICSET_ABBREV_CONTROL,3},
     };
     for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);++i) {
         char data[2048];int bytes=snprintf(data,sizeof(data),
@@ -82,9 +86,18 @@ static void abbrev_profile_tests(void)
         assert(!dicset_profile_abbrev_key(aliases[i]));
 
     abbrev_profile_value("ON,1,/資料 名.dar,",0); /* opaque basename; empty label */
+    abbrev_profile_value("ON,1,/資料 名.dar",0); /* saved label omitted */
+    const char short_off[]="[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR\n";
+    dicset_profile *short_profile=dicset_profile_parse(short_off,sizeof(short_off)-1);assert(short_profile);
+    struct dicset_abbrev_fields short_fields={0};
+    assert(dicset_profile_abbrev_value(short_profile,"省入力データ","システムデータ１",&short_fields)==0);
+    assert(short_fields.failure==DICSET_ABBREV_OK&&short_fields.field_count==3);
+    assert(short_fields.flag_length==3&&!memcmp(short_fields.flag,"OFF",3));
+    assert(short_fields.basename_length==strlen("Second Fixture.DAR"));
+    dicset_profile_free(short_profile);
     abbrev_profile_value("",0); /* explicit empty */
     const char *bad[]={"ON,1,name,label,extra","BROKEN,1,name,label","ON,2,name,label",
-        "ON,1,name","ON,1,,label","ON,1,name,tab\tlabel",
+        "ON,1","ON,1,,label","ON,1,name,tab\tlabel",
         "ON,1,name,control\001label"};
     for(size_t i=0;i<sizeof(bad)/sizeof(bad[0]);++i)abbrev_profile_value(bad[i],-1);
 

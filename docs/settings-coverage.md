@@ -395,6 +395,18 @@
 `システムデータ１`〜`３０`だけを取得し、純正Ar formatterの `ON/OFF,1,basename,` にする。
 ラベル付きSave値の直接返却やSave処理の変更はしない。ユーザーデータ・未知key・他section・通常roleは保持する。
 
+実機report e3c0b94で、省入力Getが3項目の保存値を拒否してGUI pending残りとすることが
+分かった（実測は `detail=fieldcount fields=3` のみ、値のflag/type/nameは未採取）。
+読取互換を**3field／4fieldの両方**へ広げ、3項目のうち有効な `ON|OFF,1,basename`
+（末尾labelなし）だけを互換受理する。Save pathは不変、canonical wire Getだけが
+`ON|OFF,1,basename,` である。flagのON|OFF、typeの1、nonempty basename・control検査、
+5以上fieldの拒否、2以下fieldの拒否はそのまま。3fieldはlabel空として読み、
+profileの元bytes・成功時の診断無音・`detail=fieldcount` `fields=1|2|3|5`のenumは維持。
+限定静的確認では、NULL label slotなら純正codec7 Saveで3fieldを生成でき、canonical
+Getの末尾commaも純正と整合する。実機値の生成元・flag/type/nameの合法性は未確定。
+Docker C32回帰と、隔離した純正GTK2の旧worker表示timeout／新worker表示・profile不変の
+対照試験はPASS。**利用者の実デスクトップでの表示は確認待ち**。
+
 - 親のC32／ASan・UBSan・LSan、readonly-FOP回帰と通常worker buildが成功。
   全30canonical slot、応答相関、live更新、明示空とmissingの区別、不正profileの拒否を確認。
 - 独立の実LE CLIはfactory5件・bulk31、ラベル付き1枠保存、OFF、明示削除、3世代worker再起動をPASS。
@@ -409,7 +421,9 @@
   OFF→ONへの復元Save／ACKも確認したが、その後の再表示は未確認。
 - **GUI追加・削除受入は未完了**。正しいbuttonのTab focus＋Space操作でも純正GUI childがSIGSEGV（returncode -11）で終了。
   別dialogはなくFcitxは稼働。修正前workerでも再現し、今回の読戻し修正とは独立した従来の隔離環境上のblockerと判断する。
-  GUIからの追加・削除の完了、新workerでのGUI再表示、実デスクトップ導入は未実施。
+  GUIからの追加・削除の完了、実デスクトップ導入は未確認
+  （親独立の純正GTK2 fixture対照は旧worker表示timeout、新workerはIsViewableかつ
+  profile不変でPASS）。
   親証跡は管理外 `investigation/atok-abbrev-settings-parent-20261025-01/`、GUIは
   `investigation/atok-abbrev-settings-gui-20261025-01/REPORT.md`。以下は修正前の調査記録。
 
