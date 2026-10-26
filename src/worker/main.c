@@ -355,6 +355,28 @@ static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint
  * materialization) or the default abbrev_reply (correlation). Single-threaded
  * worker; each helper resets it on entry. */
 static const char *overlay_failure_reason;
+/* Optional fixed second field for reason=abbrev_value only. Reset on every
+ * abbrev_get_reply entry so a previous rejection cannot leak onto a later
+ * call; readonly_end and every other reason must not carry it. */
+static const char *overlay_failure_detail;
+/* Field count (1..5, saturated) for detail=fieldcount only; 0 when absent.
+ * Bounded integer metadata, never value text. Reset on every call. */
+static unsigned overlay_failure_field_count;
+/* Map the parser's rejection enum to the fixed diagnostic metadata. OK and
+ * ARGUMENT are not per-value rejections here, so they stay internal. */
+static const char *abbrev_failure_detail(enum dicset_abbrev_failure failure)
+{
+    switch(failure) {
+    case DICSET_ABBREV_FIELDCOUNT: return "fieldcount";
+    case DICSET_ABBREV_FLAG: return "flag";
+    case DICSET_ABBREV_TYPE: return "type";
+    case DICSET_ABBREV_BASENAME_EMPTY: return "basename_empty";
+    case DICSET_ABBREV_CONTROL: return "control";
+    case DICSET_ABBREV_OK:
+    case DICSET_ABBREV_ARGUMENT:
+    default: return "internal";
+    }
+}
 /* Read back the live saved 省入力データ system slots in the genuine Ar-reader
  * form. LE's per-context Ar block can carry non-NULL empty path slots, which
  * suppress its INI fallback and render all 30 slots empty; the store is what
@@ -366,6 +388,8 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                             aux_value *values,unsigned *emitted,uint16_t **allocated)
 {
     overlay_failure_reason="abbrev_reply"; /* correlation failures are the default */
+    overlay_failure_detail=NULL;
+    overlay_failure_field_count=0;
     *emitted=0;
     if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||request[2]!=0x04200003u||
        request[4]!=ns-1||!units_name_eq(&input[0],"省入力データ"))return 0;
@@ -395,8 +419,10 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
         if(!key){dicset_profile_free(profile);return -1;}
         if(!dicset_profile_abbrev_key(key)){free(key);continue;}
         struct dicset_abbrev_fields saved;
+        saved.failure=DICSET_ABBREV_ARGUMENT; /* conservative internal if unset */
+        saved.field_count=0;
         int found=dicset_profile_abbrev_value(profile,"省入力データ",key,&saved);
-        if(found<0){free(key);dicset_profile_free(profile);return -1;}
+        if(found<0){overlay_failure_detail=abbrev_failure_detail(saved.failure);if(!strcmp(overlay_failure_detail,"fieldcount"))overlay_failure_field_count=saved.field_count;free(key);dicset_profile_free(profile);return -1;}
         if(found==0) {
             if(!saved.flag_length&&!saved.basename_length) {
                 /* An explicit empty store value replaces even a stale LE value. */
@@ -406,14 +432,14 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                 size_t wire_size=strlen(flag)+saved.basename_length+5;
                 char *wire=malloc(wire_size);
                 if(!wire){free(key);dicset_profile_free(profile);overlay_failure_reason="allocation";return -1;}
-                if(*emitted>=ns-1){free(wire);free(key);dicset_profile_free(profile);return -1;}
+                if(*emitted>=ns-1){overlay_failure_detail="materialize";free(wire);free(key);dicset_profile_free(profile);return -1;}
                 int n=snprintf(wire,wire_size,"%s,1,%.*s,",flag,(int)saved.basename_length,saved.basename);
-                if(n<0||(size_t)n>=wire_size){free(wire);free(key);dicset_profile_free(profile);return -1;}
+                if(n<0||(size_t)n>=wire_size){overlay_failure_detail="materialize";free(wire);free(key);dicset_profile_free(profile);return -1;}
                 uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);
                 free(wire);
-                if(!units){free(key);dicset_profile_free(profile);return -1;}
+                if(!units){overlay_failure_detail="materialize";free(key);dicset_profile_free(profile);return -1;}
                 values[2*i].units=units;values[2*i].length=length;allocated[(*emitted)++]=units;
-            } else { free(key);dicset_profile_free(profile);return -1; }
+            } else { overlay_failure_detail="materialize";free(key);dicset_profile_free(profile);return -1; }
         }
         free(key);
     }
@@ -2000,10 +2026,18 @@ static int refresh_ordinary_sessions(uint32_t owner)
  * stderr for an AUX_GET whose result maps to E_ENGINE (result -2), even with
  * ATOK_IPC_DIAG disabled. Reasons name only the failing branch: no path,
  * value, token or errno. The readonly guard close wins over an earlier
- * reason; success, E_STATE (-3) and E_REQUEST (-1) stay silent. */
-static void aux_failure(const char *reason)
+ * reason; success, E_STATE (-3) and E_REQUEST (-1) stay silent. `detail` is a
+ * fixed second field for reason=abbrev_value only, and `fields` (1..5) a
+ * bounded third field for detail=fieldcount only; neither is passed for any
+ * other reason. */
+static void aux_failure(const char *reason,const char *detail,unsigned fields)
 {
-    fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s\n",reason);
+    if(detail&&fields)
+        fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s detail=%s fields=%u\n",reason,detail,fields);
+    else if(detail)
+        fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s detail=%s\n",reason,detail);
+    else
+        fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s\n",reason);
     fflush(stderr);
 }
 static int aux_get(const wire_message *m, int saving)
@@ -2013,6 +2047,8 @@ static int aux_get(const wire_message *m, int saving)
     uint32_t *integers=NULL,*out_integers=NULL; IMText *texts=NULL; UTFCHAR **storage=NULL;
     unsigned char *encoded=NULL; size_t encoded_len=0; int result=-1, called=0, attempted=0, guard=0;
     const char *failure_reason=NULL; /* NULL while no engine failure has been classified */
+    const char *failure_detail=NULL; /* abbrev_value metadata only; reset per call */
+    unsigned failure_fields=0; /* bounded fieldcount metadata; reset per call */
     uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
@@ -2156,7 +2192,7 @@ static int aux_get(const wire_message *m, int saving)
         /* abbrev_get_reply keeps its plain int return; the file-level
          * abbrev_profile / value-level abbrev_value split is carried by the
          * file-scope reason set on its failure path. */
-        if (abbrev_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&abbrev_emitted,abbrev_allocations)<0) { result=-2; failure_reason=overlay_failure_reason; goto done; }
+        if (abbrev_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&abbrev_emitted,abbrev_allocations)<0) { result=-2; failure_reason=overlay_failure_reason; failure_detail=overlay_failure_detail; failure_fields=overlay_failure_field_count; goto done; }
     }
     if (aux_wire_encode(index,out_integers,out_ni,output_values,out_ns,&encoded,&encoded_len)<0) { result=-2; failure_reason="encode"; goto done; }
     if (profile_emitted && ipc_diag) fprintf(stderr,"IPC_DIAG stage=dicset_profile emitted=%u\n",profile_emitted);
@@ -2237,8 +2273,13 @@ done:
     free(abbrev_allocations);
     if (guard && host_readonly_end()<0) { result=-2; failure_reason="readonly_end"; }
     /* result==-2 is exactly the dispatch E_ENGINE mapping; -1/-3 stay silent.
-     * readonly_end has already replaced any earlier reason above. */
-    if (result==-2 && failure_reason) aux_failure(failure_reason);
+     * readonly_end has already replaced any earlier reason above, and detail
+     * follows only the surviving abbrev_value reason. */
+    if (result==-2 && failure_reason)
+        aux_failure(failure_reason,
+                    !strcmp(failure_reason,"abbrev_value")?failure_detail:NULL,
+                    !strcmp(failure_reason,"abbrev_value")&&failure_detail&&
+                    !strcmp(failure_detail,"fieldcount")?failure_fields:0);
     if (result==0) send_message(W_AUX_REPLY,m->session,encoded,(uint32_t)encoded_len);
     free(encoded); free(out_integers); free(output_values); aux_wire_values_free(input,ns);
     if (storage) { for (uint32_t i=0;i<ns;++i) free(storage[i]); }

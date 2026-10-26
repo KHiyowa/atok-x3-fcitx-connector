@@ -148,7 +148,21 @@ workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail comp
 - `abbrev_value`: 省入力データの保存値の形式不正、または返却値の生成失敗
 - `encode`: 応答のwire形式への変換失敗
 
-これは**原因判別の診断追加であり、根因修正ではありません**。分類で失敗範囲を絞れますが、LE内部の詳細までは判定しません。成功・不正要求・認可拒否（`E_REQUEST`／`E_STATE`）では出ません。診断0件は成功を意味せず、旧workerの稼働やjournalへの未配送も考慮してください。
+`reason=abbrev_value` の行だけは、失敗段階を示す任意の `detail=<fixed>` を同じ1行に追加できます。他のreasonには付きません。
+
+- `detail=fieldcount`: 保存値のfield数が4でない
+- `detail=flag`: 先頭のON／OFFが不正
+- `detail=type`: 2番目の固定値が1でない
+- `detail=basename_empty`: 辞典名fieldが空
+- `detail=control`: 辞典名または表示名に制御文字が含まれる
+- `detail=materialize`: 保存値の検査は通ったが、返却値の生成に失敗（`reason=allocation` の場合はメモリー割り当て失敗を優先し、`detail` は付きません）
+- `detail=internal`: 想定外の分類値など、上記に該当しない拒否
+
+`detail=fieldcount` のときだけ、field数 `fields=1|2|3|5` を同じ行へ追加できます。`5` は5以上（上限飽和）を表します。値そのもの・文字数・slotは記録しません。3fieldか余分なcommaかを実機で一度に区別するための固定整数です。
+
+collectorは `detail` を上記の固定値だけに限定し、`reason=abbrev_value` 以外の行に付いた `detail`、未知の値、重複した `detail` を拒否します。`fields` は任意ですが、付く場合は `reason=abbrev_value` かつ `detail=fieldcount` かつ `1|2|3|5` のときだけ受理し、それ以外の組合せや重複、`fields` 単独は拒否します。従来の `detail` も `fields` もない行はそのまま受理します。値・パス・キー・slot・token・errno・任意テキストは記録されません。
+
+これは**原因判別の診断追加であり、根因修正ではありません**。分類で失敗範囲を絞れますが、LE内部の詳細までは判定しません。成功・不正要求・認可拒否（`E_REQUEST`／`E_STATE`）では出ません。診断0件は成功を意味せず、旧workerの稼働やjournalへの未配送も考慮してください。`detail` を出すworkerへ更新するには**再ビルド・導入が必要**で、ストアの初期化・再作成は不要です。
 
 ### 保存後の不具合を再採取する場合
 

@@ -12,6 +12,26 @@ SPEC.loader.exec_module(REPORT)
 
 
 class GuiLaunchReport(unittest.TestCase):
+    def test_abbrev_value_detail_is_allowlisted_and_optional(self):
+        prefix = 'ATOK detail component=aux_failure event=failed reason=abbrev_value'
+        for detail in ['fieldcount', 'flag', 'type', 'basename_empty', 'control',
+                       'materialize', 'internal']:
+            expected = prefix + ' detail=' + detail
+            self.assertEqual(REPORT.sanitize_journal(
+                'worker: ' + expected + ' value=SECRET path=/SECRET'), [expected])
+        for suffix in ['detail=SECRET', 'detail=flag detail=type',
+                       'detail=fieldcountX', 'detail=/SECRET']:
+            self.assertEqual(REPORT.sanitize_journal(prefix + ' ' + suffix), [])
+        self.assertEqual(REPORT.sanitize_journal(
+            'ATOK detail component=aux_failure event=failed reason=host_get detail=flag'), [])
+        for fields in [1, 2, 3, 5]:
+            expected = prefix + f' detail=fieldcount fields={fields}'
+            self.assertEqual(REPORT.sanitize_journal(expected + ' value=SECRET'), [expected])
+        for suffix in ['detail=fieldcount fields=0', 'detail=fieldcount fields=4', 'detail=fieldcount fields=6',
+                       'detail=fieldcount fields=3 fields=5', 'detail=flag fields=3',
+                       'fields=3']:
+            self.assertEqual(REPORT.sanitize_journal(prefix + ' ' + suffix), [])
+
     def test_fixed_aux_failure_reasons_without_private_payload(self):
         reasons = ['allocation', 'readonly_begin', 'host_get', 'reply_shape',
                    'reply_text', 'dicset_reply', 'bitmask_reply', 'edict_reply',

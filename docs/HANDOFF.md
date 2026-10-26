@@ -7,6 +7,8 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 詳細診断版はlocal／cloudの分担実装が到着し、親独立GREEN。Python **249件・2skip・22.955秒**、C32 readonly runner22本、parser／abbrev／readonly scopeのC32 ASan・UBSan・LSan、parser C64、Fcitx addon build＋parser CTestが成功。新通常worker＋fresh-store実LEのbulk31／保存／OFF／削除／3世代restart／Getと無関係設定不変もPASS。新sourceのworker再ビルド・導入・実行プロセス切替が必要で、7907172の粗分類だけではdetailは出ない。根因修正は未完了。次回は新しいdeploy commitを明示し、利用者が設定を1回開いた後に既存collectorでdetailを採取する。ストア初期化不要、OS再起動は自動的な必須手順として追加しない。
+- 合法保存grammarの追加解析完了 (`atok-abbrev-value-grammar-20261026-01/FINDINGS.md`): factory／codec7 Save／Ar Getで現行4field parserの仕様と矛盾するproducer実例なし。37fixtureのC32 probeも仕様通りで、3field等を推測で許可しない。実機abbrev_valueの具体拒否枝は未知。親は固定detail（fieldcount／flag／type／basename_empty／control／materialize／internal）のREDを追加し、parser enum未実装でcompile RED、worker出力にdetailなしでruntime134、collectorでPython1failを確認。localはping→pong後parser .h/.cのみ、cloudはworker／collector／手順のみ並列委譲。返答・grammarは変えない診断追加であり、根因修正完了とは扱わない。
 - **最新実機の固定分類を取得**: report HEAD `35cbd01`／`20261026T073603Z-1e5c03df`（69行）に `aux_failure event=failed reason=abbrev_value` 1件。省入力取得は相関と安全profile読取り後、保存値grammar／返却値生成で失敗している。gui_open1件・lock_active1件もある。新Disassembler `ses_e88db1425ffe7S5nbahfcy4gsS` に純正producerの合法保存grammar（3/4field、空枠、flag/type、label内comma等）と現parserの整合を限定確認させる。根拠なしのgrammar緩和・空成功fallbackはしない。追加採取やOS再起動は現時点で不要。
 - 利用者は `fcitx5-remote -e` と再ログインではworkerが再起動せず、OS再起動が必要と報告。独立した終了／再起動症状として残し、今回の省入力値エラーと因果を混同しない。終了前後のPIDなどは未採取で、実際の残存／別インスタンス／更新失敗のどれかは未確定。
 - 最優先: 利用者がdeploy対象 `b9f2384` でよいか質問。親は**今回のworker診断版は `7907172` 以降**であり、b9f2384は旧collectorのlock分類のみと明示して訂正した。b9を導入していた場合はaux_failure不在を説明できるが、実際の導入commitは質問だけでは確定しない。対象revisionの明示不足を謝罪し、先のhash確認は保留。まず新診断版sourceをビルド・導入する。ストア初期化不要。
