@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 静的追加解析完了 (`atok-propertyaux-config-error-20261026-01/FOLLOWUP-error-gate.md`): 純正はconfig03 token1〜16のpendingを一括設定し、各応答で対応bitを消し、全完了時のみGetWinInfoを送る。token2応答欠落はmain showへ進まない構造と実機ログが整合する。動的な失敗注入検証は未実施で、worker E_ENGINEの具体分岐は引き続き未知。空値の成功frame合成を根因修正として採用しない（設定消失の危険）。次の焦点はworker側の拒否理由の特定。以前のwininfo token0x1d「特定エラーでshow skip」は誤りで、既表示時の再表示variantと訂正された。
 - 最新解析: token2/count31は省入力データ（ユーザーデータ＋システムデータ１〜３０）と特定。E_ENGINEの具体分岐は未特定で、既存C32読戻し等の隔離回帰は成功。id27もcount31だが別ページか不明なので「同一取得が後で成功」と解釈しない。shimのpipe経路でworker error時に製品へ返答しないことと、純正側のpending／main showとの因果を新Disassembler `ses_e89d45632ffesMQYvlMPeyX9Xt` へ限定依頼中。追加実機操作は不要。
 - **親の説明を訂正**: 下記の「api_diagは無条件出力」は誤り。親が `shim.c:23` のfprintfマクロを見落とした。基本API診断も `ATOK_IPC_DIAG=1` によって制御される。診断変数未設定ならjournal 0件は不自然ではない。ただし稼働build/hashの同一性やstderr配送自体を証明したことにはならない。
 - 端末診断の実測到着: Python経由の `ATOK_IPC_DIAG=1`／`--read-only` 起動も画面なし。create_context status=0、negotiate ff200000 reply／done=0、初期一覧取得も成功。config03 `0x04200003` のid12（token2、31件要求、ni5/ns32）だけerror／done code5=E_ENGINEでreplyなし。後続token3〜17、style05/06（id28/29）は成功している。提示範囲にはGetWinInfo ff200006なしだが全文欠落か未送信かは未確定。新Disassembler `ses_e89f6e916ffegE9J8nUQRedcAV` へ当該グループとworker読戻し処理・main showへの影響だけを限定委譲。元起動と保存権限・端末環境が異なる補助再現であることを維持し、追加実機操作は一旦不要とした。

@@ -7255,3 +7255,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - id27もcount31だが同じsectionか未特定。同数であることだけから「同じ取得が後で成功したので恒久的な形不正ではない」とは結論しない。省入力読戻し補正が原因との確定や、過渡的な書込み試行との確定もしていない。
 - **親の誤りを訂正**: 前節の「api_diagは無条件fprintfでATOK_IPC_DIAGに制御されない」は誤り。親が関数本体のみを見て `shim.c:23` のfprintfマクロを見落とした。同マクロはdiagnostics_enabled()で全fprintfを制御するため、基本APIも診断変数が必要。利用者へ訂正した。変数未設定時のjournal 0件は想定と矛盾しないが、稼働buildや配送先の証明ではない。
 - pipe経路はworker error時に製品へ応答を書かない。これが純正pendingを残してmain showを止めるかは未確定で、純正consumerの失敗応答契約とGetWinInfo発火条件だけを次の限定解析へ依頼した。根拠のないerror frame実装や安全検査緩和はしない。追加実機操作は不要、文書のみcommit／通常pushする。
+
+### 2026-10-26 config03応答欠落からmain show停止までの静的根拠
+
+- 管理外 `atok-propertyaux-config-error-20261026-01/FOLLOWUP-error-gate.md` を受領。純正 `SendGetAllProperty` はtoken1〜16のpending bitを一括設定。各config03応答ハンドラは自bitを消し、全bit完了時にのみGetWinInfo token0x1cを送る。token2応答が欠けると他の取得や独立したstyle取得が進んでもこの条件を満たさない。shimがworker errorを製品pipeへ返さない挙動と合わせ、今回の取得エラー→未表示という機構を静的に説明できる。実機の失敗注入による動的証明とは区別する。
+- LE側の通常config03はキーとtokenを相関させた成功shapeを返し、profile取得不能では空値を返すとの静的報告。これを理由にconnector検証失敗を空の成功frameで埋める修正は行わない。空設定が正規データとして保存される危険と、worker側の未特定不整合を隠す問題がある。まずE_ENGINEに至る具体分岐の特定が必要。
+- **訂正**: 以前の「GetWinInfo token0x1dは特定エラーでshowをskip」は誤り。追加解析では既表示時の再表示variantであり、初回showのtoken0x1cと異なる。今回のconfig03応答欠落gateとは無関係。今回も機能コード・製品・実機環境は変更せず、追加実機操作は求めない。記録のみcommit／通常pushする。
