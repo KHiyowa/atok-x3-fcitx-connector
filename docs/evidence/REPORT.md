@@ -7353,3 +7353,11 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 既定データ・未学習・Spaceなしの `itsumoo` でpreeditが「いつもお」となり、生LEはtype0 SetData（ni15/ns3）／Showを通知。query23もvisible1で「いつもお世話になります。」を返した。現worker artifactで選択→候補全文と一致する正規COMMIT、二重選択拒否も確認。factory挙動は4runで再現。従来の複雑な学習対照なしで試せる陽性例が得られたが、実GUIの表示成功とはしない。
 - Ver20の期待文言とは不一致。全文読みの通常変換と正式確定を6回行っても、新プロセスでの「いつもお」の候補は「いつもお世話になります。」のまま。学習セッション内の短い候補・早い発火も観測されたが永続履歴との差は未特定。世代・辞書版・長期学習状態まで一般化しない。
 - 推測表示等は既定有効、駅名省入力データはOFFのまま。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持し、実ホーム・実ユーザー辞書は未使用。調査ログとprofileは管理外。進行中のlocal隔離GUI再現には、この決定論的な短い入力を使うよう連絡した。今回は文書だけをcommit／pushし、再ビルド不要。
+
+### 2026-10-27 校正支援「指摘する（強）」の応答調査
+
+- 利用者依頼の2例をDisassemblerが隔離した実LEで確認。設定の正確な保存値は `[入力・変換] 校正支援=する(強)`。純正schema／ラベルを照合し、既存GUI-roleのcodec Get／Save／finishで保存、Get応答・profile該当1行だけの差分・再起動後保持を確認。安全検査やallowlistは変更していない。製品既定値は `する`。
+- 正しいかなpreeditからSpaceちょうど1回で、「おめにかかっていただく」には「お会いいただく」、「せんせいにはいどくいただく」には「先生にお読みいただく」の訂正候補が返る。type0 SetData（ni15/ns3、s0=確定:、s1=NULL、s2=訂正全文）とShowが出て、現workerのquery23もvisible1で同文を取得。通常の番号付き候補一覧ページ通知はなくtotal0。preeditには「《謙譲語と尊敬語の混同》」等の指摘注釈が連結されSNAPSHOTに到達する。
+- 同時にtype4 SetData（ni15/ns2、解説表示ラベル）／Showと8f100002が発行されるが、現adapterは解説系を表示へ渡していない。現prediction cacheはs1ラベルを区別せず、訂正も省入力と同じ112 textへ投影する。この事実を校正支援完全対応の根拠にはせず、訂正候補の選択意味と長文解説の取得元は別途未確認とする。
+- 対照は `しない` で校正由来通知・注釈・query23候補が消失。既定 `する` と `する(強)` はこの2例では同じ結果で、強固有の効果は未確定。CLI合成キーと実LE／workerまでの検証であり、Fcitx実GUI・Wayland／XWaylandの窓表示は未確認。
+- 成果は管理外 `atok-proofreading-response-20261027-01/FINDINGS.md` と上書きしない別名ログ群。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持。実ホーム・ユーザー辞書へ接続せず、production実装変更なし。今回は調査記録のみcommit／pushし、再ビルドは不要。

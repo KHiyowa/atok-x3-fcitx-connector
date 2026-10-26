@@ -60,6 +60,7 @@ MCPの `web-and-file.search_web` で検索し、`fetch_page_contents` で一次�
 
 ## 最終検証結果（上記の途中記録より優先）
 
+- 2026-10-27校正支援の追加調査で、type0は省入力以外の訂正候補にも使われることを実測。`校正支援=する(強)` でSpace1回後に「お会いいただく」「先生にお読みいただく」の訂正通知がquery23まで届くが、ラベルは省入力のものと異なる（s1=NULL）。現cacheは両者を区別しない。解説系type4と8f100002は未対応で、実GUI表示・専用選択意味・長文解説は未確認。省入力の取得成功を校正支援の完全対応へ拡張しない。成果 `investigation/atok-proofreading-response-20261027-01/FINDINGS.md`。
 - 2026-10-27、学習不要の陽性例を取得: factoryのfresh実LEにSpaceなし `itsumoo` を入力し、preedit「いつもお」の時点でtype0 SetData／Showとquery23 visible1、「いつもお世話になります。」を4run再現。現worker artifactで選択の正規COMMIT一致と二重選択拒否も成功。Ver20の説明例「いつもお世話になっております」とは文言が異なる。期待文言を通常変換／確定で6回学習しても、新プロセスでは候補は前者のままだった。CLI試験であり実GUI表示は別途確認中。管理外 `investigation/atok-itsumoo-prediction-20261027-01/FINDINGS.md`。
 - 2026-10-26実機報告: 設定画面と保存データの保持・再表示は復旧したが、入力中の省入力候補は出ない。純正ATOKが動く比較実機はなく、陽性の読みは未確定。
 - 利用者提案の「駅名省入力データON＋なごや」をfresh storeで限定確認。native save／再起動後GetでONを確認しても、Space前の各prefixで生LE SetData／Showなし、query23もvisible0。既定の推測表示設定は有効。別の既知学習対照では7unit後にtype0通知・query23 visible1・選択の正規COMMIT一致が成功した。この条件の「なごや」は、候補表示の陽性試験に使えるとは確認できなかった。駅名省入力データ.darと通常変換辞書.dicは別で、後者は本試験OFF。fresh履歴・合成キー・CLI条件であり、純正実機の挙動や利用者のFE正常性を保証しない。成果は管理外 `investigation/atok-station-prediction-trigger-20261026-01/FINDINGS.md`。

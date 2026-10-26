@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- **校正支援の限定調査完了（2026-10-27、実装変更なし）**: 既存GUI-role設定経路で `[入力・変換] 校正支援=する(強)` を保存し再起動後も保持。Space1回で「おめにかかっていただく」→「お会いいただく」、「せんせいにはいどくいただく」→「先生にお読みいただく」のtype0訂正通知とquery23 visible1を実LEで確認。行内の校正注釈もSNAPSHOTに届く。解説系type4通知と8f100002も発行されるが未対応。現cacheはラベルを見ず省入力と訂正を区別しないため、両者の同一視を仕様として確定しない。既定「する」でも同結果、「しない」で消失。実GUI表示・長文解説取得・専用選択処理の検証は未完。管理外 `atok-proofreading-response-20261027-01/FINDINGS.md`。依頼は調査のみであり表示実装は追加しない。
 - **学習不要の予測陽性例を取得（2026-10-27）**: 利用者のVer20例をDisassemblerがfresh実LEで検証。既定設定のままSpaceなし `itsumoo` → preedit「いつもお」でtype0 SetData／Show、query23 visible1／text「いつもお世話になります。」を4run再現し、現worker artifactの選択→正規COMMIT一致も確認。Ver20の「いつもお世話になっております」と文言は異なる。管理外 `atok-itsumoo-prediction-20261027-01/FINDINGS.md`。進行中のlocal GUI隔離試験には複雑な学習手順でなくこのfixtureを使うよう連絡済み。CLI陽性であり実GUI表示成功はまだ未主張。新AGENTSで既存実装の経由パス調査もDisassembler担当になったためlocalにも境界を通知した。
 - 駅名ON＋「なごや」の限定調査完了: 管理外 `atok-station-prediction-trigger-20261026-01/FINDINGS.md`。native saveで駅名省入力データONと再起動後Get維持を確認したfresh storeでは、各prefixの生LE SetData／Showが0件、query23もvisible0。別の既知学習対照は7unit後にtype0通知→query23 visible1→選択の正規COMMIT一致が成功。この条件での「なごや」は生成前に止まっており、FE表示障害の陽性試験には使えない。ただし純正実機で必ず出ない、または利用者環境のFEに問題がないとは断定しない。省入力データ.dar ONと通常変換辞書.dic（本試験OFF）は別。合成キー・fresh履歴・CLI試験であり実GUI受入ではない。追加triggerや未対応type1対応を推測で足さない。
 - **最新訂正: 入力中の省入力候補は出ない**と利用者が追加報告。直前の「保持・再表示に問題なし」を変換前候補表示の成功に拡張しない。設定画面表示／保存データの保持・再表示と、入力途中の自動候補は別件。変換前候補表示は未解決として調査を再開する。既存electronic detail collectorにprediction専用診断はなく、GUI復旧ログだけでLE候補未生成／adapter拒否／FE抑止／UI非表示を区別できない。まず使用アプリと推測変換設定・候補が出ると分かっている入力かを確認する。辞書・学習履歴の削除や実機設定の勝手な変更は行わない。
