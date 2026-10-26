@@ -7366,3 +7366,4 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者は校正支援の解説文表示をいったん残件とし、進行中のlocal-coder0のパス調査を要約してDisassemblerへ引き継ぐよう指示。`docs/backlog.md` にPROOFREAD-001として記録し、今回の候補表示経路調査に解説表示の実装を追加しない。
 - local-coder0へ調査・実行・編集の継続停止と、安全な所有processの終了、既存証跡を保持した短い引継ぎ要約を依頼した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に到達点、実行環境／artifact、23／112と窓表示の事実、itsumoo試験の有無、unknown、再開手順を保存させ、受領後にDisassemblerへ引き継ぐ。既存実装の経由パス調査をDisassemblerへ委譲する最新AGENTS方針にも従う。
+- Disassembler新taskへ、確定済みのfactory itsumoo陽性、GUI表示は未検証、local担当範囲と既存ハーネスの概要を先に引き継いだ。local詳細要約は受領後追送する。並行作業は既存確定証跡とパス読取りに限定し、localの停止確認前には同じGUI実行物を再実行しない。新成果を別dir `atok-prediction-gui-path-disassembler-20261027-01/` に置き、production編集せず停止箇所と最小RED案を返すよう依頼した。

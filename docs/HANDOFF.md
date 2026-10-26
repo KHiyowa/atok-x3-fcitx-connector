@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- Disassembler新task `ses_e86dfc0ebffexrtGZDlax5kQet` を開始し、確定済みCLI陽性条件・GUI未検証の境界・localの担当範囲を先に要約して渡した。localの停止／詳細HANDOFF受領までは既存証跡の照合と経由パス調査のみを独立開始し、local実行物を再実行しない。localからの詳細要約は到着後追送する。新成果先 `atok-prediction-gui-path-disassembler-20261027-01/FINDINGS.md`。解説表示残件はscope外。
 - 利用者が校正支援の解説文表示を残件化し、local-coder0で進行中のパス調査を要約してDisassemblerへ引き継ぐよう明示指示。localへ調査停止・取得済み証跡／unknown／再開手順の短い要約を管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に保存して返すよう依頼した。要約受領後に新Disassemblerへ限定引継ぎする。解説表示は `docs/backlog.md` のPROOFREAD-001で管理し、候補表示経路の調査と混同しない。
 - **校正支援の限定調査完了（2026-10-27、実装変更なし）**: 既存GUI-role設定経路で `[入力・変換] 校正支援=する(強)` を保存し再起動後も保持。Space1回で「おめにかかっていただく」→「お会いいただく」、「せんせいにはいどくいただく」→「先生にお読みいただく」のtype0訂正通知とquery23 visible1を実LEで確認。行内の校正注釈もSNAPSHOTに届く。解説系type4通知と8f100002も発行されるが未対応。現cacheはラベルを見ず省入力と訂正を区別しないため、両者の同一視を仕様として確定しない。既定「する」でも同結果、「しない」で消失。実GUI表示・長文解説取得・専用選択処理の検証は未完。管理外 `atok-proofreading-response-20261027-01/FINDINGS.md`。依頼は調査のみであり表示実装は追加しない。
 - **学習不要の予測陽性例を取得（2026-10-27）**: 利用者のVer20例をDisassemblerがfresh実LEで検証。既定設定のままSpaceなし `itsumoo` → preedit「いつもお」でtype0 SetData／Show、query23 visible1／text「いつもお世話になります。」を4run再現し、現worker artifactの選択→正規COMMIT一致も確認。Ver20の「いつもお世話になっております」と文言は異なる。管理外 `atok-itsumoo-prediction-20261027-01/FINDINGS.md`。進行中のlocal GUI隔離試験には複雑な学習手順でなくこのfixtureを使うよう連絡済み。CLI陽性であり実GUI表示成功はまだ未主張。新AGENTSで既存実装の経由パス調査もDisassembler担当になったためlocalにも境界を通知した。
