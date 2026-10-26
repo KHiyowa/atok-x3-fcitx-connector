@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- 最新reportをfetch: remote HEAD `f7508bc`、`20261026T071847Z-6faed1d5`（採取checkout `4324e4e`、136行、journal終了0）。report側sourceにはaux_failure診断とcollector分類が含まれるが、ログにaux_failureは0件、settings gui_openは1件。source更新を実行中worker更新の証明にはせず、診断0件を成功とも扱わない。次は利用者にworker再ビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を確認する。reportはmergeせず、remoteの履歴更新のみ受け入れた。
 - 固定reason診断はcloud引継ぎ後に完成、親独立検証済み: Python **248件・2skip・22.332秒**、readonly runner **C32 22本**、abbrev／readonly scopeのC32 ASan・UBSan・LSan、通常worker buildが成功。新worker＋実LE fresh-storeのbulk31／保存／OFF／削除／3worker世代／Getのprofile不変／無関係設定保持もPASS。診断版worker SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。実機code5の具体分岐は未確定のままで、修正完了ではない。次は利用者側で新workerを再ビルド・導入してFcitxを再起動後、設定を1回開いて既存collectorで採取する。LEstore再作成不要。診断はATOK_IPC_DIAG不要で固定reasonのみ、旧workerのままでは出ない。
 - local-coder0はcontext上限（278875 > 262144）で停止、部分変更は保持した。新cloud-coders session `ses_e88fa8f18fferhKonj9J37xBSV` へ同じREDと残差分を引継ぎ、未完の宣言順・診断分類等を仕上げさせる。親Python全体は既存部分collectorで **248件・2skip・21.604秒GREEN**。C32／通常worker／native受入は仕上げ後の独立検証待ち。根因修正が完了したとは主張しない。
 - 利用者が修正着手を承認。親は原因判別のREDを追加: worker enginefailureの固定reasonのみを常時1行で出し、collectorはallowlistの分類以外を保存しない。C32の相関不良／取得失敗／不正保存値／unsafe profileとreadonly cleanup拒否、Python投影でRED確認。local-coder0はping→pong後、この診断追加のRED→GREENのみ委譲中。根因修正や空応答fallbackはまだ行わない。実機code5の具体分岐は現情報では未確定であり、診断追加を修正完了と扱わない。

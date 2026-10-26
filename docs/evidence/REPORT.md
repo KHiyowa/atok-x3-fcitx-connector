@@ -7282,3 +7282,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親Python全体も完成後に **248件・2skip・22.332秒PASS**（`python-green.log`）。先行して関連Fcitx Debug 122/122も成功済み。新workerの通常build成功（`worker-build.log`）、SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。ログ・buildは管理外 `atok-aux-failure-parent-20261026-01/`。
 - 新workerで既存CLI受入を別fresh storeへ再実行し、省入力bulk31／ラベル付き保存／OFF／明示削除／3worker世代／Get前後profile bytes不変／無関係設定保持をPASS。network none、製品とruntime overlay RO、UID1000・合成passwd・private socketの既存方針を維持。証跡は管理外 `atok-aux-failure-parent-native-green-20261026-01/`、正常経路のworkerログにaux_failureなし。実機GUI成功や実機code5の根因解消とは扱わない。
 - 継続承認に従い診断・RED・手順・記録をcommit／通常pushする。実機ではこのworkerへの再ビルド・導入とFcitx再起動が必要で、collectorだけ更新しても新reasonは出ない。LEstoreの再作成・辞書消去・権限変更は不要。利用者が設定を1回開いた後、既存since採取で固定reasonを確認してから最小根因修正へ進む。
+
+### 2026-10-26 診断版push後の最新実機reportをfetch
+
+- report branch HEAD `f7508bc`、最新 `20261026T071847Z-6faed1d5` を確認。採取checkoutは `4324e4e`、journal終了0、sanitized136行。remoteでは履歴更新がありfetchはforced update表示だったが、親はmerge／force-push／既存変更破棄をしていない。
+- report側sourceには新workerのaux_failure出力とcollector allowlistが含まれることを確認した。一方、当該diagnosticsにはaux_failureが0件、settings gui_openが1件、gui_launch分類も0件。GUI表示成功や実行中workerのrevisionは証明しない。新workerのビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を利用者へ確認し、0件から過去のcode5が解消したとは推測しない。今回も実機変更はせず、観測記録のみcommit／通常pushする。
