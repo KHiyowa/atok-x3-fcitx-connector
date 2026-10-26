@@ -7361,3 +7361,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 同時にtype4 SetData（ni15/ns2、解説表示ラベル）／Showと8f100002が発行されるが、現adapterは解説系を表示へ渡していない。現prediction cacheはs1ラベルを区別せず、訂正も省入力と同じ112 textへ投影する。この事実を校正支援完全対応の根拠にはせず、訂正候補の選択意味と長文解説の取得元は別途未確認とする。
 - 対照は `しない` で校正由来通知・注釈・query23候補が消失。既定 `する` と `する(強)` はこの2例では同じ結果で、強固有の効果は未確定。CLI合成キーと実LE／workerまでの検証であり、Fcitx実GUI・Wayland／XWaylandの窓表示は未確認。
 - 成果は管理外 `atok-proofreading-response-20261027-01/FINDINGS.md` と上書きしない別名ログ群。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持。実ホーム・ユーザー辞書へ接続せず、production実装変更なし。今回は調査記録のみcommit／pushし、再ビルドは不要。
+
+### 2026-10-27 解説表示の残件化とGUI候補調査の担当切替
+
+- 利用者は校正支援の解説文表示をいったん残件とし、進行中のlocal-coder0のパス調査を要約してDisassemblerへ引き継ぐよう指示。`docs/backlog.md` にPROOFREAD-001として記録し、今回の候補表示経路調査に解説表示の実装を追加しない。
+- local-coder0へ調査・実行・編集の継続停止と、安全な所有processの終了、既存証跡を保持した短い引継ぎ要約を依頼した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に到達点、実行環境／artifact、23／112と窓表示の事実、itsumoo試験の有無、unknown、再開手順を保存させ、受領後にDisassemblerへ引き継ぐ。既存実装の経由パス調査をDisassemblerへ委譲する最新AGENTS方針にも従う。
