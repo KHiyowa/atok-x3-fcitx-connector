@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- Disassembler表示経路結果を受領: 既存artifact＋隔離GTK2 XIM／classicuiでitsumoo→候補1件→IsViewable→3.5秒保持→クリックの正規COMMIT・二重クリック拒否まで成功。計装workerの別runではLE通知あり／最終KEY後query23なしの陰性があり、busy gateの取得機会損失を候補原因として報告。親の最初のunit RED（KEYを2.3秒遅延してheartbeat queueを想定）は23がSTATEより先に出て想定を満たさず、原因実証のREDとはまだ扱えない。Disassemblerへ実際のqueued要求と決定的再現手順の限定再確認を依頼し、修正の前に再現条件を固める。親は既存GUI trace再演も開始。Disassemblerは空いたため、別fresh taskで校正解説取得経路調査も開始済み（同じ担当へRED条件の短い確認を追加依頼）。production未変更。
 - **local停止・詳細引継ぎ完了**: `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` を受領しDisassemblerへ追送。localはコード読取り・証跡復元・既存ハーネス再利用設計・readonly InputPanel observer source準備までで、**GUI docker runは未実施**。所有process／container残存なし。よってGUI陽性／陰性はまだ確認されておらず、Disassemblerが実GTK2 XIMでitsumoo入力→23／112→候補窓Mapの段階実測を続ける。artifactのstrings確認は機能入りの参考であり、最新sourceと厳密revision一致の証明ではない点も伝えた。
 - **最新の実装・次調査承認（2026-10-27）**: 利用者が「表示経路の不具合が分かったら修正実装してコミット」「Disassemblerが空いたら校正支援の解説文表示取得経路を調べる」と指示。表示経路の原因判明後、親RED→coder実装→親独立検証→commit／通常pushへ進む。Disassembler現taskには原因・最小RED案を優先して返すよう通知済み。完了後に新taskで校正解説取得経路を調査させる（同時Disassemblerは1つ）。既存候補補助ウィンドウの再利用を基本案とするが、取得／更新／非表示契機・入力状態不変を調査し、既存ロジックを無検証で流用しない。解説表示の実装は取得調査と分ける。
 - Disassembler新task `ses_e86dfc0ebffexrtGZDlax5kQet` を開始し、確定済みCLI陽性条件・GUI未検証の境界・localの担当範囲を先に要約して渡した。localの停止／詳細HANDOFF受領までは既存証跡の照合と経由パス調査のみを独立開始し、local実行物を再実行しない。localからの詳細要約は到着後追送する。新成果先 `atok-prediction-gui-path-disassembler-20261027-01/FINDINGS.md`。解説表示残件はscope外。

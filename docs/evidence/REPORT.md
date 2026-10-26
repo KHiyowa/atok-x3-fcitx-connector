@@ -7373,3 +7373,11 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者が、表示経路の不具合が分かったら修正実装してcommitするよう明示承認。既存の通常push承認と合わせ、原因とREDが確定した範囲をcoderへ委譲し、独立検証後にcommit／pushする。Disassemblerにはproduction編集せず原因・根拠・最小RED案を返すよう通知した。原因未知のまま安全条件を緩める対応はしない。
 - Disassemblerが空いたら、校正支援の解説文取得経路を別の新taskで調べる指示も受領。現表示経路調査と混ぜず、Disassemblerの同時実行1つを維持する。表示側は利用者提案の既存候補補助ウィンドウ再利用を基本案とする。取得方法・訂正候補との関連付け・更新／消去契機・入力状態保持を先に調べ、既存ロジック再利用の可否はその証拠と分けて判断する。`PROOFREAD-001` を調査待ちへ更新した。
 - local停止の詳細要約を受領し、新Disassemblerへ追送した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に再開手順とunknownあり。localの到達点はコード読取り／証跡復元、既存GUIハーネス差替え設計、readonly InputPanel observer source準備までで、GUI docker runは未実施。所有process／containerは残っていない。Disassemblerへ実行競合懸念の解消と、GUIのKEY到達・query23／112・候補窓Mapはいずれも未実測と明示した。artifactのstringsで機能入りを確認したことを、厳密なbuild revision一致とは扱わない。
+
+### 2026-10-27 隔離GUI陽性と取得機会損失の再現条件を確認中
+
+- Disassembler成果 `atok-prediction-gui-path-disassembler-20261027-01/FINDINGS.md` を受領。既存artifact worker／addonと実GTK2 XIM・classicui・Xvfbで `itsumoo` のquery23／112 visible1、InputPanel候補1件、候補窓IsViewable、3.5秒保持中の再queryなし、クリックの正規COMMITとentry更新・二重クリック拒否・Esc非表示まで確認。これは隔離XIMのGUI受入であり実native Waylandは未確認。
+- 計装workerの2runではLE通知ありにもかかわらず最終KEY後のquery23がない陰性があり、Disassemblerはbusy gateによる取得機会損失と再試行欠如を指摘した。親は決定的REDを作る前にこの因果を実証する。初回unit harnessはKEYを2.3秒遅延しheartbeat queueを想定したが、実際はquery23がSTATEより先に到着したため、想定queueが作れていない。assert失敗を製品不具合のREDとは扱わない。
+- 初回Dockerは `/tmp/opencode` 未作成でmkdtemp失敗。作成した別実行 `red-test-02.log` で上記のテスト前提不成立を確認。ログを上書きせず管理外 `atok-prediction-queue-parent-20261027-01/` に保持し、Disassemblerへ実際のqueued要求と最小test操作の限定再確認を依頼した。親は既存trace GUIの独立再演も開始。production実装は未変更。
+- 表示経路task完了でDisassemblerが空いたため、ユーザー承認に従い新taskで校正解説文の取得・更新／消去契機を調査開始。成果先は別管理外 `atok-proofreading-explanation-route-20261027-01/`。表示実装はまだ追加しない。
+- 親の独立trace GUI再演 `parent-trace-red-01` はrc0で、23が7本、最後の112 visible1を取得する陽性だった。計装workerだけで必ず陰性になるわけではなく、前runとのtiming差または別条件の確認が必要。unitの前提不成立と合わせてDisassemblerへ追送し、busy skipの実証と決定的な最小注入手順を求めた。修正を急いで原因を断定しない。親作成の一時workroot `parent-trace-red-01-998cb094`（約1.9GiB）は、外部成果dirとsummaryを保持したうえで正確な当該pathだけ削除して整理した。
