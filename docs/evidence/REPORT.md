@@ -7381,3 +7381,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 初回Dockerは `/tmp/opencode` 未作成でmkdtemp失敗。作成した別実行 `red-test-02.log` で上記のテスト前提不成立を確認。ログを上書きせず管理外 `atok-prediction-queue-parent-20261027-01/` に保持し、Disassemblerへ実際のqueued要求と最小test操作の限定再確認を依頼した。親は既存trace GUIの独立再演も開始。production実装は未変更。
 - 表示経路task完了でDisassemblerが空いたため、ユーザー承認に従い新taskで校正解説文の取得・更新／消去契機を調査開始。成果先は別管理外 `atok-proofreading-explanation-route-20261027-01/`。表示実装はまだ追加しない。
 - 親の独立trace GUI再演 `parent-trace-red-01` はrc0で、23が7本、最後の112 visible1を取得する陽性だった。計装workerだけで必ず陰性になるわけではなく、前runとのtiming差または別条件の確認が必要。unitの前提不成立と合わせてDisassemblerへ追送し、busy skipの実証と決定的な最小注入手順を求めた。修正を急いで原因を断定しない。親作成の一時workroot `parent-trace-red-01-998cb094`（約1.9GiB）は、外部成果dirとsummaryを保持したうえで正確な当該pathだけ削除して整理した。
+
+### 2026-10-27 取得漏れの原因説明訂正と校正解説取得の限定結果
+
+- Disassemblerの `QUEUED-RED.md` で、通常heartbeatはbusy中にSTATEをenqueueしないと確定。前GUI陰性でのSTATE占有は約125ms観測fork変更由来で、通常版の同条件の不具合根拠にはならない。当初の「定期STATE要求と競合して候補を失う」という説明を訂正する。KEY overlap自体も、最終KEY後に最新snapshotのqueryが出れば正常。古いA世代のqueryをB完了後に要求するテストや、serial clientでA DONEをBのwire観測まで待つdeadlockになるテストを採用しない。
+- 親は前提不成立の未commit --queued-heartbeatテストとCMake登録について、自身の追加だけをpatchで撤回した。管理外の失敗ログ・buildは保持。通常HEADの不具合が存在するかを新しいDisassemblerへ限定再確認し、安全gateを緩める実装や根拠のない再試行を避ける。実機の主因は未確定のまま。
+- 校正解説の取得調査 `atok-proofreading-explanation-route-20261027-01/FINDINGS.md` を受領。Space後にSTATEを16回／約4秒観察してもtype4の見出しと空欄だけで追加本文pushなし。長文解説は製品内に存在するが、純正の全文窓は0x87 ExplainView系で、consumer操作なしの今回試験ではwire未観測。8f100002は入力状態変更であり、本文やhandleと解釈しない。type4のShow／Hide等の契機と、省入力・訂正をs1ラベルで区別できる点は確認した。
+- 解説の長文本文は未取得で、現段階のcache化だけでは表示機能を完成できない。既存補助窓の再利用方針は維持するが、本文取得と純正操作の確認が先。任意AUX操作を推測投入せず、見出しだけを本文として表示しない。production変更なし、管理外証跡をGitにコピーせず、文書のみcommit／pushする。
