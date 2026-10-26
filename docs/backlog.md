@@ -8,6 +8,7 @@
 - **再開時**: 既存の訂正・変換・確定を壊さず解説文を取得できる経路をDisassemblerで限定確認し、親REDとcoder実装を経て実GUIで検証する。任意AUX操作の開放や表示文字列の直接確定で代用しない。
 - **表示の基本案**: 既存の候補補助ウィンドウを再利用する。解説の取得元と関連付け、更新・消去条件を先に確認し、再利用可能な範囲と不足を調査結果で区別する。
 - **取得調査の到達点（2026-10-27）**: 受動type4通知には見出しと空欄しかなく、長文本文は未取得。純正の全文表示は0x87 ExplainView系で、consumer操作の実wire形状は未観測。8f100002は入力状態変更通知で本文handleではない。見出しだけを本文として表示せず、純正の解説表示操作と本文応答の取得を次の限定調査とする。管理外 `investigation/atok-proofreading-explanation-route-20261027-01/FINDINGS.md`。
+- **追加調査の安全上のblocker**: 純正consumer／LE両端の静的照合で得たクリック相当イベントをfresh CLIで試しても、0x87本文ではなく訂正文COMMITが返り、preedit消去・履歴更新を伴った。受動の本文取得APIには流用しない。0x87本文の静的形式は確認できたが、解説を有効化する内部条件と純正full-stack実クリックの対応は未確認。広範解析は停止し、再開時はこの2点のどちらかに限定する。管理外 `investigation/atok-proofreading-native-explain-action-20261027-01/FINDINGS.md`。
 - **参照**: `docs/evidence/REPORT.md` の「2026-10-27 校正支援『指摘する（強）』の応答調査」、管理外 `investigation/atok-proofreading-response-20261027-01/FINDINGS.md`。
 
 ## DETAIL-001: 候補一覧表示前の同音語用例

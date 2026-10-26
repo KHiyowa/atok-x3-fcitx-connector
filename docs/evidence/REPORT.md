@@ -7388,3 +7388,16 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親は前提不成立の未commit --queued-heartbeatテストとCMake登録について、自身の追加だけをpatchで撤回した。管理外の失敗ログ・buildは保持。通常HEADの不具合が存在するかを新しいDisassemblerへ限定再確認し、安全gateを緩める実装や根拠のない再試行を避ける。実機の主因は未確定のまま。
 - 校正解説の取得調査 `atok-proofreading-explanation-route-20261027-01/FINDINGS.md` を受領。Space後にSTATEを16回／約4秒観察してもtype4の見出しと空欄だけで追加本文pushなし。長文解説は製品内に存在するが、純正の全文窓は0x87 ExplainView系で、consumer操作なしの今回試験ではwire未観測。8f100002は入力状態変更であり、本文やhandleと解釈しない。type4のShow／Hide等の契機と、省入力・訂正をs1ラベルで区別できる点は確認した。
 - 解説の長文本文は未取得で、現段階のcache化だけでは表示機能を完成できない。既存補助窓の再利用方針は維持するが、本文取得と純正操作の確認が先。任意AUX操作を推測投入せず、見出しだけを本文として表示しない。production変更なし、管理外証跡をGitにコピーせず、文書のみcommit／pushする。
+
+### 2026-10-27 通常版のlocal release待ちによる候補取得欠落をRED実証
+
+- Disassemblerの最終成果 `atok-prediction-production-path-review-20261027-01/FINDINGS.md` を受領。最初の完了通知には結論・fileがなかったため、追加調査を広げず報告を仕上げるよう依頼して受領した。通常版でも最終press KEYのDone時にwire不可視のlocal release/passthrough workがqueueに残ると、busy guardがqueryを見送り、そのlocal workがdrainした後に再開機会がないことを特定。serialで次KEYを待つ旧案はdeadlock、途中KEY overlapだけは最終KEYで回復するため欠落証明にならないと確認した。
+- 親は既存prediction engine試験に、同じevent loop callbackでpress A／release Aを注入する `--release-pending` を追加。MockはKEYへ通常応答し、最後の最新snapshotで候補表示・未選択・表示だけではcommitしない・一度の正規選択確定を期待する。Docker build成功後 **0.66秒で候補なしのassert失敗**を確認（`release-red-test.log`、CTest exit8）。人工heartbeat変更・古い世代の再query・無条件visible0 retryを要求しないREDである。
+- 失焦／deactivate直後は保留queryを出さずpanelも作らない `--release-cancel` と、release系でqueryは1回だけという追加安全規格も作成。local-coder0へping→pong後、最新有効世代のquery機会をlocal drain後に一度だけ回復させる最小実装を委譲した。親tests／CMake期待は緩めず、既存snapshot／epoch／session／focus／revision・one-shot選択・heartbeat中広告不更新を維持する。実機の不表示主因と同一かは未確認であり、修正完了や実機復旧はまだ主張しない。
+- Disassemblerが空いたため、校正解説の次段を別fresh taskへ委譲。純正consumerの「解説表示」操作から固定LEイベントと0x87本文応答だけを狭く調べる。成果先 `atok-proofreading-native-explain-action-20261027-01/`。見出しだけの通知を長文本文と誤認せず、純正操作の根拠なしにイベントを合成投入しない。
+
+### 2026-10-27 校正解説のクリック経路と確定副作用
+
+- `atok-proofreading-native-explain-action-20261027-01/FINDINGS.md` を受領。純正consumerのクリックからLEイベントへの静的形状を両端照合し、0x87 ExplainViewの本文応答形式も確認した。ただしfresh CLIで同形状の操作を照合しても、0x87本文は一度も返らず、訂正候補の正規COMMITとhide群が返った。
+- この操作は受動取得でなく、preedit消去と履歴更新を伴う。profileは不変だが入力の副作用があるため、本文取得の新固定IPCや自動操作として流用しない。見出しだけのcacheを本文対応完了とも扱わない。解説を有効化する内部条件と、純正full-stackの実クリックとの対応が未確認。内部条件の追及は広範逆解析となるため停止した。
+- 成果は管理外のみ、production実装変更なし。Docker network none／製品・runtime RO／fresh store／UID・peer検査を維持し、実ホームには接続しない。PROOFREAD-001へblockerを追記し、再開時は内部条件の限定解析または純正full-stack実操作の観測のどちらかを明示する。予測のlocal-release欠落修正は別taskのcoderが継続中。
