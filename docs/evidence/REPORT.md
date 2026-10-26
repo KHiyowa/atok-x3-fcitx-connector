@@ -7346,3 +7346,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 成果 `atok-station-prediction-trigger-20261026-01/FINDINGS.md`。native GUI roleの既存codec7 saveで駅名省入力データをONにし、GetのON正準応答とworker再起動後保持、変更が該当slotだけであることを確認。既定の省入力候補追加／推測表示は有効。合成 `nagoya` の全prefixでは生LEのSetData／Showが0件で、query23は成功するがvisible0。実worker artifactでも同様だった。履歴を伴う別の既知対照では7unit後にtype0 SetData／Show→query23 visible1→選択のLE正規COMMIT一致が成功し、観測経路の陽性を確認した。
 - この試験条件の「なごや」はLEが候補を通知しておらず、FE表示障害を判定する陽性入力として使えるとは確認できない。駅名省入力データ.darの寄与も観測範囲では未証明。通常変換の駅名辞書.dicは別で本試験OFF、履歴はfresh、キーは合成、設定は純正ダイアログでなく既存codec saveを使用。純正実機の同条件の挙動や利用者環境のFE正常性を保証しない。追加trigger・type1対応・任意AUX拡張を導入する根拠とはしない。
 - network none、製品／runtime RO、fresh tmpfs store、UID1000とpasswd／peer検査を維持。実ホーム・実ユーザー辞書・実GUIには接続せず、probe／生profile／ログは管理外に保持。今回は文書のみcommit／pushし、利用者へ再ビルドや実機ストア初期化を求めない。
+
+### 2026-10-27 「いつもお」で学習不要の予測陽性例を確認
+
+- 利用者がATOK Ver20（2007）の機能一覧の「いつもお」→「いつもお世話になっております」を提示。DisassemblerへLinux X3のfresh実LEで未学習／学習後を分けた限定試験を委譲した。成果 `atok-itsumoo-prediction-20261027-01/FINDINGS.md`。
+- 既定データ・未学習・Spaceなしの `itsumoo` でpreeditが「いつもお」となり、生LEはtype0 SetData（ni15/ns3）／Showを通知。query23もvisible1で「いつもお世話になります。」を返した。現worker artifactで選択→候補全文と一致する正規COMMIT、二重選択拒否も確認。factory挙動は4runで再現。従来の複雑な学習対照なしで試せる陽性例が得られたが、実GUIの表示成功とはしない。
+- Ver20の期待文言とは不一致。全文読みの通常変換と正式確定を6回行っても、新プロセスでの「いつもお」の候補は「いつもお世話になります。」のまま。学習セッション内の短い候補・早い発火も観測されたが永続履歴との差は未特定。世代・辞書版・長期学習状態まで一般化しない。
+- 推測表示等は既定有効、駅名省入力データはOFFのまま。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持し、実ホーム・実ユーザー辞書は未使用。調査ログとprofileは管理外。進行中のlocal隔離GUI再現には、この決定論的な短い入力を使うよう連絡した。今回は文書だけをcommit／pushし、再ビルド不要。
