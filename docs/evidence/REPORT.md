@@ -7287,3 +7287,5 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - report branch HEAD `f7508bc`、最新 `20261026T071847Z-6faed1d5` を確認。採取checkoutは `4324e4e`、journal終了0、sanitized136行。remoteでは履歴更新がありfetchはforced update表示だったが、親はmerge／force-push／既存変更破棄をしていない。
 - report側sourceには新workerのaux_failure出力とcollector allowlistが含まれることを確認した。一方、当該diagnosticsにはaux_failureが0件、settings gui_openが1件、gui_launch分類も0件。GUI表示成功や実行中workerのrevisionは証明しない。新workerのビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を利用者へ確認し、0件から過去のcode5が解消したとは推測しない。今回も実機変更はせず、観測記録のみcommit／通常pushする。
+
+- 続くfetchでreport HEAD `3eccb8a`、`20261026T072124Z-db6b3a05`（checkout `d65d6aa`、149行、journal終了0）を確認。aux_failureは引き続き0件。gui_openの1行は前レポートと同じgeneration3/epoch2で、追加末尾はanchor/lifecycleのみ。採取の追加は確認できるが、新たな設定起動試行やworker更新をこの差分から証明できない。更新後の設定起動操作の有無と再ビルド・導入・再起動の実施状況を確認する。表示成功／根因解消は主張しない。
