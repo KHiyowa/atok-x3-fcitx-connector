@@ -25,29 +25,15 @@ typedef struct {
     uint64_t homonym_revision;
     atok_text homonym_words[9], homonym_notes[9];
     atok_text preedit;
-    /* Abbreviation prediction (byway) window type 0, bounded candidate set
-     * (schema 2). prediction_visible is false until a 0x8a100001 Show(type=0)
-     * arrives after the latest SetData; Hide(type=0), focus loss, preedit
-     * change/done and commit revoke it. prediction_revision only increases and
-     * never wraps to zero, so zero can mean "unseen" to consumers. A new
-     * SetData replaces the whole previous set (no accumulation of successive
-     * single-candidate pushes). prediction_count is 0..8 and every candidate
-     * is owned and UTF-16 bounded to 32768 units; when prediction_count is 0
-     * all texts are empty. The optional labels (SetData s0/s1) are owned and
-     * never treated as candidate text. prediction_labelN_present distinguishes
-     * an absent slot (zeroed IMText, e.g. the proofreading-correction variant
-     * has no s1) from a present but empty label; malformed/NUL/unpaired-
-     * surrogate labels are rejected before this cache is updated.
-     * prediction_cursor is the raw SetData i6 value (0..count) and
-     * prediction_has_correct is the raw i7 bit. */
+    /* Abbreviation prediction (byway) window type 0, single candidate only.
+     * prediction_visible is false until a 0x8a100001 Show(type=0) arrives after
+     * the latest SetData; Hide(type=0), focus loss, preedit change/done and
+     * commit revoke it. prediction_revision only increases and never wraps to
+     * zero, so zero can mean "unseen" to consumers. prediction_text is owned;
+     * labels (SetData s0/s1) are never treated as candidate text. */
     int prediction_visible;
     uint64_t prediction_revision;
-    int prediction_count;
-    atok_text prediction_candidates[8];
-    int prediction_cursor;
-    uint32_t prediction_has_correct;
-    int prediction_label0_present, prediction_label1_present;
-    atok_text prediction_label0, prediction_label1;
+    atok_text prediction_text;
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
     /* electronic_enabled is the effective, display-safe flag. The raw LE flag
      * is kept separately (including for structurally incomplete slots) so the

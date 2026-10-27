@@ -2358,57 +2358,24 @@ static int search_request_parse(const unsigned char *p,uint32_t n,uint32_t *ordi
 }
 static int prediction_displayable(const atok_adapter *a)
 {
-    if (!(a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
-          a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&
-          a->preedit.length>0 && a->prediction_visible &&
-          a->prediction_revision!=0 &&
-          a->prediction_count>=1 && a->prediction_count<=8)) return 0;
-    for (int i=0;i<a->prediction_count;++i)
-        if (a->prediction_candidates[i].length<1 ||
-            a->prediction_candidates[i].length>32768 ||
-            !a->prediction_candidates[i].data) return 0;
-    return 1;
+    return a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
+        a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&
+        a->preedit.length>0 && a->prediction_visible &&
+        a->prediction_revision!=0 && a->prediction_text.length>0 &&
+        a->prediction_text.data!=NULL;
 }
 static int prediction_reply(host_session *s)
 {
-    /* Schema 2 bounded prediction reply: schema=2, revision hi/lo, visible,
-       count (0 hidden / 1..8 shown), cursor (raw i6, 0..count), raw
-       has-correct bit, label presence flags (bit0=s0, bit1=s1; a present but
-       empty label differs from an absent slot), then exactly count candidate
-       texts (all empty when hidden). The frame stays below WIRE_MAX because
-       count is capped at 8 and each text at 32768 UTF-16 units; an oversized
-       reply means a broken adapter. */
     atok_adapter *a=&s->ui;
     int visible=prediction_displayable(a);
-    const int count=visible?a->prediction_count:0;
-    const size_t label0_units=visible?a->prediction_label0.length:0;
-    const size_t label1_units=visible?a->prediction_label1.length:0;
-    const uint32_t label_flags=visible?
-        ((a->prediction_label0_present?1u:0u)|(a->prediction_label1_present?2u:0u)):0u;
-    if (label0_units>32768 || label1_units>32768 ||
-        (label0_units && !a->prediction_label0.data) ||
-        (label1_units && !a->prediction_label1.data)) return -1;
-    size_t n=32; /* eight schema/header u32 fields */
-    n+=4+2*label0_units;
-    n+=4+2*label1_units;
-    for (int i=0;i<count;++i) {
-        if (a->prediction_candidates[i].length>32768||!a->prediction_candidates[i].data) return -1;
-        n+=4+2*a->prediction_candidates[i].length;
-    }
-    if (n>WIRE_MAX-16) return -1;
+    size_t units=visible?a->prediction_text.length:0;
+    if(units>(WIRE_MAX-32)/2) return -1;
+    size_t n=16+4+units*2;
     unsigned char *p=malloc(n);
     if(!p)return -1;
-    wire_put(p,2); wire_put(p+4,visible?(uint32_t)(a->prediction_revision>>32):0);
+    wire_put(p,1); wire_put(p+4,visible?(uint32_t)(a->prediction_revision>>32):0);
     wire_put(p+8,visible?(uint32_t)a->prediction_revision:0); wire_put(p+12,visible?1:0);
-    wire_put(p+16,(uint32_t)count);
-    wire_put(p+20,visible?(uint32_t)a->prediction_cursor:0);
-    wire_put(p+24,visible?a->prediction_has_correct:(uint32_t)0);
-    wire_put(p+28,label_flags);
-    size_t off=32;
-    off+=put_text(p+off,visible?a->prediction_label0.data:NULL,label0_units);
-    off+=put_text(p+off,visible?a->prediction_label1.data:NULL,label1_units);
-    for (int i=0;i<count;++i)
-        off+=put_text(p+off,a->prediction_candidates[i].data,a->prediction_candidates[i].length);
+    size_t off=16; off+=put_text(p+off,visible?a->prediction_text.data:NULL,units);
     send_message(W_PREDICTION_REPLY,s->id,p,(uint32_t)off); free(p);
     s->prediction_advertised=visible; s->prediction_consumed=0;
     s->prediction_advertised_revision=visible?a->prediction_revision:0;
@@ -2506,33 +2473,21 @@ static int dispatch(const wire_message *m)
         else { if(!prediction_displayable(&s->ui)){s->prediction_advertised=0;s->prediction_consumed=0;}
             if(prediction_reply(s)<0)err=E_ENGINE; }
         break;
-    case W_SELECT_PREDICTION: {
-        /* Schema 2: schema=2, revision hi/lo, 0-based selection index. Only
-           schema 1 is explicitly rejected (old FE); no silent fallback. The
-           index is checked against the advertised count before the native
-           LE call because the LE commits the current cursor even for an
-           out-of-range event. All existing safety gates (advertised, single
-           consumption, revision, input-snapshot hash, role) run before the
-           LE call. Success requires exactly one genuine LE COMMIT equal to
-           the selected candidate; the FE never commits the string itself. */
-        if(n!=16||wire_u32(p)!=2) err=E_REQUEST;
+    case W_SELECT_PREDICTION:
+        if(n!=12||wire_u32(p)!=1) err=E_REQUEST;
         else {
             uint64_t revision=((uint64_t)wire_u32(p+4)<<32)|wire_u32(p+8);
-            uint32_t index=wire_u32(p+12);
             int valid=s->prediction_advertised&&!s->prediction_consumed&&revision!=0&&
                 revision==s->prediction_advertised_revision&&revision==s->ui.prediction_revision&&
                 prediction_displayable(&s->ui)&&detail_state_hash(&s->ui)==s->prediction_state_hash;
             s->prediction_consumed=1; s->prediction_advertised=0;
             if(!valid) { err=E_STATE; break; }
-            if(index>=(uint32_t)s->ui.prediction_count||
-               s->ui.prediction_candidates[index].length>32768||!s->ui.prediction_candidates[index].data) {
-                err=E_STATE; break;
-            }
-            prediction_select_expected_length=s->ui.prediction_candidates[index].length;
-            memcpy(prediction_select_expected,s->ui.prediction_candidates[index].data,prediction_select_expected_length*sizeof(UTFCHAR));
+            if(s->ui.prediction_text.length>32768||!s->ui.prediction_text.data) {err=E_ENGINE;break;}
+            prediction_select_expected_length=s->ui.prediction_text.length;
+            memcpy(prediction_select_expected,s->ui.prediction_text.data,prediction_select_expected_length*sizeof(UTFCHAR));
             prediction_select_commit_length=0;prediction_select_output_bad=0;
             prediction_select_session=s->id;prediction_select_in_progress=1;
-            int select_rc=host_prediction_select(s->id,index+1);
+            int select_rc=host_prediction_select(s->id);
             prediction_select_in_progress=0;
             if(select_rc<0||prediction_select_output_bad||prediction_select_commit_length!=prediction_select_expected_length) {
                 atok_adapter_clear_prediction(&s->ui);err=E_ENGINE;break;
@@ -2543,7 +2498,6 @@ static int dispatch(const wire_message *m)
             prediction_select_expected_length=prediction_select_commit_length=0;
         }
         break;
-    }
     case W_GET_DETAIL:
         if (n!=4 || (wire_u32(p)!=1 && wire_u32(p)!=2)) err=E_REQUEST;
         else if ((wire_u32(p)==1 ? detail_reply(s) : detail_group_reply(s))<0) err=E_ENGINE;

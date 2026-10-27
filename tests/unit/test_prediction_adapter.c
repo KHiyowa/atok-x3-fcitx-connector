@@ -29,9 +29,7 @@ static void single(atok_adapter *a)
     int v[]={15,3,(int)0x8a100003u,0,0,1,0,0,60,158,-1,0,1000,0,0};
     assert(message(a,v,15,s,3)==1);
     candidate[0]='x';
-    assert(a->prediction_count==1 && a->prediction_candidates[0].length==2 && a->prediction_candidates[0].data[0]==0x6f22);
-    assert(a->prediction_label0_present==1 && a->prediction_label1_present==1);
-    assert(a->prediction_label0.length==1 && a->prediction_label1.length==1);
+    assert(a->prediction_text.length==2 && a->prediction_text.data[0]==0x6f22);
     assert(!a->prediction_visible); /* SetData is not Show. */
     int show[]={5,0,(int)0x8a100001u,0,0};
     assert(message(a,show,5,NULL,0)==1 && a->prediction_visible);
@@ -55,96 +53,58 @@ int main(void)
     atok_adapter a,b; atok_adapter_init(&a,output,NULL); atok_adapter_init(&b,output,NULL);
     atok_adapter_focus(&a,1); atok_adapter_focus(&b,1); compose(&a); compose(&b);
     single(&a);
-    assert(!b.prediction_visible && !b.prediction_count && !commits);
+    assert(!b.prediction_visible && !b.prediction_text.length && !commits);
     uint64_t revision=a.prediction_revision;
     assert(revision);
     int unrelated[]={5,0,(int)0x8a100002u,0,4};
     assert(message(&a,unrelated,5,NULL,0)>=0 && a.prediction_visible);
     assert(a.prediction_revision==revision); /* ExplainTip hide is not byway hide. */
     int hide[]={5,0,(int)0x8a100002u,0,0};
-    assert(message(&a,hide,5,NULL,0)==1 && !a.prediction_visible && !a.prediction_count);
+    assert(message(&a,hide,5,NULL,0)==1 && !a.prediction_visible && !a.prediction_text.length);
     assert(a.prediction_revision!=revision);
     int show[]={5,0,(int)0x8a100001u,0,0};
     assert(message(&a,show,5,NULL,0)>=0 && !a.prediction_visible); /* No resurrection. */
     single(&a); atok_adapter_focus(&a,0);
-    assert(!a.prediction_visible && !a.prediction_count);
+    assert(!a.prediction_visible && !a.prediction_text.length);
     atok_adapter_focus(&a,1);
     assert(message(&a,show,5,NULL,0)>=0 && !a.prediction_visible);
     single(&a); compose(&a);
-    assert(!a.prediction_visible && !a.prediction_count); /* Even equal preedit invalidates. */
+    assert(!a.prediction_visible && !a.prediction_text.length); /* Even equal preedit invalidates. */
     single(&a);
     assert(atok_adapter_instruction(&a,IMM_PREEDIT_DONE,NULL)==1 && !a.prediction_visible);
     compose(&a); single(&a);
     UTFCHAR result[]={'R'}; IMText committed=text(result,1);
     assert(atok_adapter_instruction(&a,IMM_COMMIT,&committed)==1 && commits==1);
-    assert(!a.prediction_visible && !a.prediction_count);
+    assert(!a.prediction_visible && !a.prediction_text.length);
     compose(&a); single(&a);
     atok_adapter_clear_prediction(&a);
-    assert(!a.prediction_visible && !a.prediction_count);
+    assert(!a.prediction_visible && !a.prediction_text.length);
 
     /* Optional malformed/unsupported byway never poisons ordinary input, and
        must revoke the previous candidate rather than leave it clickable. */
     UTFCHAR label[]={'L'}, candidate[]={'X'}, surrogate[]={0xd800}, nul[]={0};
     IMText s[]={text(label,1),text(label,1),text(candidate,1),text(candidate,1)};
     int v[]={15,3,(int)0x8a100003u,0,0,1,0,0,60,158,-1,0,1000,0,0};
-    /* Synthetic multi-entry SetData uses the statically verified LE shape.
-       The whole new set replaces the previous advertisement, and Show is
-       still required before anything can be displayed. */
-    single(&a); v[5]=2; v[1]=4; v[6]=1; v[7]=1;
-    assert(message(&a,v,15,s,4)==1 && !a.prediction_visible);
-    assert(a.prediction_count==2 && a.prediction_cursor==1 && a.prediction_has_correct==1);
-    assert(a.prediction_candidates[0].length==1 && a.prediction_candidates[0].data[0]=='X');
-    assert(a.prediction_candidates[1].length==1 && a.prediction_candidates[1].data[0]=='X');
-    assert(message(&a,show,5,NULL,0)==1 && a.prediction_visible);
-    /* A following SetData with a different single candidate replaces the set;
-       successive pushes are never accumulated as one multi-candidate list. */
-    v[5]=1; v[1]=3; v[6]=0; v[7]=0; candidate[0]='Y'; s[2]=text(candidate,1);
-    assert(message(&a,v,15,s,3)==1 && a.prediction_count==1 &&
-           a.prediction_candidates[0].data[0]=='Y');
-    atok_adapter_clear_prediction(&a);
-    candidate[0]='X'; s[2]=text(candidate,1);
-    v[6]=0;
-    /* Labels: an absent (zeroed) slot is distinct from a present empty label. */
-    s[1]=(IMText){0};
-    assert(message(&a,v,15,s,3)==1 && a.prediction_label0_present==1 &&
-           a.prediction_label1_present==0 && a.prediction_label1.length==0);
-    s[1]=text(label,0);
-    assert(message(&a,v,15,s,3)==1 && a.prediction_label0_present==1 &&
-           a.prediction_label1_present==1 && a.prediction_label1.length==0);
-    /* Malformed labels never reach the cache or the wire: unpaired surrogate,
-       NUL, non-UTF16, and over-limit all fail closed. */
-    s[1]=text(surrogate,1);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count &&
-           !a.prediction_label0_present && !a.prediction_label1_present);
-    s[1]=text(nul,1);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
-    s[1]=text(label,1); s[1].encoding=JAEUC_CODESET;
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
-    s[1]=(IMText){.encoding=JAEUC_CODESET};
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
-    s[1]=text(label,32769);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
-    s[0]=(IMText){0}; s[1]=text(label,1);
-    assert(message(&a,v,15,s,3)==1 && a.prediction_label0_present==0 &&
-           a.prediction_label1_present==1);
-    s[0]=text(label,1);
+    single(&a); v[5]=2; v[1]=4;
+    assert(message(&a,v,15,s,4)==0 && !a.prediction_visible && !a.prediction_text.length);
+    v[5]=1; v[1]=3;
     single(&a); s[2]=text(surrogate,1);
     assert(message(&a,v,15,s,3)==0 && !a.prediction_visible);
     s[2]=text(nul,1);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length);
     s[2]=text(candidate,0);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length);
     s[2]=text(candidate,32769);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length);
     s[2]=text(candidate,1); single(&a); v[0]=14;
     assert(message(&a,v,15,s,3)==0 && !a.prediction_visible);
     v[0]=15; v[6]=2;
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count);
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length);
     v[6]=0; v[4]=1;
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count); /* AutoAbbrev not decoded as type0. */
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length); /* AutoAbbrev not decoded as type0. */
     v[4]=0;
     atok_adapter_focus(&a,0);
-    assert(message(&a,v,15,s,3)==0 && !a.prediction_count); /* Do not cache unfocused SetData. */
+    assert(message(&a,v,15,s,3)==0 && !a.prediction_text.length); /* Do not cache unfocused SetData. */
     atok_adapter_focus(&a,1);
     assert(message(&a,show,5,NULL,0)>=0 && !a.prediction_visible);
     single(&a);

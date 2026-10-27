@@ -7436,3 +7436,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親はadapterの合成2件SetData→Showを期待するREDを追加。Docker C32 `tests/unit/test_adapter.sh` で既存adapter試験成功後、該当assertでexit 134を確認。local-coder0のping/pongを確認して安全な一覧表示・固定index選択の実装を委譲した。production変更・実機GUI成功の主張はまだない。
 - local担当の途中作業キャンセル後、cloud担当が既存差分を保持し実装を完成。途中レビューが検出したFEの1基ordinalとworkerの0基indexの不一致を修正し、候補選択の回帰を追加。最終の独立読み取りレビューではblockingなし。実LE複数通知は未観測であり、複数候補の検証は合成fixtureに限定する。
 - 親Docker C32 adapterはPASS。readonly初回はpasswd未設定で失敗、補正後は実ホストの `host_prediction_select` 引数と変数の名前衝突を検出した。coder修正後、親独立readonly全体がPASS。独立Debug全CTest **128/128（240.70秒）**、ASan／UBSan／LSan全CTest **128/128（251.04秒）**。実LEの新workerおよび新addonによる隔離GUI、実機での複数件受入は未実施。workerとaddonはschema2へ同時更新が必要で、旧schemaへの黙ったfallbackはしない。
+
+### 2026-10-27 純正Tab候補一覧への切替
+
+- マニュアルの省入力候補窓を手掛かりに、チップとTabで開く一覧が異なる通知経路と判明。利用者が `f24d4d8` のチップ複数表示実装を取り消し、Tab／Shift+Tabの純正操作を隔離環境まで実装・検証するよう指示。履歴は保存したまま該当変更を逆適用し、Tab／ISO_Left_TabをATOKへの通常KEYとして追加した。独自候補移動・直接文字列確定は追加しない。
+- 親のTabキーmap REDはDockerで失敗を確認後、修正済みaddonで独立Debug全CTest **127/127（241秒）**。Disassemblerの隔離GUI `atok-prediction-tab-gui-20261027-01/run-tab-01` ではXvfb／GTK2 XIM／classicuiと実LEで「いつもお」→チップ→Tabで4候補・cursor0→Tab×2→Shift+Tab→Space→Enterを観測。KEY形状と画面、選択候補全文とLE正規COMMIT／entryの一致、フォーカス維持・一覧閉鎖を確認した。実LEはfresh tmpfs store・製品RO・networkなし。native Wayland、XWayland実デスクトップやキーバインド競合は未確認。

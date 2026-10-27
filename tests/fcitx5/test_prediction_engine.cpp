@@ -8,32 +8,16 @@ static Bytes predictionState(bool filled,bool second=false)
     auto t=filled?(second?text({'b'}):text({'a'})):text({}); b.insert(b.end(),t.begin(),t.end());
     put(b,filled?1:0); if(filled) put(b,2); return b;
 }
-/* Schema 2: schema, revHi, revLo, visible, count, cursor, hasCorrect,
-   labelFlags, label0, label1, texts[count]. */
-static Bytes predictionPayload(bool shown=true,unsigned count=1)
+static Bytes predictionPayload(bool shown=true)
 {
-    auto b=integers({2,0,42,shown?1u:0u,shown?count:0u,0,0,shown?3u:0u});
-    auto l0=shown?text({'L'}):text({});
-    auto l1=shown?text({'C'}):text({});
-    b.insert(b.end(),l0.begin(),l0.end()); b.insert(b.end(),l1.begin(),l1.end());
-    for(unsigned i=0;i<(shown?count:0u);i++) {
-        auto t=text({uint16_t('X'+i)}); b.insert(b.end(),t.begin(),t.end());
-    }
-    return b;
-}
-static Bytes predPayloadWith(uint32_t schema,uint32_t visible,uint32_t count,
-    uint32_t cursor,uint32_t correct,uint32_t flags,const Bytes &labels,const Bytes &texts)
-{
-    auto b=integers({schema,0,42,visible,count,cursor,correct,flags});
-    b.insert(b.end(),labels.begin(),labels.end()); b.insert(b.end(),texts.begin(),texts.end());
-    return b;
+    auto b=integers({1,0,42,shown?1u:0u});
+    auto t=shown?text({'X'}):text({}); b.insert(b.end(),t.begin(),t.end()); return b;
 }
 int main(int argc,char **argv)
 {
     const bool stale=argc>1 && std::string(argv[1])=="--stale";
     const bool unfocus=argc>1 && std::string(argv[1])=="--unfocus";
     const bool unsupported=argc>1 && std::string(argv[1])=="--unsupported";
-    const bool multi=argc>1 && std::string(argv[1])=="--multi";
     const std::string mode=argc>1?argv[1]:"";
     const bool queryOverlap=mode=="--query-overlap" || mode=="--query-overlap-cancel";
     const bool cancelPending=mode=="--release-cancel" || mode=="--query-overlap-cancel";
@@ -46,41 +30,14 @@ int main(int argc,char **argv)
             check(pipe(overlapReady)==0 && pipe(overlapResume)==0,"overlap synchronization pipes");
             check(fcntl(overlapReady[0],F_SETFL,O_NONBLOCK)==0,"nonblocking overlap observation");
         }
-        /* The decoder must recognize the bounded, schema-2 optional reply and
-           reject the retired schema 1 plus every malformed schema-2 form. */
+        /* The decoder must recognize bounded, schema-checked optional replies. */
         auto q=encode({State,1,{}},11);
-        auto good=decode(response(q,112,predictionPayload(true,2)));
-        check(good.type==112 && good.prediction.visible && good.prediction.count==2 &&
-              good.prediction.candidates.size()==2 &&
-              good.prediction.candidates[0].utf8=="X" && good.prediction.candidates[1].utf8=="Y" &&
-              good.prediction.labelFlags==3 && good.prediction.label0.utf8=="L" &&
-              good.prediction.label1.utf8=="C" && good.prediction.cursor==0 &&
-              good.prediction.hasCorrect==0,"schema-2 multi prediction decoded");
-        auto hidden=decode(response(q,112,predictionPayload(false)));
-        check(hidden.prediction.visible==false && hidden.prediction.count==0 &&
-              hidden.prediction.candidates.empty() && hidden.prediction.labelFlags==0,
-              "schema-2 hidden prediction decoded");
-        std::vector<Bytes> bad;
-        // Retired schema 1 single-text form.
-        {
-            auto b=integers({1,0,42,1}); auto t=text({'X'}); b.insert(b.end(),t.begin(),t.end()); bad.push_back(b);
-        }
-        bad.push_back(predPayloadWith(2,1,0,0,0,0,text({}),text({})));
-        bad.push_back(predPayloadWith(2,1,9,0,0,0,text({}),text({})));
-        bad.push_back(predPayloadWith(2,1,1,2,0,0,text({}),text({'X'})));
-        bad.push_back(predPayloadWith(2,1,1,0,2,0,text({}),text({'X'})));
-        bad.push_back(predPayloadWith(2,1,1,0,0,4,text({}),text({'X'})));
-        // A label is present in the text but its presence flag is clear.
-        bad.push_back(predPayloadWith(2,1,1,0,0,0,text({'L'}),text({'X'})));
-        // Hidden replies must not smuggle a candidate or label.
-        bad.push_back(predPayloadWith(2,0,1,0,0,0,text({}),text({})));
-        bad.push_back(predPayloadWith(2,0,0,0,0,1,text({}),text({})));
-        // Empty and unpaired-surrogate candidate texts are invalid.
-        bad.push_back(predPayloadWith(2,1,1,0,0,0,text({}),text({})));
-        bad.push_back(predPayloadWith(2,1,1,0,0,0,text({}),text({0xd800})));
-        for(const auto &payload:bad) {
+        auto good=decode(response(q,112,predictionPayload()));
+        check(good.type==112,"prediction reply decoded");
+        for(auto bad:{integers({2,0,42,0,0}),integers({1,0,0,1,1,0x0058}),
+                      integers({1,0,42,2,0}),integers({1,0,42,0,1,0x0058})}) {
             bool rejected=false;
-            try { (void)decode(response(q,112,payload)); } catch(const std::exception &) { rejected=true; }
+            try { (void)decode(response(q,112,bad)); } catch(const std::exception &) { rejected=true; }
             check(rejected,"invalid prediction payload accepted");
         }
         Mock mock([=](int fd) {
@@ -114,25 +71,19 @@ int main(int argc,char **argv)
                         writeBytes(fd,response(r,Error,integers({1})));
                         writeBytes(fd,response(r,Done,integers({1}))); continue;
                     }
-                    // `multi` always advertises the two-candidate set so the
-                    // FE click can prove the 1-based ordinal -> 0-based index
-                    // conversion below.
-                    auto payload=predictionPayload(filled,multi?2:1);
-                    if(mode=="--foreign-session") writeBytes(fd,responseSession(r,112,2,payload));
+                    if(mode=="--foreign-session") writeBytes(fd,responseSession(r,112,2,predictionPayload(filled)));
                     else {
-                        writeBytes(fd,response(r,112,payload));
+                        writeBytes(fd,response(r,112,predictionPayload(filled)));
                         if(mode=="--duplicate") {
-                            writeBytes(fd,response(r,112,payload));
-                            writeBytes(fd,response(r,112,payload));
+                            writeBytes(fd,response(r,112,predictionPayload(filled)));
+                            writeBytes(fd,response(r,112,predictionPayload(filled)));
                         }
                     }
                 } else if(type==24) {
                     check(!stale&&!unfocus&&!unsupported&&!invalid,"stale or unsupported prediction clicked");
-                    const uint32_t want=multi?1u:0u;
-                    check(!selected && r.size()==36 && u32(r.data()+20)==2 &&
-                          u32(r.data()+24)==0 && u32(r.data()+28)==42 &&
-                          u32(r.data()+32)==want,"schema-2 selection carries the 0-based index");
-                    selected=true; filled=false; writeBytes(fd,response(r,Commit,text({uint16_t('X'+want)})));
+                    check(!selected && r.size()==32 && u32(r.data()+20)==1 &&
+                          u32(r.data()+24)==0 && u32(r.data()+28)==42,"fixed revision-only selection");
+                    selected=true; filled=false; writeBytes(fd,response(r,Commit,text({'X'})));
                 } else check(type==Create || type==Focus || type==State,"unexpected request");
                 auto snapshot=predictionState(filled,second);
                 if(type==23 && mode=="--feedback" && filled) snapshot.back()=1;
@@ -183,17 +134,13 @@ int main(int argc,char **argv)
                             auto list=ic.inputPanel().candidateList();
                             if(unsupported || invalid || cancelPending) { check(!list && ic.commits.empty(),"unsupported, cancelled or unauthenticated prediction must not be shown"); stage=3; }
                             else {
-                                check(list && list->size()==(multi?2:1),"prediction candidate set shown");
-                                check(list->candidate(0).text().toString()=="X","first prediction candidate");
-                                if(multi) check(list->candidate(1).text().toString()=="Y","second prediction candidate");
+                                check(list && list->size()==1 && list->candidate(0).text().toString()=="X","Space-before single prediction shown");
                                 check(list->cursorIndex()==-1,"prediction starts unselected");
-                                for(int i=0;i<list->size();++i)
-                                    check(list->label(i).empty(),"prediction must not advertise an unimplemented numeric shortcut");
+                                check(list->label(0).empty(),"prediction must not advertise an unimplemented numeric shortcut");
                                 check(ic.commits.empty(),"display never commits");
                                 if(mode=="--heartbeat") { retainUntil=fcitx::now(CLOCK_MONOTONIC)+2300000; stage=4; }
                                 else if(stale) { key(FcitxKey_b); list->candidate(0).select(&ic); }
                                 else if(unfocus) { ic.focusOut(); engine.deactivate(entry,out); list->candidate(0).select(&ic); }
-                                else if(multi) { list->candidate(1).select(&ic); list->candidate(1).select(&ic); }
                                 else { list->candidate(0).select(&ic); list->candidate(0).select(&ic); }
                                 if(stage!=4) stage=2;
                             }
@@ -202,8 +149,7 @@ int main(int argc,char **argv)
                             check(list && list->size()==1 && list->candidate(0).text().toString()=="X","unchanged heartbeat must retain prediction");
                             list->candidate(0).select(&ic); stage=2;
                         } else if(stage==2) {
-                            check(ic.commits==(stale||unfocus?std::vector<std::string>{}:
-                                  std::vector<std::string>{multi?"Y":"X"}),"only current LE commit delivered once");
+                            check(ic.commits==(stale||unfocus?std::vector<std::string>{}:std::vector<std::string>{"X"}),"only current LE commit delivered once");
                             check(!ic.inputPanel().candidateList(),"prediction closed on boundary"); stage=3;
                         }
                         if(stage==3) instance.eventLoop().exit();

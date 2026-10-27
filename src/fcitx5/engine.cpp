@@ -1251,7 +1251,7 @@ void Engine::clearPrediction() {
     predictionVisible_=false; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
     predictionSnapshot_=SnapshotData{};
-    predictionExpectedSnapshot_=SnapshotData{}; predictionCandidates_.clear(); predictionPoisoned_=false;
+    predictionExpectedSnapshot_=SnapshotData{}; predictionCandidate_=Text{}; predictionPoisoned_=false;
     predictionLookupPending_=false; // Any pending one-shot belonged to this state.
     if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
@@ -1267,7 +1267,7 @@ void Engine::maybeQueryPrediction(const Request &q) {
         !std::all_of(s.feedback.begin(),s.feedback.end(),[](uint32_t f){ return f==2; })) return;
     predictionInputGeneration_=dictionaryAvailabilityInputGeneration_;
     predictionSnapshot_=SnapshotData{}; predictionExpectedSnapshot_=s; predictionReplySeen_=predictionSnapshotSeen_=false;
-    predictionPoisoned_=false; predictionCandidates_.clear();
+    predictionPoisoned_=false; predictionCandidate_=Text{};
     predictionLookupPending_=false;
     Request query{QueryPrediction,session_,integers({1}),epoch_};
     if (!client_.enqueue(std::move(query))) clearPrediction();
@@ -1289,15 +1289,9 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
             failed_ || !created_ || !session_ || !client_.alive() || client_.busy() ||
             predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ || !latestSnapshotValid_ ||
             !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) return;
-        // The candidate list hands the FE a 1-based ordinal (LookupList computes
-        // state.pageStart+i+1 with pageStart=0). The schema-2 select request
-        // carries a 0-based candidate index; the worker rejects out-of-range
-        // before the LE call. Range-check first so a stale second click is a
-        // no-op, then convert to 0-based before clearing the candidate vector.
-        if (ordinal==0 || ordinal>predictionCandidates_.size()) return;
         const auto hi=predictionRevisionHi_, lo=predictionRevisionLo_;
         clearPrediction(); ++candidateGeneration_;
-        client_.enqueue({SelectPrediction,session_,integers({2,hi,lo,ordinal-1}),epoch_});
+        client_.enqueue({SelectPrediction,session_,integers({1,hi,lo}),epoch_});
         return;
     }
     if (generation!=candidateGeneration_ || !candidatesVisible_ || !ic || !ic->hasFocus() ||
@@ -1759,29 +1753,20 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (predictionReplySeen_ || predictionPoisoned_ || !r.request) { poison(); return; }
             predictionReplySeen_=true; predictionRequestId_=r.request;
             predictionRevisionHi_=r.prediction.revisionHi; predictionRevisionLo_=r.prediction.revisionLo;
-            predictionCandidates_.clear();
-            if (r.prediction.visible) predictionCandidates_=std::move(r.prediction.candidates);
+            if (r.prediction.visible) predictionCandidate_=r.prediction.text;
             return;
         }
         if (r.type==Done) {
             if (predictionPoisoned_ || !predictionSnapshotSeen_ || !predictionReplySeen_ || !r.request || r.request!=predictionRequestId_ ||
                 r.code!=0 || !latestSnapshotValid_ || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ ||
                 !context_.get() || !context_.get()->hasFocus() || !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) { clearPrediction(); return; }
-            if (predictionCandidates_.empty()) { clearPrediction(); return; }
+            if (predictionCandidate_.utf8.empty()) { clearPrediction(); return; }
             predictionVisible_=true; candidatesVisible_=false; ++candidateGeneration_;
             const auto gen=candidateGeneration_; std::weak_ptr<int> life=candidateLifetime_;
-            auto state=predictionSnapshot_;
-            const size_t n=predictionCandidates_.size();
-            state.visible=true; state.ordinal=0; state.pageStart=0; state.pageOrdinal=0;
-            state.total=n;
-            // The LE cursor is 0 when unselected and 1-based when selected;
-            // LookupList converts pageOrdinal to its 0-based cursor index.
-            state.pageOrdinal=r.prediction.cursor;
-            state.candidates=predictionCandidates_;
-            state.comments.assign(n, Text{});
-            state.detailFlags.clear();
+            auto state=predictionSnapshot_; state.visible=true; state.total=1; state.ordinal=0; state.pageStart=0; state.pageOrdinal=0;
+            state.candidates={predictionCandidate_}; state.comments={Text{}}; state.detailFlags.clear();
             context_.get()->inputPanel().setCandidateList(std::make_unique<LookupList>(state,
-                [this,life,gen](uint32_t,uint32_t o){ if(life.lock()) lookup(gen,8,o); },context_,false,true));
+                [this,life,gen](uint32_t,uint32_t){ if(life.lock()) lookup(gen,8,0); },context_,false,true));
             context_.get()->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
             return;
         }

@@ -213,6 +213,9 @@ void protocolTests() {
     check(mapped && (*mapped)[0]=='A' && (*mapped)[1]=='a',"letter map");
     check((*mapKey(fcitx::Key(FcitxKey_Up)))[0]==0x26,"IIIMF Up map");
     check(*mapKey(fcitx::Key(FcitxKey_BackSpace))==std::array<uint32_t,3>{8,0xff08,0},"IIIMF Backspace map");
+    check(mapKey(fcitx::Key(FcitxKey_Tab))==std::array<uint32_t,3>{9,0xff09,0},"IIIMF Tab map");
+    check(mapKey(fcitx::Key(FcitxKey_ISO_Left_Tab,fcitx::KeyState::Shift))==std::array<uint32_t,3>{9,0xfe20,1},"IIIMF Shift Tab map");
+    check(mapKey(fcitx::Key(FcitxKey_Tab,fcitx::KeyState::Shift))==std::array<uint32_t,3>{9,0xff09,1},"IIIMF shifted Tab map");
     check(*mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Ctrl))==std::array<uint32_t,3>{65,97,2},"Ctrl translation");
     check(*mapKey(fcitx::Key(FcitxKey_Left,fcitx::KeyState::Ctrl_Shift))==std::array<uint32_t,3>{0x25,0xff51,3},"Shift Ctrl arrow");
     check((*mapKey(fcitx::Key(FcitxKey_Down)))[0]==0x28,"Down translation");

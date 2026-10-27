@@ -31,23 +31,6 @@ static int valid_electronic_text(const atok_text *text)
     }
     return 1;
 }
-/* Return 1 for a present, valid label (an explicitly empty UTF-16 label is
-   present), 0 for an absent slot, and -1 for malformed input. Only a zeroed
-   IMText (no encoding, no units and no pointer) means absent; a present label
-   must be UTF-16 and must not carry NUL or an unpaired surrogate, so such
-   values never reach the wire or the candidate display. */
-static int copy_label(atok_text *out, const IMText *in)
-{
-    if (!in) return 0;
-    /* UTF16_CODESET is 0, so encoding cannot signal an absent slot. A slot is
-       absent only when it has neither units nor a text pointer (a zeroed
-       IMText); a caller-supplied non-NULL buffer with length 0 is a present
-       empty label. */
-    if (!in->char_length && !in->text.utf_chars)
-        return in->encoding==UTF16_CODESET ? 0 : -1;
-    if (copy_text(out, in) < 0 || !valid_electronic_text(out)) return -1;
-    return 1;
-}
 static int reject_electronic_metadata(const char *reason)
 {
     /* Fixed categories only: never emit dictionary metadata or string data. */
@@ -123,61 +106,30 @@ static void invalidate_hidden_page(atok_adapter *a)
 }
 void atok_adapter_clear_prediction(atok_adapter *a)
 {
-    for (int i = 0; i < 8; ++i) clear(&a->prediction_candidates[i]);
-    clear(&a->prediction_label0);
-    clear(&a->prediction_label1);
-    a->prediction_count = 0;
-    a->prediction_cursor = 0;
-    a->prediction_has_correct = 0;
-    a->prediction_label0_present = 0;
-    a->prediction_label1_present = 0;
+    clear(&a->prediction_text);
     a->prediction_visible = 0;
     if (!++a->prediction_revision) ++a->prediction_revision;
 }
 static int prediction_setdata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
 {
-    /* Statically verified byway SetData shape. The count (i5=DataNum) is
-       bounded to 1..8 and the cursor (i6) to 0..count; the raw has-correct bit
-       (i7) is preserved but never gates display. The whole new set replaces
-       any previous advertisement; successive single-candidate pushes are not
-       accumulated. Any other 0x8a100003 form is unsupported and reported as
-       unrelated (0), never -1: an optional byway message must not trap the
-       ordinary input path. All candidates are owned and UTF-16 bounded to
-       32768 units; each label (s0/s1) is optional and owned. A present label
-       must be valid UTF-16 (no NUL, no unpaired surrogate); an absent slot is
-       a zeroed IMText and is distinguished from a present empty label. */
     if (!a->focused) { atok_adapter_clear_prediction(a); return 0; }
-    if (d->count_integer_values != 15 || !d->integer_values || !d->string_values) { atok_adapter_clear_prediction(a); return 0; }
+    atok_text text={0};
+    /* Exact observed single-candidate shape. Any other 0x8a100003 form is
+       unsupported and is reported as unrelated (0), never -1: an optional
+       byway message must not trap the ordinary input path. Unsupported shapes
+       revoke the previous prediction, are never decoded as type 0, and
+       DataNum>1 stays closed (no experiment flag). */
+    if (d->count_integer_values != 15 || d->count_string_values != 3 ||
+        !d->integer_values || !d->string_values) { atok_adapter_clear_prediction(a); return 0; }
     const int *v = d->integer_values;
-    if (v[0] != 15 || v[1] != d->count_string_values || v[4] != 0 ||
-        v[5] < 1 || v[5] > 8 || v[6] < 0 || v[6] > v[5] ||
-        (v[7] != 0 && v[7] != 1) || d->count_string_values != 2 + v[5]) {
-        atok_adapter_clear_prediction(a); return 0;
-    }
-    atok_text next[8]={{0}}; atok_text label0={0}, label1={0};
-    int ok=1;
-    for (int i=0;i<v[5];++i) {
-        if (copy_text(&next[i], &d->string_values[2+i]) < 0 || next[i].length == 0 ||
-            !valid_electronic_text(&next[i])) ok=0;
-    }
-    const int present0=ok?copy_label(&label0,&d->string_values[0]):-1;
-    const int present1=ok?copy_label(&label1,&d->string_values[1]):-1;
-    if (present0 < 0 || present1 < 0) ok=0;
-    if (!ok) {
-        for (int i=0;i<v[5];++i) clear(&next[i]);
-        clear(&label0); clear(&label1);
-        atok_adapter_clear_prediction(a);
-        return 0;
+    if (v[0] != 15 || v[1] != 3 || v[4] != 0 ||
+        v[5] != 1 || (v[6] != 0 && v[6] != 1)) { atok_adapter_clear_prediction(a); return 0; }
+    if (copy_text(&text, &d->string_values[2]) < 0 || text.length == 0 ||
+        !valid_electronic_text(&text)) {
+        clear(&text); atok_adapter_clear_prediction(a); return 0;
     }
     atok_adapter_clear_prediction(a);
-    for (int i=0;i<v[5];++i) a->prediction_candidates[i]=next[i];
-    a->prediction_count=v[5];
-    a->prediction_cursor=v[6];
-    a->prediction_has_correct=(uint32_t)v[7];
-    a->prediction_label0_present=present0;
-    a->prediction_label1_present=present1;
-    a->prediction_label0=label0;
-    a->prediction_label1=label1;
+    a->prediction_text = text; /* s0/s1 are fixed labels, never candidate text. */
     a->prediction_visible = 0; /* SetData is not Show. */
     return 1;
 }
@@ -432,7 +384,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
             if (command == 0x8a100001u) {
                 /* A Show alone never resurrects an old cache; stale text and
                    a revoked state stay hidden. */
-                if (a->prediction_count) { a->prediction_visible = 1; return 1; }
+                if (a->prediction_text.length) { a->prediction_visible = 1; return 1; }
                 return 0;
             }
             atok_adapter_clear_prediction(a); /* 0x8a100002, type=0 */

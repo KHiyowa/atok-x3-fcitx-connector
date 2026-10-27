@@ -113,7 +113,7 @@ Bytes encode(const Request &r, uint32_t id) {
     if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
         throw std::runtime_error("invalid current-span request");
     if ((r.type==QueryPrediction && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1)) ||
-        (r.type==SelectPrediction && (!r.session || r.payload.size()!=16 || u32(r.payload.data())!=2 ||
+        (r.type==SelectPrediction && (!r.session || r.payload.size()!=12 || u32(r.payload.data())!=1 ||
           (!u32(r.payload.data()+4) && !u32(r.payload.data()+8)))))
         throw std::runtime_error("invalid prediction request");
     // Explicit dictionary traversal: schema, current ordinal, canonical source
@@ -310,45 +310,16 @@ Reply decode(const Bytes &frame) {
         break;
     }
     case PredictionReply: {
-        // Schema 2: [schema, revisionHi, revisionLo, visible, count, cursor,
-        // hasCorrect, labelFlags, label0, label1, texts[count]]. Schema 1 (the
-        // old single text) is explicitly rejected; there is no silent fallback.
-        const auto schema=in.word();
-        if (schema!=2) throw std::runtime_error("invalid prediction schema");
+        if (in.word()!=1) throw std::runtime_error("invalid prediction schema");
         r.prediction.revisionHi=in.word(); r.prediction.revisionLo=in.word();
         const auto visible=in.word();
         if (visible>1 || (!r.prediction.revisionHi && !r.prediction.revisionLo && visible))
             throw std::runtime_error("invalid prediction revision");
         r.prediction.visible=visible;
-        const auto count=in.word();
-        const auto cursor=in.word();
-        if (count>8 || cursor>count) throw std::runtime_error("invalid prediction count");
-        const auto hasCorrect=in.word();
-        if (hasCorrect>1) throw std::runtime_error("invalid prediction hasCorrect");
-        const auto labelFlags=in.word();
-        if (labelFlags>3) throw std::runtime_error("invalid prediction labels");
-        r.prediction.count=count; r.prediction.cursor=cursor; r.prediction.hasCorrect=hasCorrect;
-        r.prediction.labelFlags=labelFlags;
-        r.prediction.label0=in.text();
-        r.prediction.label1=in.text();
-        // An absent slot must stay empty; a present label may be empty but no
-        // label is ever used as candidate text.
-        if (!(labelFlags&1u) && !r.prediction.label0.utf8.empty())
-            throw std::runtime_error("invalid prediction label");
-        if (!(labelFlags&2u) && !r.prediction.label1.utf8.empty())
-            throw std::runtime_error("invalid prediction label");
-        for (uint32_t i=0;i<count;++i) {
-            const auto t=in.text();
-            // Every candidate is non-empty in UTF-16 units (1..32768).
-            if (t.utf8.empty() || t.offsets.size()>32769)
-                throw std::runtime_error("invalid prediction candidate");
-            r.prediction.candidates.push_back(t);
-        }
-        // A hidden reply is canonical: no candidates and no labels.
-        if ((visible && count==0) ||
-            (!visible && (count || labelFlags || !r.prediction.label0.utf8.empty() ||
-                          !r.prediction.label1.utf8.empty())))
-            throw std::runtime_error("invalid prediction visibility");
+        r.prediction.text=in.text();
+        if ((visible && (r.prediction.text.utf8.empty() || r.prediction.text.offsets.size()>32769)) ||
+            (!visible && !r.prediction.text.utf8.empty()))
+            throw std::runtime_error("invalid prediction text");
         break;
     }
     default: throw std::runtime_error("unknown reply");

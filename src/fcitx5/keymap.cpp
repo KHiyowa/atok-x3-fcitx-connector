@@ -15,6 +15,8 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
         return std::optional<std::array<uint32_t,3>>({code,character,modifiers});
     };
     auto sym=key.sym();
+    if (sym==FcitxKey_Tab) return mapped(9,0xff09);
+    if (sym==FcitxKey_ISO_Left_Tab) return mapped(9,0xfe20);
     if (sym>=FcitxKey_a && sym<=FcitxKey_z)
         return mapped(sym-'a'+'A',sym);
     if (sym>=FcitxKey_A && sym<=FcitxKey_Z) return mapped(sym,sym);

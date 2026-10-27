@@ -34,10 +34,9 @@ int host_lookup(uint32_t id, int action, int ordinal);
  * asks the LE to publish the selected candidate's example payload.  The AUX
  * index/event/string shape is not caller-controlled. */
 int host_ensure_detail(uint32_t id, uint32_t ordinal);
-/* Fixed BasicAux prediction selection (index 1); the caller supplies no AUX
- * identifiers or payload. event is the selected candidate index plus one
- * (1..count); the worker validates it against the advertised set. */
-int host_prediction_select(uint32_t id, uint32_t event);
+/* Fixed BasicAux prediction selection (index 1, event 1); caller supplies no
+ * AUX identifiers or payload. */
+int host_prediction_select(uint32_t id);
 void host_current_span_scope(uint32_t id, int active);
 /* Fixed BasicAux electronic-dictionary prepare/select operations used only by
  * the worker's validated dictionary query path. */
