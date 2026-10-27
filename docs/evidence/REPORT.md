@@ -7422,3 +7422,9 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 修正版 `6bbd7f6` をcommit／pushし、新addonへの更新後に「いつもお」をSpaceなしで試すよう案内した。利用者から「いつもお→いつもお世話になります。 Shift + Enterで全文確定までいけました」と報告を受領。入力中の当該予測候補表示とShift＋Enterによる全文確定は利用者の実機手動確認済み。
 - 新たなbinary hash／入力経路／journalは採取していない。Shift＋Enterは利用者が確認した既存キー経路の挙動であり、今回の修正で独自のキー割当を追加したわけではない。処理経路の意味と他のキー操作への一般化は未解析のまま。クリック、長時間保持、全アプリ／Wayland・XWaylandの両経路成功など、未報告の項目まで拡張しない。
 - 今回の候補復旧を記録して文書のみcommit／pushする。worker終了／切替問題と校正支援の長文解説取得は別件として維持する。追加のストア初期化・学習データ消去は依頼しない。
+
+### 2026-10-27 複数候補と純正選択キーの解析・実装承認
+
+- 利用者が、Shift＋EnterはATOK基本操作だがFcitxとATOKのどちらが実処理しているか不明と説明し、複数候補と元のキー選択をDisassemblerで解析しながら、返却候補全部を表示する実装を依頼した。従来の単一type0/DataNum1制限からの拡張承認として記録する。
+- 新Disassemblerへ、複数候補の実通知形状、index／cursor対応、元の選択・確定・取消キー、Shift＋Enterの現経路と純正の意味、固定index付き選択APIの安全契約を限定調査依頼した。成果は管理外 `atok-multi-prediction-selection-20261027-01/`。旧Down試験の「読み確定」を候補選択成功と混同せず、省入力と校正訂正の区別も維持する。
+- 親は既存パス解析を担当せず、確定した契約からREDを作りcoderへ実装委譲する。candidate set／revision／session／epoch／index上限を照合し、選んだ候補全文とLE正規COMMITの一致・一度だけ選択を維持する。任意AUX/vkey開放、推測のキー横取り、Fcitxの直接文字列確定、旧schemaへの黙ったfallbackは行わない。製品・実ホームは保護し、Docker内のfresh storeで検証後commit／pushする。
