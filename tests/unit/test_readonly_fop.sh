@@ -36,6 +36,16 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_edict_readback_worker
 build/unit/test_edict_readback_worker
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -Isrc/ipc \
+    tests/unit/test_dicset_profile.c src/ipc/dicset_profile.c \
+    -o build/unit/test_dicset_profile
+build/unit/test_dicset_profile
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_abbrev_readback_worker.c src/host/local_fop.c src/host/native_store.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
+    -o build/unit/test_abbrev_readback_worker
+build/unit/test_abbrev_readback_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_detail_worker.c src/host/local_fop.c src/host/native_store.c \

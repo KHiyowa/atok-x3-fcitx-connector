@@ -17,8 +17,54 @@ static void rejects(const char *data, size_t bytes)
 
 #define REJECT(s) rejects(s,sizeof(s)-1)
 
+static void abbrev_profile_value(const char *saved_value,int expected)
+{
+    char data[2048];
+    int n=snprintf(data,sizeof(data),"[省入力データ]\nシステムデータ１=%s\n",saved_value);
+    assert(n>0&&(size_t)n<sizeof(data));
+    dicset_profile *profile=dicset_profile_parse(data,(size_t)n);assert(profile);
+    struct dicset_abbrev_fields fields={0};
+    int result=dicset_profile_abbrev_value(profile,"省入力データ","システムデータ１",&fields);
+    assert(result==expected);
+    if(expected==0&&*saved_value) {
+        assert(fields.flag_length==2&&!memcmp(fields.flag,"ON",2));
+        assert(fields.basename_length==strlen("/資料 名.dar"));
+        assert(!memcmp(fields.basename,"/資料 名.dar",fields.basename_length));
+    }
+    dicset_profile_free(profile);
+}
+
+static void abbrev_profile_tests(void)
+{
+    const char *digits[]={"０","１","２","３","４","５","６","７","８","９"};
+    char key[64];
+    for(unsigned n=1;n<=30;++n) {
+        snprintf(key,sizeof(key),"システムデータ%s%s",n>=10?digits[n/10]:"",digits[n%10]);
+        assert(dicset_profile_abbrev_key(key));
+    }
+    const char *aliases[]={"システムデータ０","システムデータ３１","システムデータ1",
+        "システムデータ０１","システムデータ００","システムデータ３００","他システムデータ１"};
+    for(size_t i=0;i<sizeof(aliases)/sizeof(aliases[0]);++i)
+        assert(!dicset_profile_abbrev_key(aliases[i]));
+
+    abbrev_profile_value("ON,1,/資料 名.dar,",0); /* opaque basename; empty label */
+    abbrev_profile_value("",0); /* explicit empty */
+    const char *bad[]={"ON,1,name,label,extra","BROKEN,1,name,label","ON,2,name,label",
+        "ON,1,name","ON,1,,label","ON,1,name,tab\tlabel",
+        "ON,1,name,control\001label"};
+    for(size_t i=0;i<sizeof(bad)/sizeof(bad[0]);++i)abbrev_profile_value(bad[i],-1);
+
+    dicset_profile *profile=dicset_profile_parse("[省入力データ]\nシステムデータ２=OFF,1,keep.dar,label\n",
+        strlen("[省入力データ]\nシステムデータ２=OFF,1,keep.dar,label\n"));assert(profile);
+    struct dicset_abbrev_fields fields={0};
+    assert(dicset_profile_abbrev_value(profile,"省入力データ","システムデータ１",&fields)==1);
+    assert(dicset_profile_abbrev_value(profile,"Other","システムデータ２",&fields)==1);
+    dicset_profile_free(profile);
+}
+
 int main(void)
 {
+    abbrev_profile_tests();
     const char data[]=
         "; synthetic fixture\n# no product data\n"
         "[辞書セット１]\n"

@@ -1,5 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-25 省入力データ設定の空リスト修正（読戻し修正済・GUI追加削除に制限）
+
+- 利用者が、既調査の「設定画面で省入力用辞書が空になる問題」の修正を依頼。起点は `16b43eb`／`feature/abbreviation-prediction`。既存 `D AGENTS.md` とswapを保持し、実ホームには接続しない。
+- 以前の解析は本書の2026-10-20節と `docs/settings-coverage.md` §5.13、管理外 `/var/tmp/atok-shonyuryoku-readback-analysis-20261020-01/disasm/FINDINGS-q1-q2.md`。保存自体は成功し、Ar readerの空成功応答がfallbackを抑える読み戻し不良。空GetをOK保存すると既存30枠が消えるため、修正受入までは空欄画面をキャンセルする。
+- 正Getは `ON/OFF,1,basename,`、Saveはラベル付き4field。保存値をそのまま返す旧案は採用しない。専用reader外のユーザーデータは今回のシステム30枠補正と分離する。DisassemblerへGUI codec4 consumerの受理形式・表示名補完だけを限定確認依頼中。
+- 親が `tests/unit/test_abbrev_readback_worker.c` を追加。GUI-only／全角１〜３０／live update・OFF・明示空削除・missing保持／token等応答照合／安全なprofile file／ユーザーデータと未知key保持を対象にC32 compile成功・空値でruntime RED確認。証跡 `investigation/atok-abbrev-settings-parent-20261025-01/`。
+- localは直前の利用上限エラーで使えないため、cloud-codersへworkerとprofile parserの狭い補正・既存runner登録・C32／ASan回帰を委譲。既存read_profileのUID／mode／no-follow／TOCTOU等を再利用し、保存形式・設定値・予測候補・通常role・任意AUX権限を変えない。純正GUIの隔離受入と通常worker実LE検証はこれから。
+- backend到着後、親独立のreadonly-FOP全体／通常worker build／新C32 ASan・UBSan・LSanが成功。worker SHA256は `15d07828722957cef3c4dd9607c319d546244d16856d5e2f55fb073bde5019a7`。親実LE CLIはbulk31／factory5／1枠label保存／OFF／明示削除／3世代restart／Getのprofile byte不変／全無関係section保持がPASS（上記親証跡の `cli-green/summary.json`）。Pythonは239件・2skip PASS。純正GTK2はこの修正版で受入中、GUI表示名の補完と実操作成功は未確認なので修正完了とはまだ扱わない。
+- 最新: 純正GTK2でfactory5件の表示名／ON/OFF復元と、慣用表現ON→OFFを保存して新GUIでOFFのまま再表示することを確認。他4件も保持。OFF→ONへの復元Save／ACKも成功したが、その後の画面再表示は未確認。「追加・削除」はTab focus＋Spaceでも純正GUI childがSIGSEGV（-11）で終了し、旧workerでも同じ現象を再現。今回の読戻し修正とは独立した従来の隔離環境上のblockerとして記録し、GUIでの追加／削除完了は主張しない。実デスクトップ導入・commit・pushなし。GUI証跡は `investigation/atok-abbrev-settings-gui-20261025-01/{REPORT.md,acceptance-summary.json}`。Disassemblerのconsumer静的根拠は最終報告待ち。
+- Consumer静的解析も完了（`investigation/atok-abbrev-settings-consumer-20261025-01/FINDINGS.md`）。当初の「GUI codec4」という呼称を訂正: 実受信はPathInfoのcodec7。末尾label空を受理し、表示名はbasename照合したDAR registryのtitleから補完する。空値は行なし／Save空、OFFは行保持の無効状態。ユーザーデータはSave30枠から除外される。実GUI観測と一致し、現行Get formatterやsystem30限定の修正方針を変更する必要はない。追加dialogのSIGSEGV内部解析は未実施。
+- 利用者の「OK。コミットしておいて」に従い、起点 `16b43eb` からの読戻し修正・テスト・文書を同じ機能コミットにまとめる。既存 `D AGENTS.md` とswap、管理外の製品資産・調査実行物は含めず、pushやホスト導入は行わない。
+
 ## 2026-10-25 省入力・推測候補の初期実装・Docker検証完了（最新）
 
 - 対象はSpace前の入力中にATOKが通知するtype0／DataNum1の候補。Fcitx標準候補窓へ未選択・数字ラベルなしで表示し、クリックのみで固定event1を送る。複数候補／独自キー選択／他UnifyTip typeは未対応。候補生成は設定・履歴依存で、短いfresh-store入力で出ない場合もある。

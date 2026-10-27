@@ -179,3 +179,66 @@ int dicset_profile_edict_value(const dicset_profile *p,const char *key,
     for(size_t i=0;i<n;i++)if((unsigned char)name[i]<0x20||(unsigned char)name[i]==0x7f)return -1;
     *flag=v;*basename=name;return 0;
 }
+static size_t fullwidth_digit(const unsigned char *s,unsigned *value)
+{
+    if(strlen((const char *)s)<3)return 0;
+    if(s[0]!=0xef||s[1]!=0xbc||s[2]<0x90||s[2]>0x99)return 0;
+    *value=(unsigned)(s[2]-0x90);
+    return 3;
+}
+int dicset_profile_abbrev_key(const char *key)
+{
+    static const char prefix[]="システムデータ";
+    size_t p=sizeof(prefix)-1;
+    if(!key||strncmp(key,prefix,p))return 0;
+    const unsigned char *s=(const unsigned char *)key+p;
+    unsigned first=0,second=0;
+    size_t n=fullwidth_digit(s,&first);
+    if(!n)return 0;
+    if(!s[n])return first>=1&&first<=9;
+    size_t m=fullwidth_digit(s+n,&second);
+    if(!m||s[n+m])return 0;
+    unsigned number=first*10+second;
+    return first>=1&&first<=3&&number>=10&&number<=30;
+}
+static int bounded_field_text(const char *s,size_t n)
+{
+    for(size_t i=0;i<n;++i) {
+        unsigned char c=(unsigned char)s[i];
+        if(c<0x20||c==0x7f)return 0;
+    }
+    return 1;
+}
+/* The saved value keeps a display label; the Ar reader's wire form does not.
+ * Validate the complete Save grammar and expose only the two wire fields. */
+int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
+                                const char *key,struct dicset_abbrev_fields *out)
+{
+    if(!p||!section||!key||!out)return -1;
+    if(strcmp(section,"省入力データ")||!dicset_profile_abbrev_key(key))return 1;
+    const entry *match=NULL;
+    for(const entry *e=p->head;e;e=e->next)
+        if(!strcmp(e->section,section)&&!strcmp(e->key,key)){match=e;break;}
+    if(!match)return 1;
+    const char *v=match->value;
+    out->flag=v;out->flag_length=0;out->basename=v;out->basename_length=0;
+    if(!*v)return 0;
+    const char *c1=strchr(v,',');
+    if(!c1)return -1;
+    const char *c2=strchr(c1+1,',');
+    if(!c2)return -1;
+    const char *c3=strchr(c2+1,',');
+    if(!c3||strchr(c3+1,','))return -1;
+    size_t flag_length=(size_t)(c1-v);
+    if(!((flag_length==2&&!memcmp(v,"ON",2))||
+         (flag_length==3&&!memcmp(v,"OFF",3))))return -1;
+    if(c2-(c1+1)!=1||c1[1]!='1')return -1;
+    const char *basename=c2+1;
+    size_t basename_length=(size_t)(c3-basename);
+    if(!basename_length||!bounded_field_text(basename,basename_length))return -1;
+    const char *label=c3+1;
+    if(!bounded_field_text(label,strlen(label)))return -1;
+    out->flag=v;out->flag_length=flag_length;
+    out->basename=basename;out->basename_length=basename_length;
+    return 0;
+}

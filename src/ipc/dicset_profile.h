@@ -22,6 +22,19 @@ int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
  * validation; the asset name is opaque read-only data, never an open target. */
 int dicset_profile_edict_value(const dicset_profile *p, const char *key,
                                const char **flag, const char **basename);
+/* 省入力データ system slots １..３０ only. The saved value is
+ * ON|OFF,1,<basename>,<label>; the genuine Ar reader emits only
+ * ON|OFF,1,<basename>, (no label), so expose the two wire fields separately.
+ * The basename is opaque display data, never an open/stat target. */
+struct dicset_abbrev_fields {
+    const char *flag;
+    size_t flag_length;
+    const char *basename;
+    size_t basename_length;
+};
+int dicset_profile_abbrev_key(const char *key);
+int dicset_profile_abbrev_value(const dicset_profile *p, const char *section,
+                                const char *key, struct dicset_abbrev_fields *out);
 
 #ifdef __cplusplus
 }

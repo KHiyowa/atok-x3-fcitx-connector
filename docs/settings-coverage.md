@@ -389,7 +389,29 @@
 - 全設定・任意の追加辞典・実デスクトップの互換完成ではない。実環境への配置は未実施。
   別窓表示は依然設計段階。他の未修正maskに関するCancel推奨の注意は維持する。
 
-### 5.13 省入力データの空Get（2026-10-20・未修正）
+### 5.13 省入力データの空Get（2026-10-25・読戻し修正、GUI追加削除に制限）
+
+2026-10-25にGUI role限定の読戻し補正を実装した。live pinned profileから正規の
+`システムデータ１`〜`３０`だけを取得し、純正Ar formatterの `ON/OFF,1,basename,` にする。
+ラベル付きSave値の直接返却やSave処理の変更はしない。ユーザーデータ・未知key・他section・通常roleは保持する。
+
+- 親のC32／ASan・UBSan・LSan、readonly-FOP回帰と通常worker buildが成功。
+  全30canonical slot、応答相関、live更新、明示空とmissingの区別、不正profileの拒否を確認。
+- 独立の実LE CLIはfactory5件・bulk31、ラベル付き1枠保存、OFF、明示削除、3世代worker再起動をPASS。
+  Get前後のprofile全byte不変と、Save対象以外の全section／key保持も検査した。
+  同workerで予測候補・通常変換の実LE回帰もPASS。Python239件・2skip。
+- 隔離した純正GTK2 TreeViewにfactory5件が名称とON/OFF付きで表示された。
+  駅名は `OFF,1,j_ekimei.dar,` から「乗換案内 駅名省入力データ」を純正GUIが補完した。
+  GUI初回Get前後のfresh store全47 entryのfingerprintも不変。
+- Consumer静的解析ではPathInfoのcodec7が末尾label空を受理し、basenameでDAR registryを照合して表示名を補完することを確認。
+  初期調査の「codec4」呼称はこの専用受信処理には不正確だった。空値は行なし、OFFは行保持の無効状態で、ユーザーデータはSave30枠から除外される。
+- 純正GUIで慣用表現データをON→OFFに変更し、Save／ACK／正常終了後に新GUIでOFFのまま再表示することを確認。他4件も保持。
+  OFF→ONへの復元Save／ACKも確認したが、その後の再表示は未確認。
+- **GUI追加・削除受入は未完了**。正しいbuttonのTab focus＋Space操作でも純正GUI childがSIGSEGV（returncode -11）で終了。
+  別dialogはなくFcitxは稼働。修正前workerでも再現し、今回の読戻し修正とは独立した従来の隔離環境上のblockerと判断する。
+  GUIからの追加・削除の完了、新workerでのGUI再表示、実デスクトップ導入は未実施。
+  親証跡は管理外 `investigation/atok-abbrev-settings-parent-20261025-01/`、GUIは
+  `investigation/atok-abbrev-settings-gui-20261025-01/REPORT.md`。以下は修正前の調査記録。
 
 利用者から「乗換案内 駅名省入力データ」を追加しても再表示で空欄になると報告された。
 隔離実LEで保存とGetを分け、親も新workerで独立再現した。
