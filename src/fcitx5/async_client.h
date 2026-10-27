@@ -18,9 +18,16 @@ public:
     bool enqueue(Request request);
     bool cancelQueuedAux(uint64_t tag);
     bool enqueueLocal(std::function<void()> callback);
+    // Event-loop callback run when the client is fully idle (no current
+    // request, no queued work): once at registration if already idle, and at
+    // each idle boundary crossed by pump(). The owner re-checks its own state
+    // and may enqueue; a hook enqueue nests a new pump without re-entry.
+    void setLocalDrainHook(std::function<void()> hook);
     void close();
     bool alive() const { return fd_>=0; }
     bool busy() const { return connecting_ || current_.has_value() || !queue_.empty(); }
+    // Request currently being sent, if any; 0 while wire-idle.
+    uint32_t currentRequestType() const { return current_ ? current_->type : 0; }
     void abort(const std::string &reason);
 private:
     struct Work { std::optional<Request> request; std::function<void()> local; };
@@ -38,6 +45,7 @@ private:
     uint64_t timeout_;
     int fd_=-1;
     bool connecting_=false;
+    std::function<void()> localDrainHook_;
     uint32_t serial_=0, error_=0;
     std::deque<Work> queue_;
     std::optional<Request> current_;

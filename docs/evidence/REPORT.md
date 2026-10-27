@@ -7329,3 +7329,90 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親のFcitx addon再buildとparser CTestもPASS（管理外 `parent-fcitx-*.log`）。最終commitは限定静的確認と文言レビューの完了後に行う。worker終了・再ログイン時の切替問題は今回未修正の別件として残す。
 - Disassembler最終成果を受領。system枠のname非空かつlabel slotがNULLならcodec7連結がlabel手前で打切られて3fieldを生成でき、空文字列labelなら末尾commaは残る。保存はverbatim。Get末尾commaは純正Ar formatterと同一で、consumerの末尾delimiter token化とbasenameだけのregistry照合に整合する。新たに失う情報はなく、profile無書換の読取互換として矛盾しない。実機の3fieldの生成元・内容の合法性は依然未知で、修正後にflag/type等の別拒否が残る可能性を明記する。成果 `atok-abbrev-three-field-compat-20261026-01/FINDINGS.md`。実機表示成功は利用者の手動確認待ち。
 - 最終文言レビューも完了。継続承認に従いparser最小修正・親RED・関連文書・証跡を選択してcommit／通常pushする。旧10947b9は診断版のみなので、新deploy commitを明示してworker再ビルド・導入とプロセス切替後の設定1回表示を依頼する。ストア初期化・lock削除は不要。既存AGENTS削除・swap・管理外資産／実行証跡はcommit対象外。
+
+### 2026-10-26 3field互換版案内後の実機復旧報告
+
+- 修正版 `b3d09f8` をcommit／pushし、worker再ビルド・導入・実行プロセス切替後の設定表示確認を案内した。その後、利用者から「設定画面出ました。省入力候補の保持、再表示も問題ないです」と報告を受けた。設定画面表示と省入力候補の保持・再表示は、利用者による実機手動確認済み。
+- この報告に伴うbinary hash・入力経路・新journalの採取は行っていない。辞書ツール単独表示、候補クリック確定、他アプリ／別入力経路など、報告のない操作の成功は主張しない。workerの終了・再ログインでの切替問題は今回の復旧報告と分け、未解決として維持する。追加のストア初期化や設定変更は依頼しない。
+
+### 2026-10-26 訂正: 入力中の省入力候補表示は未解決
+
+- 利用者から「それはそうと入力中の省入力候補が出ないんですよ」と追加報告を受領。直前の保持・再表示成功は、入力途中の自動候補表示成功の根拠ではない。設定画面と保存データの復旧、および変換前の候補表示を明確に分け、後者を未解決として調査再開する。
+- source読取りではelectronic detail collectorにprediction専用診断がなく、既存のGUI復旧ログだけではLE未生成・adapterの形状拒否・FE query抑止・UI非表示のどこかを判別できない。単一type0のみの初期対応であること、fresh storeの短い入力で候補未生成の実測があることは既存検証範囲として維持し、今回の実機症状の原因とは断定しない。入力先アプリと推測設定・既知の候補生成条件を確認し、必要なら内容を保存しない固定診断のREDへ進む。実ホームの辞書／学習履歴を消す検証は行わない。
+
+### 2026-10-26 駅名省入力ON＋「なごや」の限定確認
+
+- 利用者は純正ATOKが動く比較実機を持たず、陽性読みを特定できないと説明し、駅名省入力データONで「なごや」なら「名古屋」が出るのではと提案。親は必ず出るとは断定せず、Disassemblerへfresh実LEでの候補生成／adapter取得の限定切分けを委譲した。
+- 成果 `atok-station-prediction-trigger-20261026-01/FINDINGS.md`。native GUI roleの既存codec7 saveで駅名省入力データをONにし、GetのON正準応答とworker再起動後保持、変更が該当slotだけであることを確認。既定の省入力候補追加／推測表示は有効。合成 `nagoya` の全prefixでは生LEのSetData／Showが0件で、query23は成功するがvisible0。実worker artifactでも同様だった。履歴を伴う別の既知対照では7unit後にtype0 SetData／Show→query23 visible1→選択のLE正規COMMIT一致が成功し、観測経路の陽性を確認した。
+- この試験条件の「なごや」はLEが候補を通知しておらず、FE表示障害を判定する陽性入力として使えるとは確認できない。駅名省入力データ.darの寄与も観測範囲では未証明。通常変換の駅名辞書.dicは別で本試験OFF、履歴はfresh、キーは合成、設定は純正ダイアログでなく既存codec saveを使用。純正実機の同条件の挙動や利用者環境のFE正常性を保証しない。追加trigger・type1対応・任意AUX拡張を導入する根拠とはしない。
+- network none、製品／runtime RO、fresh tmpfs store、UID1000とpasswd／peer検査を維持。実ホーム・実ユーザー辞書・実GUIには接続せず、probe／生profile／ログは管理外に保持。今回は文書のみcommit／pushし、利用者へ再ビルドや実機ストア初期化を求めない。
+
+### 2026-10-27 「いつもお」で学習不要の予測陽性例を確認
+
+- 利用者がATOK Ver20（2007）の機能一覧の「いつもお」→「いつもお世話になっております」を提示。DisassemblerへLinux X3のfresh実LEで未学習／学習後を分けた限定試験を委譲した。成果 `atok-itsumoo-prediction-20261027-01/FINDINGS.md`。
+- 既定データ・未学習・Spaceなしの `itsumoo` でpreeditが「いつもお」となり、生LEはtype0 SetData（ni15/ns3）／Showを通知。query23もvisible1で「いつもお世話になります。」を返した。現worker artifactで選択→候補全文と一致する正規COMMIT、二重選択拒否も確認。factory挙動は4runで再現。従来の複雑な学習対照なしで試せる陽性例が得られたが、実GUIの表示成功とはしない。
+- Ver20の期待文言とは不一致。全文読みの通常変換と正式確定を6回行っても、新プロセスでの「いつもお」の候補は「いつもお世話になります。」のまま。学習セッション内の短い候補・早い発火も観測されたが永続履歴との差は未特定。世代・辞書版・長期学習状態まで一般化しない。
+- 推測表示等は既定有効、駅名省入力データはOFFのまま。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持し、実ホーム・実ユーザー辞書は未使用。調査ログとprofileは管理外。進行中のlocal隔離GUI再現には、この決定論的な短い入力を使うよう連絡した。今回は文書だけをcommit／pushし、再ビルド不要。
+
+### 2026-10-27 校正支援「指摘する（強）」の応答調査
+
+- 利用者依頼の2例をDisassemblerが隔離した実LEで確認。設定の正確な保存値は `[入力・変換] 校正支援=する(強)`。純正schema／ラベルを照合し、既存GUI-roleのcodec Get／Save／finishで保存、Get応答・profile該当1行だけの差分・再起動後保持を確認。安全検査やallowlistは変更していない。製品既定値は `する`。
+- 正しいかなpreeditからSpaceちょうど1回で、「おめにかかっていただく」には「お会いいただく」、「せんせいにはいどくいただく」には「先生にお読みいただく」の訂正候補が返る。type0 SetData（ni15/ns3、s0=確定:、s1=NULL、s2=訂正全文）とShowが出て、現workerのquery23もvisible1で同文を取得。通常の番号付き候補一覧ページ通知はなくtotal0。preeditには「《謙譲語と尊敬語の混同》」等の指摘注釈が連結されSNAPSHOTに到達する。
+- 同時にtype4 SetData（ni15/ns2、解説表示ラベル）／Showと8f100002が発行されるが、現adapterは解説系を表示へ渡していない。現prediction cacheはs1ラベルを区別せず、訂正も省入力と同じ112 textへ投影する。この事実を校正支援完全対応の根拠にはせず、訂正候補の選択意味と長文解説の取得元は別途未確認とする。
+- 対照は `しない` で校正由来通知・注釈・query23候補が消失。既定 `する` と `する(強)` はこの2例では同じ結果で、強固有の効果は未確定。CLI合成キーと実LE／workerまでの検証であり、Fcitx実GUI・Wayland／XWaylandの窓表示は未確認。
+- 成果は管理外 `atok-proofreading-response-20261027-01/FINDINGS.md` と上書きしない別名ログ群。network none／製品とruntime RO／fresh tmpfs store／UID1000・passwd・peer検査を維持。実ホーム・ユーザー辞書へ接続せず、production実装変更なし。今回は調査記録のみcommit／pushし、再ビルドは不要。
+
+### 2026-10-27 解説表示の残件化とGUI候補調査の担当切替
+
+- 利用者は校正支援の解説文表示をいったん残件とし、進行中のlocal-coder0のパス調査を要約してDisassemblerへ引き継ぐよう指示。`docs/backlog.md` にPROOFREAD-001として記録し、今回の候補表示経路調査に解説表示の実装を追加しない。
+- local-coder0へ調査・実行・編集の継続停止と、安全な所有processの終了、既存証跡を保持した短い引継ぎ要約を依頼した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に到達点、実行環境／artifact、23／112と窓表示の事実、itsumoo試験の有無、unknown、再開手順を保存させ、受領後にDisassemblerへ引き継ぐ。既存実装の経由パス調査をDisassemblerへ委譲する最新AGENTS方針にも従う。
+- Disassembler新taskへ、確定済みのfactory itsumoo陽性、GUI表示は未検証、local担当範囲と既存ハーネスの概要を先に引き継いだ。local詳細要約は受領後追送する。並行作業は既存確定証跡とパス読取りに限定し、localの停止確認前には同じGUI実行物を再実行しない。新成果を別dir `atok-prediction-gui-path-disassembler-20261027-01/` に置き、production編集せず停止箇所と最小RED案を返すよう依頼した。
+
+### 2026-10-27 表示経路修正と次の解説取得調査の承認
+
+- 利用者が、表示経路の不具合が分かったら修正実装してcommitするよう明示承認。既存の通常push承認と合わせ、原因とREDが確定した範囲をcoderへ委譲し、独立検証後にcommit／pushする。Disassemblerにはproduction編集せず原因・根拠・最小RED案を返すよう通知した。原因未知のまま安全条件を緩める対応はしない。
+- Disassemblerが空いたら、校正支援の解説文取得経路を別の新taskで調べる指示も受領。現表示経路調査と混ぜず、Disassemblerの同時実行1つを維持する。表示側は利用者提案の既存候補補助ウィンドウ再利用を基本案とする。取得方法・訂正候補との関連付け・更新／消去契機・入力状態保持を先に調べ、既存ロジック再利用の可否はその証拠と分けて判断する。`PROOFREAD-001` を調査待ちへ更新した。
+- local停止の詳細要約を受領し、新Disassemblerへ追送した。管理外 `atok-prediction-genuine-gui-20261026-01/HANDOFF.md` に再開手順とunknownあり。localの到達点はコード読取り／証跡復元、既存GUIハーネス差替え設計、readonly InputPanel observer source準備までで、GUI docker runは未実施。所有process／containerは残っていない。Disassemblerへ実行競合懸念の解消と、GUIのKEY到達・query23／112・候補窓Mapはいずれも未実測と明示した。artifactのstringsで機能入りを確認したことを、厳密なbuild revision一致とは扱わない。
+
+### 2026-10-27 隔離GUI陽性と取得機会損失の再現条件を確認中
+
+- Disassembler成果 `atok-prediction-gui-path-disassembler-20261027-01/FINDINGS.md` を受領。既存artifact worker／addonと実GTK2 XIM・classicui・Xvfbで `itsumoo` のquery23／112 visible1、InputPanel候補1件、候補窓IsViewable、3.5秒保持中の再queryなし、クリックの正規COMMITとentry更新・二重クリック拒否・Esc非表示まで確認。これは隔離XIMのGUI受入であり実native Waylandは未確認。
+- 計装workerの2runではLE通知ありにもかかわらず最終KEY後のquery23がない陰性があり、Disassemblerはbusy gateによる取得機会損失と再試行欠如を指摘した。親は決定的REDを作る前にこの因果を実証する。初回unit harnessはKEYを2.3秒遅延しheartbeat queueを想定したが、実際はquery23がSTATEより先に到着したため、想定queueが作れていない。assert失敗を製品不具合のREDとは扱わない。
+- 初回Dockerは `/tmp/opencode` 未作成でmkdtemp失敗。作成した別実行 `red-test-02.log` で上記のテスト前提不成立を確認。ログを上書きせず管理外 `atok-prediction-queue-parent-20261027-01/` に保持し、Disassemblerへ実際のqueued要求と最小test操作の限定再確認を依頼した。親は既存trace GUIの独立再演も開始。production実装は未変更。
+- 表示経路task完了でDisassemblerが空いたため、ユーザー承認に従い新taskで校正解説文の取得・更新／消去契機を調査開始。成果先は別管理外 `atok-proofreading-explanation-route-20261027-01/`。表示実装はまだ追加しない。
+- 親の独立trace GUI再演 `parent-trace-red-01` はrc0で、23が7本、最後の112 visible1を取得する陽性だった。計装workerだけで必ず陰性になるわけではなく、前runとのtiming差または別条件の確認が必要。unitの前提不成立と合わせてDisassemblerへ追送し、busy skipの実証と決定的な最小注入手順を求めた。修正を急いで原因を断定しない。親作成の一時workroot `parent-trace-red-01-998cb094`（約1.9GiB）は、外部成果dirとsummaryを保持したうえで正確な当該pathだけ削除して整理した。
+
+### 2026-10-27 取得漏れの原因説明訂正と校正解説取得の限定結果
+
+- Disassemblerの `QUEUED-RED.md` で、通常heartbeatはbusy中にSTATEをenqueueしないと確定。前GUI陰性でのSTATE占有は約125ms観測fork変更由来で、通常版の同条件の不具合根拠にはならない。当初の「定期STATE要求と競合して候補を失う」という説明を訂正する。KEY overlap自体も、最終KEY後に最新snapshotのqueryが出れば正常。古いA世代のqueryをB完了後に要求するテストや、serial clientでA DONEをBのwire観測まで待つdeadlockになるテストを採用しない。
+- 親は前提不成立の未commit --queued-heartbeatテストとCMake登録について、自身の追加だけをpatchで撤回した。管理外の失敗ログ・buildは保持。通常HEADの不具合が存在するかを新しいDisassemblerへ限定再確認し、安全gateを緩める実装や根拠のない再試行を避ける。実機の主因は未確定のまま。
+- 校正解説の取得調査 `atok-proofreading-explanation-route-20261027-01/FINDINGS.md` を受領。Space後にSTATEを16回／約4秒観察してもtype4の見出しと空欄だけで追加本文pushなし。長文解説は製品内に存在するが、純正の全文窓は0x87 ExplainView系で、consumer操作なしの今回試験ではwire未観測。8f100002は入力状態変更であり、本文やhandleと解釈しない。type4のShow／Hide等の契機と、省入力・訂正をs1ラベルで区別できる点は確認した。
+- 解説の長文本文は未取得で、現段階のcache化だけでは表示機能を完成できない。既存補助窓の再利用方針は維持するが、本文取得と純正操作の確認が先。任意AUX操作を推測投入せず、見出しだけを本文として表示しない。production変更なし、管理外証跡をGitにコピーせず、文書のみcommit／pushする。
+
+### 2026-10-27 通常版のlocal release待ちによる候補取得欠落をRED実証
+
+- Disassemblerの最終成果 `atok-prediction-production-path-review-20261027-01/FINDINGS.md` を受領。最初の完了通知には結論・fileがなかったため、追加調査を広げず報告を仕上げるよう依頼して受領した。通常版でも最終press KEYのDone時にwire不可視のlocal release/passthrough workがqueueに残ると、busy guardがqueryを見送り、そのlocal workがdrainした後に再開機会がないことを特定。serialで次KEYを待つ旧案はdeadlock、途中KEY overlapだけは最終KEYで回復するため欠落証明にならないと確認した。
+- 親は既存prediction engine試験に、同じevent loop callbackでpress A／release Aを注入する `--release-pending` を追加。MockはKEYへ通常応答し、最後の最新snapshotで候補表示・未選択・表示だけではcommitしない・一度の正規選択確定を期待する。Docker build成功後 **0.66秒で候補なしのassert失敗**を確認（`release-red-test.log`、CTest exit8）。人工heartbeat変更・古い世代の再query・無条件visible0 retryを要求しないREDである。
+- 失焦／deactivate直後は保留queryを出さずpanelも作らない `--release-cancel` と、release系でqueryは1回だけという追加安全規格も作成。local-coder0へping→pong後、最新有効世代のquery機会をlocal drain後に一度だけ回復させる最小実装を委譲した。親tests／CMake期待は緩めず、既存snapshot／epoch／session／focus／revision・one-shot選択・heartbeat中広告不更新を維持する。実機の不表示主因と同一かは未確認であり、修正完了や実機復旧はまだ主張しない。
+- Disassemblerが空いたため、校正解説の次段を別fresh taskへ委譲。純正consumerの「解説表示」操作から固定LEイベントと0x87本文応答だけを狭く調べる。成果先 `atok-proofreading-native-explain-action-20261027-01/`。見出しだけの通知を長文本文と誤認せず、純正操作の根拠なしにイベントを合成投入しない。
+
+### 2026-10-27 校正解説のクリック経路と確定副作用
+
+- `atok-proofreading-native-explain-action-20261027-01/FINDINGS.md` を受領。純正consumerのクリックからLEイベントへの静的形状を両端照合し、0x87 ExplainViewの本文応答形式も確認した。ただしfresh CLIで同形状の操作を照合しても、0x87本文は一度も返らず、訂正候補の正規COMMITとhide群が返った。
+- この操作は受動取得でなく、preedit消去と履歴更新を伴う。profileは不変だが入力の副作用があるため、本文取得の新固定IPCや自動操作として流用しない。見出しだけのcacheを本文対応完了とも扱わない。解説を有効化する内部条件と、純正full-stackの実クリックとの対応が未確認。内部条件の追及は広範逆解析となるため停止した。
+- 成果は管理外のみ、production実装変更なし。Docker network none／製品・runtime RO／fresh store／UID・peer検査を維持し、実ホームには接続しない。PROOFREAD-001へblockerを追記し、再開時は内部条件の限定解析または純正full-stack実操作の観測のどちらかを明示する。予測のlocal-release欠落修正は別taskのcoderが継続中。
+
+### 2026-10-27 local-release修正到着と親独立検証開始
+
+- local-coder0が最小実装を返した。AsyncClientのlocal work drain後idle境界に再評価hookを追加し、Engineは最新入力の候補取得を一度だけ再検査する。timer・visible0時のポーリング・busy guard全廃・worker／protocol変更はない。23／24／112の診断名も固定名へ修正。coder側のprediction 12件はPASS、全体回帰の一部はhelper配置先の安全検査で環境失敗と報告されたため、親は安全なprivate build pathで独立全体検証を行う。
+- 親は新diffの安全性を独立Disassemblerレビューへ委譲し、Debug／ASan・UBSan・LSanの全CTestとPython／C32回帰を並列開始。buildはrootから祖先がgroup-writableな管理外outdirでなく、UID1000所有mode700のprivate tmpfs `/build` を使う。安全検査を緩めて回避しない。結果確認前は実機復旧や最終検証成功を主張しない。
+- 親独立Pythonは **249件・2skip・40.058秒PASS**、C32 runnerも成功。private `/build` のDebug全CTestは **124/124・231.64秒PASS**（helper安全検査による失敗なし）。サニタイザーと独立レビューは継続中。
+- 新addonの最初の隔離GUI実行 `parent-release-fix-green-01` は入力試験の前にaddonロード待ちでtimeout。新buildの既定prefix `/usr/local` と既存ハーネスの `/usr/lib/x86_64-linux-gnu` 配置前提が不一致で、addonとobserverともlibrary未発見だった。表示処理の回帰とは判定せず、既存と同じ `/usr`／multiarch libdirの別buildを開始し、原ログは保持した。親の当該一時workrootだけを削除して約1.9GiBを整理した。
+- 親ASan／UBSan／LSanの全CTestも **124/124・249.40秒PASS**。`/usr`／multiarch設定の別buildは予測12件PASSで、新artifactを使う隔離GUI再実行 `parent-release-fix-green-02` を開始。最終安全レビューとGUI結果の確認後に修正版をcommit／pushする。
+- `parent-release-fix-green-02` は新addon＋既存通常workerでGUI成功。itsumooの7KEY／7query、最終112 visible1、InputPanel実観測1候補「いつもお世話になります。」、候補窓 **IsViewable 180x58**、保持中再query0、クリックSELECT1／COMMIT1で本文一致・entry更新、二重クリックSELECT0／COMMIT0、Escape非表示、worker終了0を確認した。Xvfb＋GTK2 XIM／classicuiの隔離試験であり、利用者native Waylandの復旧は別途手動確認が必要。成果dirとsummaryを保持し、親所有の当該約1.9GiB一時workrootだけ整理した。
+- 独立レビューは単発local-release修正のdrain境界・取消・二重query防止を支持した一方、旧queryのstale Doneが次pressの予約まで消すF1を指摘。親は同期pipeでQ1受信を観測して保留→B press／releaseを投入→Q1返信再開→B応答を行う `query-overlap` と取消版を追加した。現実装のまま **2/2 PASS**（0.98／0.75秒、`overlap-red-test.log`）。通常版ではquery総数2・後者B世代・panel表示と正規一度確定、取消版では総数1・panelなしをassertした。指摘どおりの追加欠落は再現されていないため、F1を不具合と断定せずレビュー担当へ因果再確認を依頼した。
+- pressの予約条件について「前世代が未応答のときだけ」というcoderコメント／文書は不正確だった。実際は各press後の最新世代に対する一度限りの再評価予約なので、ロジック変更なしでこの文言だけをcoderへ修正依頼。追加testとレビューの最終整合確認後にcommitする。
+- 追加2caseを含む予測関連は親Debug **14/14・11.53秒**、ASan／UBSan／LSan **14/14・11.58秒PASS**。先の全124件成功に対して追加された2caseを再検証したもので、「全126件を同一実行で成功」とは記録しない。productionのロジック追加変更はしていない。
+- 独立review最終回答は **F1撤回・blockingなし**。QueryPrediction応答分岐冒頭の既存入力世代ガードで旧応答は即returnし、次pressの予約を消す後段clearには到達しない。親の追加2caseのGREENとも整合するため、推測による追加修正は不要。review成果の追記で訂正済み。予約bitの「未応答時だけ」という説明だけをpress毎の一度限り再評価に整える。
+- 最終成果は、通常版でpress＋releaseが重なった最新入力のquery機会をidle drain境界で一度だけ回復する狭い修正。追加のtimer／visible0ポーリング・古い世代query・安全gate撤去・worker／LE／protocol変更はない。実機の不表示主因との一致は未確認で、利用者は新Fcitx addonを既存手順で再ビルド・導入・実行プロセス切替後、「いつもお」をSpaceなしで確認する。ストア初期化は不要。worker終了切替問題・校正解説取得は別件のまま。
+- coderから最終コメント／文書修正を受領。実態の説明だけでproductionロジックは変えていない。親がdiff／whitespaceを最終確認し、承認どおり修正・親RED／追加回帰・手順／記録をcommit／通常pushする。既存AGENTS削除とswap、製品・管理外調査物は対象外。検証済みであるのは上記の隔離条件までで、利用者実デスクトップの候補復旧は未主張。
