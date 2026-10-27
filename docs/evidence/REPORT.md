@@ -7416,3 +7416,29 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 独立review最終回答は **F1撤回・blockingなし**。QueryPrediction応答分岐冒頭の既存入力世代ガードで旧応答は即returnし、次pressの予約を消す後段clearには到達しない。親の追加2caseのGREENとも整合するため、推測による追加修正は不要。review成果の追記で訂正済み。予約bitの「未応答時だけ」という説明だけをpress毎の一度限り再評価に整える。
 - 最終成果は、通常版でpress＋releaseが重なった最新入力のquery機会をidle drain境界で一度だけ回復する狭い修正。追加のtimer／visible0ポーリング・古い世代query・安全gate撤去・worker／LE／protocol変更はない。実機の不表示主因との一致は未確認で、利用者は新Fcitx addonを既存手順で再ビルド・導入・実行プロセス切替後、「いつもお」をSpaceなしで確認する。ストア初期化は不要。worker終了切替問題・校正解説取得は別件のまま。
 - coderから最終コメント／文書修正を受領。実態の説明だけでproductionロジックは変えていない。親がdiff／whitespaceを最終確認し、承認どおり修正・親RED／追加回帰・手順／記録をcommit／通常pushする。既存AGENTS削除とswap、製品・管理外調査物は対象外。検証済みであるのは上記の隔離条件までで、利用者実デスクトップの候補復旧は未主張。
+
+### 2026-10-27 予測候補表示とShift＋Enter確定の実機成功報告
+
+- 修正版 `6bbd7f6` をcommit／pushし、新addonへの更新後に「いつもお」をSpaceなしで試すよう案内した。利用者から「いつもお→いつもお世話になります。 Shift + Enterで全文確定までいけました」と報告を受領。入力中の当該予測候補表示とShift＋Enterによる全文確定は利用者の実機手動確認済み。
+- 新たなbinary hash／入力経路／journalは採取していない。Shift＋Enterは利用者が確認した既存キー経路の挙動であり、今回の修正で独自のキー割当を追加したわけではない。処理経路の意味と他のキー操作への一般化は未解析のまま。クリック、長時間保持、全アプリ／Wayland・XWaylandの両経路成功など、未報告の項目まで拡張しない。
+- 今回の候補復旧を記録して文書のみcommit／pushする。worker終了／切替問題と校正支援の長文解説取得は別件として維持する。追加のストア初期化・学習データ消去は依頼しない。
+
+### 2026-10-27 複数候補と純正選択キーの解析・実装承認
+
+- 利用者が、Shift＋EnterはATOK基本操作だがFcitxとATOKのどちらが実処理しているか不明と説明し、複数候補と元のキー選択をDisassemblerで解析しながら、返却候補全部を表示する実装を依頼した。従来の単一type0/DataNum1制限からの拡張承認として記録する。
+- 新Disassemblerへ、複数候補の実通知形状、index／cursor対応、元の選択・確定・取消キー、Shift＋Enterの現経路と純正の意味、固定index付き選択APIの安全契約を限定調査依頼した。成果は管理外 `atok-multi-prediction-selection-20261027-01/`。旧Down試験の「読み確定」を候補選択成功と混同せず、省入力と校正訂正の区別も維持する。
+- 親は既存パス解析を担当せず、確定した契約からREDを作りcoderへ実装委譲する。candidate set／revision／session／epoch／index上限を照合し、選んだ候補全文とLE正規COMMITの一致・一度だけ選択を維持する。任意AUX/vkey開放、推測のキー横取り、Fcitxの直接文字列確定、旧schemaへの黙ったfallbackは行わない。製品・実ホームは保護し、Docker内のfresh storeで検証後commit／pushする。
+
+### 2026-10-27 複数候補解析結果と合成RED
+
+- Disassembler成果 `atok-multi-prediction-selection-20261027-01/FINDINGS.md` を受領。Shift+EnterはFcitxから修飾付きKEYとしてLEに渡り、LEが候補全文をCOMMITする。Enter／Downは読みを確定するため、推測の選択キーを追加しない。候補クリック相当のeventは内部cursor設定とその場の確定を組み合わせ、範囲外でも現在候補を確定する実測があるため、workerによる事前index境界検査が必須。
+- fresh storeの多数試行では実LE通知はすべて1件。2件以上の配列形式は静的解析に基づき、実LEからの複数件通知は未検証。異なる打鍵ごとに別の単一候補へ置換される事象は確認したが、それを同時に存在する一覧の証拠とは扱わない。
+- 親はadapterの合成2件SetData→Showを期待するREDを追加。Docker C32 `tests/unit/test_adapter.sh` で既存adapter試験成功後、該当assertでexit 134を確認。local-coder0のping/pongを確認して安全な一覧表示・固定index選択の実装を委譲した。production変更・実機GUI成功の主張はまだない。
+- local担当の途中作業キャンセル後、cloud担当が既存差分を保持し実装を完成。途中レビューが検出したFEの1基ordinalとworkerの0基indexの不一致を修正し、候補選択の回帰を追加。最終の独立読み取りレビューではblockingなし。実LE複数通知は未観測であり、複数候補の検証は合成fixtureに限定する。
+- 親Docker C32 adapterはPASS。readonly初回はpasswd未設定で失敗、補正後は実ホストの `host_prediction_select` 引数と変数の名前衝突を検出した。coder修正後、親独立readonly全体がPASS。独立Debug全CTest **128/128（240.70秒）**、ASan／UBSan／LSan全CTest **128/128（251.04秒）**。実LEの新workerおよび新addonによる隔離GUI、実機での複数件受入は未実施。workerとaddonはschema2へ同時更新が必要で、旧schemaへの黙ったfallbackはしない。
+
+### 2026-10-27 純正Tab候補一覧への切替
+
+- マニュアルの省入力候補窓を手掛かりに、チップとTabで開く一覧が異なる通知経路と判明。利用者が `f24d4d8` のチップ複数表示実装を取り消し、Tab／Shift+Tabの純正操作を隔離環境まで実装・検証するよう指示。履歴は保存したまま該当変更を逆適用し、Tab／ISO_Left_TabをATOKへの通常KEYとして追加した。独自候補移動・直接文字列確定は追加しない。
+- 親のTabキーmap REDはDockerで失敗を確認後、修正済みaddonで独立Debug全CTest **127/127（241秒）**。Disassemblerの隔離GUI `atok-prediction-tab-gui-20261027-01/run-tab-01` ではXvfb／GTK2 XIM／classicuiと実LEで「いつもお」→チップ→Tabで4候補・cursor0→Tab×2→Shift+Tab→Space→Enterを観測。KEY形状と画面、選択候補全文とLE正規COMMIT／entryの一致、フォーカス維持・一覧閉鎖を確認した。実LEはfresh tmpfs store・製品RO・networkなし。native Wayland、XWayland実デスクトップやキーバインド競合は未確認。
+- `46b3b72` 案内後、利用者から「行けた」「native Waylandについては特に問題もなさそう」と報告。今回のTab一覧操作について実機確認として記録する。XWaylandではフロート表示のためか推測候補が出ないとの報告もあり、利用者は制約として了承した。フロート表示との因果や他のXWaylandアプリでの再現は未確認で、原因を断定しない。
