@@ -15,6 +15,9 @@ int host_destroy(uint32_t id) { (void)id;return -1; }
 int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m) { (void)id;(void)c;(void)ch;(void)m;return -1; }
 int host_lookup(uint32_t id,int a,int o) { (void)id;(void)a;(void)o;return -1; }
+#ifndef ATOK_PREDICTION_DISPATCH_FIXTURE
+int host_prediction_select(uint32_t id) { (void)id;return -1; }
+#endif
 static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
 void host_current_span_scope(uint32_t id,int active)
 { assert(id==7);assert(active==0||active==1); }
@@ -79,7 +82,10 @@ int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,ui
     codes[count]=data&&n==4?wire_u32(data):0;count++;return 0;
 }
 static void reset(void) { count=0; }
-int main(void)
+#ifndef ATOK_DETAIL_DISPATCH_MAIN
+#define ATOK_DETAIL_DISPATCH_MAIN main
+#endif
+int ATOK_DETAIL_DISPATCH_MAIN(void)
 {
     UTFCHAR word[]={'w'}, note[]={'n'};
     session.id=7; session.ui.focused=session.ui.visible=session.ui.homonym_visible=1;

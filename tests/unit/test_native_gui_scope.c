@@ -29,6 +29,11 @@ int host_key(uint32_t id,int code,int character,int modifiers)
 { (void)id; (void)code; (void)character; (void)modifiers; return -1; }
 int host_lookup(uint32_t id,int action,int ordinal)
 { (void)id; (void)action; (void)ordinal; return -1; }
+/* The fixture's dispatch is role-gated and never reaches the prediction
+ * select, but the worker references the function, so the fixture must
+ * provide the symbol. A return of -1 fails the dispatch closed (E_ENGINE). */
+int host_prediction_select(uint32_t id)
+{ (void)id; return -1; }
 int host_ensure_detail(uint32_t id,uint32_t ordinal)
 { (void)id; (void)ordinal; return -1; }
 int host_basic_dictionary_prepare(uint32_t id,uint32_t ordinal,uint32_t sequence)

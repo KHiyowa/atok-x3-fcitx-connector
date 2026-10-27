@@ -78,6 +78,61 @@ static void clear_availability(atok_adapter *a)
 {
     memset(a->homonym_available,0,sizeof(a->homonym_available));
 }
+static int preedit_all_underline(const atok_adapter *a)
+{
+    /* Every existing UTF16 unit is underlined: the LE presents an unconverted
+       raw reading (the state a byway/prediction query is answered from). */
+    if (!a->preedit.length || !a->preedit_feedback) return 0;
+    for (size_t i = 0; i < a->preedit.length; ++i)
+        if (a->preedit_feedback[i] != IMUnderline) return 0;
+    return 1;
+}
+/* Invalidate a hidden conversion page that has become stale: the next raw
+   reading starts its own conversion and the old page must not survive in the
+   snapshot. Page replacement is not a composition boundary, so only the
+   page-owned state goes away: owned candidate/comment text, per-candidate
+   availability, and the page fields. page_revision advances (the consumer's
+   hidden-detail and availability checks key on it; zero means "unseen", so
+   the non-zero guard mirrors the prediction revision). The homonym cache,
+   electronic metadata, composition and prediction cache keep the exact
+   lifetime of a page replacement. */
+static void invalidate_hidden_page(atok_adapter *a)
+{
+    for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
+    a->total = 0; a->ordinal = 0; a->page_ordinal = 0;
+    a->page_count = 0; a->page_start = 0;
+    clear_availability(a);
+    if (!++a->page_revision) ++a->page_revision;
+}
+void atok_adapter_clear_prediction(atok_adapter *a)
+{
+    clear(&a->prediction_text);
+    a->prediction_visible = 0;
+    if (!++a->prediction_revision) ++a->prediction_revision;
+}
+static int prediction_setdata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
+{
+    if (!a->focused) { atok_adapter_clear_prediction(a); return 0; }
+    atok_text text={0};
+    /* Exact observed single-candidate shape. Any other 0x8a100003 form is
+       unsupported and is reported as unrelated (0), never -1: an optional
+       byway message must not trap the ordinary input path. Unsupported shapes
+       revoke the previous prediction, are never decoded as type 0, and
+       DataNum>1 stays closed (no experiment flag). */
+    if (d->count_integer_values != 15 || d->count_string_values != 3 ||
+        !d->integer_values || !d->string_values) { atok_adapter_clear_prediction(a); return 0; }
+    const int *v = d->integer_values;
+    if (v[0] != 15 || v[1] != 3 || v[4] != 0 ||
+        v[5] != 1 || (v[6] != 0 && v[6] != 1)) { atok_adapter_clear_prediction(a); return 0; }
+    if (copy_text(&text, &d->string_values[2]) < 0 || text.length == 0 ||
+        !valid_electronic_text(&text)) {
+        clear(&text); atok_adapter_clear_prediction(a); return 0;
+    }
+    atok_adapter_clear_prediction(a);
+    a->prediction_text = text; /* s0/s1 are fixed labels, never candidate text. */
+    a->prediction_visible = 0; /* SetData is not Show. */
+    return 1;
+}
 static void clear_electronic(atok_adapter *a)
 {
     for (int i=0;i<10;++i) {
@@ -226,6 +281,7 @@ void atok_adapter_destroy(atok_adapter *a)
 {
     clear(&a->preedit);
     free(a->preedit_feedback);
+    atok_adapter_clear_prediction(a);
     clear_homonyms(a);
     clear_availability(a);
     clear_electronic(a);
@@ -235,7 +291,7 @@ void atok_adapter_destroy(atok_adapter *a)
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->visible = 0; clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; atok_adapter_clear_prediction(a); clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -270,6 +326,18 @@ static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
     free(a->preedit_feedback); a->preedit_feedback=feedback;
     a->preedit = (atok_text){data, n};
     a->caret = d->caret;
+    /* Every preedit change invalidates the pending prediction, even an
+     * unchanged redraw: the LE may not resend the byway payload. */
+    atok_adapter_clear_prediction(a);
+    /* A focused, hidden session that now holds a fully underlined nonempty
+       preedit is drawing a new raw reading (the state a byway/predicate page
+       query is answered from). Any hidden conversion page still cached from
+       the previous composition is stale: a reverse (converted) or partially
+       converted preedit keeps its page, and a visible page is never touched.
+       Without this the old page's total/ordinal/page_count and candidates
+       survive in the snapshot and block the next raw prediction. */
+    if (a->focused && !a->visible && a->page_count && preedit_all_underline(a))
+        invalidate_hidden_page(a);
     return 1;
 }
 static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
@@ -293,6 +361,36 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     }
     if(command==0x8c100003u||command==0x8c100004u) {
         return command==0x8c100003u?electronic_metadata(a,d):electronic_body(a,d);
+    }
+    if (command >= 0x8a100001u && command <= 0x8a100003u) {
+        /* Window type: 0=byway, 1=AutoAbbrev, 2=SubstLearn, 4=ExplainTip. Only
+         * byway (0) may set or clear the prediction cache. ExplainTip hides
+         * arrive on almost every key and must not revoke a live byway hint.
+         * Unknown window shapes are closed: they neither parse further into a
+         * fatal state nor revive the cached text. */
+        if (command == 0x8a100003u) return prediction_setdata(a, d);
+        if (d->count_integer_values != 5 || d->count_string_values != 0 ||
+            d->integer_values == NULL ||
+            d->integer_values[0] != 5 || d->integer_values[1] != 0) {
+            /* A malformed byway message revokes the previous prediction and
+               is reported unrelated: optional payload decode failure must
+               not trap ordinary input or reach a fatal path. */
+            atok_adapter_clear_prediction(a);
+            return 0;
+        }
+        if (!a->focused) return 0;
+        unsigned type = (unsigned)d->integer_values[4];
+        if (type == 0) {
+            if (command == 0x8a100001u) {
+                /* A Show alone never resurrects an old cache; stale text and
+                   a revoked state stay hidden. */
+                if (a->prediction_text.length) { a->prediction_visible = 1; return 1; }
+                return 0;
+            }
+            atok_adapter_clear_prediction(a); /* 0x8a100002, type=0 */
+            return 1;
+        }
+        return 0;
     }
     if (command < 0x81101001u || command > 0x81101004u) return 0;
     if (v[0] != d->count_integer_values || v[1] != d->count_string_values) return -1;
@@ -351,11 +449,13 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     case IMM_PREEDIT_DRAW: return preedit(a, operand);
     case IMM_PREEDIT_DONE:
         clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
+        atok_adapter_clear_prediction(a);
         clear_homonyms(a); clear_availability(a); clear_electronic(a); return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
-        if (copy_text(&check, operand) < 0) return -1;
+        if (copy_text(&check, operand) < 0) { atok_adapter_clear_prediction(a); return -1; }
         clear(&check);
+        atok_adapter_clear_prediction(a);
         clear_homonyms(a);
         clear_availability(a);
         clear_electronic(a);

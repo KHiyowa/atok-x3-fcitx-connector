@@ -26,14 +26,24 @@
 
 using namespace atok;
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+bool allowPredictionRequests=false;
+void writeBytes(int fd, const Bytes &data, bool fragmented);
+Bytes response(const Bytes &q, uint32_t type, const Bytes &payload);
 Bytes readFrame(int fd) {
-    Bytes data(4); size_t offset=0;
-    while (offset<data.size()) {
-        auto n=recv(fd, data.data()+offset, data.size()-offset, 0);
-        check(n>0, "mock read EOF"); offset+=n;
-        if (offset==4 && data.size()==4) { auto length=u32(data.data()); check(length<=MaxFrame, "mock oversize"); data.resize(length+4); }
+    for (;;) {
+        Bytes data(4); size_t offset=0;
+        while (offset<data.size()) {
+            auto n=recv(fd, data.data()+offset, data.size()-offset, 0);
+            check(n>0, "mock read EOF"); offset+=n;
+            if (offset==4 && data.size()==4) { auto length=u32(data.data()); check(length<=MaxFrame, "mock oversize"); data.resize(length+4); }
+        }
+        if (!allowPredictionRequests && data.size()>=20 && u32(data.data()+8)==QueryPrediction) {
+            writeBytes(fd,response(data,Error,integers({1})),false);
+            writeBytes(fd,response(data,Done,integers({1})),false);
+            continue;
+        }
+        return data;
     }
-    return data;
 }
 void writeBytes(int fd, const Bytes &data, bool fragmented=false) {
     for (size_t offset=0; offset<data.size();) {
@@ -1705,6 +1715,9 @@ void realKanaSaveTest(const char *workerSocket, bool inactive=false, bool native
 }
 
 void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
+    // This fixture models the legacy-worker E_REQUEST compatibility response
+    // explicitly because it also asserts EOF immediately after its last key.
+    allowPredictionRequests=true;
     Mock mock([kana,invalid](int fd) {
         for (auto type : {Create,Focus}) {
             auto q=readFrame(fd); check(u32(q.data()+8)==type,"automatic mode initialization order");
@@ -1731,6 +1744,10 @@ void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
             auto decoration=integers({1,2}); snap.insert(snap.end(),decoration.begin(),decoration.end());
             writeBytes(fd,response(key,Snapshot,snap));
             writeBytes(fd,response(key,Done,integers({0})));
+            auto prediction=readFrame(fd);
+            check(u32(prediction.data()+8)==QueryPrediction,"raw page-less state may request prediction");
+            writeBytes(fd,response(prediction,Error,integers({1})));
+            writeBytes(fd,response(prediction,Done,integers({1})));
         }
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"unknown mode must not guess or replay a key");
     });
@@ -1761,6 +1778,7 @@ void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
     }
     unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
     mock.wait();
+    allowPredictionRequests=false;
     std::cout<<"PASS verified automatic input mode kana="<<kana<<" invalid="<<invalid<<"\n";
 }
 

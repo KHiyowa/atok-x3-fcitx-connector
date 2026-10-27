@@ -370,6 +370,17 @@ int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
     callbacks.iml_delete(&s->le);
     return 0;
 }
+int host_prediction_select(uint32_t id)
+{
+    static uint32_t sequence;
+    if (++sequence==0) ++sequence;
+    int values[7]={7,0,(int)0x8a001001u,(int)sequence,0,1,0};
+    host_session *s=host_find(id);
+    if(!s)return -1;
+    IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,7,values,0,NULL};
+    IMInputEvent event={0}; event.aux.type=IM_EventAuxSet;event.aux.aux=&aux;
+    methods->if_SendEvent(&s->le,&event); callbacks.iml_delete(&s->le);return 0;
+}
 void host_aux_get_done(uint32_t id)
 { host_session *s=host_find(id); if (s) callbacks.iml_delete(&s->le); }
 int host_destroy(uint32_t id)

@@ -1,0 +1,76 @@
+# 変換前の省入力・推測候補の調査
+
+調査開始: 2026-10-24。対象HEAD: `78fce03`、ブランチ: `feature/abbreviation-prediction`。
+当初は調査のみの依頼。**2026-10-25に「実装できそうなら実装」の承認あり**。安全な候補取得・選択・確定経路の確認後にREDテストとcoderへの実装委譲へ進む。ホスト設定変更・実ホームの製品設定変更・エージェントによる実GUI操作は行わない。
+
+## 対象
+
+利用者のいう省入力・推測変換は、Spaceなどの変換キーを押す前に、入力途中の文字に応じて候補が自動表示される機能。変換後の同音語用例や、設定画面の省入力データ一覧とは区別する。
+
+## Fcitx5側: 標準候補窓で表示可能
+
+MCPの `web-and-file.search_web` で検索し、`fetch_page_contents` で一次資料を確認した。検索スニペットだけでは判定していない。参照時点の上流commitを固定したリンクは以下。
+
+- [InputPanel](https://github.com/fcitx/fcitx5/blob/456ff901705de75a979fa4b75b4be35edc73aeb9/src/lib/fcitx/inputpanel.h#L65-L71): `setClientPreedit` と `setCandidateList` は独立したAPI。Space押下済みという条件を要求しない。
+- [CandidateWord／CandidateList](https://github.com/fcitx/fcitx5/blob/456ff901705de75a979fa4b75b4be35edc73aeb9/src/lib/fcitx/candidatelist.h): 候補クリックを `select(InputContext*)` でエンジンへ渡せる。未選択のcursor=-1も表現可能（CommonCandidateListの説明372行付近）。表示のために先頭候補を確定・選択する必要はない。
+- [fcitx5-mozcの応答処理](https://github.com/fcitx/mozc/blob/78376a9d375d9e32a04cec0c90510795279fed79/src/unix/fcitx5/mozc_response_parser.cc): 入力応答にcandidate_windowがあればParseCandidatesへ渡し（403行付近）、Fcitx標準InputPanelへ候補一覧を設定する（462行付近）。focused_indexがない候補はcursor=-1（134行付近）。候補クリックはMozcの候補IDをエンジンへ戻す。
+- [Mozcの候補protocol](https://github.com/fcitx/mozc/blob/78376a9d375d9e32a04cec0c90510795279fed79/src/protocol/candidate_window.proto#L214-L219): focused_index未設定のCandidateWindowをsuggestionと説明する。
+- [Mozcの設定定義](https://github.com/fcitx/mozc/blob/78376a9d375d9e32a04cec0c90510795279fed79/src/protocol/config.proto#L333-L351): 「あ」入力時に「ありがとう」などを出す前方一致suggestを明記。履歴／辞書suggestの設定を持つ。
+
+したがって、**Fcitx5そのものに変換前候補を表示できないという制約はない**。ただしFcitxがATOKの予測を生成するわけではなく、候補生成・取得・選択の意味はATOK側で確定させる必要がある。native Wayland／XWaylandの実GUI表示は、APIと他エンジンの実装例だけでは受入済みとしない。
+
+これらの基本APIは[5.0.21のInputPanel](https://github.com/fcitx/fcitx5/blob/5.0.21/src/lib/fcitx/inputpanel.h)と[CandidateList](https://github.com/fcitx/fcitx5/blob/5.0.21/src/lib/fcitx/candidatelist.h)にも存在する。現connectorは `CMakeLists.txt` でFcitx5Core 5.1.19以上を要求しており、この機能の表示のために最新上流で追加されたAPIを必須にする必要はない。
+
+## 現connectorとの接続点（source読取り）
+
+- `src/fcitx5/engine.cpp` の `showCandidates`（1218行付近）は、現在のSNAPSHOTのvisibleと候補配列から標準InputPanelを構築する。Fcitxの独自描画窓を新造しなければならない構造ではない。
+- 標準候補窓を使う案では、用例別窓のためのKWin geometry取得／layer-shell窓を予測候補用に追加する必要はない。ただし利用中のFcitx UI／frontendでの位置と操作は実機受入で確認する。
+- 現LookupListは変換候補のglobal ordinal／pageを前提とし、クリックはLOOKUPへ戻す。予測候補が別の番号体系・通知なら、そのまま流用してはならない。
+- `src/host/atok_adapter.c` の `aux_draw`（275行付近）は、通常候補0x81101001〜04、用例0x88100001〜03、電子辞典の一部を処理する。その他のBasicAux commandは未処理。これだけを根拠に予測候補が実際に発行されているとはしない。
+- FEの2秒heartbeatはSTATEを送るだけ（`engine.cpp` 510行付近）。workerのW_STATE分岐は新しいLE操作を呼ばないため、仮に予測候補生成に専用triggerが必要なら、heartbeatで待つだけでは代替にならない。
+- 省入力データ設定の空Getは別の既知問題（`docs/settings-coverage.md` §5.13）。空の再表示画面をOK保存してデータ設定を消す調査手順は使わない。
+
+## ATOK側
+
+指定Disassemblerの第一段調査が完了。管理外 `investigation/atok-prediction-analysis-20261024-01/FINDINGS.md` と `worker_fresh.log` を参照。
+
+- BasicAux UnifyTipの `0x8a100003`（SetData）→`0x8a100001`（Show、type0）の通知を、変換キーなしの入力応答で確認。親も保存ログのreq104／200と通知境界を確認した。
+- type0／DataNum1の実測形式は15整数・3文字列で、文字列0／1はラベル、文字列2が候補全文。req105の固定SET `0x8a001001` event1に対するLE正規COMMITが候補全文と一致することを確認。文字列をFcitx側で分割・確定する必要はない。
+- 候補の発行はキー応答中のLE push。確認済みの経路にclient側idle timer／追加の生成queryは不要。ただし発火条件全体は未確定で、短い履歴では出ず、隔離した長い学習手順で出た。
+- 複数候補の番号・取消し・純正キー操作は未確定。物理Downを候補選択に流用した試験では候補ではなく読みが確定しており、その流用は行わない。
+
+**確認済み単一候補の取得・表示・クリック確定を初期実装し、隔離CLI・模擬Fcitx検証を完了。実GUI受入は未実施。** 複数候補は静的index対応が確認できても実測がないため対象外。入力世代・revision・snapshot照合を維持し、古いクリックを拒否する。
+
+製品の解析証跡はリポジトリ管理外の `investigation/atok-prediction-analysis-20261024-01/` に保存する。ホスト `/tmp` は空き0のため、新規成果は物理disk側を使用し、既存証跡を削除しない。
+
+## 実装の分担とRED（以下は経過記録）
+
+追加の限定解析は完了。管理外 `investigation/atok-prediction-selection-20261025-01/FINDINGS.md` を参照。今回は既存dumpの静的確認と保存ログ照合のみで、新しい製品probeは行っていない。
+
+- type0のs2以降は1文字列＝1候補。実測された長い連結も候補本文そのもので、分割しない。ただし同じtype0は予測以外の訂正等の候補族も共有し、コメントが表示文字列に付く場合もあるため、今回確認した予測以外の完全対応は主張しない。
+- event1は候補index0へのカーソル設定に加え、内部key-listが生存する場合だけ確定操作を伴う。内部呼出しが戻っただけでは確定成功としない。親が「LE正規COMMITが1件だけで候補全文と一致」を成功条件とする追加REDを作成し、worker担当へ出力の一時保留と照合を委譲した。不一致・確定なし・複数確定・forwardでは外部へ出力しない。
+- 複数候補のindex対応は静的には確認できたが、実際のDataNum>1と選択確定は未実測。今回の対象を広げず、単一候補・クリックのみを維持する。数字／Tab／矢印の独自割当は行わない。
+
+- 親が `tests/unit/test_prediction_adapter.c`、`tests/unit/test_prediction_dispatch.c`、`tests/fcitx5/test_prediction_engine.cpp` を追加。未実装field／APIおよび112のunknown replyでREDを確認した。
+- `local-coder0`: adapterの単一type0の所有cache、Show／Hideの区別、失焦／入力更新／確定時の破棄。不正な任意機能通知で通常入力を止めない。
+- local使用中の独立作業を `cloud-coders` へ委譲: workerの固定query23／選択24／応答112、FEの表示と世代付きクリック。任意AUX event／vkey／文字列の新規IPC開放はしない。
+- query23はcache-onlyで通常snapshotとDONEを伴い、成功したqueryで広告したrevisionと入力状態が一致する場合のみ24を認可する。24の広告は単発消費し、commitは既存LE出力だけを使う。
+- FEの親REDはDocker Debug（配置OFF）でビルド成功、`unknown reply` により失敗。ログは管理外 `investigation/connector-prediction-parent-red-20261025-01/`。最初の試行はbuild出力directoryの権限不整合で失敗し、UID1000に整合させて再実施した。
+- 独立した製品workerの受入用テストを管理外 `investigation/atok-prediction-parent-native-20261025-01/check_native.py` に作成。trace用の特殊KEYを使わず、正式IPCで候補取得・確定・二重選択拒否を確認する予定。まだ実行成功とはしない。
+
+## 最終検証結果（上記の途中記録より優先）
+
+- 初期実装は単一type0候補・クリック確定に限定。未選択表示、数字ラベルなし、通常lookup優先、同一STATEで保持、入力変更／失焦／確定で破棄する。複数候補・独自キー選択・他typeの完全対応は含めない。
+- 親独立Dockerの配置ON Debug **122/122**、ASan／UBSan／LSan **122/122**、最終Python **239件（2 skip）**、最終adapter／readonly／wireのC32回帰と予測dispatchのC32 ASanが成功。テストの途中失敗と対処はREPORTに保持する。
+- 通常workerの実LE初回は過去lookup pageの残留で予測が抑止された。hidden全raw描画で過去pageだけを失効させ、reverse／mixed／表示中lookupを保持する修正とREDを追加した。worker／FEのpage-less安全条件は緩めていない。
+- 修正後の通常worker＋fresh-store実LE受入は **2回成功**。いずれも7 training unit後のSpace前の候補をquery23で取得し、query前後のsnapshot／store不変、24で候補全文と一致する正規COMMIT、二重選択拒否、その後の通常変換、worker正常終了を確認。管理外 `investigation/atok-prediction-parent-native-20261025-02/` と `-03/` の `result.json`／`worker.log` を参照。network無効・製品RO・UID1000・private HOME・fresh tmpfs storeの隔離条件を維持した。
+- 実GUIの表示・クリック・focus保持は未確認。ホスト導入／設定変更／pushは行わない。手動受入は `docs/prediction-desktop-test.md`。利用者承認により初期実装・試験・文書を同じ機能コミットにまとめる。
+
+## 実装前に確定・試験する事項
+
+- 自動候補の発行契機と待ち時間。純正clientのタイマーが必要ならFcitxのevent loopで代替し、入力を止める待機はしない。
+- 通常変換候補との区別、候補番号の基準、未選択状態、候補選択と確定の違い。表示文字列をFcitx側だけで直接commitして学習・LE状態を飛ばさない。
+- 入力追加／Backspace／カーソル移動／Spaceによる通常変換移行／Escape／focus喪失／context切替での取消し。非同期候補とクリックは入力世代・session・候補世代に照合する。
+- 予測ON／OFF、辞書・履歴データの有無、対象語で候補がない場合を分離し、設定取得の不具合を候補経路の不在と誤認しない。
+- 数字・Tab・矢印・Returnの役割は純正のイベントを確認してから決め、候補が見えているだけで通常入力キーを横取りしない。
+- 隔離CLIでの取得／選択成功と、利用者によるnative Wayland／XWaylandの実表示・操作確認は別に報告する。

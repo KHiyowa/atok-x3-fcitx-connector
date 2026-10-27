@@ -77,6 +77,8 @@ private:
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
+    void clearPrediction();
+    void maybeQueryPrediction(const Request &);
     // Fetch invalidation only abandons the pending GetDetail request.  The
     // already displayed body belongs to a separate lifetime and survives
     // candidate movement; hideDetail() is reserved for real close boundaries.
@@ -237,6 +239,13 @@ private:
     bool latestSnapshotValid_=false;
     std::deque<DeferredKey> deferredKeys_;
     bool candidatesVisible_=false;
+    bool predictionVisible_=false, predictionReplySeen_=false, predictionSnapshotSeen_=false, predictionPoisoned_=false;
+    bool predictionDisabled_=false;
+    uint64_t predictionGeneration_=0, predictionInputGeneration_=0;
+    uint32_t predictionRequestId_=0, predictionRevisionHi_=0, predictionRevisionLo_=0;
+    SnapshotData predictionSnapshot_;
+    SnapshotData predictionExpectedSnapshot_;
+    Text predictionCandidate_;
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;

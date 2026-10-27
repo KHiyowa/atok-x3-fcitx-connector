@@ -1,5 +1,26 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-25 省入力・推測候補の初期実装・Docker検証完了（最新）
+
+- 対象はSpace前の入力中にATOKが通知するtype0／DataNum1の候補。Fcitx標準候補窓へ未選択・数字ラベルなしで表示し、クリックのみで固定event1を送る。複数候補／独自キー選択／他UnifyTip typeは未対応。候補生成は設定・履歴依存で、短いfresh-store入力で出ない場合もある。
+- adapterの所有cache・厳密UTF-16・SetData≠Show・世代失効、wire23／24／112、worker広告revision＋snapshot照合と単発消費を実装。選択中の出力は保留し、候補全文に一致するLE正規COMMIT1件のみ送る。不一致／確定なし／複数確定／FORWARDは出さない。実ホームのユーザー辞書は接続しない。
+- 実LE初回で発見した過去lookup page残留は、focused／非表示／preedit非空／全feedbackがunderlineのraw描画に限って失効する修正で解消。reverse／mixed／表示中lookupとhidden詳細保持は維持。localが利用上限で停止したためcloudへ引継ぎ、到着済み差分を検証してfreezeした。
+- 親独立Docker検証: 配置ON Debug **122/122・230.23秒**、ASan／UBSan／LSan **122/122・246.85秒**、Python **239件・2 skip**、最終C32 adapter／readonly／wireと予測dispatchのC32 ASanがPASS。途中の既存3件の散発的失敗は対象各10回と最終Debug全体で再現せず、失敗証跡も保持。各build／C回帰の対象範囲はREPORT末尾。
+- **通常worker＋隔離実ATOKのfresh-store受入を2回PASS**。7 training unit後にSpace前の候補を取得し、query前後のsnapshot／store不変、選択COMMITの全文一致、二重選択拒否、その後の通常変換、worker正常終了を確認。管理外 `atok-prediction-parent-native-20261025-{02,03}/result.json`。特殊trace workerではなく通常 `tools/build_worker.sh` の成果物を使用した。
+- 実GUI受入・ホスト導入・設定変更は未実施。次は同一版bundleで利用者が `docs/prediction-desktop-test.md` のnative Wayland／XWayland、候補表示・3秒保持・一度だけ確定・focus／通常変換の手順を確認する。利用者の「コミットしておいて」に従い、起点 `78fce03` からの実装・試験・文書を `feature/abbreviation-prediction` にまとめてコミットする。pushなし。既存 `D AGENTS.md` と `docs/.gui-trial.md.swp` は保持・対象外。
+
+## 2026-10-25 省入力・推測変換の実装経過（上記最新を優先）
+
+- 2026-10-25追加承認: 利用者が「実装できそうなら実装しておいて」と依頼。表示条件・操作キーはATOK設定／純正動作を優先し、安全な候補取得・選択・確定経路を確認後に親RED→coder実装→Docker検証へ進む。実GUI受入は利用者が行う。現時点で確認必須の質問なし。coderは `local-coder0` 優先、使用中で独立作業があれば `cloud-coders`。Disassemblerへこの承認を伝えたが、その担当は限定調査のみ。
+- 利用者の対象定義は「Spaceなどの変換キーを押す前に候補が出る機能」。当初はMCP検索でFcitx5対応を調べ、その後DisassemblerでATOK側の候補取得経路を調査し、実装可否を報告する依頼だった。実装の承認範囲は上記2026-10-25の追記を優先する。
+- 起点は `78fce03`／`feature/abbreviation-prediction`。MCP検索と公開API／fcitx5-mozcの一次資料から、Fcitx標準InputPanelで未選択の変換前候補を表示できることを確認。根拠と接続点は `docs/prediction-investigation.md`。
+- 第一段解析は完了。管理外 `investigation/atok-prediction-analysis-20261024-01/FINDINGS.md` と保存ログreq104〜105を親も照合し、type0／DataNum1のSetData→Show、固定event1→候補全文と一致するLE正規COMMITを確認。確認済みの単一候補を実装中。複数候補や純正キー操作は追加の限定解析待ちで、推測実装しない。既存の省入力データ空Getとは区別し、空設定画面のOK保存で設定を消す手順を避ける。
+- 親RED→local-coder0がadapter、local使用中の独立worker／FEをcloud-codersへ委譲。wireはquery23／revisionだけの選択24／応答112、query広告revision＋fullsnapshot照合・単発消費、固定BasicAux event1のみ。表示cacheからローカルcommitしない。adapter公開APIとworker統合が到着し、通常worker build／C32 dispatch／ASanが成功した。差分は未commitで導入しない。
+- FE親独立Debugは10/10・8.53秒PASS（管理外 `connector-prediction-parent-red-20261025-01/review3-tests.log`）。初回の照合不足／heartbeat消失／数字ラベルを親REDで検出し、修正後に成功。FEはfreeze、親の配置ON ASan全体は122/122・246.85秒PASS（`connector-prediction-parent-asan-20261025-01/tests-02.log`）。既存Python239件（2 skip）もPASS。親全体Debugでは既存3ケースの散発的失敗があり、各10回反復は成功したが原因未確定。通常workerでの隔離LE往復はadapter公開API未到着で停止中。実GUI受入は未実施で、手順は `docs/prediction-desktop-test.md`。
+- 追加解析は静的＋保存ログ照合で完了し、新probeなし。s2は1候補、event1はindex0設定＋内部key-list生存時のみ確定であるため、workerへ出力一時保留・正規COMMIT1件と候補全文の照合を追加した。親dispatch REDのnoCOMMIT／不一致／二重COMMIT／FORWARD拒否はC32＋ASanで成功、実LE確定は下記の表示抑止問題でまだ未検証。fixtureの予測textをowned化して失敗時clearと整合。複数候補は静的index対応が確認できても未実測なので対象外。
+- 親の通常worker native初回は20unitでも予測hiddenのためFAIL（`atok-prediction-parent-native-20261025-01/result.json`）。新raw読みfeedback2なのに過去のlookup pageがsnapshotに残り、厳密なpage-less条件が通らない事実を確認。条件を緩めず、hiddenかつ全feedback2の新raw描画で過去pageを失効させる親adapter REDを追加し、空いたlocal-coder0へ限定修正を委譲中。reverseのhidden変換候補／既存詳細保持は維持する。native再試験は新規出力directoryと `run_native_v2.sh` を使い、既存失敗証跡を上書きしない。
+- 製品証跡は管理外 `investigation/atok-prediction-analysis-20261024-01/`、追加解析は `atok-prediction-selection-20261025-01/`、親通常worker受入scriptは `atok-prediction-parent-native-20261025-01/check_native.py`。ホスト `/tmp` は空き0のため新成果は管理外の物理disk側へ保存し、保存済み証跡を削除しない。
+
 ## 2026-10-24 main統合・次の作業ブランチ
 
 - 利用者の依頼で `feature/homonym-detail-window` の履歴を機能単位にまとめ、mainへ統合する。調査・実機報告・1.0.0の制約と残件記録を含め、最終ファイル内容は保持する。統合前の履歴は `backup/homonym-detail-window-before-squash-20261024` に残すため、以下の旧コミットSHAも参照できる。

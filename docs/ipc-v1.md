@@ -19,6 +19,16 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
+### 2026-10-25 追加: 単一省入力候補
+
+- `QUERY_PREDICTION=23`: `schema:u32=1` のみ。通常入力roleが既存cacheを観察する。LE操作や候補生成は行わず、要求23以外に新しい応答112を送らない。
+- `PREDICTION_REPLY=112`: `schema:u32=1, revision_hi:u32, revision_lo:u32, visible:u32, text:text`。visibleは0／1のみ、表示時はrevision非zero・text非空、非表示時はtext空。textは最大32768 UTF-16単位。通常のSNAPSHOT／DONEを伴う。
+- 表示対象はfocused、候補pageなし（visible／total／ordinal／page_count／page_ordinal／page_startが0）、preedit非空で、確認済みのtype0／DataNum1の通知に限る。別種の補助表示や複数候補の番号を捏造しない。
+- `SELECT_PREDICTION=24`: `schema:u32=1, revision_hi:u32, revision_lo:u32` のみ。直前queryで広告したrevisionと現在cacheのrevisionが一致し、広告時の入力snapshotが変わっていない場合だけ認可する。広告はLE呼出し前に消費し、二重クリック・古いrevision・別roleは拒否する。任意の候補文字列、AUX index／command／event／vkeyを受け取らない。
+- 選択は内部の固定BasicAux type0／event1へ渡す。Fcitx側で表示cacheを直接挿入せず、既存のLE正規COMMITだけを入力先へ送る。数字・矢印・Tabなどの独自選択キーは追加しない。
+- 選択中の出力は一時保留し、同sessionの厳密UTF-16 COMMITが1件だけで、広告済み候補全文と一致し、内部呼出しも成功した場合だけ、そのLE由来の出力を送信する。確定なし・不一致・二重確定・FORWARD・別session出力では外部へ送らずE_ENGINEとし、古い予測を失効させる。
+- FEはquery応答のrequest／session／入力世代・SNAPSHOT全項目・DONE成功が一致するまで表示しない。同一状態の定期STATEでは表示だけを保持し、広告を更新しない。旧workerのE_REQUESTでは予測表示だけを無効にし、通常入力を継続する。
+
 ### 2026-10-24 追加: 音声の分割応答
 
 `AUDIO_CHUNK=111`は既存19／21／22の辞典取得に付随する応答で、新しい任意資源要求は公開しない。payloadは `schema:u32=1, dictionary_id:text, resource_key:u32, format:u32, total_bytes:u32, offset:u32, chunk_bytes:u32, data[chunk_bytes]`。formatは16（WAV）／17（MP3）のみ、totalは1〜4194304、chunkは1〜65536。offset0から連続し、欠落・重複・逆順・format／total変更・上限超過は拒否する。受信要求全体の音声合計は最大8MiBとする。通常frame上限1MiBと画像の既存上限は変更しない。

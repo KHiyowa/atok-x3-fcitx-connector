@@ -12,9 +12,9 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                        NativeAuxSave=11, CreateDicut=12, DicutInitial=13, DicutSet=14, CreateNativeGui=15,
                        CreateNativeDicut=16,
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
-                        SearchDictionary=21, QueryCurrentSpan=22,
+                         SearchDictionary=21, QueryCurrentSpan=22, QueryPrediction=23, SelectPrediction=24,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
-                          DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111 };
+                           DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111, PredictionReply=112 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -44,6 +44,7 @@ struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<Dictionary
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
 struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
+struct PredictionData { uint32_t revisionHi=0, revisionLo=0; bool visible=false; Text text; };
 class AudioAssembly {
 public:
     bool append(const AudioChunkData &chunk);
@@ -77,6 +78,7 @@ struct Reply {
     DictionariesData dictionaries;
     DictionarySearchData dictionarySearch;
     AudioChunkData audioChunk;
+    PredictionData prediction;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);
