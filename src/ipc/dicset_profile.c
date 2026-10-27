@@ -209,12 +209,17 @@ static int bounded_field_text(const char *s,size_t n)
     }
     return 1;
 }
-/* The saved value keeps a display label; the Ar reader's wire form does not.
- * Validate the complete Save grammar and expose only the two wire fields. */
+/* Read compatibility for stored values with or without a trailing display
+ * label; the Save path remains unchanged, and the canonical wire Get only
+ * sends ON|OFF,1,<basename>,. Expose only the two wire fields. */
 int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
                                 const char *key,struct dicset_abbrev_fields *out)
 {
-    if(!p||!section||!key||!out)return -1;
+    if(!out)return -1;
+    out->failure=DICSET_ABBREV_ARGUMENT;
+    out->field_count=0;
+    if(!p||!section||!key)return -1;
+    out->failure=DICSET_ABBREV_OK;
     if(strcmp(section,"省入力データ")||!dicset_profile_abbrev_key(key))return 1;
     const entry *match=NULL;
     for(const entry *e=p->head;e;e=e->next)
@@ -222,23 +227,37 @@ int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
     if(!match)return 1;
     const char *v=match->value;
     out->flag=v;out->flag_length=0;out->basename=v;out->basename_length=0;
+    if(*v){
+        unsigned field_count=1;
+        for(const char *s=v;*s;++s)
+            if(*s==','){if(field_count<5)++field_count;else break;}
+        out->field_count=field_count;
+    }
     if(!*v)return 0;
     const char *c1=strchr(v,',');
-    if(!c1)return -1;
+    if(!c1){out->failure=DICSET_ABBREV_FIELDCOUNT;return -1;}
     const char *c2=strchr(c1+1,',');
-    if(!c2)return -1;
+    if(!c2){out->failure=DICSET_ABBREV_FIELDCOUNT;return -1;}
+    /* The saved display label is optional on read: three-field values are read
+     * with an empty label, four-field values keep it, five or more are capped
+     * in `field_count` and rejected below. */
     const char *c3=strchr(c2+1,',');
-    if(!c3||strchr(c3+1,','))return -1;
+    if(c3&&strchr(c3+1,',')){out->failure=DICSET_ABBREV_FIELDCOUNT;return -1;}
     size_t flag_length=(size_t)(c1-v);
     if(!((flag_length==2&&!memcmp(v,"ON",2))||
-         (flag_length==3&&!memcmp(v,"OFF",3))))return -1;
-    if(c2-(c1+1)!=1||c1[1]!='1')return -1;
+         (flag_length==3&&!memcmp(v,"OFF",3)))){out->failure=DICSET_ABBREV_FLAG;return -1;}
+    if(c2-(c1+1)!=1||c1[1]!='1'){out->failure=DICSET_ABBREV_TYPE;return -1;}
     const char *basename=c2+1;
-    size_t basename_length=(size_t)(c3-basename);
-    if(!basename_length||!bounded_field_text(basename,basename_length))return -1;
-    const char *label=c3+1;
-    if(!bounded_field_text(label,strlen(label)))return -1;
+    const char *end=c3?c3:v+strlen(v);
+    size_t basename_length=(size_t)(end-basename);
+    if(!basename_length){out->failure=DICSET_ABBREV_BASENAME_EMPTY;return -1;}
+    if(!bounded_field_text(basename,basename_length)){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+    if(c3){
+        const char *label=c3+1;
+        if(!bounded_field_text(label,strlen(label))){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+    }
     out->flag=v;out->flag_length=flag_length;
     out->basename=basename;out->basename_length=basename_length;
+    out->failure=DICSET_ABBREV_OK;
     return 0;
 }

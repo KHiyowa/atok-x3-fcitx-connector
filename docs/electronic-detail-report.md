@@ -83,6 +83,32 @@ bundleの更新・導入・ログアウト/ログイン等は利用者が既存�
 
 ## 設定readback診断 (component=settings)
 
+### 設定・辞書画面が開かない場合
+
+`gui_open` はaddonが起動を指示する直前の記録であり、製品GUIの起動・描画成功を意味しません。
+また、現在のDicUT起動gateには設定側と同じ構造化traceがないため、設定側の記録を辞書側の成功へ読み替えないでください。
+
+collectorは既存journal内のlauncher拒否、製品名付きGTKのdisplay接続エラー、bridgeの固定初期APIを
+`component=gui_launch` に分類して保存します。元のerror文、path、ユーザー名、認証情報や環境変数の値は保存しません。
+一般launcher拒否の `tool=unknown` は設定／辞書のどちらから出たか不明という意味です。
+`bridge_api` のstatus=0も、そのAPIの返却値でありGUI描画成功の証拠ではありません。
+
+ロックの拒否は `lock_active`（launcherが別GUI稼働中と報告）、`lock_open`（lockのopen失敗）、
+`lock_permissions`（owner／mode／file種別不正）、`lock_hardlink`（hardlink拒否）に分類します。
+`lock_active` は実際の生存holderを独立確認した意味ではありません。未知の拒否と旧レポートの `lock` も保持します。
+原因確定前にlock fileを削除したり、権限を変更して回避したりしないでください。
+
+設定と辞書の起動をそれぞれ一度試した後、リポジトリ直下で実行します。
+
+```sh
+python3 tools/probe/collect_electronic_detail.py --since '10 minutes ago' --commit
+```
+
+この追加分類だけならcollectorの更新で使え、稼働addon／workerの再ビルド・ストア再初期化・設定変更は不要です。
+実機GUI操作は利用者が行います。collectorはGUIを起動せず、生成した2filesだけをcommitし、pushはしません。
+launcherのstderrがuser journalに届いていなければ分類は0件になり得ます。0件は成功を意味せず、子の終了状態や
+X接続の成否が依然不明な場合は、必要な次の採取を別途判断します。生journal全体をgitへ保存しないでください。
+
 `ATOK_FCITX_TRACE_DETAIL=1`（または既定ON bundle）では、設定readback・GUI起動判定の固定metadataが
 `ATOK detail component=settings` として出力されます。収集対象は `component=settings` の allowlist に
 限定され、設定値、入力、本文、path、生のerror文字列、mode名・数値は収集しません。`detail_ready`
@@ -106,6 +132,37 @@ bundleの更新・導入・ログアウト/ログイン等は利用者が既存�
 GUI起動成功はプロセスspawn要求までを意味し、実GUI表示成功を意味しません。
 
 Repository HEAD はこのcheckoutのソースrevisionです。実行中のbinary revisionとは異なる場合があります。
+
+### AUX取得失敗の診断（component=aux_failure）
+
+workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail component=aux_failure event=failed reason=<fixed>` を標準エラーへ1行出します。`ATOK_IPC_DIAG` は不要です。**診断を追加したworkerの再ビルド・導入が必要**ですが、ストアの初期化・再作成は不要です。journalに届いた行は、既存の `--since ... --commit` で収集できます。
+
+`reason` は失敗箇所の固定分類です。パス・保存値・セクション名・キー・token・errno・要求内容は含みません。
+
+- `allocation`: メモリー割り当て失敗
+- `readonly_begin` / `readonly_end`: 書き込み防止検査の開始／終了失敗。終了失敗は他の分類より優先します。
+- `host_get`: LEのAUX取得処理の失敗
+- `reply_shape` / `reply_text`: LE応答の構造／文字列の検査失敗
+- `dicset_reply` / `bitmask_reply` / `edict_reply` / `abbrev_reply`: 各読み戻し補正での失敗。応答照合や保存データの検査を含みます。
+- `abbrev_profile`: 省入力データ取得時の設定ファイル読取失敗・安全性検査拒否。他のセクションでは `dicset_reply` です。
+- `abbrev_value`: 省入力データの保存値の形式不正、または返却値の生成失敗
+- `encode`: 応答のwire形式への変換失敗
+
+`reason=abbrev_value` の行だけは、失敗段階を示す任意の `detail=<fixed>` を同じ1行に追加できます。他のreasonには付きません。
+
+- `detail=fieldcount`: 保存値のfield数が3・4いずれでもない（2以下、5以上）
+- `detail=flag`: 先頭のON／OFFが不正
+- `detail=type`: 2番目の固定値が1でない
+- `detail=basename_empty`: 辞典名fieldが空
+- `detail=control`: 辞典名または表示名に制御文字が含まれる
+- `detail=materialize`: 保存値の検査は通ったが、返却値の生成に失敗（`reason=allocation` の場合はメモリー割り当て失敗を優先し、`detail` は付きません）
+- `detail=internal`: 想定外の分類値など、上記に該当しない拒否
+
+`detail=fieldcount` のときだけ、field数 `fields=1|2|3|5` を同じ行へ追加できます。`5` は5以上（上限飽和）を表します。値そのもの・文字数・slotは記録しません。3fieldか余分なcommaかを実機で一度に区別するための固定整数です。3/4field読取互換の修正後は3fieldは受理されるため、`fields=3` を出すのは旧workerだけですがcollectorは従来どおり受理します。
+
+collectorは `detail` を上記の固定値だけに限定し、`reason=abbrev_value` 以外の行に付いた `detail`、未知の値、重複した `detail` を拒否します。`fields` は任意ですが、付く場合は `reason=abbrev_value` かつ `detail=fieldcount` かつ `1|2|3|5` のときだけ受理し、それ以外の組合せや重複、`fields` 単独は拒否します。従来の `detail` も `fields` もない行はそのまま受理します。値・パス・キー・slot・token・errno・任意テキストは記録されません。
+
+これは**原因判別の診断追加であり、根因修正ではありません**。分類で失敗範囲を絞れますが、LE内部の詳細までは判定しません。成功・不正要求・認可拒否（`E_REQUEST`／`E_STATE`）では出ません。診断0件は成功を意味せず、旧workerの稼働やjournalへの未配送も考慮してください。`detail` を出すworkerへ更新するには**再ビルド・導入が必要**で、ストアの初期化・再作成は不要です。
 
 ### 保存後の不具合を再採取する場合
 

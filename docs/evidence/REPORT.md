@@ -7152,3 +7152,180 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 利用者が「OK。コミットしておいて」と承認。起点 `16b43eb` からのGUI限定読戻し修正・合成／parser回帰テスト・runner登録・検証文書をまとめてコミットする。機能コードは検証済みの状態から変更しない。
 - 既存の `AGENTS.md` 削除と `docs/.gui-trial.md.swp`、管理外の製品資産・ユーザーデータ・調査実行物はstage対象外。push・ホスト導入なし。GUI追加削除の既存SIGSEGVと未受入範囲は文書に残す。
+
+### 2026-10-25 実環境の訂正と更新後のGUI未起動調査
+
+- 利用者は追加・削除が実環境ではクラッシュしないと報告。以前の純正GUI SIGSEGVは隔離環境に限定した観測であり、実環境の不具合原因へ一般化しない。追加した省入力辞書が親プロパティを閉じて開き直すと空になり、推測候補も出ないとの報告は、当時の試験環境commit不一致に利用者が気付いたため、修正版での失敗確定とは扱わず保留した。
+- 続いて更新とLEstore再作成・Fcitx5再起動後、通常日本語入力／変換は動くが、設定と辞書画面が無反応との報告。エージェントは実ホーム／ストア／GUI／設定に触れていない。利用者へ追加初期化や権限変更を求めず、既存collectorでの限定journal採取とレポートcommit／pushを案内した。
+- fetch対象の指定branch `report/gui-launch-20261025` はremoteに存在せず、report refsを列挙して `report/abbreviation-prediction` の `0937557` を取得した。親 `f0cda5b` に追加されたレポート2filesのみで、mergeは行わない。REPORTのcheckout HEADは `f0cda5b`、journalctl終了0、sanitized516行。ただしcheckout HEADは実行binaryの版証明ではない。
+- `settings gui_open reason=ok` 5件、`gui_blocked reason=input_busy` 1件と設定query成功を確認した。gui_openはstartProcessの直前であり、launcher実行成功やGUI描画の証拠ではない。既存collectorはlauncher stderr／子終了statusを保存しないので、これらの失敗がないとは判断できない。最新ソースに対する前段cloudの静的診断でもgate／launcher拒否／GUI初期Getをまだ区別できなかった。
+- 利用者がこちら側での調査を承認し、復旧したlocal-coder0へpingを送ってから使用するよう指定。新sessionで `pong` を受け取った後、localへsource・既存隔離harness中心の診断のみを依頼した。必要な最小RED／追加診断を提案させ、親は実装に先立ってテストを書く。現在のrepo機能コードは `f0cda5b` から変更せず、既存AGENTS削除・swapも保持している。
+- その後、利用者が本件はRED→GREEN実装よりDisassembler向きと指示し、coder0を停止した（cancel通知あり）。新Disassemblerへ直接引継ぎ、純正GUIの開始・bridge・初期通信・描画前終了とlauncherのpreflightを必要な範囲だけ調査する。production修正は依頼せず、隔離AddRemove SIGSEGVとの混同を禁止し、実機追加採取の要否を明示させる。管理外成果先は `investigation/atok-gui-launch-disassembler-20261025-01/`。この担当変更で機能コード・ホスト環境は変更していない。
+
+### 2026-10-25 Disassemblerの起動診断完了・観測不足を埋めるRED
+
+- DisassemblerはsourceとDocker内の実32bit製品／bridge ROを用いて、preflight成功、各安全検査の拒否、bridge初期通信失敗を分離した（管理外 `atok-gui-launch-disassembler-20261025-01/{FINDINGS.md,gate-repro.log,gate-repro-xauth.log}`）。network none／UID1000／private tmpfs／private Xvfbで実施。preflight拒否はstderr／終了1／窓なし。正常preflight後にプロトコルを返さないstand-inへ接続した試験では、bridgeのcontext失敗前にPropertyAux top-levelを観測した。このstand-in試験は本物workerでのGUI成功ではない。
+- `gui_open` がspawn前の記録であること、両toolの共有起動chain、辞書側の構造化起動trace欠落、collectorのlauncher／bridge一般stderr欠落を確定した。実機の真因は引き続き未確定。Xvfbのlocal接続信頼によりcookieなしでも接続したため、実機XWaylandの認証成功／失敗をこの試験から断定しない。
+- 最小の追加採取として、既存journalに既に存在し得る `atokx3-tool.py:` 拒否、製品名が明示されたGTK display error、`PAUX_BRIDGE event=api` の固定初期APIだけをcollectorで分類する方針を採った。root/path/環境/ユーザー名/認証cookie/生error/要求payloadを保存せず、固定enumとbounded statusのみを再構築する。stdoutや環境全dump、実GUI自動操作、実機ストアの読書きは追加しない。
+- 親が `tests/unit/test_gui_launch_report.py` を追加しDockerでRED確認（管理外 `atok-gui-launch-report-parent-20261025-01/red.log`）。各拒否分類、未知errorの内容破棄、dependencies／Xエラーのtool分類、context API statusの範囲・重複拒否、canonical再sanitizeとreport保存、秘密文字列の非保存を検査する。実観測したinitialize／create_handleの入口APIも追加した。
+- ユーザーが止めたcoder0に再診断は依頼せず、cloudへこの単純なcollector RED→GREENだけを委譲した。addon／worker／installed launcher／安全検査は変更対象外。既存 `--since ... --commit` の採取・生成2files限定commit・pushなしの契約を維持する。これは原因修正ではなく追加観測であり、stderrがjournalに届かなければ分類0件もあり得る。
+
+### 2026-10-25 GUI起動失敗の固定分類collector・親検証
+
+- cloudが `collect_electronic_detail.py` に固定分類を追加し親REDをGREEN化。親reviewでlauncher名・event名のsubstring誤認と実際のroot拒否文（colonなし）の未採取を追加REDで検出し、署名境界の修正後に成功した（`signature-red.log` とcoderの `signature-green.log`）。既存の一般error保存禁止やenum／数値範囲・重複field拒否、canonical再sanitizeを維持する。
+- 親はDisassemblerの実 `gate-repro*.log` をDocker内でメモリ上だけ投影し、`reason=xauthority` と `reason=create_context_worker_create status=1001` を採取できること、元の `/tmp/` pathを残さないことをassertした（親 `actual-log-projection.log`）。これは隔離ログの採取試験で、実機の原因確定ではない。
+- 親独立DockerのPython全体は **246件・2skip・20.929秒PASS**（`atok-gui-launch-report-parent-20261025-01/python-final.log`）。network none／UID1000／repo RO／synthetic passwd RO／外部IIIMF source RO／専用build RW／private tmpfsを維持し、既存native bridge buildとstyle query contractも成功した。`git diff --check` も成功。
+- 生journalの保存・実環境の認証情報や環境変数の採取・GUI自動起動・ストア操作・常駐プロセス再起動・ホスト導入は追加していない。次の実機採取はcollectorの更新だけで実行でき、稼働addon／workerを再ビルドする必要はない。変更は未commit／未pushで、利用者へ採取用変更を渡す承認を求める。根因の修正はまだ行っていない。
+
+### 2026-10-25 GUI起動診断の採取変更・コミット承認
+
+- 利用者が「OKコミットして」と承認。起点 `f0cda5b` からのcollector拡張・親RED・採取手順・調査結果をまとめてcommitする。検証済みのcollectorコードは変更しない。
+- 既存 `D AGENTS.md` と `docs/.gui-trial.md.swp`、管理外の製品資産・調査実行物は含めない。push・ホスト導入・実機操作は行わず、追加採取による原因の確定を待つ。
+
+### 2026-10-26 追加レポート確認とcommit／pushの継続承認
+
+- `origin/report/abbreviation-prediction` の `ed47b0e` をfetchして確認。新レポート `20261025T151802Z-7a4ec81e` は採取時checkout HEAD `0937557`、journalctl終了0、76行。設定queryとgui_openは確認できるが、当該branchのcollectorにgui_launch分類はまだ含まれない。採取拡張 `1e53c2f` をこちらが未pushだったため、原因判別の追加情報は未取得として扱う。レポートbranchのmergeはしていない。
+- 利用者が、private branchでテスト環境との接続はgitのみのため、今後は常にcommit・pushするよう明示承認した。`feature/abbreviation-prediction` の検証済みエージェント変更を `origin` 同名branchへ通常pushする運用をHANDOFFに記録する。今回の採取拡張と運用記録もpush対象。force-push・既存変更破棄・ホスト導入・実機操作は行わない。
+
+### 2026-10-26 新collectorで実機のロック関連拒否を確認
+
+- 利用者の依頼でreport branchをfetch。remote側の履歴が更新され、`origin/report/abbreviation-prediction` は `10b87b2`、親に `be32c5f`／`b8a1b8e`／`86cd543` と採取拡張 `1e53c2f` がある。こちらでremote履歴の書換えは行っていない。最新2report `20261025T151934Z-f35a78b3`（77行）と `20261025T152340Z-6b99e723`（146行）をgit showで確認した。checkout HEADと実行binary版は区別し、mergeはしない。
+- 最新146行には `ATOK detail component=gui_launch event=refused reason=lock tool=unknown` が2件。設定readback queryは成功し、設定のgui_openも観測された。今回初めてlauncherのロック関連拒否を実機レポートで確認できた。ただしreportの採取窓は重複するため、別reportの件数を足して独立試行回数とは扱わない。
+- 現collectorは `another ATOK settings GUI...`／`cannot open settings lock...`／private owner・mode不正／hardlink拒否をすべてreason=lockへまとめるため、競合やファイル状態のどれかは未特定。「古いロックファイルが原因」「実際にGUIが生存中」とはまだ断定せず、ロック削除・chmod・ユーザーデータ初期化は行わない。特にlauncherはflockのOSError全般でactiveという文を出すため、その文を分類してもlive holderの直接証明にはならない。
+- 親REDで固定reasonを `lock_active`／`lock_open`／`lock_permissions`／`lock_hardlink` に細分化し、未知lockと過去canonicalreason=lockも保持するテストを追加。DockerでREDを確認（管理外 `atok-gui-lock-report-parent-20261026-01/red.log`）し、local-coder0へこの限定collector実装だけを依頼した。生のholder identityやpathは保持せず、launcher／worker／製品バイナリと安全検査は変更しない。これは原因判別の精密化であって修正完了ではない。
+- localの限定実装後、親reviewで編集範囲がcollectorのenum／組合せ検査／prefix分類だけであることを確認。親独立DockerのPython全体は **247件・2skip・20.655秒PASS**（同親証跡 `python-final.log`）。既存launcher lock単体も別実行でPASS（`launcher-lock-tests.log`）。network none／UID1000／repo RO／専用build RW／外部headersとsynthetic passwd ROを維持した。`git diff --check` も成功。
+- 利用者の継続承認に従い、採取精密化・RED・手順・調査記録をcommitして `origin/feature/abbreviation-prediction` へ通常pushする。既存AGENTS削除・swap・管理外成果は対象外。実機の元journalから再採取すれば分類できるため、稼働binary更新・LEstore初期化・lock削除は不要。新しい分類結果を待ち、根因をまだ断定しない。
+
+### 2026-10-26 最新実機レポートでlock_active分岐を確認
+
+- 利用者の依頼でreport branchをfetchし、新HEAD `128bff2` を確認。remoteでreport履歴が更新されているが、こちらではforce-push／merge／既存作業の破棄は行わない。最新レポート `20261025T153609Z-58ea9113` は採取時checkout HEAD `1503d16`、journalctl終了0、sanitized210行。
+- 新分類 `ATOK detail component=gui_launch event=refused reason=lock_active tool=unknown` を3件確認。設定queryは成功し、gui_openも記録されている。launcherがflock取得に失敗して「another ATOK settings GUI is already active」と報告する分岐を、権限／lock open／hardlink拒否と区別できた。実際の保持PIDやtoolは採取していないので、個々の拒否を設定／辞書のどちらかへ推測で帰属させない。
+- 次に必要なのは保持プロセスの確認。見えない既存GUIやlauncherの残存は候補だが、launcherがflockのOSError全般を同じ分岐で扱う制限も残るため、live holderを証明済みとはしない。最初のGUIが見えない原因も未特定。ロックファイル削除・権限変更・プロセス強制終了・ストア再初期化は実施せず、この段階の確認結果を文書としてcommit／通常pushする。
+
+### 2026-10-26 実機でロック保持プロセスとPropertyAuxのX窓を確認
+
+- 利用者が手動 `lslocks` でPID31950 python3を確認。続く手動psでlauncherは `atokx3-tool.py --socket …/aux.sock --owner-pid 31336`、親PID26331、子PID31954 PropertyAuxと報告した。pathは記録上省略し、認証情報や環境変数の値は採取しない。
+- 利用者出力: fcitx5 PID31336はSTAT Sl／WCHAN ep_poll、python3 PID31950はS／hrtimer_nanosleep、PropertyAux PID31954はSl／poll_schedule_timeout.constprop.0。launcherと製品GUIが実際に生存しlockを保持することを確認した。通常のpoll待ちをこの情報だけでデッドロックやhangと断定しない。
+- X treeにはid0x1c0001e「ATOK プロパティ」200x200+0+0、id0x1c00003「PropertyAux」200x200+0+0、id0x1c00001「PropertyAux」10x10+10+10が存在。window objectの作成までは進んでいるが、MapState／描画完了／viewableは未知。前段の「プロセスが起動しない／X接続前拒否」だけでは、この最初のGUIが見えない状況を説明できない。後続起動のlock_activeは、生存中のこの系統と整合する二次症状として扱う。
+- Disassemblerへ新contextで、純正GUIの既定窓作成からmain map/showまでの初期化・bridge／AUX通信を限定調査するよう依頼した。成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/`。実機プロセス・store・lockは変更せず、追加観測を必要最小で判断する。今回の記録変更も継続承認に従いcommit／通常pushする。
+
+### 2026-10-26 未mapの実機確認と純正GUI初期通信の限定解析
+
+- 利用者が `xwininfo -id 0x1c0001e` で `Map State: IsUnMapped` を確認。実際にこのmain窓が画面外／背面へ表示されている説明は成立しない。ただし単一時点の観測なので、未mapのままか、一度map後にunmapされたかまでは断定しない。
+- Disassemblerの新静的根拠では、純正 `CAtutDlg::OnAAPGetWinInfo` がpending bitをクリアし、各タブ初期化後にShowWindowを行う。特定応答エラー0x1dではshowをskipする経路もある。通常の初期往復はCREATE→START／登録→negotiate→各一覧・設定取得→GetWinInfo。成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/`。
+- Dockerのaccept即close endpointでbridge create_context失敗後、純正GUIが既定窓未mapのまま36秒以上生存し、launcher lock保持と後続PropertyAux／DicUTの拒否を再現した。CREATE成功後にnegotiate応答を保持した別試験は約10秒後に製品が終了しlockを解放した。正常fullFcitx経路は以前の証跡で720x534／IsViewableを確認済み。隔離・製品RO・private fresh store方針を維持し、実機は変更していない。
+- **訂正**: 以前の起動解析にあった「stand-in通信不全でもtop-levelがmapされた」は、X treeのwindow object存在を表示成功と取り違えた記録だった。今回per-window MapStateで未mapと確認し、正しくは「window objectが生成されるだけ」と訂正する。通信失敗の再現を、実機でもCREATE失敗が確定した証拠として一般化しない。実機の初期通信結果は未採取で、後段の別エラー経路もすべて排除したわけではない。
+- 次は利用者側でworker argvのGUI／辞書role起動フラグと親子関係を確認する。まだ原因修正は行わず、lock削除・kill・権限変更・store初期化は求めない。この調査結果と訂正を継続承認に従いcommit／通常pushする。
+
+### 2026-10-26 実機でworkerのroleフラグとGUI接続生存を確認
+
+- 利用者手動psにより、workerPID31771はfcitx5PID31336の子で、`--native-store`／`--native-gui`／`--native-dicut` が全てあると確認。製品・store・socketのpath全文はここでは再掲しない。単純なGUI role起動フラグ欠落を除外した。
+- 利用者手動ssにより、PropertyAuxPID31954 fd10（socket inode378554）とfcitx5PID31336 fd35（inode378555、aux.sock名）が相互のpeerとしてESTAB、RecvQ／SendQは両側0。fcitx5fd29にはaux.sockのlistenerもある。PropertyAuxfd8／fd9は別socketpair。fd2も共通socketでlauncher／worker／Fcitx等と共用している。本文・認証情報・ユーザーデータは採取していない。
+- この証拠により、最初のGUIが「初期接続失敗で既に切断済み」のままという説明は一致しない。ソース上の失敗時close動作と、実機でロードされたbridge世代も含め再評価する。Disassemblerの前報告にあったCREATE失敗の断定を採用せず、管理外FOLLOWUPへ訂正するよう依頼した。親が指摘したpreflight probe→child接続の競合も別のコード上候補に留め、今回の生存接続を無視して主因扱いしない。
+- socket ESTABとqueue0だけではCREATE成功、イベントdispatch成功、GetWinInfo完了やGUI表示成功を意味しない。最初のGUI起動が直近10分の採取窓より古ければ、初回PAUX_BRIDGE APIが漏れる可能性があるため、次は既存collectorで採取範囲をtodayへ広げる。新コード・デバッグbinary導入・プロセス終了・store操作は不要。この追加観測をcommit／通常pushする。
+
+### 2026-10-26 全日採取レポートの確認
+
+- 利用者の依頼でreport branchをfetchしHEAD `41526e2` を確認。最新 `20261025T164620Z-160e793b` はcheckout HEAD `128bff2`、journalctl終了0、sanitized496行。gui_launchの採取結果はlock_active7件のみで、bridge_apiやX接続エラーは含まれない。既報の採取窓と重複するため7件を新たな独立試行7回と解釈しない。
+- todayへの期間拡大だけでは初回bridge APIは得られなかった。元journalにPAUX_BRIDGEが無いのか、存在するが未対応形状なのか、稼働bridge世代やstderr配送が違うのかは不明。接続生存／native起動フラグありという既存の実機証拠を優先し、CREATE失敗や通信切断へ結論を戻さない。
+- Disassemblerへ新reportを共有した。次の最小確認として利用者側でPAUX_BRIDGE prefixの行数だけを数え、生ログ全体や環境変数、認証情報は提出しない方針。機能コードやcollectorを再変更する前に、この観測境界を確認する。記録をcommit／通常pushする。
+
+### 2026-10-26 元journalの診断件数とロード先を確認
+
+- 利用者手動確認で、user journalの当日・当該bootにあるPAUX_BRIDGE行は0件。collectorの許可形式から漏れただけという説明を裏付ける行も得られていない。出力先や稼働buildは未確定で、診断0件を初期API未実行の証明にはしない。
+- PropertyAux PID31954のmapsにあるlibiiimcfは `/usr/lib/x86_64-linux-gnu/atokx3/gtk2/libiiimcf.so.3`、`(deleted)` なし。想定配置先と一致するが、同じpathの別buildまで除外したわけではない。既報のGUI↔Fcitx接続生存と併せてDisassemblerへ共有した。
+- 追加の限定follow-up待ち。実機のプロセス終了・再起動、library差替え、store変更は依頼も実施もしていない。端末からの一時診断起動は候補として評価中で、実施済みとは記録しない。今回は観測記録のみをcommit／通常pushする。
+
+### 2026-10-26 Follow-up受領と次の観測計画
+
+- Disassembler成果は管理外 `atok-propertyaux-invisible-analysis-20261026-01/FOLLOWUP-probe-race.md` とprobe_race配下。通常70試行は接続成立、collision試行でも拒否を再現せず別ERRが残った。probe handoffを今回の原因とは扱わない。実機ESTABと矛盾するCREATE失敗の先行断定も撤回された。接続状態だけで具体的な後続APIの完了を証明しない。
+- 親によるsource照合: follow-upの「ATOK_IPC_DIAG未設定だからbridge診断0件が期待どおり」という説明は誤り。`src/propertyaux/shim.c` の `api_diag()` は無条件fprintfで、追加 `api_trace()` の変数による制御とは異なる。稼働build同一性・stderr配送は引き続き未確定とする。
+- 次の利用者操作として、本人確認したlauncherへ通常TERMを送り、launcherとchildの終了を確認後、一回限り `ATOK_IPC_DIAG=1` でinstalled launcherを端末から起動する案を提示する。handlerはchildへTERM後5秒待ち、未終了ならkillするので、完全な無変更観測ではなく既存GUIセッションを終了する操作である。Fcitx／workerの再起動、lock削除、store初期化は不要。read-only起動は保存を防ぐが元の保存権限・端末環境との差を含む補助試験とし、成功しても元の根因を確定しない。生ログ全体の提出は求めない。機能コード変更なし、文書のみcommit／通常push。
+
+### 2026-10-26 端末診断でCREATE成功とconfig03の単独エラーを確認
+
+- 利用者の直接script実行はPermission deniedとなり、改行後の引数も別commandとして実行された。chmodは求めず、Python経由の1行起動へ修正。`ATOK_IPC_DIAG=1` と `--read-only` でbridge診断が出るが画面は出ないとの報告。その後、文字列本文なしの要求・応答metadataを受領した。
+- create_context status=0。id2のnegotiate `0xff200000` はreply ni7/ns2、done code0。id3〜9の初期取得も成功し、launch result0。これで少なくとも今回の端末起動をCREATE失敗／初期negotiate失敗として説明する余地はなくなった。元Fcitx起動と保存権限・端末環境が異なる点は残る。
+- config03 `0x04200003` のid12はni5/ns32、token2、count31で、error code5／done code5、replyなし。wire定義上5はE_ENGINE。id10/11およびid13〜27の同commandはreply／done0で、後続token3〜17も取得している。id28/29のstyle05/06もreply／done0。提示範囲にGetWinInfo `0xff200006` はないが、提示が全文末尾かは未確認で、未送信と断定しない。
+- 当該失敗と未表示との因果は未確定。新Disassemblerへtoken2/count31グループのconsumer、workerの読戻し補正・E_ENGINE分岐、show前初期化への影響を限定依頼した。成果予定は管理外 `atok-propertyaux-config-error-20261026-01/FINDINGS.md`。追加実機操作・推測修正はせず、今回の観測をcommit／通常pushする。
+
+### 2026-10-26 省入力データ取得への特定と診断条件の訂正
+
+- Disassemblerの静的照合により、最初のcount31（token2）は `g_AbbrevDataProfItem`、省入力データのユーザーデータとシステムデータ１〜３０に対応すると判明。E_ENGINE発生はworker aux_getの複数の検証・読戻し補正・readonly検査のいずれかで、具体分岐は未特定。既存dicset／readonly／bitmask／edict／abbrevの隔離C32回帰は成功と報告されたが、実機profileの成功を意味しない。
+- id27もcount31だが同じsectionか未特定。同数であることだけから「同じ取得が後で成功したので恒久的な形不正ではない」とは結論しない。省入力読戻し補正が原因との確定や、過渡的な書込み試行との確定もしていない。
+- **親の誤りを訂正**: 前節の「api_diagは無条件fprintfでATOK_IPC_DIAGに制御されない」は誤り。親が関数本体のみを見て `shim.c:23` のfprintfマクロを見落とした。同マクロはdiagnostics_enabled()で全fprintfを制御するため、基本APIも診断変数が必要。利用者へ訂正した。変数未設定時のjournal 0件は想定と矛盾しないが、稼働buildや配送先の証明ではない。
+- pipe経路はworker error時に製品へ応答を書かない。これが純正pendingを残してmain showを止めるかは未確定で、純正consumerの失敗応答契約とGetWinInfo発火条件だけを次の限定解析へ依頼した。根拠のないerror frame実装や安全検査緩和はしない。追加実機操作は不要、文書のみcommit／通常pushする。
+
+### 2026-10-26 config03応答欠落からmain show停止までの静的根拠
+
+- 管理外 `atok-propertyaux-config-error-20261026-01/FOLLOWUP-error-gate.md` を受領。純正 `SendGetAllProperty` はtoken1〜16のpending bitを一括設定。各config03応答ハンドラは自bitを消し、全bit完了時にのみGetWinInfo token0x1cを送る。token2応答が欠けると他の取得や独立したstyle取得が進んでもこの条件を満たさない。shimがworker errorを製品pipeへ返さない挙動と合わせ、今回の取得エラー→未表示という機構を静的に説明できる。実機の失敗注入による動的証明とは区別する。
+- LE側の通常config03はキーとtokenを相関させた成功shapeを返し、profile取得不能では空値を返すとの静的報告。これを理由にconnector検証失敗を空の成功frameで埋める修正は行わない。空設定が正規データとして保存される危険と、worker側の未特定不整合を隠す問題がある。まずE_ENGINEに至る具体分岐の特定が必要。
+- **訂正**: 以前の「GetWinInfo token0x1dは特定エラーでshowをskip」は誤り。追加解析では既表示時の再表示variantであり、初回showのtoken0x1cと異なる。今回のconfig03応答欠落gateとは無関係。今回も機能コード・製品・実機環境は変更せず、追加実機操作は求めない。記録のみcommit／通常pushする。
+
+### 2026-10-26 修正着手承認・worker拒否理由の固定分類RED
+
+- 利用者が「OK。修正進められます?」と着手を承認。実機code5の具体分岐を裏付ける情報が不足しているため、推測でgrammar／owner検査を緩めず、まず拒否理由を固定分類で区別する診断を追加する。これは根因修正完了ではない。
+- 親REDは `test_abbrev_readback_worker.c` のenginefailure診断（相関不正／host取得失敗／保存値grammar／unsafe profile）、`test_readonly_worker_scope.c` のcleanup時書込み拒否診断、`test_gui_launch_report.py` の固定reason投影・未知／重複／lookalike拒否。worker診断はipc_diag無効時も固定1行、path・設定値・キー・section・任意エラー本文なし。成功時は診断なしも検査する。実機と同じ31キー一括取得の合成回帰を補強した。
+- Docker C32でabbrevテストはビルド成功後、診断が空のためassert134。readonly scopeもビルド成功後、診断が空のためassert134。Python対象9件中、新規診断投影の1件のみ失敗してRED。初回build tmpfsはnoexecにより実行126だったためexecを明示して再実行した。安全検査を変更した結果ではない。
+- local-coder0へping→pongを確認し、このRED→GREENだけを委譲。外部製品・実機には接続しない。親は別途dicset parserのC32 ASan／UBSan／LSanを成功確認。Python全体の最初の実行は合成passwdとIIIMF/build環境を指定し忘れ、新規RED以外に既存試験の環境エラーを出したため、正式回帰成功としては扱わない。正しいコンテナ条件で再検証する。
+- 合成passwd・外部IIIMF RO・container内exec build tmpfsを整えた親Python再実行は **248件、2skip、新規REDの1件のみ失敗、23.159秒**。既存試験の前回環境エラーは再現しなかった。実装後に再度GREEN確認する。
+- 親が既存通常workerの隔離CLI受入も再確認。初回はproductを `/product` にだけmountし、既定資産参照先 `/opt/atokx3` が欠けたため、省入力sectionなしでharnessがKeyErrorとなった（管理外 `atok-aux-failure-parent-20261026-01/` に失敗時成果保持）。製品本体の正規参照先RO mountと既存server overlay ROを整えた別fresh-store実行は、省入力bulk31／ラベル付き保存／OFF／削除／3worker世代／Getのprofile不変／無関係設定保持をPASS。証跡は管理外 `atok-aux-failure-parent-native-baseline-20261026-02/`。旧workerのbaseline確認であり、新診断版の受入や実機原因の再現とは扱わない。
+- 関連Fcitx側も親が独立Dockerで再ビルドし、viewer／LayerShell／KWin配置ON Debug **122/122、238.26秒PASS**。source RO、network none、合成passwd、UID1000、buildはcontainer内exec tmpfsで実施。ログは管理外 `atok-aux-failure-parent-20261026-01/fcitx-{config,build,tests}.log`。実デスクトップの設定GUI表示成功を意味しない。
+- local-coder0はcontext上限（278875 > 262144）で停止。worker／collector／手順の部分変更は残っていたため破棄せず、新cloud-codersへ同じREDと実装残差分を引き継いだ。親レビューでabbrev_failure_reasonの宣言順などの未完箇所を指摘し、安全検査・返答内容を変えずに仕上げるscopeを維持した。
+- 親独立DockerのPython全体は、部分collectorを含め **248件・2skip・21.604秒PASS**。未知分類・重複field・lookalike拒否とprivate field非保存を含む。worker側GREEN／C32 sanitizer／新通常workerのnative受入は仕上げ後に別途行い、Python成功だけをもって診断版完成とはしない。
+
+### 2026-10-26 固定reason診断の完成・親独立GREEN
+
+- cloudが中断差分を完成。診断変数の宣言順を直し、enginefailureに一致する `result==-2` のみで固定1行を出す。readonly終了検査の失敗を優先し、要求不正・認可拒否・成功は無音。共有profileを先に読むdicset補正で失敗した場合も、省入力sectionに限り `abbrev_profile`、他sectionは `dicset_reply` と区別する。読取り・返答・保存・権限・安全検査の挙動は不変。
+- 親が中間sourceを検証した際のC32ログ `c32-tests.log` は最終unsafe profile分類の不一致で134となった。中断後の中間成果として保存し、完成版の失敗とは混同しない。親は他sectionの不正profileを省入力と誤分類しない追加REDも入れた。
+- 完成sourceに対する親独立Docker: `test_readonly_fop.sh` の **C32 22本PASS**（`c32-green.log`）。`test_abbrev_readback_worker` と `test_readonly_worker_scope` は **C32 ASan／UBSan／LSan PASS**。31件一括取得、30枠目不正で部分replyなし、割当済みoverlayの解放、復旧後取得、成功時無音、readonly cleanup拒否9通りの固定分類を確認した。
+- 親Python全体も完成後に **248件・2skip・22.332秒PASS**（`python-green.log`）。先行して関連Fcitx Debug 122/122も成功済み。新workerの通常build成功（`worker-build.log`）、SHA256 `459aa1e9c621464374712d5832f8676964edb041018b42295b77f65a1f5acdd3`。ログ・buildは管理外 `atok-aux-failure-parent-20261026-01/`。
+- 新workerで既存CLI受入を別fresh storeへ再実行し、省入力bulk31／ラベル付き保存／OFF／明示削除／3worker世代／Get前後profile bytes不変／無関係設定保持をPASS。network none、製品とruntime overlay RO、UID1000・合成passwd・private socketの既存方針を維持。証跡は管理外 `atok-aux-failure-parent-native-green-20261026-01/`、正常経路のworkerログにaux_failureなし。実機GUI成功や実機code5の根因解消とは扱わない。
+- 継続承認に従い診断・RED・手順・記録をcommit／通常pushする。実機ではこのworkerへの再ビルド・導入とFcitx再起動が必要で、collectorだけ更新しても新reasonは出ない。LEstoreの再作成・辞書消去・権限変更は不要。利用者が設定を1回開いた後、既存since採取で固定reasonを確認してから最小根因修正へ進む。
+
+### 2026-10-26 診断版push後の最新実機reportをfetch
+
+- report branch HEAD `f7508bc`、最新 `20261026T071847Z-6faed1d5` を確認。採取checkoutは `4324e4e`、journal終了0、sanitized136行。remoteでは履歴更新がありfetchはforced update表示だったが、親はmerge／force-push／既存変更破棄をしていない。
+- report側sourceには新workerのaux_failure出力とcollector allowlistが含まれることを確認した。一方、当該diagnosticsにはaux_failureが0件、settings gui_openが1件、gui_launch分類も0件。GUI表示成功や実行中workerのrevisionは証明しない。新workerのビルド・導入・Fcitx再起動の実施状況と、今回の画面表示有無を利用者へ確認し、0件から過去のcode5が解消したとは推測しない。今回も実機変更はせず、観測記録のみcommit／通常pushする。
+
+- 続くfetchでreport HEAD `3eccb8a`、`20261026T072124Z-db6b3a05`（checkout `d65d6aa`、149行、journal終了0）を確認。aux_failureは引き続き0件。gui_openの1行は前レポートと同じgeneration3/epoch2で、追加末尾はanchor/lifecycleのみ。採取の追加は確認できるが、新たな設定起動試行やworker更新をこの差分から証明できない。更新後の設定起動操作の有無と再ビルド・導入・再起動の実施状況を確認する。表示成功／根因解消は主張しない。
+
+### 2026-10-26 OS再起動後の入力復帰とGUIロック拒否
+
+- 利用者は再ビルド・再導入を実施済みで、初回はreport branchの古いcollectorで採り、rebaseして再採取したと説明した。その後、日本語入力が未確定英字のみで設定／辞書メニューも消えたとの報告があり、親は追加の再導入・ストア変更を止めて状態確認を提案した。続いて利用者自身のOS再起動で日本語入力が復帰したと報告。中間状態のプロセス証拠は得ておらず、新診断sourceが原因とも、特定の設定問題とも断定しない。
+- 依頼に従いreportをfetchしHEAD `bab2519`、`20261026T072925Z-cedcaff0`（checkout `3eccb8a`、journal終了0、63行）を確認。settings query成功、gui_open1件、gui_launch lock_active1件、aux_failure0件。query成功は製品GUI初期化成功ではなく、lock拒否は最初のGUIが見えない根因ではない。
+- 新workerの診断不在を解消済みと扱わず、build bundleが生成する `build/worker/atok-worker` と既知の導入先workerのhash一致を次の最小確認とする。pathはビルドscriptと過去の実機psから既知であり、辞書・設定内容は読まない。異なるhashなら不一致、同一でもsourceとの一致・GUI成功まで証明したとはしない。実機lock削除・store初期化・追加再起動は求めない。記録のみcommit／通常pushする。
+- 続いて利用者が「デプロイするのb9f2384であってますよね?」と質問。今回の新worker固定reason診断は `7907172`、`b9f2384` は旧collectorのlock分類だけであると親が明示した。deploy対象commitの説明不足を謝罪し、hash確認より先に対象revisionを揃える方針へ変更。b9導入なら診断不在と整合するが、質問だけで実際の稼働revisionを確定しない。
+
+### 2026-10-26 実機でabbrev_value分類を取得
+
+- 利用者から再取得依頼。report branchをfetchしHEAD `35cbd01`、`20261026T073603Z-1e5c03df`（checkout `618cd97`、journal終了0、69行）を確認。`ATOK detail component=aux_failure event=failed reason=abbrev_value` を1件取得した。settings gui_open1件、gui_launch lock_active1件も含む。これで新診断の実発行とcollector採取を確認できた。
+- abbrev_valueは、abbrev_get_replyで応答照合とprofile読取りを通過後の保存値解釈／返却値生成を指す。実際の不正形式や割当失敗までこの分類だけで断定しない。純正producerが許容する保存形式と現在の厳密4field parserとの不一致を、新Disassemblerへ管理外 `atok-abbrev-value-grammar-20261026-01/FINDINGS.md` の限定調査として委譲した。実機の設定値・辞書内容は読まず、grammarの推測緩和や空の成功応答は行わない。
+- 利用者は、この版では `fcitx5-remote -e` と再ログインでworkerが再起動せずOS再起動が必要とも報告。別の終了／再起動症状として記録し、PIDや親子・開始時刻を採っていないため機構は未特定。通常入力の復帰と新診断取得が済んだ段階で、更なるOS再起動を求めない。今回の実機分類をcommit／通常pushする。
+
+### 2026-10-26 合法保存形式の照合と固定detailのRED
+
+- Disassembler追加成果 `atok-abbrev-value-grammar-20261026-01/FINDINGS.md` を受領。製品factoryの5行、GUI codec7 Save、Ar Get formatterの静的根拠を区別して照合し、現行 `ON|OFF,1,basename,label` parserを変更すべきproducer実例は得られなかった。37fixtureのC32 probeも期待通り。末尾commaなし3fieldの未実測可能性は残るが、これだけで実機値を合法としたり、形式を緩和したりしない。
+- 実機でどの拒否枝が走るかが未確定なため、親が次段の合成REDを追加した。parserは既存0/1/-1契約・判定を維持しつつ、拒否分類enumを返却structへ付ける。workerは既存reason=abbrev_valueに固定detail（fieldcount／flag／type／basename_empty／control／materialize／internal）だけを添える。raw値、キー、slot番号、パスを含めず、別reasonに変わった場合はdetailを残さない。成功・missing・明示空で診断状態が残らないことも検査する。
+- Docker RED: parserはenum／field未実装でcompile失敗、workerはビルド後にdetail欠落で134、Python対象10件中追加detailの1件fail。既存粗分類を失わず、未知・重複detailや他reasonとの不正組合せを拒否するテスト。localへping→pong後、parser2fileだけを委譲し、cloudへworker／collector／手順だけを並列委譲した。実機の新操作や保存値の採取は行わない。これは詳細診断追加であり根因修正ではない。
+- 同じREDに、区切り数エラーだけは固定整数 `fields=1/2/3/5` を添える契約を追加した。5は5以上に飽和し、3fieldと余分commaを次回の一度の観測で区別できる。文字数・値・slot番号は含めない。他のdetailではfieldsを出さず、未知数値・重複・不正組合せをcollectorが拒否する。成功／空／missing後の分類・件数のresetも検査する。
+
+### 2026-10-26 詳細診断の完成・親独立検証
+
+- localはparser header／実装だけを変更し、既存return 0/1/-1と4field grammarを維持してfailure enum／飽和field_countを追加。cloudはworker／collector／手順だけを変更した。workerはreason=abbrev_valueのときだけ固定detailを出し、fieldcount時だけ固定整数fieldsを添える。別reasonへの上書きや次の要求へ状態を持ち越さない。collectorは旧粗分類を受理しつつ、新fieldの未知値・重複・不正組合せを拒否する。親が両差分をレビューした。
+- 親独立Dockerの最終Python **249件・2skip・22.955秒PASS**、readonly runner **C32 22本PASS**。parser、abbrev worker、readonly worker scopeのC32 ASan／UBSan／LSanが成功。parserのC64回帰も成功。新headerを使うFcitx addonの再ビルドとparser CTestも成功。詳細版で新たにFcitx全122件を実行したわけではなく、前版の122件成功と区別する。
+- 新通常workerをbuildし、既存受入を新fresh storeで再実行。bulk31／ラベル付き保存／OFF／明示削除／3worker世代／Get前後profile bytes不変／無関係設定保持をPASS。network none、製品とruntime overlay RO、UID1000・合成passwd・private socketを維持。build／testログは管理外 `atok-abbrev-value-detail-parent-20261026-01/`、実LE受入は `atok-abbrev-value-detail-parent-native-green-20261026-01/`。実GUI表示成功や実機の不正形式の特定はまだ主張しない。
+- 継続承認に従い詳細診断・親RED・手順と記録をcommit／通常pushする。新workerへの再ビルド・導入とプロセス切替が必要で、7907172は粗分類までのため今回のdetailを出せない。対象deploy commitを利用者へ明示する。ストア初期化・権限変更・空成功fallbackは不要であり、未解決のworker終了症状に対してOS再起動を常設の解決手順として押し付けない。
+
+### 2026-10-26 実機3field拒否と表示名省略互換のRED
+
+- reportをfetchし `e3c0b94`／`20261026T083203Z-427626e4` を読取り確認（mergeなし）。採取checkout10947b9、443行に `aux_failure event=failed reason=abbrev_value detail=fieldcount fields=3` を取得した。これで3項目の保存値が拒否されたことは分かるが、未採取のON/OFF・種別・basenameまで合法とは断定しない。
+- 有効な `ON|OFF,1,nonempty_basename` だけを表示名省略として受理する親REDを追加。3項目でもflag／type／空basename／controlを検査し、2項目以下・5項目以上は拒否する。workerの混合3/4field bulk31、OFF返却末尾comma正規化、保存元profile bytes／user枠／無関係設定不変と成功時診断なしを検査する。Docker C32は両testともcompile成功後assert134でRED。local-coder0へping→pong後、parserと最小関連文書のみ実装委譲した。
+- Disassemblerへ前解析で残っていたNULL-labelによる3field保存条件と、既存Getの末尾comma形式との互換を限定再確認依頼。管理外 `atok-abbrev-three-field-compat-20261026-01/` に成果を置く。純正GTK2 fresh-store回帰driverも準備し、製品RO・private storeだけへの合成3field注入に限定して旧worker RED／新worker GREENを確認する。実ホームのstore修正や初期化は行わない。
+- 旧worker10947b9の純正GTK2回帰 `genuine-red-10947b9-01` は、private fresh storeの既定5枠だけを3fieldへ短縮した後、`aux_failure reason=abbrev_value detail=fieldcount fields=3` を発生し、画面表示待ちtimeoutでRED。fixture注入5件はsummaryで確認できた。新workerでの対照確認は実装到着後に行う。
+- 親Python初回は合成passwdとIIIMF mountを付け忘れ、UID名不在とbuild依存不足による3failure／2errorだった。実装回帰と扱わず、既存runnerのmount／環境を復元した別ログ `parent-python-green-02.log` で **249件・2skip・21.793秒PASS** を確認。初回ログも上書きせず残す。
+- localの最小実装は3fieldのbasename終端を値末尾にし、表示名検査は4field時だけ行う変更。その他の判定・return・role／slot制限・保存処理は不変。親独立C32 runner22本、parser／abbrev worker／readonly scopeのC32 ASan・UBSan・LSan、parser C64がPASS。新通常workerを別build-dirへ作成し、実LE fresh-storeのbulk31／ラベル付き保存／OFF／削除／3世代restart／Get前後profile bytes不変／無関係設定保持もPASS。
+- 純正GTK2の同一fixture対照 `genuine-green-compat-01` が成功。private fresh storeのfactory5枠からlabelだけ省略し、旧workerではfields=3でGUI表示待ち失敗、新workerでは **real_gui=true、window_map_state=IsViewable、get_only_store_unchanged=true** を確認した。純正720x534窓のxwininfoもIsViewable。network none／製品ROをsummaryで確認した。これは隔離Xvfb上の設定画面Get＋Cancelの試験であり、利用者の実Wayland／XWaylandでの表示成功や、未採取の実機3fieldのflag/type/nameまで保証しない。
+- 親のFcitx addon再buildとparser CTestもPASS（管理外 `parent-fcitx-*.log`）。最終commitは限定静的確認と文言レビューの完了後に行う。worker終了・再ログイン時の切替問題は今回未修正の別件として残す。
+- Disassembler最終成果を受領。system枠のname非空かつlabel slotがNULLならcodec7連結がlabel手前で打切られて3fieldを生成でき、空文字列labelなら末尾commaは残る。保存はverbatim。Get末尾commaは純正Ar formatterと同一で、consumerの末尾delimiter token化とbasenameだけのregistry照合に整合する。新たに失う情報はなく、profile無書換の読取互換として矛盾しない。実機の3fieldの生成元・内容の合法性は依然未知で、修正後にflag/type等の別拒否が残る可能性を明記する。成果 `atok-abbrev-three-field-compat-20261026-01/FINDINGS.md`。実機表示成功は利用者の手動確認待ち。
+- 最終文言レビューも完了。継続承認に従いparser最小修正・親RED・関連文書・証跡を選択してcommit／通常pushする。旧10947b9は診断版のみなので、新deploy commitを明示してworker再ビルド・導入とプロセス切替後の設定1回表示を依頼する。ストア初期化・lock削除は不要。既存AGENTS削除・swap・管理外資産／実行証跡はcommit対象外。
