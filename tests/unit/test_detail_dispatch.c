@@ -16,7 +16,7 @@ int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m) { (void)id;(void)c;(void)ch;(void)m;return -1; }
 int host_lookup(uint32_t id,int a,int o) { (void)id;(void)a;(void)o;return -1; }
 #ifndef ATOK_PREDICTION_DISPATCH_FIXTURE
-int host_prediction_select(uint32_t id) { (void)id;return -1; }
+int host_prediction_select(uint32_t id, uint32_t event) { (void)id;(void)event; return -1; }
 #endif
 static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
 void host_current_span_scope(uint32_t id,int active)
@@ -76,12 +76,31 @@ int host_aux_set(uint32_t id,int i,int ni,const int *v,int ns,IMText *t)
 void host_close(void) {}
 uint32_t wire_u32(const unsigned char *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
 void wire_put(unsigned char *p,uint32_t v) { p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v; }
+static unsigned char last_payload[8192];
+static unsigned last_payload_len;
+/* The prediction reply and the emitted commit are not the final wire message
+   (SNAPSHOT and DONE follow them), so they are captured separately by type. */
+static unsigned char pred_reply_payload[262144];
+static unsigned pred_reply_len;
+static unsigned char commit_payload[262144];
+static unsigned commit_len;
+const unsigned char *last_reply_payload() { return last_payload; }
+unsigned last_reply_payload_len() { return last_payload_len; }
+unsigned const char *pred_reply_payload_get() { return pred_reply_payload; }
+unsigned pred_reply_payload_len() { return pred_reply_len; }
+unsigned const char *commit_payload_get() { return commit_payload; }
+unsigned commit_payload_len() { return commit_len; }
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n)
 {
     (void)fd; assert(count<16); types[count]=type;requests[count]=req;sessions[count]=sid;
-    codes[count]=data&&n==4?wire_u32(data):0;count++;return 0;
+    codes[count]=data&&n==4?wire_u32(data):0;
+    if(data&&n>0&&n<=sizeof(last_payload)) { memcpy(last_payload,data,n); last_payload_len=n; }
+    else last_payload_len=0;
+    if(type==112&&data&&n>0&&n<=sizeof(pred_reply_payload)) { memcpy(pred_reply_payload,data,n); pred_reply_len=n; }
+    if(type==W_COMMIT&&data&&n>0&&n<=sizeof(commit_payload)) { memcpy(commit_payload,data,n); commit_len=n; }
+    count++;return 0;
 }
-static void reset(void) { count=0; }
+static void reset(void) { count=0; last_payload_len=0; pred_reply_len=0; commit_len=0; }
 #ifndef ATOK_DETAIL_DISPATCH_MAIN
 #define ATOK_DETAIL_DISPATCH_MAIN main
 #endif

@@ -7428,3 +7428,11 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者が、Shift＋EnterはATOK基本操作だがFcitxとATOKのどちらが実処理しているか不明と説明し、複数候補と元のキー選択をDisassemblerで解析しながら、返却候補全部を表示する実装を依頼した。従来の単一type0/DataNum1制限からの拡張承認として記録する。
 - 新Disassemblerへ、複数候補の実通知形状、index／cursor対応、元の選択・確定・取消キー、Shift＋Enterの現経路と純正の意味、固定index付き選択APIの安全契約を限定調査依頼した。成果は管理外 `atok-multi-prediction-selection-20261027-01/`。旧Down試験の「読み確定」を候補選択成功と混同せず、省入力と校正訂正の区別も維持する。
 - 親は既存パス解析を担当せず、確定した契約からREDを作りcoderへ実装委譲する。candidate set／revision／session／epoch／index上限を照合し、選んだ候補全文とLE正規COMMITの一致・一度だけ選択を維持する。任意AUX/vkey開放、推測のキー横取り、Fcitxの直接文字列確定、旧schemaへの黙ったfallbackは行わない。製品・実ホームは保護し、Docker内のfresh storeで検証後commit／pushする。
+
+### 2026-10-27 複数候補解析結果と合成RED
+
+- Disassembler成果 `atok-multi-prediction-selection-20261027-01/FINDINGS.md` を受領。Shift+EnterはFcitxから修飾付きKEYとしてLEに渡り、LEが候補全文をCOMMITする。Enter／Downは読みを確定するため、推測の選択キーを追加しない。候補クリック相当のeventは内部cursor設定とその場の確定を組み合わせ、範囲外でも現在候補を確定する実測があるため、workerによる事前index境界検査が必須。
+- fresh storeの多数試行では実LE通知はすべて1件。2件以上の配列形式は静的解析に基づき、実LEからの複数件通知は未検証。異なる打鍵ごとに別の単一候補へ置換される事象は確認したが、それを同時に存在する一覧の証拠とは扱わない。
+- 親はadapterの合成2件SetData→Showを期待するREDを追加。Docker C32 `tests/unit/test_adapter.sh` で既存adapter試験成功後、該当assertでexit 134を確認。local-coder0のping/pongを確認して安全な一覧表示・固定index選択の実装を委譲した。production変更・実機GUI成功の主張はまだない。
+- local担当の途中作業キャンセル後、cloud担当が既存差分を保持し実装を完成。途中レビューが検出したFEの1基ordinalとworkerの0基indexの不一致を修正し、候補選択の回帰を追加。最終の独立読み取りレビューではblockingなし。実LE複数通知は未観測であり、複数候補の検証は合成fixtureに限定する。
+- 親Docker C32 adapterはPASS。readonly初回はpasswd未設定で失敗、補正後は実ホストの `host_prediction_select` 引数と変数の名前衝突を検出した。coder修正後、親独立readonly全体がPASS。独立Debug全CTest **128/128（240.70秒）**、ASan／UBSan／LSan全CTest **128/128（251.04秒）**。実LEの新workerおよび新addonによる隔離GUI、実機での複数件受入は未実施。workerとaddonはschema2へ同時更新が必要で、旧schemaへの黙ったfallbackはしない。

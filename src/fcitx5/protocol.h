@@ -44,7 +44,23 @@ struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<Dictionary
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
 struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
-struct PredictionData { uint32_t revisionHi=0, revisionLo=0; bool visible=false; Text text; };
+// Bounded, schema-2 prediction reply. candidates holds exactly count (0 or
+// 1..8) entries with the full selected set; the worker validates the frame so
+// the engine never trusts a raw string. labels are the (optional) SetData
+// captions and never carry candidate text; they are kept for future
+// display, never committed. labelFlags bit0/bit1 marks s0/s1 as present, so a
+// present empty label is distinct from an absent slot. cursor is the raw LE
+// cursor (0..count).
+struct PredictionData {
+    uint32_t revisionHi=0, revisionLo=0;
+    bool visible=false;
+    uint32_t count=0;
+    uint32_t cursor=0;
+    uint32_t hasCorrect=0;
+    uint32_t labelFlags=0;
+    Text label0, label1;
+    std::vector<Text> candidates;
+};
 class AudioAssembly {
 public:
     bool append(const AudioChunkData &chunk);

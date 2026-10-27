@@ -19,15 +19,16 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
-### 2026-10-25 追加: 単一省入力候補
+### 2026-10-25 追加 / 2026-10-27 schema 2: 省入力候補集合
 
 - `QUERY_PREDICTION=23`: `schema:u32=1` のみ。通常入力roleが既存cacheを観察する。LE操作や候補生成は行わず、要求23以外に新しい応答112を送らない。
-- `PREDICTION_REPLY=112`: `schema:u32=1, revision_hi:u32, revision_lo:u32, visible:u32, text:text`。visibleは0／1のみ、表示時はrevision非zero・text非空、非表示時はtext空。textは最大32768 UTF-16単位。通常のSNAPSHOT／DONEを伴う。
-- 表示対象はfocused、候補pageなし（visible／total／ordinal／page_count／page_ordinal／page_startが0）、preedit非空で、確認済みのtype0／DataNum1の通知に限る。別種の補助表示や複数候補の番号を捏造しない。
-- `SELECT_PREDICTION=24`: `schema:u32=1, revision_hi:u32, revision_lo:u32` のみ。直前queryで広告したrevisionと現在cacheのrevisionが一致し、広告時の入力snapshotが変わっていない場合だけ認可する。広告はLE呼出し前に消費し、二重クリック・古いrevision・別roleは拒否する。任意の候補文字列、AUX index／command／event／vkeyを受け取らない。
-- 選択は内部の固定BasicAux type0／event1へ渡す。Fcitx側で表示cacheを直接挿入せず、既存のLE正規COMMITだけを入力先へ送る。数字・矢印・Tabなどの独自選択キーは追加しない。
-- 選択中の出力は一時保留し、同sessionの厳密UTF-16 COMMITが1件だけで、広告済み候補全文と一致し、内部呼出しも成功した場合だけ、そのLE由来の出力を送信する。確定なし・不一致・二重確定・FORWARD・別session出力では外部へ送らずE_ENGINEとし、古い予測を失効させる。
-- FEはquery応答のrequest／session／入力世代・SNAPSHOT全項目・DONE成功が一致するまで表示しない。同一状態の定期STATEでは表示だけを保持し、広告を更新しない。旧workerのE_REQUESTでは予測表示だけを無効にし、通常入力を継続する。
+- `PREDICTION_REPLY=112`: `schema:u32=2, revision_hi:u32, revision_lo:u32, visible:u32, count:u32, cursor:u32, has_correct:u32, label_flags:u32, label0:text, label1:text, texts[count]:text`。visibleは0／1のみ。表示時はrevision非zero・count 1〜8で、各textは1〜32768 UTF-16単位（空・NUL・単独surrogateを含まない）。非表示時はcount 0、label_flags 0、全text空。cursorはLEの生i6（0〜count）、has_correctは生i7 bit。通常のSNAPSHOT／DONEを伴う。schema 1の単一text形式は受理しない（silent fallbackなし）。
+- `label_flags` のbit0／bit1はs0／s1が存在することを示す。存在するが空のラベルと、校正訂正variantのようにslot自体が無い（zeroed IMText）状態を区別する。ラベルは表示用captionであり候補textとして扱わず、確定にも使わない。
+- 表示対象はfocused、候補pageなし（visible／total／ordinal／page_count／page_ordinal／page_startが0）、preedit非空で、確認済みのtype0／DataNum 1〜8の通知に限る。新しいSetDataは候補集合全体を置換し、逐次届く単一候補pushを累積しない。
+- `SELECT_PREDICTION=24`: `schema:u32=2, revision_hi:u32, revision_lo:u32, index:u32` のみ。indexは広告済み候補の0基位置で、FEは1基の表示ordinalから変換して送る。直前queryで広告したrevisionと現在cacheのrevisionが一致し、広告時の入力snapshotが変わっておらず、`index < count` である場合だけ認可する。広告はLE呼出し前に消費し、範囲外index・二重クリック・古いrevision・別roleはLEを呼ばず拒否する。任意の候補文字列、AUX index／command／event／vkeyを受け取らない。
+- 選択は内部の固定BasicAux type0／event=`index+1`へ渡す。Fcitx側で表示cacheを直接挿入せず、既存のLE正規COMMITだけを入力先へ送る。数字・矢印・Tabなどの独自選択キーは追加しない。
+- 選択中の出力は一時保留し、同sessionの厳密UTF-16 COMMITが1件だけで、選択した候補全文と一致し、内部呼出しも成功した場合だけ、そのLE由来の出力を送信する。確定なし・不一致・二重確定・FORWARD・別session出力では外部へ送らずE_ENGINEとし、古い予測を失効させる。
+- FEはquery応答のrequest／session／入力世代・SNAPSHOT全項目・DONE成功が一致するまで表示しない。FEはschema 2以外の112を拒否する。同一状態の定期STATEでは表示だけを保持し、広告を更新しない。旧workerのE_REQUESTでは予測表示だけを無効にし、通常入力を継続する。
 
 ### 2026-10-24 追加: 音声の分割応答
 

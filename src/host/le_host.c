@@ -370,11 +370,14 @@ int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
     callbacks.iml_delete(&s->le);
     return 0;
 }
-int host_prediction_select(uint32_t id)
+int host_prediction_select(uint32_t id, uint32_t selection)
 {
     static uint32_t sequence;
+    /* Index + 1 is the only caller-controlled value; the LE would commit its
+       current cursor even for an out-of-range event, so reject it here too. */
+    if (selection < 1 || selection > 8) return -1;
     if (++sequence==0) ++sequence;
-    int values[7]={7,0,(int)0x8a001001u,(int)sequence,0,1,0};
+    int values[7]={7,0,(int)0x8a001001u,(int)sequence,0,(int)selection,0};
     host_session *s=host_find(id);
     if(!s)return -1;
     IMAuxDrawCallbackStruct aux={"jp.co.justsystem.atokx3.BasicAux",1,7,values,0,NULL};
