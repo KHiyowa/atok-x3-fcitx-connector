@@ -112,8 +112,8 @@ Bytes encode(const Request &r, uint32_t id) {
         u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
     if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
         throw std::runtime_error("invalid current-span request");
-    if ((r.type==QueryPrediction && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1)) ||
-        (r.type==SelectPrediction && (!r.session || r.payload.size()!=12 || u32(r.payload.data())!=1 ||
+    if ((r.type==QueryPrediction && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=2)) ||
+        (r.type==SelectPrediction && (!r.session || r.payload.size()!=16 || u32(r.payload.data())!=2 ||
           (!u32(r.payload.data()+4) && !u32(r.payload.data()+8)))))
         throw std::runtime_error("invalid prediction request");
     // Explicit dictionary traversal: schema, current ordinal, canonical source
@@ -310,16 +310,24 @@ Reply decode(const Bytes &frame) {
         break;
     }
     case PredictionReply: {
-        if (in.word()!=1) throw std::runtime_error("invalid prediction schema");
+        if (in.word()!=2) throw std::runtime_error("invalid prediction schema");
         r.prediction.revisionHi=in.word(); r.prediction.revisionLo=in.word();
         const auto visible=in.word();
         if (visible>1 || (!r.prediction.revisionHi && !r.prediction.revisionLo && visible))
             throw std::runtime_error("invalid prediction revision");
         r.prediction.visible=visible;
-        r.prediction.text=in.text();
-        if ((visible && (r.prediction.text.utf8.empty() || r.prediction.text.offsets.size()>32769)) ||
-            (!visible && !r.prediction.text.utf8.empty()))
+        r.prediction.count=in.word(); r.prediction.cursor=in.word(); r.prediction.kind=in.word();
+        if (r.prediction.count>8 || r.prediction.kind>2 ||
+            (!visible && (r.prediction.count || r.prediction.cursor || r.prediction.kind || r.prediction.revisionHi || r.prediction.revisionLo)) ||
+             (visible && (!r.prediction.count || r.prediction.cursor>r.prediction.count ||
+                           (r.prediction.cursor==0 && r.prediction.count!=1) ||
+                          (r.prediction.kind!=1 && r.prediction.kind!=2) || (!r.prediction.revisionHi&&!r.prediction.revisionLo))))
             throw std::runtime_error("invalid prediction text");
+        for(uint32_t i=0;i<r.prediction.count;++i) {
+            auto text=in.text();
+            if(text.utf8.empty()) throw std::runtime_error("empty prediction candidate");
+            r.prediction.candidates.push_back(std::move(text));
+        }
         break;
     }
     default: throw std::runtime_error("unknown reply");

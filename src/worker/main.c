@@ -2358,24 +2358,30 @@ static int search_request_parse(const unsigned char *p,uint32_t n,uint32_t *ordi
 }
 static int prediction_displayable(const atok_adapter *a)
 {
-    return a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
+    if (!(a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
         a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&
-        a->preedit.length>0 && a->prediction_visible &&
-        a->prediction_revision!=0 && a->prediction_text.length>0 &&
-        a->prediction_text.data!=NULL;
+        a->preedit.length>0 && a->prediction_visible && a->prediction_revision!=0 &&
+        a->prediction_count>=1 && a->prediction_count<=8 &&
+        a->prediction_kind>=1 && a->prediction_kind<=2 &&
+        a->prediction_cursor>=0 && a->prediction_cursor<=a->prediction_count)) return 0;
+    for(int i=0;i<a->prediction_count;i++) if(!a->prediction_candidates[i].length||!a->prediction_candidates[i].data)return 0;
+    return 1;
 }
 static int prediction_reply(host_session *s)
 {
     atok_adapter *a=&s->ui;
     int visible=prediction_displayable(a);
-    size_t units=visible?a->prediction_text.length:0;
-    if(units>(WIRE_MAX-32)/2) return -1;
-    size_t n=16+4+units*2;
+    int count=visible?a->prediction_count:0;
+    size_t n=28;
+    for(int i=0;i<count;i++) { if(a->prediction_candidates[i].length>32768)return -1; n+=4+2*a->prediction_candidates[i].length; }
+    if(n>WIRE_MAX-16)return -1;
     unsigned char *p=malloc(n);
     if(!p)return -1;
-    wire_put(p,1); wire_put(p+4,visible?(uint32_t)(a->prediction_revision>>32):0);
+    wire_put(p,2); wire_put(p+4,visible?(uint32_t)(a->prediction_revision>>32):0);
     wire_put(p+8,visible?(uint32_t)a->prediction_revision:0); wire_put(p+12,visible?1:0);
-    size_t off=16; off+=put_text(p+off,visible?a->prediction_text.data:NULL,units);
+    wire_put(p+16,(uint32_t)count); wire_put(p+20,visible?(uint32_t)a->prediction_cursor:0);
+    wire_put(p+24,visible?(uint32_t)a->prediction_kind:0);
+    size_t off=28; for(int i=0;i<count;i++)off+=put_text(p+off,a->prediction_candidates[i].data,a->prediction_candidates[i].length);
     send_message(W_PREDICTION_REPLY,s->id,p,(uint32_t)off); free(p);
     s->prediction_advertised=visible; s->prediction_consumed=0;
     s->prediction_advertised_revision=visible?a->prediction_revision:0;
@@ -2469,25 +2475,27 @@ static int dispatch(const wire_message *m)
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
     case W_QUERY_PREDICTION:
-        if(n!=4||wire_u32(p)!=1) err=E_REQUEST;
+        if(n!=4||wire_u32(p)!=2) err=E_REQUEST;
         else { if(!prediction_displayable(&s->ui)){s->prediction_advertised=0;s->prediction_consumed=0;}
             if(prediction_reply(s)<0)err=E_ENGINE; }
         break;
     case W_SELECT_PREDICTION:
-        if(n!=12||wire_u32(p)!=1) err=E_REQUEST;
+        if(n!=16||wire_u32(p)!=2) err=E_REQUEST;
         else {
             uint64_t revision=((uint64_t)wire_u32(p+4)<<32)|wire_u32(p+8);
+            uint32_t index=wire_u32(p+12);
             int valid=s->prediction_advertised&&!s->prediction_consumed&&revision!=0&&
                 revision==s->prediction_advertised_revision&&revision==s->ui.prediction_revision&&
-                prediction_displayable(&s->ui)&&detail_state_hash(&s->ui)==s->prediction_state_hash;
+                prediction_displayable(&s->ui)&&index<(uint32_t)s->ui.prediction_count&&detail_state_hash(&s->ui)==s->prediction_state_hash;
             s->prediction_consumed=1; s->prediction_advertised=0;
             if(!valid) { err=E_STATE; break; }
-            if(s->ui.prediction_text.length>32768||!s->ui.prediction_text.data) {err=E_ENGINE;break;}
-            prediction_select_expected_length=s->ui.prediction_text.length;
-            memcpy(prediction_select_expected,s->ui.prediction_text.data,prediction_select_expected_length*sizeof(UTFCHAR));
+            const atok_text *selected=&s->ui.prediction_candidates[index];
+            if(selected->length>32768||!selected->data) {err=E_ENGINE;break;}
+            prediction_select_expected_length=selected->length;
+            memcpy(prediction_select_expected,selected->data,prediction_select_expected_length*sizeof(UTFCHAR));
             prediction_select_commit_length=0;prediction_select_output_bad=0;
             prediction_select_session=s->id;prediction_select_in_progress=1;
-            int select_rc=host_prediction_select(s->id);
+            int select_rc=host_prediction_select(s->id,index+1);
             prediction_select_in_progress=0;
             if(select_rc<0||prediction_select_output_bad||prediction_select_commit_length!=prediction_select_expected_length) {
                 atok_adapter_clear_prediction(&s->ui);err=E_ENGINE;break;

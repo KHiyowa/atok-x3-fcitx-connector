@@ -51,6 +51,26 @@ void writeBytes(int fd, const Bytes &data, bool fragmented=false) {
         check(n>0, "mock send failed"); offset+=n;
     }
 }
+/* A correction-shaped snapshot can trigger a prediction query after the
+   scripted reset. Reject only that optional request; keep all other extra
+   requests as test failures. */
+void drainPredictionQueries(int fd, const char *unexpected) {
+    for (;;) {
+        uint8_t head[4];
+        auto n=recv(fd,head,sizeof(head),MSG_PEEK|MSG_WAITALL);
+        check(n>=0,"mock peek failed");
+        if (!n) return;
+        check(n==4,"partial probe bytes");
+        auto length=u32(head);
+        check(length>=16 && length<=MaxFrame,"probe frame length");
+        Bytes frame(length+4); size_t got=0;
+        while (got<frame.size()) { n=recv(fd,frame.data()+got,frame.size()-got,0); check(n>0,"EOF mid extra request"); got+=n; }
+        check(u32(frame.data()+8)==QueryPrediction,unexpected);
+        check(frame.size()==24 && u32(frame.data()+20)==2,"prediction query schema");
+        writeBytes(fd,response(frame,Error,integers({1})));
+        writeBytes(fd,response(frame,Done,integers({1})));
+    }
+}
 Bytes response(const Bytes &q, uint32_t type, const Bytes &payload={}) {
     return encode({type, u32(q.data()+16), payload}, u32(q.data()+12));
 }
@@ -460,7 +480,7 @@ void emptyResetTest(int mode) {
             writeBytes(fd,response(q,Snapshot,state()));
             writeBytes(fd,response(q,Done,integers({0})));
         }
-        uint8_t probe; check(recv(fd,&probe,1,0)==0,"extra reset request");
+        drainPredictionQueries(fd,"extra reset request");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     {
@@ -532,7 +552,7 @@ void resetRaceTest(int mode) {
             }
             done(q);
         }
-        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected extra cancellation or stale deferred input");
+        drainPredictionQueries(fd,"unexpected extra cancellation or stale deferred input");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     {

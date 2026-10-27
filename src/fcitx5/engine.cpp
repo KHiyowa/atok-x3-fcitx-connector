@@ -160,6 +160,19 @@ bool coherentCurrentSpan(const SnapshotData &state) {
         !state.candidates.empty() || state.preedit.utf8.empty() || state.feedback.size()+1!=state.preedit.offsets.size()) return false;
     return std::all_of(state.feedback.begin(),state.feedback.end(),[](uint32_t value){ return value==1; });
 }
+// The correction chips measured on 2026-10-27/28 accompany a preedit whose
+// feedback is a leading reverse run followed by underlined text (for example
+// 111222... or 112222...). Do not treat arbitrary mixtures/decorations as a
+// correction query opportunity. Ordinary abbreviation prediction keeps its
+// original all-underline gate below.
+bool measuredCorrectionFeedback(const std::vector<uint32_t> &feedback) {
+    if (feedback.size()<2 || feedback.front()!=1) return false;
+    size_t i=0;
+    while (i<feedback.size() && feedback[i]==1) ++i;
+    if (i==feedback.size()) return false;
+    for (;i<feedback.size();++i) if (feedback[i]!=2) return false;
+    return true;
+}
 bool sameDisplayedDetailIdentity(const SnapshotData &shown, const SnapshotData &heartbeat, bool currentSpan) {
     // Hidden heartbeat STATE snapshots may repeat the conversion behind an
     // explicitly requested detail window. The caller permits retention only
@@ -309,7 +322,7 @@ public:
     LookupList(const SnapshotData &state, LookupCallback callback,
                fcitx::TrackableObjectReference<fcitx::InputContext> context,
                bool homonymMarkersEnabled=true, bool prediction=false)
-        : cursor_(int(state.pageOrdinal)-1), previous_(state.pageStart>0),
+        : cursor_(prediction && state.pageOrdinal==0 ? -1 : int(state.pageOrdinal)-1), previous_(state.pageStart>0),
           next_(state.pageStart+state.candidates.size()<state.total), noLabels_(prediction), callback_(std::move(callback)) {
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
@@ -1251,7 +1264,7 @@ void Engine::clearPrediction() {
     predictionVisible_=false; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
     predictionSnapshot_=SnapshotData{};
-    predictionExpectedSnapshot_=SnapshotData{}; predictionCandidate_=Text{}; predictionPoisoned_=false;
+    predictionExpectedSnapshot_=SnapshotData{}; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0; predictionPoisoned_=false;
     predictionLookupPending_=false; // Any pending one-shot belonged to this state.
     if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
@@ -1263,13 +1276,15 @@ void Engine::maybeQueryPrediction(const Request &q) {
         predictionDisabled_ || candidatesVisible_ || !latestSnapshotValid_ || !context_.get() ||
         !context_.get()->hasFocus() || client_.busy()) return;
     const auto &s=latestSnapshot_;
-    if (!s.focused || s.visible || s.candidates.size() || s.preedit.utf8.empty() || s.feedback.empty() ||
-        !std::all_of(s.feedback.begin(),s.feedback.end(),[](uint32_t f){ return f==2; })) return;
+    if (!s.focused || s.visible || s.candidates.size() || s.preedit.utf8.empty() || s.feedback.empty()) return;
+    const bool ordinaryPrediction=std::all_of(s.feedback.begin(),s.feedback.end(),[](uint32_t f){ return f==2; });
+    const bool correction=measuredCorrectionFeedback(s.feedback);
+    if (!ordinaryPrediction && !correction) return;
     predictionInputGeneration_=dictionaryAvailabilityInputGeneration_;
     predictionSnapshot_=SnapshotData{}; predictionExpectedSnapshot_=s; predictionReplySeen_=predictionSnapshotSeen_=false;
-    predictionPoisoned_=false; predictionCandidate_=Text{};
+    predictionPoisoned_=false; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0;
     predictionLookupPending_=false;
-    Request query{QueryPrediction,session_,integers({1}),epoch_};
+    Request query{QueryPrediction,session_,integers({2}),epoch_};
     if (!client_.enqueue(std::move(query))) clearPrediction();
 }
 void Engine::retryPredictionLookup() {
@@ -1289,9 +1304,10 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
             failed_ || !created_ || !session_ || !client_.alive() || client_.busy() ||
             predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ || !latestSnapshotValid_ ||
             !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) return;
+        if (ordinal==0 || ordinal>predictionCandidates_.size()) return;
         const auto hi=predictionRevisionHi_, lo=predictionRevisionLo_;
         clearPrediction(); ++candidateGeneration_;
-        client_.enqueue({SelectPrediction,session_,integers({1,hi,lo}),epoch_});
+        client_.enqueue({SelectPrediction,session_,integers({2,hi,lo,ordinal-1}),epoch_});
         return;
     }
     if (generation!=candidateGeneration_ || !candidatesVisible_ || !ic || !ic->hasFocus() ||
@@ -1753,20 +1769,31 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (predictionReplySeen_ || predictionPoisoned_ || !r.request) { poison(); return; }
             predictionReplySeen_=true; predictionRequestId_=r.request;
             predictionRevisionHi_=r.prediction.revisionHi; predictionRevisionLo_=r.prediction.revisionLo;
-            if (r.prediction.visible) predictionCandidate_=r.prediction.text;
+            if (r.prediction.visible) { predictionCandidates_=r.prediction.candidates; predictionCursor_=r.prediction.cursor; predictionKind_=r.prediction.kind; }
             return;
         }
         if (r.type==Done) {
             if (predictionPoisoned_ || !predictionSnapshotSeen_ || !predictionReplySeen_ || !r.request || r.request!=predictionRequestId_ ||
                 r.code!=0 || !latestSnapshotValid_ || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ ||
                 !context_.get() || !context_.get()->hasFocus() || !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) { clearPrediction(); return; }
-            if (predictionCandidate_.utf8.empty()) { clearPrediction(); return; }
+            const bool ordinaryFeedback=std::all_of(predictionSnapshot_.feedback.begin(),predictionSnapshot_.feedback.end(),
+                [](uint32_t f){ return f==2; });
+            const bool correctionFeedback=measuredCorrectionFeedback(predictionSnapshot_.feedback);
+            // The worker's schema-2 kind is authoritative only after reply.
+            // Never let a correction-state response masquerade as ordinary
+            // abbreviation (or vice versa); all transaction/snapshot guards
+            // above remain mandatory for both kinds.
+            const bool kindMatches=(predictionKind_==1 && ordinaryFeedback) ||
+                                   (predictionKind_==2 && correctionFeedback);
+            if (predictionCandidates_.empty() || predictionCursor_>predictionCandidates_.size() ||
+                (predictionCursor_==0 && predictionCandidates_.size()!=1) ||
+                !kindMatches) { clearPrediction(); return; }
             predictionVisible_=true; candidatesVisible_=false; ++candidateGeneration_;
             const auto gen=candidateGeneration_; std::weak_ptr<int> life=candidateLifetime_;
-            auto state=predictionSnapshot_; state.visible=true; state.total=1; state.ordinal=0; state.pageStart=0; state.pageOrdinal=0;
-            state.candidates={predictionCandidate_}; state.comments={Text{}}; state.detailFlags.clear();
+            auto state=predictionSnapshot_; state.visible=true; state.total=predictionCandidates_.size(); state.ordinal=0; state.pageStart=0; state.pageOrdinal=predictionCursor_;
+            state.candidates=predictionCandidates_; state.pageOrdinal=predictionCursor_; state.comments.assign(state.candidates.size(),Text{}); state.detailFlags.clear();
             context_.get()->inputPanel().setCandidateList(std::make_unique<LookupList>(state,
-                [this,life,gen](uint32_t,uint32_t){ if(life.lock()) lookup(gen,8,0); },context_,false,true));
+                [this,life,gen](uint32_t,uint32_t ordinal){ if(life.lock()) lookup(gen,8,ordinal); },context_,false,true));
             context_.get()->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
             return;
         }

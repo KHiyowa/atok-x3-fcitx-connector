@@ -44,7 +44,7 @@ struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<Dictionary
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
 struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
-struct PredictionData { uint32_t revisionHi=0, revisionLo=0; bool visible=false; Text text; };
+struct PredictionData { uint32_t revisionHi=0, revisionLo=0, count=0, cursor=0, kind=0; bool visible=false; std::vector<Text> candidates; };
 class AudioAssembly {
 public:
     bool append(const AudioChunkData &chunk);

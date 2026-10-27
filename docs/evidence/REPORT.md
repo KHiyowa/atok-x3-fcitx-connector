@@ -1,5 +1,11 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-28 校正候補の隔離検証（最終時点）
+
+- 実LEで「つづきぐんたなべちょう」→Spaceの訂正候補「京田辺市」はShift+Enterで正規確定、Tabで一覧は開かない。Endは先頭span「綴喜郡」を照会し、訂正候補の辞典本文は取得できなかった。実測範囲はfresh store・工場設定。
+- 「まとをえる」→Spaceは「当を得る」「的を射る」を同時通知し、Ctrl+Up/Downで選択・Shift+EnterでLE正規COMMITする。Tabは候補選択に使わない。校正候補一覧の受信・表示・候補別選択をschema2で追加し、FEの直接確定や任意AUX公開はしない。workerとaddonの同時更新が必要。
+- 親独立Docker Debug／ASan・UBSan・LSanの全CTestはそれぞれ131/131成功。隔離実LE＋Xvfb／GTK2 XIM・Fcitx classicuiで、通常省入力・Tab一覧、京田辺市のShift+Enter、2件の誤用候補でCtrl+Down／Shift+Enterを実測。2候補のクリックと二重選択拒否は直前fix3版で確認、fix5版では未再実行。製品RO・fresh store・networkなし、native Wayland／実デスクトップは未確認。長文の校正解説取得は別残件。
+
 ## 2026-10-21 電子辞典照会IPCの実装作業（途中時点の記録）
 
 この段落は途中時点の状態記録であり、最終状況は末尾の「電子辞典タブ統合の進捗」を参照。workerに通常role限定のtype 19／response 108を追加し、入力状態を確認したうえで電子辞典本文を収集する経路を実装した。辞典pathはIPCへ公開せず、出力IDは`electronic:N`とする。辞典切替後のmetadata並び替えを考慮してpathで選択先を再特定し、開始時の選択pathへ戻す。

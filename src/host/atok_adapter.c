@@ -107,29 +107,61 @@ static void invalidate_hidden_page(atok_adapter *a)
 void atok_adapter_clear_prediction(atok_adapter *a)
 {
     clear(&a->prediction_text);
+    for (int i=0;i<8;++i) clear(&a->prediction_candidates[i]);
+    a->prediction_count=0; a->prediction_cursor=0;
+    a->prediction_kind=0;
     a->prediction_visible = 0;
     if (!++a->prediction_revision) ++a->prediction_revision;
 }
 static int prediction_setdata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
 {
     if (!a->focused) { atok_adapter_clear_prediction(a); return 0; }
-    atok_text text={0};
     /* Exact observed single-candidate shape. Any other 0x8a100003 form is
        unsupported and is reported as unrelated (0), never -1: an optional
        byway message must not trap the ordinary input path. Unsupported shapes
        revoke the previous prediction, are never decoded as type 0, and
        DataNum>1 stays closed (no experiment flag). */
-    if (d->count_integer_values != 15 || d->count_string_values != 3 ||
+    if (d->count_integer_values != 15 ||
         !d->integer_values || !d->string_values) { atok_adapter_clear_prediction(a); return 0; }
     const int *v = d->integer_values;
-    if (v[0] != 15 || v[1] != 3 || v[4] != 0 ||
-        v[5] != 1 || (v[6] != 0 && v[6] != 1)) { atok_adapter_clear_prediction(a); return 0; }
-    if (copy_text(&text, &d->string_values[2]) < 0 || text.length == 0 ||
-        !valid_electronic_text(&text)) {
-        clear(&text); atok_adapter_clear_prediction(a); return 0;
+    if (v[0] != 15 || v[1] != d->count_string_values || v[4] != 0 ||
+        v[5] < 1 || v[5] > 8 || v[6] < 0 || v[6] > v[5] ||
+        (v[7] != 0 && v[7] != 1) || (unsigned)d->count_string_values != 2u+(unsigned)v[5]) {
+        atok_adapter_clear_prediction(a); return 0;
+    }
+    /* Multiple candidates are supported only for the observed proofreading
+       label, never generalized to arbitrary multi-candidate byway payloads. */
+    const IMText *label=&d->string_values[1];
+    int proofreading=label->encoding==UTF16_CODESET && label->char_length==3 &&
+        label->text.utf_chars && label->text.utf_chars[0]==0x9078 &&
+        label->text.utf_chars[1]==0x629e && label->text.utf_chars[2]==':';
+    /* Name-change correction SetData was observed with s1 genuinely absent:
+       the entire IMText descriptor is zero-initialized, unlike an empty UTF16
+       label. Restrict this discriminator to the one-candidate shape; ordinary
+       labeled suggestions (including 省入力候補:) remain kind 1. */
+    int absent_name_change = v[5]==1 && label->encoding==0 &&
+        label->char_length==0 && label->text.utf_chars==NULL;
+    proofreading = proofreading || absent_name_change;
+    if (v[5]>1 && !proofreading) { atok_adapter_clear_prediction(a); return 0; }
+    atok_text next[8]={{0}};
+    for (int i=0;i<v[5];++i) {
+        if (copy_text(&next[i],&d->string_values[2+i])<0 || !next[i].length || !valid_electronic_text(&next[i])) {
+            for(int j=0;j<8;++j) clear(&next[j]);
+            atok_adapter_clear_prediction(a); return 0;
+        }
+    }
+    /* Keep the legacy single-text view independently owned, but never move
+       the authoritative candidate out of the indexed selection array. */
+    atok_text legacy={0};
+    if (v[5]==1 && copy_text(&legacy,&d->string_values[2])<0) {
+        for(int j=0;j<8;++j) clear(&next[j]);
+        atok_adapter_clear_prediction(a); return 0;
     }
     atok_adapter_clear_prediction(a);
-    a->prediction_text = text; /* s0/s1 are fixed labels, never candidate text. */
+    for(int i=0;i<v[5];++i) a->prediction_candidates[i]=next[i];
+    a->prediction_count=v[5]; a->prediction_cursor=v[6];
+    a->prediction_kind=proofreading?2:1;
+    a->prediction_text=legacy;
     a->prediction_visible = 0; /* SetData is not Show. */
     return 1;
 }
@@ -384,7 +416,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
             if (command == 0x8a100001u) {
                 /* A Show alone never resurrects an old cache; stale text and
                    a revoked state stay hidden. */
-                if (a->prediction_text.length) { a->prediction_visible = 1; return 1; }
+                if (a->prediction_count) { a->prediction_visible = 1; return 1; }
                 return 0;
             }
             atok_adapter_clear_prediction(a); /* 0x8a100002, type=0 */

@@ -7,6 +7,8 @@
 static host_session session;
 static uint32_t types[16], requests[16], sessions[16], codes[16];
 static unsigned count;
+static unsigned char last_commit[65536];
+static uint32_t last_commit_length;
 host_session *host_find(uint32_t id) { return id==7 ? &session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &session : NULL; }
 int host_open(const char *m,atok_output_fn o) { (void)m;(void)o;return 0; }
@@ -16,7 +18,7 @@ int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m) { (void)id;(void)c;(void)ch;(void)m;return -1; }
 int host_lookup(uint32_t id,int a,int o) { (void)id;(void)a;(void)o;return -1; }
 #ifndef ATOK_PREDICTION_DISPATCH_FIXTURE
-int host_prediction_select(uint32_t id) { (void)id;return -1; }
+int host_prediction_select(uint32_t id,uint32_t selection) { (void)id;(void)selection;return -1; }
 #endif
 static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
 void host_current_span_scope(uint32_t id,int active)
@@ -79,9 +81,10 @@ void wire_put(unsigned char *p,uint32_t v) { p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n)
 {
     (void)fd; assert(count<16); types[count]=type;requests[count]=req;sessions[count]=sid;
+    if(type==W_COMMIT) { assert(n<=sizeof(last_commit)); memcpy(last_commit,data,n); last_commit_length=n; }
     codes[count]=data&&n==4?wire_u32(data):0;count++;return 0;
 }
-static void reset(void) { count=0; }
+static void reset(void) { count=0; last_commit_length=0; }
 #ifndef ATOK_DETAIL_DISPATCH_MAIN
 #define ATOK_DETAIL_DISPATCH_MAIN main
 #endif

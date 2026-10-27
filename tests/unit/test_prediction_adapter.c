@@ -85,8 +85,23 @@ int main(void)
     UTFCHAR label[]={'L'}, candidate[]={'X'}, surrogate[]={0xd800}, nul[]={0};
     IMText s[]={text(label,1),text(label,1),text(candidate,1),text(candidate,1)};
     int v[]={15,3,(int)0x8a100003u,0,0,1,0,0,60,158,-1,0,1000,0,0};
-    single(&a); v[5]=2; v[1]=4;
-    assert(message(&a,v,15,s,4)==0 && !a.prediction_visible && !a.prediction_text.length);
+    /* Observed single name-change correction has an absent s1 and cursor 0. */
+    IMText nameChange[]={text(label,1),{0},text(candidate,1)};
+    assert(message(&a,v,15,nameChange,3)==1);
+    assert(a.prediction_kind==2 && a.prediction_cursor==0 && a.prediction_count==1);
+    atok_adapter_clear_prediction(&a);
+    /* Observed misuse correction: two candidates in one atomic SetData,
+       selected index 1 (one-based), followed by Show. */
+    UTFCHAR choice[]={0x9078,0x629e,':'}, first[]={0x5f53,0x3092,0x5f97,0x308b}, second[]={0x7684,0x3092,0x5c04,0x308b};
+    s[1]=text(choice,3); s[2]=text(first,4); s[3]=text(second,4);
+    single(&a); v[5]=2; v[1]=4; v[6]=1;
+    assert(message(&a,v,15,s,4)==1 && !a.prediction_visible);
+    assert(a.prediction_count==2 && a.prediction_cursor==1 && !a.prediction_text.length);
+    assert(a.prediction_candidates[0].length==4 && a.prediction_candidates[0].data[0]==first[0]);
+    assert(a.prediction_candidates[1].length==4 && a.prediction_candidates[1].data[0]==second[0]);
+    assert(message(&a,show,5,NULL,0)==1 && a.prediction_visible);
+    atok_adapter_clear_prediction(&a); v[6]=0;
+    assert(!a.prediction_count && !a.prediction_candidates[0].length);
     v[5]=1; v[1]=3;
     single(&a); s[2]=text(surrogate,1);
     assert(message(&a,v,15,s,3)==0 && !a.prediction_visible);

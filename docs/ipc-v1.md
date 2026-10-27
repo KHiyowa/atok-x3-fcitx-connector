@@ -19,13 +19,20 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
-### 2026-10-25 追加: 単一省入力候補
+### 2026-10-28 追加: 省入力・校正候補集合 (schema 2)
 
-- `QUERY_PREDICTION=23`: `schema:u32=1` のみ。通常入力roleが既存cacheを観察する。LE操作や候補生成は行わず、要求23以外に新しい応答112を送らない。
-- `PREDICTION_REPLY=112`: `schema:u32=1, revision_hi:u32, revision_lo:u32, visible:u32, text:text`。visibleは0／1のみ、表示時はrevision非zero・text非空、非表示時はtext空。textは最大32768 UTF-16単位。通常のSNAPSHOT／DONEを伴う。
-- 表示対象はfocused、候補pageなし（visible／total／ordinal／page_count／page_ordinal／page_startが0）、preedit非空で、確認済みのtype0／DataNum1の通知に限る。別種の補助表示や複数候補の番号を捏造しない。
-- `SELECT_PREDICTION=24`: `schema:u32=1, revision_hi:u32, revision_lo:u32` のみ。直前queryで広告したrevisionと現在cacheのrevisionが一致し、広告時の入力snapshotが変わっていない場合だけ認可する。広告はLE呼出し前に消費し、二重クリック・古いrevision・別roleは拒否する。任意の候補文字列、AUX index／command／event／vkeyを受け取らない。
-- 選択は内部の固定BasicAux type0／event1へ渡す。Fcitx側で表示cacheを直接挿入せず、既存のLE正規COMMITだけを入力先へ送る。数字・矢印・Tabなどの独自選択キーは追加しない。
+- `QUERY_PREDICTION=23`: `schema:u32=2` のみ。通常入力roleが既存cacheを観察する。schema 1は拒否する。
+- `PREDICTION_REPLY=112` のpayloadは、次の順序で厳密に並ぶ（全fieldはu32 big-endian、`candidate`は既存text形式）。
+
+  ```text
+  schema:u32=2, revision_hi:u32, revision_lo:u32,
+  visible:u32, count:u32, cursor:u32, kind:u32, candidate[count]:text
+  ```
+
+  `kind=0` は非表示、`kind=1` は省入力・通常候補、`kind=2` は「選択:」校正候補。kindはFE側gate用metadataであり、校正候補は通常候補のfeedback判定を流用しない。非表示時はrevision/visible/count/cursor/kindがすべて0で候補なし。表示時はrevision非zero、count 1..8、候補はすべて非空、cursorは0..count（LE位置の1-based値、0は未選択）。単一候補もcandidate[0]を必ず含み、複数候補と同じくcount=1で表す。要求・応答・SNAPSHOT・DONEの一体性を確認する。
+- 表示対象はfocused、候補pageなし、preedit非空で、確認済みSETDATA集合。全候補・cursor・kind・revisionを一体で広告する。
+- `SELECT_PREDICTION=24`: `schema=2, revision_hi, revision_lo, index:u32`（候補集合内0-based）。広告revisionとsnapshot一致、通常role、未消費、index<countをLE呼出し前に検査する。広告は呼出し前に一度消費する。任意文字列/AUX値は禁止。旧schema 1は拒否。
+- 選択は固定BasicAux event=index+1へ渡す。範囲外eventでもLEが現cursorを確定するため範囲検査は必須。成功はLE由来COMMITが選択候補と完全一致する単一のみ。失敗・FORWARD・不一致・複数出力は拒否し、候補を失効する。FEは省入力／校正それぞれ適切なfeedback gateを適用し、FE側で候補を直接確定しない。
 - 選択中の出力は一時保留し、同sessionの厳密UTF-16 COMMITが1件だけで、広告済み候補全文と一致し、内部呼出しも成功した場合だけ、そのLE由来の出力を送信する。確定なし・不一致・二重確定・FORWARD・別session出力では外部へ送らずE_ENGINEとし、古い予測を失効させる。
 - FEはquery応答のrequest／session／入力世代・SNAPSHOT全項目・DONE成功が一致するまで表示しない。同一状態の定期STATEでは表示だけを保持し、広告を更新しない。旧workerのE_REQUESTでは予測表示だけを無効にし、通常入力を継続する。
 

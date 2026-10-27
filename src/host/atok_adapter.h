@@ -34,6 +34,12 @@ typedef struct {
     int prediction_visible;
     uint64_t prediction_revision;
     atok_text prediction_text;
+    /* Indexed candidate cache is authoritative for display and selection.
+     * prediction_text is retained as an independently owned compatibility
+     * copy for single-candidate consumers. */
+    atok_text prediction_candidates[8];
+    int prediction_count, prediction_cursor;
+    int prediction_kind; /* 1=ordinary suggestion, 2=proofreading correction */
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
     /* electronic_enabled is the effective, display-safe flag. The raw LE flag
      * is kept separately (including for structurally incomplete slots) so the

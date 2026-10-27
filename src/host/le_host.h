@@ -36,7 +36,7 @@ int host_lookup(uint32_t id, int action, int ordinal);
 int host_ensure_detail(uint32_t id, uint32_t ordinal);
 /* Fixed BasicAux prediction selection (index 1, event 1); caller supplies no
  * AUX identifiers or payload. */
-int host_prediction_select(uint32_t id);
+int host_prediction_select(uint32_t id, uint32_t selection);
 void host_current_span_scope(uint32_t id, int active);
 /* Fixed BasicAux electronic-dictionary prepare/select operations used only by
  * the worker's validated dictionary query path. */

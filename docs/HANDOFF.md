@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 校正・訂正候補（2026-10-28）
+
+- 実ATOKのfresh storeで「つづきぐんたなべちょう」→Spaceは訂正チップ「京田辺市」、Shift+Enterで訂正後を確定、通常Enterは「綴喜郡田辺町」を確定。Tabは消費されるが候補一覧は開かない。Endの照会対象は訂正候補ではなく「綴喜郡」で、京田辺市の辞典本文は取得できていない。
+- 「まとをえる」→Spaceは「当を得る」「的を射る」の2件を同時通知。Tabでは選べず、Ctrl+Up/Downで選択、Shift+EnterでATOKが正規確定する。校正候補をFcitxへ表示し、クリックも選択候補とのCOMMIT一致を検証する実装を検証中。schema2に変更するためworkerとaddonは同時更新が必要。
+- 修正版の親Docker Debug／ASan・UBSan・LSan全CTestは各131/131成功。実LE・Xvfb／GTK2 XIM隔離GUIで、通常の「いつもお」→Tab一覧、京田辺市Shift+Enter、まとをえるCtrl+Down→Shift+Enterを確認。候補クリックと二重クリック拒否は直前fix3版で確認、fix5版では未再実行。native Wayland／実デスクトップは未確認。管理外証跡 `investigation/atok-correction-gui-20261028-01/RERUN-REPORT-FIX5.md`、`RERUN-REPORT-02.md`。
+- 校正解説の長文本文取得（PROOFREAD-001）は未解決で、この候補表示実装とは別。未検証の辞典対象や解説を補完しない。最終安全レビュー後にcommit／pushする。
+
 ## ブランチ運用の継続承認（2026-10-26）
 
 - 利用者が「このブランチはprivate、テスト環境とはgitでしか繋がらないので常にコミット・pushして」と指示。`feature/abbreviation-prediction` でエージェントが作成・検証した変更は、以後個別の再承認を待たずcommitして `origin` の同名branchへ通常pushする。未解決事項と検証範囲は明記する。force-pushや既存変更の破棄、ホスト導入・実機操作を許可する指示ではない。

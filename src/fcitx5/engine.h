@@ -250,7 +250,8 @@ private:
     uint32_t predictionRequestId_=0, predictionRevisionHi_=0, predictionRevisionLo_=0;
     SnapshotData predictionSnapshot_;
     SnapshotData predictionExpectedSnapshot_;
-    Text predictionCandidate_;
+    std::vector<Text> predictionCandidates_;
+    uint32_t predictionCursor_=0, predictionKind_=0;
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;
