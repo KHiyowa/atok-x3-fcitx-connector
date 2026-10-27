@@ -7,6 +7,7 @@
 
 ## 2026-10-25 更新後に設定・辞書が開かない件（調査中）
 
+- **Tab一覧の実機報告**: `46b3b72` 案内後、利用者は「行けたわ。native Waylandについては特に問題もなさそう。XWaylandではフロート表示にしているためか推測候補出てこないね。まあこれは制約でいいだろう」と報告。native Waylandの当該操作は利用者確認済み、XWaylandフロート表示で推測候補が出ない事象は利用者了承の制約として記録。フロート表示が原因とは未確定であり、全XWayland環境へ一般化しない。
 - **純正Tab一覧への切替（2026-10-27）**: 利用者指示で `f24d4d8` のチップ複数表示変更を取り消し、Tab／ISO_Left_Tabを通常KEYとしてATOKへ透過する。独立Docker Debug全CTest 127/127成功。隔離Xvfb／GTK2 XIM／classicui・実LEで「いつもお」→チップ→Tabで4件一覧→Tab／Shift+Tab／Spaceで移動→Enterで選択候補と一致する正規COMMITを確認。native Wayland／実デスクトップは未確認。workerとaddonはschema1で揃える。証跡は管理外 `atok-prediction-tab-gui-20261027-01/`。
 - **複数候補対応の検証（2026-10-27）**: 合成複数候補の一覧とindex付き選択を実装。独立レビューでFEの1基ordinal→workerの0基index変換、範囲検査、正規COMMIT全文一致と二重選択拒否を確認。親Docker Debug全CTest 128/128、ASan／UBSan／LSan全CTest 128/128、C32 adapterおよびreadonly回帰が成功。実ホストの変数名衝突を独立C32試験で発見し修正後再試験済み。実LEの複数件通知は未観測、新schemaの実LE／GUI受入は未実施。workerとaddonの同時再ビルドが必要で、実デスクトップの成功は未主張。Shift+Enterの既存LE処理は変更しない。
 - **複数候補の解析結果と実装状況**: `investigation/atok-multi-prediction-selection-20261027-01/FINDINGS.md` を受領。Shift+Enterは既存Fcitx経由でLEに渡り、LEが候補全文を正規COMMITすることを隔離試験で確認。Enter／Downは読みの確定であり、候補選択用に横取りしない。LE候補選択イベントはindex設定と即時確定の複合で、LE自体は範囲外indexを拒否しないためworkerで事前検査する。複数件の実通知は未観測で静的解析に基づく合成試験のみ。異なる打鍵での逐次pushは観測済みだが同時候補として蓄積しない。親の2候補REDをDocker C32で確認し、ping/pong後local-coder0に実装を委譲中。正規COMMIT全文一致、世代・revision・index等の検証を維持する。

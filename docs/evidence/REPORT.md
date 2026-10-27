@@ -7441,3 +7441,4 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - マニュアルの省入力候補窓を手掛かりに、チップとTabで開く一覧が異なる通知経路と判明。利用者が `f24d4d8` のチップ複数表示実装を取り消し、Tab／Shift+Tabの純正操作を隔離環境まで実装・検証するよう指示。履歴は保存したまま該当変更を逆適用し、Tab／ISO_Left_TabをATOKへの通常KEYとして追加した。独自候補移動・直接文字列確定は追加しない。
 - 親のTabキーmap REDはDockerで失敗を確認後、修正済みaddonで独立Debug全CTest **127/127（241秒）**。Disassemblerの隔離GUI `atok-prediction-tab-gui-20261027-01/run-tab-01` ではXvfb／GTK2 XIM／classicuiと実LEで「いつもお」→チップ→Tabで4候補・cursor0→Tab×2→Shift+Tab→Space→Enterを観測。KEY形状と画面、選択候補全文とLE正規COMMIT／entryの一致、フォーカス維持・一覧閉鎖を確認した。実LEはfresh tmpfs store・製品RO・networkなし。native Wayland、XWayland実デスクトップやキーバインド競合は未確認。
+- `46b3b72` 案内後、利用者から「行けた」「native Waylandについては特に問題もなさそう」と報告。今回のTab一覧操作について実機確認として記録する。XWaylandではフロート表示のためか推測候補が出ないとの報告もあり、利用者は制約として了承した。フロート表示との因果や他のXWaylandアプリでの再現は未確認で、原因を断定しない。
