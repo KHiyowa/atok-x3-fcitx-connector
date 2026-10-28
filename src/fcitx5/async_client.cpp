@@ -20,6 +20,7 @@ const char *typeName(uint32_t type) {
     case Stop: return "STOP"; case AuxGet: return "AUX_GET"; case NativeAuxSave: return "NATIVE_SAVE";
     case CreateDicut: return "CREATE_DICUT"; case DicutInitial: return "DICUT_INITIAL"; case DicutSet: return "DICUT_SET"; case Snapshot: return "SNAPSHOT";
     case QueryPrediction: return "QUERY_PREDICTION"; case SelectPrediction: return "SELECT_PREDICTION";
+    case QueryExplain: return "QUERY_EXPLAIN"; case ExplainReply: return "EXPLAIN_REPLY";
     case Commit: return "COMMIT"; case Forward: return "FORWARD"; case Error: return "ERROR";
     case Done: return "DONE"; case AuxReply: return "AUX_REPLY"; case PredictionReply: return "PREDICTION_REPLY";
     default: return "UNKNOWN";
@@ -172,13 +173,39 @@ void AsyncClient::frames() {
         incoming_.erase(incoming_.begin(), incoming_.begin()+length+4);
         if (!current_ || sent_!=outgoing_.size())
             throw std::runtime_error("unexpected request ID / unsolicited reply");
-        auto r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
-            ? decodeDetailSettingsAuxReply(frame) : decode(frame);
-        if (r.request!=serial_)
-            throw std::runtime_error("unexpected request ID / unsolicited reply");
-        if ((r.type==Done || r.type==Error) && r.session!=current_->session)
-            throw std::runtime_error("wrong completion session");
-        if (r.type!=Done && r.type!=Error && !r.session) throw std::runtime_error("zero reply session");
+        // Validate correlation from the fixed header before decoding payloads.
+        // A bounded frame with an exact DONE header is a transaction boundary
+        // even when its optional-query payload is malformed.
+        const auto wireType=u32(frame.data()+8), wireRequest=u32(frame.data()+12), wireSession=u32(frame.data()+16);
+        if (wireRequest!=serial_ || ((wireType==Done || wireType==Error) && wireSession!=current_->session) ||
+            (wireType!=Done && wireType!=Error && !wireSession))
+            throw std::runtime_error("unexpected request/session correlation");
+        Reply r;
+        try {
+            r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
+                ? decodeDetailSettingsAuxReply(frame) : decode(frame);
+        } catch (const std::exception &) {
+            // An optional query whose reply fails strict validation closes only
+            // that feature. The frame is bounded by its length prefix, so the
+            // remaining SNAPSHOT/DONE can still be consumed and ordinary input
+            // keeps working. Any other transaction keeps the strict abort.
+            if (current_->type==QueryExplain && optionalFault_) {
+                if (diag()) { std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=optional_malformed id=%u session=%u type=%s\n",serial_,current_->session,typeName(static_cast<uint32_t>(current_->type))); std::fflush(stderr); }
+                optionalFault_(current_->type);
+                if (wireType==Done) {
+                    auto request=*current_;
+                    current_.reset(); outgoing_.clear(); sent_=0; timer_->setEnabled(false);
+                    Reply completion; completion.type=Done; completion.request=wireRequest;
+                    completion.session=wireSession;
+                    reply_(request,completion);
+                    if (alive()) pump();
+                }
+                continue;
+            }
+            throw;
+        }
+        if (r.type==ExplainReply && current_->type!=QueryExplain)
+            throw std::runtime_error("unsolicited explanation reply");
         if (r.type==Error) {
             if (error_) throw std::runtime_error("duplicate ERROR");
             error_=r.code;

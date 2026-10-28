@@ -615,7 +615,7 @@ public:
             !integerField(identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return reject();
         QString targetKind=QStringLiteral("candidate");
         if(identity.contains("targetKind") && (!identity.value("targetKind").isString() ||
-            ((targetKind=identity.value("targetKind").toString())!="candidate" && targetKind!="span"))) return reject();
+            ((targetKind=identity.value("targetKind").toString())!="candidate" && targetKind!="span" && targetKind!="explain"))) return reject();
         QString identityDictionary;
         if (!boundedString(identity.value("dictionaryId"),256,256,identityDictionary)) return reject();
         if (action=="hide") {
@@ -656,6 +656,7 @@ public:
             return true;
         }
         if(action=="next") {
+            if(targetKind==QStringLiteral("explain")) return true;
             if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
                ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0)
                 tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
@@ -664,14 +665,18 @@ public:
         if(action=="navigation") return navigationResult(o);
         if (action!="display") return reject();
         const bool currentSpan=targetKind==QStringLiteral("span");
-        if(session==0 || (!currentSpan && ordinal==0) || (currentSpan && ordinal!=0) || identityDictionary.isEmpty()) return reject();
+        const bool explainPane=targetKind==QStringLiteral("explain");
+        if(session==0 || (!currentSpan && !explainPane && ordinal==0) ||
+           ((currentSpan || explainPane) && ordinal!=0) || identityDictionary.isEmpty()) return reject();
         const auto tokenValue=o.value("token");
         if (!tokenValue.isString() || tokenValue.toString().isEmpty()) return reject();
         const auto displayToken=tokenValue.toString();
         const auto formatValue=o.value("format");
         if (!formatValue.isString()) return reject();
         const auto format=formatValue.toString();
-        if (format!="plain" && format!="atok") return reject();
+        if (format!="plain" && format!="atok" && format!="explain") return reject();
+        if (explainPane && (ordinal!=0 || identityDictionary!=QStringLiteral("explain") || format!="explain")) return reject();
+        if (!explainPane && format=="explain") return reject();
         QString kind,heading;
         if (!boundedString(o.value("kind"),1024,256,kind) || !boundedString(o.value("heading"),4096,1024,heading)) return reject();
         const auto arrayValue=o.value("dictionaries");
@@ -694,11 +699,12 @@ public:
                 const auto d=entry.toObject();
                 QString id,name,body;
                 QString entryFormat=format;
-                if(d.contains("format") && (!d.value("format").isString() ||
-                    ((entryFormat=d.value("format").toString())!="plain" && entryFormat!="atok"))) return reject();
+                 if(d.contains("format") && (!d.value("format").isString() ||
+                    ((entryFormat=d.value("format").toString())!="plain" && entryFormat!="atok" && entryFormat!="explain"))) return reject();
                 if (!boundedString(d.value("id"),256,256,id) || id.isEmpty() ||
                     !boundedString(d.value("name"),1024,256,name) || name.isEmpty() ||
                     !boundedString(d.value("body"),262144,262144,body)) return reject();
+                if (explainPane && (id!=QStringLiteral("explain") || entryFormat!="explain" || d.contains("resources") || d.contains("sections"))) return reject();
                 if (ids.end()!=std::find(ids.begin(),ids.end(),id)) return reject();
                 ids.push_back(id); names.push_back(name);
                 const auto revision=++nextRevision;
@@ -744,6 +750,46 @@ public:
                             sectionHeading.toHtmlEscaped().toUtf8().toStdString()+"</div>";
                         html+="<div style=\"white-space: pre-wrap\">"+
                             sectionBody.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+                    }
+                }
+                if (entryFormat=="explain") {
+                    if (!explainPane || !d.value("lines").isArray()) return reject();
+                    const auto lines=d.value("lines").toArray();
+                    if(lines.isEmpty() || lines.size()>16) return reject();
+                    std::size_t aggregate=0;
+                    for(const auto &lineValue:lines) {
+                        if(!lineValue.isObject()) return reject();
+                        const auto line=lineValue.toObject();
+                        double lineType=0;
+                        QString text,spans;
+                        if(!integerField(line,"type",UINT32_MAX,lineType) ||
+                           (lineType!=0 && lineType!=2 && lineType!=3 && lineType!=4) ||
+                           !boundedString(line.value("text"),32768,4096,text) || text.isEmpty() ||
+                           !boundedString(line.value("spans"),32768,4096,spans) || spans.size()!=text.size()) return reject();
+                        aggregate+=static_cast<std::size_t>(text.toUtf8().size()+spans.toUtf8().size());
+                        if(aggregate>262144) return reject();
+                        for(qsizetype unit=0;unit<spans.size();++unit) {
+                            const auto flag=spans[unit];
+                            if(flag!=QLatin1Char('0') && flag!=QLatin1Char('1')) return reject();
+                            if(text[unit].isHighSurrogate() && (unit+1>=text.size() || !text[unit+1].isLowSurrogate())) return reject();
+                            if(text[unit].isLowSurrogate() && (unit==0 || !text[unit-1].isHighSurrogate())) return reject();
+                        }
+                        if(!html.empty()) html+="<br>";
+                        const char *style=lineType==2 ? "font-weight: bold;" :
+                            lineType==3 ? "margin-left: 1em;" : lineType==4 ? "font-size: smaller;" : "";
+                        html+="<div style=\"white-space: pre-wrap;"+std::string(style)+"\">";
+                        for(qsizetype unit=0;unit<text.size();) {
+                            qsizetype end=unit+1;
+                            const bool pair=text[unit].isHighSurrogate() && end<text.size() && text[end].isLowSurrogate();
+                            if(pair) ++end;
+                            const bool underline=spans[unit]==QLatin1Char('1');
+                            if(pair && spans[unit+1]!=spans[unit]) return reject();
+                            if(underline) html+="<span style=\"text-decoration: underline\">";
+                            html+=text.mid(unit,end-unit).toHtmlEscaped().toUtf8().toStdString();
+                            if(underline) html+="</span>";
+                            unit=end;
+                        }
+                        html+="</div>";
                     }
                 }
                 if (!d.contains("sections") && entryFormat=="plain") html=plainHtml(body);
@@ -1515,6 +1561,10 @@ int main(int argc,char **argv) {
     // normal shutdown path for the helper.
     app.setQuitOnLastWindowClosed(false);
     Viewer viewer;
+    QString pane;
+    for(int i=1;i+1<argc;++i) if(std::string(argv[i])=="--pane") pane=QString::fromLocal8Bit(argv[i+1]);
+    if(!pane.isEmpty() && pane!=QStringLiteral("explain")) return 2;
+    if(pane==QStringLiteral("explain")) viewer.setWindowTitle(QStringLiteral("ATOK 校正解説"));
     // The helper shares one duplex socket with the engine (dup2 onto stdin).
     // Navigation requests travel back on that same fd; the process stdout is
     // left to the caller. On a plain pipe/regular stdin the write fails and the

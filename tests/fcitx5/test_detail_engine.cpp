@@ -136,6 +136,9 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
+    const bool explainFixture=mode=="--explain" || mode=="--explain-stale";
+    const bool explainUnsupported=mode=="--explain-unsupported";
+    const bool explainStale=mode=="--explain-stale";
     const bool cursorDiagnostics=mode=="--cursor-diagnostics" || mode=="--cursor-diagnostics-off";
     const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
@@ -187,7 +190,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             unsigned inputCount=0;
@@ -395,8 +398,26 @@ int main(int argc, char **argv)
                     syntheticResources(b,!audioFixture);
                     writeBytes(fd,response(q,109,b),true);
                 }
+                if(type==QueryExplain) {
+                    check(q.size()==24 && u32(q.data()+20)==1,
+                          "explanation query is fixed schema 1 only");
+                    if(explainUnsupported) {
+                        writeBytes(fd,response(q,Error,integers({1})));
+                        writeBytes(fd,response(q,Done,integers({1})));
+                        continue;
+                    }
+                    auto explanation=integers({1,0,explainFixture?7u:0u,explainFixture?1u:0u,
+                                               explainFixture?2u:0u});
+                    asciiText(explanation,shown?"a":"");
+                    if(explainFixture) {
+                        put(explanation,2);utf16Text(explanation,u"校正題");asciiText(explanation,"000");
+                        put(explanation,0);utf16Text(explanation,u"拝読");asciiText(explanation,"01");
+                    }
+                    writeBytes(fd,response(q,ExplainReply,explanation));
+                }
                 if (type != Destroy && !(multisessionOnly && type==State)) {
                     auto state=selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags);
+                    if(type==QueryExplain && explainStale && state.size()>37) state[37]='b';
                     if(type==State && detailCount && !hiddenIdentityMutation.empty()) mutateHiddenIdentity(state);
                     writeBytes(fd, response(q, Snapshot, state));
                 }
@@ -635,10 +656,14 @@ int main(int argc, char **argv)
                                    }
                                    }
                                }
-                              if(navigationStale) {
-                                 check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
-                                  displayed=displayed&&injected;
-                              }
+                               if(navigationStale) {
+                                  check(bytes.find("navigation-resolved-body")==std::string::npos,"stale traversal reached helper");
+                                   displayed=displayed&&injected;
+                               }
+                               if(mode=="--explain" && displayed && bytes.find("\"targetKind\":\"explain\"")==std::string::npos) {
+                                   check(now-ready<3500000u,"explanation pane did not receive its query result");
+                                   event->setTime(now+10000);event->setOneShot();return true;
+                               }
                               if(disabledMode&&!disabledEndSent&&now-ready>100000&&ic.inputPanel().candidateList()) {
                                   fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
                                   engine.keyEvent(entry,end);check(end.accepted(),"disabled ATOK mode leaves End to input");
@@ -787,7 +812,21 @@ int main(int argc, char **argv)
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
-        mock.wait(); unlink(capture.c_str());
+        mock.wait();
+        if(mode=="--explain") {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            check(frames.find("\"targetKind\":\"explain\"")!=std::string::npos &&
+                  frames.find("\"format\":\"explain\"")!=std::string::npos &&
+                  frames.find("\"spans\":\"01\"")!=std::string::npos,
+                  "correlated explanation query reaches independent viewer pane with UTF-16 spans");
+        } else if(explainUnsupported || explainStale) {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            check(frames.find("\"targetKind\":\"explain\"")==std::string::npos,
+                  "unsupported or stale explanation reply must not open the pane");
+        }
+        unlink(capture.c_str());
         if(stale||navigationStale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";

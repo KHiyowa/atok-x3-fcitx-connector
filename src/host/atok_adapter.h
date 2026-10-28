@@ -11,6 +11,11 @@ typedef uint32_t CARD32BIT;
  * Cached text is owned; emitted commit/key data is borrowed during callback.
  */
 typedef struct { UTFCHAR *data; size_t length; } atok_text;
+/* Connector safety bounds for the proofreading explanation cache. They are
+ * local capacity limits, not product maxima. */
+#define ATOK_EXPLAIN_MAX 16
+#define ATOK_EXPLAIN_MAX_UNITS 4096
+#define ATOK_EXPLAIN_TOTAL_UNITS 16384
 typedef enum { ATOK_COMMIT, ATOK_FORWARD_KEY } atok_output_kind;
 typedef void (*atok_output_fn)(void *user, atok_output_kind kind, const void *data);
 typedef struct {
@@ -40,6 +45,19 @@ typedef struct {
     atok_text prediction_candidates[8];
     int prediction_count, prediction_cursor;
     int prediction_kind; /* 1=ordinary suggestion, 2=proofreading correction */
+    /* Proofreading explanation window (ExplainView 0x87100001..0x87100003).
+     * explain_visible is false until a Show arrives after the latest SetData;
+     * SetData alone never opens the window. explain_revision only increases
+     * and never wraps to zero. explain_texts are owned UTF-16 bodies, and
+     * explain_flags is an equally owned, same-length '0'/'1' span mask. The
+     * cache lifetime is commit, preedit done, focus loss and session teardown;
+     * a preedit edit is not a documented clear and is left untouched. */
+    int explain_visible;
+    uint64_t explain_revision;
+    int explain_count;
+    uint32_t explain_types[ATOK_EXPLAIN_MAX];
+    atok_text explain_texts[ATOK_EXPLAIN_MAX];
+    atok_text explain_flags[ATOK_EXPLAIN_MAX];
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
     /* electronic_enabled is the effective, display-safe flag. The raw LE flag
      * is kept separately (including for structurally incomplete slots) so the
@@ -63,6 +81,10 @@ void atok_adapter_destroy(atok_adapter *);
 void atok_adapter_focus(atok_adapter *, int focused);
 /* Revoke the byway prediction cache and increment its non-zero revision. */
 void atok_adapter_clear_prediction(atok_adapter *);
+/* Revoke the proofreading explanation cache and increment its non-zero
+ * revision. Visibility is part of the cache: a later Show without a fresh
+ * SetData never revives it. */
+void atok_adapter_clear_explain(atok_adapter *);
 /* 1 handled, 0 unrelated opcode/message, -1 malformed/unsupported/allocation.
  * Operand must already be a valid in-process ABI object, NOT untrusted bytes.
  */

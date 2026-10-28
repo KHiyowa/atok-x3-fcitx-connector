@@ -2,6 +2,9 @@
 
 ## 校正・訂正候補（2026-10-28）
 
+- **解説表示の隔離検証**: 0x87をadapter cacheに保持し、通常role専用の固定読取25→113で既存Qt補助viewerの独立paneへ渡す変更を検証中。Home固定の横取りやLEへの再操作はしない。独立Docker ASan/UBSan/LSan全CTest 135/135、C32 adapter試験成功。実LE fresh storeでHome後の7項目・flags・Shift+Home消去・設定オフを確認し、XvfbでFcitx＋実LE＋viewerを通す本文表示も確認した。XIM focus-outは変換を取り消し窓を閉じる；preeditを保持するfocus遷移とnative Wayland/KWinは未確認。管理外証跡 `investigation/atok-explain-integration-20261028-01/REPORT.md`、`FOLLOWUP-focus-gui.md`。Home以外へのキー再割当は静的に可能な設計だが動的に未確認。
+- **解説調査結果**: 0x87本文は件数・型配列と各本文／同長の訂正spanフラグ列で構成され、Home後SetData＋Show、Shift+Homeでclearを実測。type4「解説表示 : 」はキー操作案内であり本文の見出しではない。純正設定の「解説表示」する／しないは実測で本文表示のオン／オフを制御するが、Homeそのもののキー再割当は未実測（別Disassembler task）。初回Homeで隔離ストアの校正履歴ファイルが変わる場合があり、受動操作・無副作用と断定しない。表示は固定Home横取りではなくLEの0x87通知を根拠にし、既存IPCの要求・応答契約とsession／世代／窓寿命を調和させる。管理外 `investigation/atok-proofread-home-explain-20261028-01/FINDINGS.md`。
+- **最新依頼: 校正解説表示とHome割当の調査**: 利用者は `a9d7faa` の候補操作が実機で動作したと報告。単一訂正でCtrl+Up/DownはLE消費だが一覧なし。隔離実LEでは「おめにかかっていただく」→Space→Homeで0x87解説本文が到着し、Shift+Homeで非表示。「京田辺市」ではHome後も本文なし。利用者はHome後の本文を既存候補補助窓で表示する実装と、Homeがキー設定で変更可能かのDisassembler調査を依頼。type4「解説表示」は操作案内の可能性があるが、根拠確認前に断定しない。LE通知から候補・世代・sessionを安全に関連付け、本文と見出し・例や表示／消去の契機を確認してからRED→coder実装へ。任意AUXや固定キー横取りは禁止。
 - 実ATOKのfresh storeで「つづきぐんたなべちょう」→Spaceは訂正チップ「京田辺市」、Shift+Enterで訂正後を確定、通常Enterは「綴喜郡田辺町」を確定。Tabは消費されるが候補一覧は開かない。Endの照会対象は訂正候補ではなく「綴喜郡」で、京田辺市の辞典本文は取得できていない。
 - 「まとをえる」→Spaceは「当を得る」「的を射る」の2件を同時通知。Tabでは選べず、Ctrl+Up/Downで選択、Shift+EnterでATOKが正規確定する。校正候補をFcitxへ表示し、クリックも選択候補とのCOMMIT一致を検証する実装を検証中。schema2に変更するためworkerとaddonは同時更新が必要。
 - 修正版の親Docker Debug／ASan・UBSan・LSan全CTestは各131/131成功。実LE・Xvfb／GTK2 XIM隔離GUIで、通常の「いつもお」→Tab一覧、京田辺市Shift+Enter、まとをえるCtrl+Down→Shift+Enterを確認。候補クリックと二重クリック拒否は直前fix3版で確認、fix5版では未再実行。native Wayland／実デスクトップは未確認。管理外証跡 `investigation/atok-correction-gui-20261028-01/RERUN-REPORT-FIX5.md`、`RERUN-REPORT-02.md`。

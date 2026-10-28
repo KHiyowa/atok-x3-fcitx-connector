@@ -1,5 +1,12 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-28 校正解説のHome表示実装依頼
+
+- 解説表示変更の独立Docker検証でadapter C32／サニタイザーと全CTest ASan/UBSan/LSan 135/135が成功。実LE fresh storeの固定queryでHome後7項目、訂正span、Shift+Home非表示、設定オフ、通常COMMITを確認。解説query自体はLEを呼ばずストア差分なし。Home操作に関連する校正履歴はworker停止時に更新される観測がある。XvfbではFcitx・実LE・既存Qt viewerを通してHome後に本文が表示された。XIM focus-outは変換を取り消し窓を閉じる。preeditを保持するfocus遷移、native Wayland/KWinは未確認。詳細は管理外 `investigation/atok-explain-integration-20261028-01/REPORT.md` と `FOLLOWUP-focus-gui.md`。
+- Disassembler結果 `atok-proofread-home-explain-20261028-01/FINDINGS.md` を受領。純正設定「解説表示」する／しないで0x87本文とtype4案内がそれぞれ有効／無効になることをfresh storeで実測。これは機能のオン／オフであり、Homeを別キーへ再割当できることの実測ではない。キー割当そのものは別fresh taskで限定確認する。type4の「解説表示 : 」はキー操作案内であり本文ではない。0x87は件数・型配列と各UTF-16本文／同長の0・1フラグ列、Showとclearを実測。Home時に隔離ストアの校正履歴が変わる場合があり、Home操作を無副作用の読取要求として扱わない。表示はLEからの通知に従う方針で、要求／応答プロトコルと寿命の安全な整合を先に設計する。
+- 利用者が `a9d7faa` の候補操作の実機成功を報告。単一訂正候補に対するCtrl+Up/Downは「京田辺市」「お会いいただく」の両例でLEは消費するが候補一覧を開かず、候補も変わらなかった。隔離実LEで「お会いいただく」候補のHomeにより0x87 ExplainViewの見出し・本文・例が取得でき、Shift+Homeで非表示になった。京田辺市ではHome後も0x87本文は出なかった。管理外 `investigation/atok-single-correction-ctrl-arrows-20261028-01/FINDINGS.md`。
+- 利用者は既存候補補助ウィンドウを再利用してHome後に本文を表示する実装、およびHomeが設定で可変かのDisassembler調査を依頼した。type4「解説表示」はWindows版のキー操作案内との類推として受領し、ATOK X3での役割と実文言は別途確認。0x87の構造・表示／消去・候補との関連付け・キー設定を限定調査し、通知から表示する安全契約を確立後にRED→coder実装→隔離検証へ進む。実装完了・実GUI成功はまだ未主張。
+
 ## 2026-10-28 校正候補の隔離検証（最終時点）
 
 - 実LEで「つづきぐんたなべちょう」→Spaceの訂正候補「京田辺市」はShift+Enterで正規確定、Tabで一覧は開かない。Endは先頭span「綴喜郡」を照会し、訂正候補の辞典本文は取得できなかった。実測範囲はfresh store・工場設定。

@@ -9,6 +9,12 @@ static uint32_t types[16], requests[16], sessions[16], codes[16];
 static unsigned count;
 static unsigned char last_commit[65536];
 static uint32_t last_commit_length;
+/* Last reply payload, regardless of type. Additive capture for tests that need
+ * to validate structured replies other than COMMIT. Only the first reply after
+ * reset() is retained, so structured replies can be inspected before the
+ * trailing SNAPSHOT/DONE overwrite the buffer. */
+static unsigned char last_payload[65536];
+static uint32_t last_payload_length, last_payload_type;
 host_session *host_find(uint32_t id) { return id==7 ? &session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &session : NULL; }
 int host_open(const char *m,atok_output_fn o) { (void)m;(void)o;return 0; }
@@ -81,10 +87,11 @@ void wire_put(unsigned char *p,uint32_t v) { p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n)
 {
     (void)fd; assert(count<16); types[count]=type;requests[count]=req;sessions[count]=sid;
+    if(count==0 && n && n<=sizeof(last_payload)) { memcpy(last_payload,data,n); last_payload_length=n; last_payload_type=type; }
     if(type==W_COMMIT) { assert(n<=sizeof(last_commit)); memcpy(last_commit,data,n); last_commit_length=n; }
     codes[count]=data&&n==4?wire_u32(data):0;count++;return 0;
 }
-static void reset(void) { count=0; last_commit_length=0; }
+static void reset(void) { count=0; last_commit_length=0; last_payload_length=0; last_payload_type=0; }
 #ifndef ATOK_DETAIL_DISPATCH_MAIN
 #define ATOK_DETAIL_DISPATCH_MAIN main
 #endif

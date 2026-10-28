@@ -51,7 +51,7 @@ public:
     ~DetailBridge();
     DetailBridge(const DetailBridge &) = delete;
     DetailBridge &operator=(const DetailBridge &) = delete;
-    bool start(const std::string &executable);
+    bool start(const std::string &executable, const std::string &pane={});
     bool enabled() const;
     // Install the handler that receives validated viewer navigation actions.
     // It runs on the Fcitx event-loop thread and must not block.
@@ -69,6 +69,13 @@ public:
                  const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym,
                   const std::vector<HomonymEntry> &homonyms, bool currentSpan=false);
     void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration, bool currentSpan=false);
+    // Proofreading explanation pane (a separate instance started with
+    // `--pane explain`). Identity is fixed to dictionaryId "explain" and
+    // targetKind "explain" with ordinal 0; it is unrelated to candidate,
+    // span, tab, audio or navigation identity.
+    void explainDisplay(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
+                        const std::string &heading, const std::vector<ExplainLine> &lines);
+    void explainHide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration);
     void stopAudio(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                    uint32_t ordinal, const std::string &dictionaryId, bool currentSpan=false);
     void next(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,

@@ -157,6 +157,41 @@ void macKanaSampleTest() {
     std::cout << "PASS Mac-compatible US kana sample: all 47 keys / 94 normal-Shift assignments\n";
 }
 void protocolTests() {
+    /* A correlated, hidden explanation reply is valid optional IPC data. */
+    auto explainQuery=encode({25,1,integers({1})},9);
+    auto explainPayload=integers({1,0,0,0,0,0}); /* schema, revision, visible, count, empty preedit */
+    auto explainReply=decode(response(explainQuery,113,explainPayload));
+    check(explainReply.type==113 && !explainReply.explain.visible && explainReply.explain.lines.empty(),
+          "hidden explanation reply decoded");
+    auto explainRequest=encode({QueryExplain,9,integers({1})},10);
+    check(u32(explainRequest.data()+8)==25 && explainRequest.size()==24,
+          "explanation query is fixed schema-only request");
+    bool badExplainRequest=false;
+    try { (void)encode({QueryExplain,9,integers({1,2})},10); }
+    catch(const std::exception &) { badExplainRequest=true; }
+    check(badExplainRequest,"explanation query must reject extra fields");
+    auto appendExplain=[](Bytes &out,const Bytes &value) { out.insert(out.end(),value.begin(),value.end()); };
+    Bytes explainVisible=integers({1,0,7,1,2});
+    appendExplain(explainVisible,text({'p'}));
+    put(explainVisible,2); appendExplain(explainVisible,text({'T'})); appendExplain(explainVisible,text({'0'}));
+    put(explainVisible,3); appendExplain(explainVisible,text({'A'})); appendExplain(explainVisible,text({'1'}));
+    auto parsedExplain=decode(response(explainQuery,113,explainVisible));
+    check(parsedExplain.explain.visible && parsedExplain.explain.revision==7 &&
+          parsedExplain.explain.preedit=="p" && parsedExplain.explain.lines.size()==2 &&
+          parsedExplain.explain.lines[1].type==3 && parsedExplain.explain.lines[1].spans=="1",
+          "visible explanation schema decoded with UTF-16 mask");
+    for (auto bad : {integers({2,0,7,1,1,0}), integers({1,0,0,1,0,0}),
+                     integers({1,0,7,1,0,0}), integers({1,0,7,1,17,0})}) {
+        bool rejected=false;
+        try { (void)decode(response(explainQuery,113,bad)); } catch(const std::exception &) { rejected=true; }
+        check(rejected,"malformed explanation header accepted");
+    }
+    Bytes splitPair=integers({1,0,8,1,1,0});
+    appendExplain(splitPair,text({})); put(splitPair,0); appendExplain(splitPair,text({0xd83d,0xde00}));
+    appendExplain(splitPair,text({'0','1'}));
+    bool splitRejected=false;
+    try { (void)decode(response(explainQuery,113,splitPair)); } catch(const std::exception &) { splitRejected=true; }
+    check(splitRejected,"explanation span mask may not split a UTF-16 surrogate pair");
     auto get=encode({AuxGet,2,integers({0x70000001})},7);
     check(u32(get.data()+8)==AuxGet && u32(get.data()+16)==2,"AUX GET wire type/session");
     Bytes aux=integers({0x70000001,2,1,0x88100003,42,1});
@@ -366,6 +401,29 @@ void unsolicitedAfterDoneTest() {
     client.enqueue({State,1,{}});
     run(loop);mock.wait();
     check(done==1&&failures==1&&!client.alive(),"extra reply after DONE must fail closed, not dereference absent request");
+}
+void malformedOptionalDoneTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==QueryExplain,"optional explanation request first");
+        auto malformed=response(q,Done,integers({0}));
+        malformed[23]=6; // Invalid DONE code, but exact bounded header and frame boundary.
+        writeBytes(fd,malformed);
+        q=readFrame(fd); check(u32(q.data()+8)==Key,"ordinary KEY must follow malformed optional DONE");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected request after optional malformed DONE");
+    });
+    fcitx::EventLoop loop; unsigned optionalDone=0,keyDone=0,faults=0; bool failed=false;
+    AsyncClient client(loop,[&](const Request &request,const Reply &reply) {
+        if (request.type==QueryExplain && reply.type==Done) ++optionalDone;
+        if (request.type==Key && reply.type==Done) { ++keyDone; loop.exit(); }
+    },[&](const std::string &) { failed=true; loop.exit(); });
+    client.setOptionalFaultHandler([&](uint32_t type) { check(type==QueryExplain,"optional fault type"); ++faults; });
+    check(client.connect(mock.path),"malformed optional connect");
+    check(client.enqueue({QueryExplain,7,integers({1})}),"enqueue optional explanation");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue following KEY");
+    run(loop); client.close(); mock.wait();
+    check(!failed && faults==1 && optionalDone==1 && keyDone==1,"malformed optional DONE must drain transaction and preserve ordinary input");
+    std::cout << "PASS malformed optional DONE disables only explanation and drains to ordinary KEY\n";
 }
 void queueTest() {
     Mock mock([](int fd) { uint8_t b; while (recv(fd,&b,1,0)>0) {} });
@@ -2146,6 +2204,7 @@ int main(int argc, char **argv) {
         nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
         unsolicitedAfterDoneTest();
+        malformedOptionalDoneTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);

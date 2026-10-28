@@ -186,7 +186,7 @@ bool sameDisplayedDetailIdentity(const SnapshotData &shown, const SnapshotData &
     const bool sameSpan=sameCommon && coherentCurrentSpan(shown) && coherentCurrentSpan(heartbeat);
     return currentSpan ? sameSpan : sameCandidate;
 }
-bool samePredictionSnapshot(const SnapshotData &a,const SnapshotData &b) {
+bool sameSnapshotIdentity(const SnapshotData &a,const SnapshotData &b) {
     if(a.focused!=b.focused || a.visible!=b.visible || a.total!=b.total || a.ordinal!=b.ordinal ||
        a.pageOrdinal!=b.pageOrdinal || a.pageStart!=b.pageStart || a.cursor!=b.cursor ||
        a.preedit.utf8!=b.preedit.utf8 || a.feedback!=b.feedback || a.detailFlags!=b.detailFlags ||
@@ -413,6 +413,9 @@ Engine::Engine(fcitx::Instance *instance)
     const auto traces = diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"), trace);
     traceLifecycle_ = traces.lifecycle;
     traceDetail_ = traces.detail;
+    client_.setOptionalFaultHandler([this](uint32_t type) {
+        if (type==QueryExplain && explainQueryPending_) explainFault_=true;
+    });
     client_.setLocalDrainHook([this] { retryPredictionLookup(); });
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // This selects the executable only. The ATOK property readback below
@@ -622,7 +625,7 @@ Engine::~Engine() {
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     waylandDetailAnchor_.reset();
 #endif
-    clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
+    clearDetailFetch(); explainBridge_.reset(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
 }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
@@ -1297,14 +1300,155 @@ void Engine::retryPredictionLookup() {
         maybeQueryPrediction(Request{Key,session_,{},epoch_});
     predictionLookupPending_=false;
 }
+void Engine::traceExplain(const char *event,const char *reason,uint64_t revision,
+                          size_t lines,int visible) {
+    if (!traceDetail_) return;
+    std::fprintf(stderr,"ATOK detail component=explain event=%s reason=%s revision=%llu lines=%zu visible=%d\n",
+        event,reason,(unsigned long long)revision,lines,visible);
+    std::fflush(stderr);
+}
+bool Engine::ensureExplainBridge() {
+    if (explainBridge_ && explainBridge_->enabled()) return true;
+    explainBridge_.reset();
+    auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
+    const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
+    if (!bridge->start(path,"explain")) {
+        traceExplain("helper","unavailable",0,0,0);
+        return false;
+    }
+    explainBridge_=std::move(bridge);
+    return true;
+}
+void Engine::closeExplainPane(const char *reason) {
+    if (explainBridge_ && explainBridge_->enabled())
+        explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
+    explainDisplayed_=false;
+    traceExplain("hide",reason,0,0,0);
+}
+void Engine::failExplainClosed(const char *reason) {
+    explainDisabled_=true;
+    explainQueryPending_=false;
+    explainReplySeen_=explainSnapshotSeen_=false;
+    explainFault_=false;
+    pendingExplain_=ExplainData{};
+    // Malformed optional data or an old worker must not tear down the existing
+    // dictionary viewer or affect the input connection.
+    closeExplainPane(reason);
+    explainAppliedRevision_=0;
+}
+void Engine::maybeQueryExplain(const Request &q) {
+    if (q.type!=Key || q.epoch!=epoch_ || q.session!=session_ || !active_ || failed_ ||
+        resetChecking_ || explainDisabled_ || explainQueryPending_ || !detailSettingsAvailable_ || !created_ ||
+        !client_.alive() || !context_.get() || !context_.get()->hasFocus() ||
+        !latestSnapshotValid_ || !latestSnapshot_.focused) return;
+    explainExpectedSnapshot_=latestSnapshot_;
+    explainExpectedPreedit_=latestSnapshot_.preedit.utf8;
+    explainExpectedEpoch_=epoch_;
+    explainInputGeneration_=dictionaryAvailabilityInputGeneration_;
+    explainReplySeen_=explainSnapshotSeen_=explainFault_=false;
+    explainRequestId_=0;
+    pendingExplain_=ExplainData{};
+    explainQueryPending_=true;
+    if (!client_.enqueue({QueryExplain,session_,integers({1}),epoch_}))
+        failExplainClosed("query_enqueue");
+}
+void Engine::explainReply(const Request &q,const Reply &r) {
+    if (!explainQueryPending_ || q.type!=QueryExplain) return;
+    if (q.epoch!=explainExpectedEpoch_ || q.epoch!=epoch_ || q.session!=session_ ||
+        !active_ || failed_ || resetChecking_ || explainInputGeneration_!=dictionaryAvailabilityInputGeneration_ ||
+        !context_.get() || !context_.get()->hasFocus()) {
+        // Stale work is silently ignored; importantly it cannot close or
+        // replace a currently displayed newer explanation.
+        explainQueryPending_=false;
+        return;
+    }
+    if (explainFault_) {
+        if (r.type==Done) failExplainClosed("malformed_reply");
+        return;
+    }
+    if (r.type==Snapshot && r.session!=q.session) return;
+    if (r.session!=q.session) { failExplainClosed("session"); return; }
+    if (r.type==Error || (r.type==Done && r.code) || r.type==Commit || r.type==Forward) {
+        if (r.type==Done || r.type==Error) failExplainClosed("worker_error");
+        else failExplainClosed("side_effect");
+        return;
+    }
+    if (r.type==ExplainReply) {
+        if (explainReplySeen_ || !r.request) { failExplainClosed("duplicate"); return; }
+        explainReplySeen_=true;
+        explainRequestId_=r.request;
+        pendingExplain_=r.explain;
+        return;
+    }
+    if (r.type==Snapshot) {
+        if (r.session!=q.session) return; // QUERY snapshots are broadcast to every surviving session.
+        if (explainSnapshotSeen_) { failExplainClosed("duplicate_snapshot"); return; }
+        if (!sameSnapshotIdentity(explainExpectedSnapshot_,r.state)) {
+            // State changed while the read-only query was in flight. This is a
+            // stale ticket, not malformed optional data; retain the prior pane.
+            explainQueryPending_=false;
+            explainReplySeen_=explainSnapshotSeen_=false;
+            pendingExplain_=ExplainData{};
+            return;
+        }
+        explainSnapshotSeen_=true;
+        latestSnapshot_=r.state;
+        latestSnapshotValid_=true;
+        return;
+    }
+    if (r.type==Done) {
+        explainQueryPending_=false;
+        if (!explainReplySeen_ || !explainSnapshotSeen_ || !r.request || r.request!=explainRequestId_) {
+            failExplainClosed("missing_reply_or_snapshot");
+            return;
+        }
+        if (pendingExplain_.preedit!=explainExpectedPreedit_ || !latestSnapshotValid_ ||
+            !sameSnapshotIdentity(explainExpectedSnapshot_,latestSnapshot_) || !context_.get() ||
+            !context_.get()->hasFocus() || explainInputGeneration_!=dictionaryAvailabilityInputGeneration_) {
+            // A stale completion is not authoritative. Keep the previous pane.
+            explainReplySeen_=explainSnapshotSeen_=false;
+            pendingExplain_=ExplainData{};
+            return;
+        }
+        explainReplySeen_=explainSnapshotSeen_=false;
+        if (!pendingExplain_.visible) {
+            if (explainBridge_ && explainBridge_->enabled())
+                explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
+            explainDisplayed_=false; explainAppliedRevision_=0; explainAppliedSession_=session_;
+            traceExplain("apply","hidden",0,0,0);
+            pendingExplain_=ExplainData{};
+            return;
+        }
+        if (explainAppliedSession_==session_ && explainAppliedRevision_==pendingExplain_.revision) {
+            pendingExplain_=ExplainData{};
+            return;
+        }
+        if (!ensureExplainBridge()) { failExplainClosed("helper"); return; }
+        const auto generation=++explainDisplaySerial_;
+        std::string heading="校正解説";
+        for(const auto &line:pendingExplain_.lines)
+            if(line.type==2) { heading=line.text.utf8; break; }
+        explainBridge_->explainDisplay(session_,explainContextGeneration_,generation,heading,pendingExplain_.lines);
+        explainDisplayed_=true;
+        explainAppliedRevision_=pendingExplain_.revision;
+        explainAppliedSession_=session_;
+        traceExplain("apply","visible",pendingExplain_.revision,pendingExplain_.lines.size(),1);
+        pendingExplain_=ExplainData{};
+        return;
+    }
+    // An unrecognized optional response closes only the explanation feature.
+    failExplainClosed("unexpected_reply");
+}
 void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     auto *ic=context_.get();
     if (predictionVisible_ && action==8) {
         if (generation!=candidateGeneration_ || !ic || !ic->hasFocus() || !active_ || resetChecking_ ||
             failed_ || !created_ || !session_ || !client_.alive() || client_.busy() ||
             predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ || !latestSnapshotValid_ ||
-            !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) return;
+            !sameSnapshotIdentity(predictionSnapshot_,latestSnapshot_)) return;
         if (ordinal==0 || ordinal>predictionCandidates_.size()) return;
+        explainQueryPending_=false;
+        if(explainDisplayed_) closeExplainPane("candidate_changed");
         const auto hi=predictionRevisionHi_, lo=predictionRevisionLo_;
         clearPrediction(); ++candidateGeneration_;
         client_.enqueue({SelectPrediction,session_,integers({2,hi,lo,ordinal-1}),epoch_});
@@ -1315,6 +1459,8 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
     ++dictionaryAvailabilityInputGeneration_;
+    explainQueryPending_=false;
+    if(explainDisplayed_) closeExplainPane("candidate_changed");
     // Candidate movement abandons only the pending fetch.  The already shown
     // body stays until a newer valid reply or a real close boundary.
     traceDetail("fetch_invalidated",DetailReason::Lookup,-1,0,detailExpectedOrdinal_,
@@ -1352,7 +1498,7 @@ void Engine::failure(const std::string &reason) {
     traceSettings("client_failure", "worker_failed", 0);
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
-    clearPrediction(); predictionDisabled_=false; hideDetail(DetailReason::WorkerFailure);
+    clearPrediction(); predictionDisabled_=false; explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("worker_failure"); hideDetail(DetailReason::WorkerFailure);
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
@@ -1419,6 +1565,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                          << " auxSavePending=" << gateAuxSavePending;
             return;
         }
+        if(explainDisplayed_) closeExplainPane("context_change");
+        explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
         hideDetail(DetailReason::ContextChange);
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
         context_.unwatch(); context_=ic->watch(); handoffReady_=false;
@@ -1433,6 +1581,9 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         }
         if (!nextSession_) { client_.abort("session IDs exhausted"); return; }
         context_=ic->watch(); session_=nextSession_++; created_=false;
+        explainDisabled_=explainQueryPending_=explainDisplayed_=false;
+        explainAppliedRevision_=explainAppliedSession_=0; explainFault_=false;
+        pendingExplain_=ExplainData{};
         if (!client_.alive()) {
             if (useNative) {
                 if (!nativeWorker_) nativeWorker_=std::make_unique<NativeWorker>();
@@ -1520,7 +1671,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
-    clearPrediction(); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1541,7 +1692,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
-    clearPrediction(); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1560,7 +1711,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    clearPrediction(); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); ++explainContextGeneration_; hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1683,6 +1834,11 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     // description that is already being fetched for the press's snapshot;
     // presses, lookups, focus loss and resets still invalidate normally.
     if (!event.isRelease()) {
+        // Explanation content belongs to the exact KEY-produced snapshot.
+        // A later input change invalidates it; an earlier asynchronous reply
+        // cannot resurrect the pane.
+        explainQueryPending_=false;
+        if (explainDisplayed_) closeExplainPane("input_changed");
         clearPrediction();
         stopDetailAudio();
         ++dictionaryAvailabilityInputGeneration_;
@@ -1745,6 +1901,7 @@ bool Engine::submitKey(const DeferredKey &event) {
     }
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (q.type==QueryExplain) { explainReply(q,r); return; }
     if (q.type==QueryPrediction) {
         if (q.epoch!=epoch_ || q.session!=session_ || !active_ || resetChecking_ || !context_.get() ||
             !context_.get()->hasFocus() || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_) return;
@@ -1754,7 +1911,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         };
         if (r.type==Snapshot) {
             if (r.session!=q.session || predictionSnapshotSeen_ || predictionPoisoned_ ||
-                !samePredictionSnapshot(predictionExpectedSnapshot_,r.state)) { poison(); return; }
+                !sameSnapshotIdentity(predictionExpectedSnapshot_,r.state)) { poison(); return; }
             predictionSnapshotSeen_=true; predictionSnapshot_=r.state;
             latestSnapshot_=r.state; latestSnapshotValid_=true;
             return;
@@ -1775,7 +1932,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         if (r.type==Done) {
             if (predictionPoisoned_ || !predictionSnapshotSeen_ || !predictionReplySeen_ || !r.request || r.request!=predictionRequestId_ ||
                 r.code!=0 || !latestSnapshotValid_ || predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_ ||
-                !context_.get() || !context_.get()->hasFocus() || !samePredictionSnapshot(predictionSnapshot_,latestSnapshot_)) { clearPrediction(); return; }
+                !context_.get() || !context_.get()->hasFocus() || !sameSnapshotIdentity(predictionSnapshot_,latestSnapshot_)) { clearPrediction(); return; }
             const bool ordinaryFeedback=std::all_of(predictionSnapshot_.feedback.begin(),predictionSnapshot_.feedback.end(),
                 [](uint32_t f){ return f==2; });
             const bool correctionFeedback=measuredCorrectionFeedback(predictionSnapshot_.feedback);
@@ -2396,6 +2553,11 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
+    if (r.type==Snapshot && q.type!=QueryExplain && explainDisplayed_ &&
+        (!r.state.focused || !sameSnapshotIdentity(explainExpectedSnapshot_,r.state))) {
+        explainQueryPending_=false;
+        closeExplainPane("snapshot_changed");
+    }
     if (r.type==Snapshot) compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
     auto *ic=context_.get();
     if (r.type==Snapshot && q.epoch==epoch_ && !resetChecking_ && active_) {
@@ -2484,7 +2646,7 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==State && r.type==Snapshot && predictionVisible_) {
         if (r.session==session_ && q.session==session_ && q.epoch==epoch_ && active_ && !failed_ &&
             !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
-            samePredictionSnapshot(predictionSnapshot_,r.state)) {
+            sameSnapshotIdentity(predictionSnapshot_,r.state)) {
             // Heartbeats may repeat the exact state which authenticated this
             // one-shot prediction. Preserve its panel without refreshing the
             // ticket or issuing another prediction query.
@@ -2515,6 +2677,8 @@ void Engine::reply(const Request &q, const Reply &r) {
             handoffReady_=true;
             handoffCancel_=false;
             if (auto *target=pendingHandoffTarget_.get(); target && target->hasFocus()) {
+                if(explainDisplayed_) closeExplainPane("context_change");
+                explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
                 hideDetail(DetailReason::ContextChange);
                 ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
                 context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
@@ -2537,6 +2701,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         }
         maybeQueryDetail(q);
         maybeQueryPrediction(q);
+        maybeQueryExplain(q);
         if (!detailSettingsAttempted_ && !detailSettingsPending_ && !compositionActive_)
             queueDetailSettingsProbe();
         return;

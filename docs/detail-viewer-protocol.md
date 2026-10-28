@@ -87,6 +87,27 @@ body-only messages displayable. In the grouped form, that `body` still carries
 the selected entry's body as a compatibility fallback for clients that ignore
 `sections`.
 
+## Proofreading explanation pane
+
+The same viewer executable can be started as an independent process with
+`--pane explain`. The bridge uses this separate instance so explanation hide and
+generation state cannot replace or navigate the homonym/electronic-dictionary
+window. This pane is independent of the PropertyAux homonym-detail display
+setting; it is populated only by the LE's observed `0x87100001..03` events and
+the correlated read-only IPC query 25/113.
+
+An explanation display uses `targetKind:"explain"`, `dictionaryId:"explain"`,
+and `ordinal:0`. Its message and only dictionary entry use `format:"explain"`;
+the entry has a bounded `lines` array (1..16) of `{type,text,spans}`. Types 2,
+0, 3, and 4 render respectively as a bold heading, body, indented example, and
+smaller note. `spans` is exactly `text`'s UTF-16 unit length and contains only
+`0`/`1`; each contiguous `1` range is underlined after HTML escaping. A range
+may not split a surrogate pair. The body is a plain-text compatibility join;
+resources, markup, navigation, external URLs, audio and tab cycling are not
+accepted or generated for this pane. Pane frames retain the ordinary 262144-byte
+bound; oversized output is dropped whole, never truncated. A normal `hide`
+with the same explain identity installs the usual generation tombstone.
+
 Hide schema is `{"version":1,"action":"hide","identity":{...}}`; it carries
 the complete identity shape but uses `ordinal: 0` as the invalidation sentinel.
 `session: 0` is also valid for a global hide before a live session exists. This

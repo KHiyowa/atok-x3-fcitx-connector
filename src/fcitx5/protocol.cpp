@@ -116,6 +116,10 @@ Bytes encode(const Request &r, uint32_t id) {
         (r.type==SelectPrediction && (!r.session || r.payload.size()!=16 || u32(r.payload.data())!=2 ||
           (!u32(r.payload.data()+4) && !u32(r.payload.data()+8)))))
         throw std::runtime_error("invalid prediction request");
+    // Fixed cache-only explanation query: schema 1 and nothing else. No word,
+    // AUX index/event, ordinal, revision or other session may be chosen.
+    if (r.type==QueryExplain && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
+        throw std::runtime_error("invalid explain request");
     // Explicit dictionary traversal: schema, current ordinal, canonical source
     // id, and one visible word. The source id is an identity token, never an
     // AUX command, index or path.
@@ -327,6 +331,48 @@ Reply decode(const Bytes &frame) {
             auto text=in.text();
             if(text.utf8.empty()) throw std::runtime_error("empty prediction candidate");
             r.prediction.candidates.push_back(std::move(text));
+        }
+        break;
+    }
+    case ExplainReply: {
+        // schema 1 only. A hidden answer is a normal "no explanation" result,
+        // never an error; a visible answer carries at most 16 typed lines whose
+        // span mask has exactly the body's UTF-16 length. The connector bounds
+        // below are local safety limits, not product maxima.
+        if (in.word()!=1) throw std::runtime_error("invalid explain schema");
+        const auto revisionHi=in.word(), revisionLo=in.word();
+        const auto visible=in.word(), count=in.word();
+        if (visible>1) throw std::runtime_error("invalid explain visibility");
+        if (!visible) {
+            if (revisionHi || revisionLo || count) throw std::runtime_error("invalid hidden explain state");
+        } else if ((!revisionHi && !revisionLo) || count<1 || count>16) {
+            throw std::runtime_error("invalid explain header");
+        }
+        r.explain.revision=uint64_t(revisionHi)<<32 | revisionLo;
+        r.explain.visible=visible;
+        r.explain.preedit=in.text().utf8;
+        uint32_t totalUnits=0;
+        for (uint32_t i=0;i<count;++i) {
+            ExplainLine line;
+            line.type=in.word();
+            if (line.type!=0 && line.type!=2 && line.type!=3 && line.type!=4)
+                throw std::runtime_error("invalid explain line type");
+            line.text=in.text();
+            if (line.text.utf8.empty()) throw std::runtime_error("empty explain line");
+            const auto units=static_cast<uint32_t>(line.text.offsets.size()-1);
+            if (units>4096) throw std::runtime_error("explain line too long");
+            totalUnits+=units;
+            if (totalUnits>16384) throw std::runtime_error("explain text too long");
+            auto spans=in.text();
+            if (spans.offsets.size()!=line.text.offsets.size())
+                throw std::runtime_error("explain span length mismatch");
+            for (char c:spans.utf8)
+                if (c!='0' && c!='1') throw std::runtime_error("invalid explain span unit");
+            for (size_t unit=0;unit+1<line.text.offsets.size();++unit)
+                if (line.text.offsets[unit+1]<0 && spans.utf8[unit]!=spans.utf8[unit+1])
+                    throw std::runtime_error("explain span splits surrogate pair");
+            line.spans=std::move(spans.utf8);
+            r.explain.lines.push_back(std::move(line));
         }
         break;
     }

@@ -113,6 +113,75 @@ void atok_adapter_clear_prediction(atok_adapter *a)
     a->prediction_visible = 0;
     if (!++a->prediction_revision) ++a->prediction_revision;
 }
+void atok_adapter_clear_explain(atok_adapter *a)
+{
+    for (int i=0;i<ATOK_EXPLAIN_MAX;++i) {
+        clear(&a->explain_texts[i]); clear(&a->explain_flags[i]);
+        a->explain_types[i]=0;
+    }
+    a->explain_count=0;
+    a->explain_visible=0;
+    if (!++a->explain_revision) ++a->explain_revision;
+}
+/* Decode an observed 0x87100003 ExplainView SetData into the owned cache.
+ * The whole payload is validated into staging storage first and swapped in
+ * with a single revision advance, so a reader never observes a partial set.
+ * Every malformed/unsupported shape revokes the previous cache and is
+ * reported unrelated (0): this optional payload must not trap ordinary input
+ * nor reach a fatal LE error path. */
+static int explain_setdata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
+{
+    if (!a->focused) { atok_adapter_clear_explain(a); return 0; }
+    const int *v = d ? d->integer_values : NULL;
+    atok_text texts[ATOK_EXPLAIN_MAX] = {{0}}, flags[ATOK_EXPLAIN_MAX] = {{0}};
+    uint32_t types[ATOK_EXPLAIN_MAX] = {0};
+    int n = -1, ok = 0;
+    if (!d || !v || d->count_integer_values < 5 || v[0] != (int)d->count_integer_values ||
+        v[1] != (int)d->count_string_values || v[2] != (int)0x87100003u || v[3] != 0 ||
+        v[4] < 0 || v[4] > ATOK_EXPLAIN_MAX) goto done;
+    n = v[4];
+    if (d->count_integer_values != 5 + n) goto done;
+    if (n == 0) {
+        /* The observed product has no zero-entry clear. Accept it only as an
+         * explicit empty replacement, documented as connector policy. */
+        if (d->count_string_values != 0) goto done;
+        ok = 1;
+        goto done;
+    }
+    if (d->count_string_values != 2*n || !d->string_values) goto done;
+    size_t total = 0;
+    for (int i=0;i<n;++i) {
+        uint32_t type = (uint32_t)v[5+i];
+        if (type != 0 && type != 2 && type != 3 && type != 4) goto done;
+        types[i] = type;
+        if (copy_text(&texts[i], &d->string_values[2*i]) < 0) goto done;
+        if (!texts[i].length || texts[i].length > ATOK_EXPLAIN_MAX_UNITS ||
+            !valid_electronic_text(&texts[i])) goto done;
+        if (copy_text(&flags[i], &d->string_values[2*i+1]) < 0) goto done;
+        if (flags[i].length != texts[i].length) goto done;
+        for (size_t j=0;j<flags[i].length;++j)
+            if (flags[i].data[j] != '0' && flags[i].data[j] != '1') goto done;
+        total += texts[i].length;
+        if (total > ATOK_EXPLAIN_TOTAL_UNITS) goto done;
+    }
+    ok = 1;
+done:
+    if (!ok) {
+        for (int i=0;i<ATOK_EXPLAIN_MAX;++i) { clear(&texts[i]); clear(&flags[i]); }
+        atok_adapter_clear_explain(a);
+        return 0;
+    }
+    for (int i=0;i<ATOK_EXPLAIN_MAX;++i) { clear(&a->explain_texts[i]); clear(&a->explain_flags[i]); }
+    for (int i=0;i<n;++i) {
+        a->explain_texts[i]=texts[i];
+        a->explain_flags[i]=flags[i];
+        a->explain_types[i]=types[i];
+    }
+    a->explain_count=n;
+    a->explain_visible=0; /* SetData is not Show. */
+    if (!++a->explain_revision) ++a->explain_revision;
+    return 1;
+}
 static int prediction_setdata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
 {
     if (!a->focused) { atok_adapter_clear_prediction(a); return 0; }
@@ -314,6 +383,7 @@ void atok_adapter_destroy(atok_adapter *a)
     clear(&a->preedit);
     free(a->preedit_feedback);
     atok_adapter_clear_prediction(a);
+    atok_adapter_clear_explain(a);
     clear_homonyms(a);
     clear_availability(a);
     clear_electronic(a);
@@ -323,7 +393,7 @@ void atok_adapter_destroy(atok_adapter *a)
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->visible = 0; atok_adapter_clear_prediction(a); clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->visible = 0; atok_adapter_clear_prediction(a); atok_adapter_clear_explain(a); clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {
@@ -393,6 +463,31 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     }
     if(command==0x8c100003u||command==0x8c100004u) {
         return command==0x8c100003u?electronic_metadata(a,d):electronic_body(a,d);
+    }
+    if (command >= 0x87100001u && command <= 0x87100003u) {
+        /* ExplainView family. The envelope counts must describe the frame
+         * exactly; a malformed optional message revokes the cache and is
+         * unrelated (0), never a fatal error. Show only opens a cache that a
+         * preceding SetData established (no resurrection). Hide is idempotent
+         * and always advances the revision. */
+        if (!d->integer_values || v[0] != (int)d->count_integer_values ||
+            v[1] != (int)d->count_string_values) {
+            atok_adapter_clear_explain(a);
+            return 0;
+        }
+        if (command == 0x87100003u) return explain_setdata(a, d);
+        if (d->count_integer_values != 4 || d->count_string_values != 0 || v[3] != 0) {
+            atok_adapter_clear_explain(a);
+            return 0;
+        }
+        if (command == 0x87100001u) {
+            if (!a->explain_count) return 0; /* Show alone never resurrects. */
+            a->explain_visible = 1;
+            if (!++a->explain_revision) ++a->explain_revision;
+            return 1;
+        }
+        atok_adapter_clear_explain(a);
+        return 1;
     }
     if (command >= 0x8a100001u && command <= 0x8a100003u) {
         /* Window type: 0=byway, 1=AutoAbbrev, 2=SubstLearn, 4=ExplainTip. Only
@@ -482,12 +577,14 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
     case IMM_PREEDIT_DONE:
         clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
         atok_adapter_clear_prediction(a);
+        atok_adapter_clear_explain(a);
         clear_homonyms(a); clear_availability(a); clear_electronic(a); return 1;
     case IMM_COMMIT: {
         atok_text check = {0};
-        if (copy_text(&check, operand) < 0) { atok_adapter_clear_prediction(a); return -1; }
+        if (copy_text(&check, operand) < 0) { atok_adapter_clear_prediction(a); atok_adapter_clear_explain(a); return -1; }
         clear(&check);
         atok_adapter_clear_prediction(a);
+        atok_adapter_clear_explain(a);
         clear_homonyms(a);
         clear_availability(a);
         clear_electronic(a);

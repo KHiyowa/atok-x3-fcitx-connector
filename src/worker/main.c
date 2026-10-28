@@ -548,6 +548,8 @@ static const char *type_name(uint32_t type)
     case W_QUERY_PREDICTION: return "QUERY_PREDICTION";
     case W_SELECT_PREDICTION: return "SELECT_PREDICTION";
     case W_PREDICTION_REPLY: return "PREDICTION_REPLY";
+    case W_QUERY_EXPLAIN: return "QUERY_EXPLAIN";
+    case W_EXPLAIN_REPLY: return "EXPLAIN_REPLY";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
     case W_DONE: return "DONE"; case W_AUX_REPLY: return "AUX_REPLY";
@@ -2388,6 +2390,57 @@ static int prediction_reply(host_session *s)
     s->prediction_state_hash=detail_state_hash(a);
     return 0;
 }
+/* Read-only projection of the adapter's owned ExplainView cache. No LE call,
+ * no AUX event and no input output happens here: the 0x87 payloads were
+ * already decoded synchronously during the preceding KEY dispatch. The
+ * request carries only its schema, so a client cannot select entries, words
+ * or AUX indices. Anything the adapter wrongly holds is degraded to the empty
+ * state instead of being partially transmitted. */
+static int explain_reply(host_session *s)
+{
+    atok_adapter *a=&s->ui;
+    if(a->preedit.length>32768 || (a->preedit.length && !a->preedit.data)) return -1;
+    int visible=a->focused && a->explain_count>0 && a->explain_visible;
+    int count=visible?a->explain_count:0;
+    if(count>ATOK_EXPLAIN_MAX || (visible && a->explain_revision==0)) { visible=0; count=0; }
+    size_t units=0;
+    for(int i=0;visible && i<count;i++) {
+        const atok_text *text=&a->explain_texts[i], *flags=&a->explain_flags[i];
+        uint32_t type=a->explain_types[i];
+        if((type!=0&&type!=2&&type!=3&&type!=4) ||
+           !text->length || text->length>ATOK_EXPLAIN_MAX_UNITS || !text->data ||
+           flags->length!=text->length || (flags->length&&!flags->data)) { visible=0; count=0; break; }
+        for(size_t j=0;visible&&j<flags->length;++j)
+            if(flags->data[j]!='0'&&flags->data[j]!='1') visible=0;
+        units+=text->length;
+        if(units>ATOK_EXPLAIN_TOTAL_UNITS) { visible=0; count=0; break; }
+    }
+    if(!visible) count=0;
+    uint64_t revision=visible?a->explain_revision:0;
+    size_t n=24+2*a->preedit.length;
+    for(int i=0;i<count;i++) {
+        size_t length=a->explain_texts[i].length;
+        n+=12+4*length;
+        if(n>WIRE_MAX-16) return -1;
+    }
+    if(n>WIRE_MAX-16) return -1;
+    unsigned char *p=malloc(n);
+    if(!p) return -1;
+    size_t off=0;
+    wire_put(p+off,1); off+=4;
+    wire_put(p+off,(uint32_t)(revision>>32)); off+=4;
+    wire_put(p+off,(uint32_t)revision); off+=4;
+    wire_put(p+off,visible?1u:0u); off+=4;
+    wire_put(p+off,(uint32_t)count); off+=4;
+    off+=put_text(p+off,a->preedit.data,a->preedit.length);
+    for(int i=0;i<count;i++) {
+        wire_put(p+off,a->explain_types[i]); off+=4;
+        off+=put_text(p+off,a->explain_texts[i].data,a->explain_texts[i].length);
+        off+=put_text(p+off,a->explain_flags[i].data,a->explain_flags[i].length);
+    }
+    send_message(W_EXPLAIN_REPLY,s->id,p,(uint32_t)off); free(p);
+    return 0;
+}
 static int dispatch(const wire_message *m)
 {
     uint32_t err=0; int stop=0;
@@ -2427,6 +2480,7 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_SEARCH_DICTIONARY && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_CURRENT_SPAN && !ordinary_session(m->session)) err=E_STATE;
     else if ((m->type==W_QUERY_PREDICTION || m->type==W_SELECT_PREDICTION) && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_EXPLAIN && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -2474,6 +2528,14 @@ static int dispatch(const wire_message *m)
         }
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
+    case W_QUERY_EXPLAIN:
+        /* Fixed read-only cache query: exactly schema 1, no client-chosen
+         * word, AUX index, ordinal or revision. The reply is sent before the
+         * usual all-session SNAPSHOT and DONE so the single in-flight request
+         * correlation is unchanged. */
+        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
+        else if (explain_reply(s)<0) err=E_ENGINE;
+        break;
     case W_QUERY_PREDICTION:
         if(n!=4||wire_u32(p)!=2) err=E_REQUEST;
         else { if(!prediction_displayable(&s->ui)){s->prediction_advertised=0;s->prediction_consumed=0;}

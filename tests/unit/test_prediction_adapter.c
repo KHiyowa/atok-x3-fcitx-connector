@@ -52,6 +52,16 @@ int main(void)
 {
     atok_adapter a,b; atok_adapter_init(&a,output,NULL); atok_adapter_init(&b,output,NULL);
     atok_adapter_focus(&a,1); atok_adapter_focus(&b,1); compose(&a); compose(&b);
+    /* Observed ExplainView: title + body, with one UTF-16 flag per unit.
+       Optional explanation decoding must not generate input commits. */
+    UTFCHAR title[]={'T'}, body[]={'A','B'}, titleFlags[]={'0'}, bodyFlags[]={'0','1'};
+    IMText explanation[]={text(title,1),text(titleFlags,1),text(body,2),text(bodyFlags,2)};
+    int explainSet[]={7,4,(int)0x87100003u,0,2,2,0};
+    int explainShow[]={4,0,(int)0x87100001u,0};
+    int explainHide[]={4,0,(int)0x87100002u,0};
+    assert(message(&a,explainSet,7,explanation,4)==1);
+    assert(message(&a,explainShow,4,NULL,0)==1);
+    assert(message(&a,explainHide,4,NULL,0)==1 && !commits);
     single(&a);
     assert(!b.prediction_visible && !b.prediction_text.length && !commits);
     uint64_t revision=a.prediction_revision;

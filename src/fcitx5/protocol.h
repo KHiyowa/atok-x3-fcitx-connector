@@ -13,8 +13,10 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                        CreateNativeDicut=16,
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
                          SearchDictionary=21, QueryCurrentSpan=22, QueryPrediction=23, SelectPrediction=24,
+                         QueryExplain=25,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
-                           DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111, PredictionReply=112 };
+                           DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111, PredictionReply=112,
+                          ExplainReply=113 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -45,6 +47,15 @@ struct DictionariesData { uint32_t ordinal=0; Text title; std::vector<Dictionary
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
 struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
 struct PredictionData { uint32_t revisionHi=0, revisionLo=0, count=0, cursor=0, kind=0; bool visible=false; std::vector<Text> candidates; };
+// One proofreading-explanation line. `type` is the observed ATOK kind
+// (0=body/note, 2=title, 3=example, 4=parenthesized comment) and `spans` is a
+// same-UTF16-length mask of '0'/'1' where '1' runs mark correction spans. The
+// mask is never interpreted as the line text.
+struct ExplainLine { uint32_t type=0; Text text; std::string spans; };
+// Read-only projection of the adapter's 0x87 ExplainView cache. `revision` is
+// the worker's monotonic non-zero generation and the only display-update
+// authority; `preedit` must echo the session snapshot exactly.
+struct ExplainData { uint64_t revision=0; bool visible=false; std::string preedit; std::vector<ExplainLine> lines; };
 class AudioAssembly {
 public:
     bool append(const AudioChunkData &chunk);
@@ -79,6 +90,7 @@ struct Reply {
     DictionarySearchData dictionarySearch;
     AudioChunkData audioChunk;
     PredictionData prediction;
+    ExplainData explain;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

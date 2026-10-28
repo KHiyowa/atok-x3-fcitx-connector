@@ -36,6 +36,79 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 - 選択中の出力は一時保留し、同sessionの厳密UTF-16 COMMITが1件だけで、広告済み候補全文と一致し、内部呼出しも成功した場合だけ、そのLE由来の出力を送信する。確定なし・不一致・二重確定・FORWARD・別session出力では外部へ送らずE_ENGINEとし、古い予測を失効させる。
 - FEはquery応答のrequest／session／入力世代・SNAPSHOT全項目・DONE成功が一致するまで表示しない。同一状態の定期STATEでは表示だけを保持し、広告を更新しない。旧workerのE_REQUESTでは予測表示だけを無効にし、通常入力を継続する。
 
+### 2026-10-28 追加: 校正解説の固定read-only query (schema 1)
+
+ATOK Homeの校正解説（ExplainView）は、KEY transactionのdispatch中にだけ
+`0x87100003`(SetData) → `0x87100001`(Show) ／ `0x87100002`(hide) のBasicAux frameとして
+同期配送される。workerのadapterはこれをowned cacheへatomicに取り込み、
+専用の固定queryだけがそのcacheを読み出す。**queryはLEを呼ばず、AUXイベントもCOMMIT／FORWARDも生成しない。**
+
+- `QUERY_EXPLAIN=25`: payloadは `schema:u32=1` の4 bytesのみ。通常入力role専用で、
+  GUI／native GUI／DicUT／native DicUT roleは`E_STATE`。任意の語・AUX index／event・
+  ordinal・revision・session外の指定は受け取らない。payload長4以外、schema≠1は`E_REQUEST`。
+- `EXPLAIN_REPLY=113`: 要求25への応答として**ちょうど1回**、既存の全存続session SNAPSHOTと
+  DONEより前に送る。request ID／session IDは通常どおり要求をechoする。25以外の要求や
+  非要求時に113を送ることはない（unsolicited禁止は従来どおり）。
+
+  ```text
+  schema:u32=1, revision_hi:u32, revision_lo:u32, visible:u32, count:u32,
+  preedit:text,
+  entries[count]: { type:u32, text:text, flags:text }
+  ```
+
+  - `text`は既存の `unit_count:u32` + UTF16BE code unit列（NUL終端なし）。
+  - `preedit`は当該sessionの現在preedit全文の正確なecho。
+  - `visible=0` は `revision_hi=revision_lo=0, count=0` でentriesなし。cacheが空、
+    hide済み、未観測、または内部不整合を空状態へ丸めた場合を含む。113自体は正常応答であり、
+    「解説なし」をエラーにしない。
+  - `visible=1` は focused かつ `revision(u64)!=0, count=1..16`。`revision`はadapterが0を飛ばして単調増加
+    させる世代で、FEはこの値だけを表示更新の根拠にする（予測23／112のvisibleやtextで代用しない）。
+  - `type`は観測済みの `0`(本文／注記)、`2`(題名)、`3`(例示)、`4`(括弧コメント)だけを許可する。
+    それ以外の型を含むcacheはworkerが空状態へ丸め、部分送信しない。
+  - `flags`は`text`と**同じUTF-16 unit長**で、各unitは`U+0030`('0')／`U+0031`('1')のみ。
+    '1'の連続区間が訂正注目span（例：`拝読いただきたい`）を表す。flagsを本文として解釈しない。
+  - 本文は厳密なUTF-16（NULなし、unpaired surrogateなし）。1 entry 4096 units、本文合計
+    16384 units、entries 16件、113 payload全体は`WIRE_MAX-16`以内を送信前に検査する。
+    これらは**connectorの安全上限**であり、製品仕様の上限ではない。
+
+cacheの由来と寿命（adapter、`src/host/atok_adapter.c`）:
+
+```text
+0x87100003 SetData : ni=5+n, ns=2n, ints=[ni, ns, 0x87100003, 0, n, type_0..type_{n-1}]
+                     strings[2i]=本文UTF-16, strings[2i+1]=同長flag列
+0x87100001 Show    : ni=4, ns=0, ints=[4, 0, 0x87100001, 0]
+0x87100002 hide    : ni=4, ns=0, ints=[4, 0, 0x87100002, 0]
+```
+
+- SetDataは全entryをstagingで検証してから一度に差し替える（部分適用なし）。SetDataはShowではない。
+- Showは直前のSetDataが確立したcacheだけを開く。hide／clear後のShow単独では復活しない。
+- hideは冪等で、毎回revisionを進める。focus off・IMM_COMMIT・IMM_PREEDIT_DONE・session destroyでも失効する。
+  preedit編集は製品側のclear契機が未観測のため、connectorは失効させない（推測で消さない）。
+- malformedな0x87（envelope不一致、型allowlist外、flag長不一致、'0'/'1'以外、本文不正、
+  n>16、上限超過）は**全entryを失効させ、adapterは0（unrelated）を返す**。-1にして
+  LE hostをfatal終了させない。通常入力・既存の予測／同音語／電子辞典cacheは変更しない。
+- `n=0` のSetDataは明示的な空置換として受理する（製品での観測はなく、connector側の仕様）。
+  `ns=2n`・`ni=5+n`・`type allowlist`・`flags`同長の検査はn>0と同じ厳格さで行う。
+
+FE実装契約（2026-10-28実装）:
+
+1. 25はKEY pressのDONE後、active・focused・非busy・client生存時だけ1回送る。timer／pollingで
+   連投しない。request IDは既存の相関規則を再利用する。
+2. 113は要求したrequest／sessionのreply列の先頭でだけ受理する。113欠落、`W_ERROR`、
+   DONE非0、113の重複、未知型、余剰byte、trailing dataは**解説機能だけ**を閉じる
+   （接続abortや入力停止にしない）。再送（replay）はしない。
+3. 表示前に、要求時と完了時のpreedit・caret・feedback・focused・epoch／世代を照合する。
+   不一致、DONE成功前、別session、preedit echo不一致は破棄し、直前の表示状態を勝手に変えない。
+4. `visible=0`はhide、`visible=1`はrevision比較のうえで表示更新。同一revisionの再受信はno-op。
+   `type`→見出し／本文／例示／注記のスタイル対応と、`flags`の'1'runをUTF-16 unit境界で
+   下線化する処理はFEの責務。surrogate pairを分断しない。FEがATOK markupや電子辞典targetを
+   捏造してはならない。
+5. 113のentryをCOMMIT候補・予測候補・電子辞典の本文として流用しない。workerはcacheから
+   COMMIT／FORWARDを生成せず、FEも113を根拠に文字列を確定しない。解説表示のON/OFF・遅延は
+   LEの0x87発送自体が決めるため、FEの同音語用例settingsを流用しない。
+6. 旧workerは25を`E_REQUEST`で拒否する。FEは解説だけを無効化して通常入力を継続する。
+   旧FEは25を送らないため、新workerが113をunsolicited送信することはない。
+
 ### 2026-10-24 追加: 音声の分割応答
 
 `AUDIO_CHUNK=111`は既存19／21／22の辞典取得に付随する応答で、新しい任意資源要求は公開しない。payloadは `schema:u32=1, dictionary_id:text, resource_key:u32, format:u32, total_bytes:u32, offset:u32, chunk_bytes:u32, data[chunk_bytes]`。formatは16（WAV）／17（MP3）のみ、totalは1〜4194304、chunkは1〜65536。offset0から連続し、欠落・重複・逆順・format／total変更・上限超過は拒否する。受信要求全体の音声合計は最大8MiBとする。通常frame上限1MiBと画像の既存上限は変更しない。
@@ -88,6 +161,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 17 | GET_DETAIL | 通常role専用、`schema:u32=2`（schema 1も互換受理）。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
+| 25 | QUERY_EXPLAIN | 通常role専用、`schema:u32=1` のみ。adapterが保持する校正解説cacheを読み取る。LE呼出し・AUX送信・COMMIT生成なし |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -113,6 +187,7 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 105 | DONE | error code。0=成功。reply列の終了 |
 | 107 | DETAIL_REPLY | GET_DETAILだけへの構造化した応答。下記 |
 | 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
+| 113 | EXPLAIN_REPLY | QUERY_EXPLAINだけへの構造化応答。上記schema 1 |
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや

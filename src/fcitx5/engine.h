@@ -79,6 +79,17 @@ private:
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void clearPrediction();
     void maybeQueryPrediction(const Request &);
+    // Proofreading explanation (0x87 ExplainView) is a separate optional,
+    // read-only cache query issued once after a KEY transaction. It is not
+    // gated by the homonym-detail setting: the LE's own 0x87 emission decides
+    // whether an explanation exists. Failures close only this pane.
+    void maybeQueryExplain(const Request &);
+    void explainReply(const Request &, const Reply &);
+    void failExplainClosed(const char *reason);
+    void closeExplainPane(const char *reason);
+    bool ensureExplainBridge();
+    void traceExplain(const char *event, const char *reason, uint64_t revision,
+                      size_t lines, int visible);
     // One-shot re-evaluation of the prediction lookup on the client's drain
     // boundary: a queued local key release/passthrough can busy the client
     // exactly where the final KEY's Done would issue the query.
@@ -124,6 +135,10 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
+    // A separate viewer instance/process (`--pane explain`) keeps the
+    // explanation window's generation and hide lifetime independent of the
+    // homonym/electronic-dictionary window.
+    std::unique_ptr<DetailBridge> explainBridge_;
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     std::unique_ptr<WaylandDetailAnchor> waylandDetailAnchor_;
 #endif
@@ -252,6 +267,19 @@ private:
     SnapshotData predictionExpectedSnapshot_;
     std::vector<Text> predictionCandidates_;
     uint32_t predictionCursor_=0, predictionKind_=0;
+    // One fixed explanation query per KEY press Done. Only one is in flight at
+    // any time (the client is strictly serialized); a stale or malformed reply
+    // never changes the last displayed pane.
+    bool explainDisabled_=false, explainQueryPending_=false;
+    bool explainReplySeen_=false, explainSnapshotSeen_=false, explainFault_=false;
+    bool explainDisplayed_=false;
+    uint64_t explainInputGeneration_=0, explainExpectedEpoch_=0;
+    uint64_t explainAppliedRevision_=0, explainAppliedSession_=0;
+    uint64_t explainDisplaySerial_=0, explainContextGeneration_=1;
+    uint32_t explainRequestId_=0;
+    std::string explainExpectedPreedit_;
+    SnapshotData explainExpectedSnapshot_;
+    ExplainData pendingExplain_;
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;

@@ -12,6 +12,11 @@ class AsyncClient {
 public:
     using ReplyHandler=std::function<void(const Request &, const Reply &)>;
     using FailureHandler=std::function<void(const std::string &)>;
+    // A malformed frame for an optional, cache-only query (currently the
+    // proofreading explanation reply) must close only that feature. The client
+    // discards the frame, reports the fault, and keeps reading the remainder of
+    // the transaction (SNAPSHOT/DONE) so ordinary input is never aborted.
+    using OptionalFaultHandler=std::function<void(uint32_t requestType)>;
     AsyncClient(fcitx::EventLoop &, ReplyHandler, FailureHandler, uint64_t timeout=3000000);
     ~AsyncClient();
     bool connect(const std::string &path);
@@ -23,6 +28,7 @@ public:
     // each idle boundary crossed by pump(). The owner re-checks its own state
     // and may enqueue; a hook enqueue nests a new pump without re-entry.
     void setLocalDrainHook(std::function<void()> hook);
+    void setOptionalFaultHandler(OptionalFaultHandler handler) { optionalFault_=std::move(handler); }
     void close();
     bool alive() const { return fd_>=0; }
     bool busy() const { return connecting_ || current_.has_value() || !queue_.empty(); }
@@ -46,6 +52,7 @@ private:
     int fd_=-1;
     bool connecting_=false;
     std::function<void()> localDrainHook_;
+    OptionalFaultHandler optionalFault_;
     uint32_t serial_=0, error_=0;
     std::deque<Work> queue_;
     std::optional<Request> current_;

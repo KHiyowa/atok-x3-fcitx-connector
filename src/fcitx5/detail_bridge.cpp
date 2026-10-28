@@ -472,7 +472,7 @@ struct DetailBridge::Impl {
     NavigationHandler navigationHandler;
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
-    bool start(const std::string &path) {
+    bool start(const std::string &path,const std::string &pane={}) {
         if (!safeExecutable(path)) { traceBridge("launch","unsafe"); return false; }
         int pair[2]; if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) {
             traceBridge("launch","socket_failed",errno); return false;
@@ -482,8 +482,17 @@ struct DetailBridge::Impl {
         posix_spawn_file_actions_addclose(&actions,pair[0]);
         posix_spawn_file_actions_addclose(&actions,pair[1]);
         posix_spawn_file_actions_addclosefrom_np(&actions,3);
-        char *argv[]={const_cast<char *>(path.c_str()),nullptr}; pid_t child=-1;
-        int rc=posix_spawn(&child,path.c_str(),&actions,nullptr,argv,environ);
+        // A pane name selects a separate viewer instance of the same binary
+        // (independent process, window and identity space). The default keeps
+        // the historical single-argument spawn.
+        std::vector<std::string> arguments{path};
+        if (!pane.empty()) { arguments.push_back("--pane"); arguments.push_back(pane); }
+        std::vector<char *> argv;
+        argv.reserve(arguments.size()+1);
+        for (auto &argument:arguments) argv.push_back(argument.data());
+        argv.push_back(nullptr);
+        pid_t child=-1;
+        int rc=posix_spawn(&child,path.c_str(),&actions,nullptr,argv.data(),environ);
         posix_spawn_file_actions_destroy(&actions); close(pair[1]);
         if (rc || child<=0) {
             traceBridge("launch","spawn_failed",rc);
@@ -815,6 +824,49 @@ struct DetailBridge::Impl {
             ",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (!framed.empty()) send(std::move(framed));
     }
+    void explainDisplay(uint32_t session,uint64_t cg,uint64_t gen,const std::string &heading,
+                        const std::vector<ExplainLine> &lines) {
+        if(fd<0) return;
+        if(lines.empty() || lines.size()>16) { traceBridge("frame","explain_lines"); return; }
+        const auto name=jsonString(heading.empty() ? std::string("校正解説") : heading);
+        const auto kind=jsonString(std::string("校正解説"));
+        if(name.empty() || kind.empty()) { traceBridge("frame","explain_invalid"); return; }
+        std::string body;
+        std::string list="[";
+        for(std::size_t i=0;i<lines.size();++i) {
+            const auto &line=lines[i];
+            if(line.type!=0 && line.type!=2 && line.type!=3 && line.type!=4) { traceBridge("frame","explain_type"); return; }
+            const auto text=jsonString(line.text.utf8);
+            const auto spans=jsonString(line.spans);
+            if(text.empty() || spans.empty() || line.spans.size()!=std::size_t(line.text.offsets.size()-1) ||
+               line.text.utf8.empty()) { traceBridge("frame","explain_invalid"); return; }
+            for(char c:line.spans) if(c!='0' && c!='1') { traceBridge("frame","explain_spans"); return; }
+            if(i) { list+=","; body+="\n"; }
+            list+="{\"type\":"+std::to_string(line.type)+",\"text\":"+text+",\"spans\":"+spans+"}";
+            body+=line.text.utf8;
+        }
+        list+="]";
+        const auto bodyJson=jsonString(body);
+        if(bodyJson.empty()) { traceBridge("frame","explain_invalid"); return; }
+        const auto json=std::string("{\"version\":1,\"action\":\"display\",\"token\":\"")+std::to_string(gen)+
+            "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
+            ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":0,\"dictionaryId\":\"explain\""+
+            ",\"targetKind\":\"explain\"},\"format\":\"explain\",\"kind\":"+kind+",\"heading\":"+name+
+            ",\"dictionaries\":[{\"id\":\"explain\",\"name\":"+name+
+            ",\"format\":\"explain\",\"body\":"+bodyJson+",\"lines\":"+list+"}]}";
+        auto framed=frame(json);
+        // Never truncate an explanation. An oversize frame is dropped whole so
+        // the viewer keeps its previous content.
+        if(framed.empty()) { traceBridge("frame","explain_oversize"); return; }
+        sendDisplay(std::move(framed),session,cg,gen,0,"explain",false,false);
+    }
+    void explainHide(uint32_t session,uint64_t cg,uint64_t gen) {
+        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
+            ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
+            ",\"ordinal\":0,\"dictionaryId\":\"explain\",\"targetKind\":\"explain\"}}");
+        if (framed.empty()) { traceBridge("frame","invalid"); return; }
+        sendControl(std::move(framed),session,cg,gen,0,"explain",false,true);
+    }
     void disable(const char *reason, int error=0, int flags=0) {
         traceBridge("stop",reason,error,flags);
         if (io) io->setEnabled(false);
@@ -829,7 +881,7 @@ struct DetailBridge::Impl {
 };
 DetailBridge::DetailBridge(fcitx::EventLoop &loop):impl_(std::make_unique<Impl>(loop)){}
 DetailBridge::~DetailBridge()=default;
-bool DetailBridge::start(const std::string &path) { return impl_->start(path); }
+bool DetailBridge::start(const std::string &path,const std::string &pane) { return impl_->start(path,pane); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
 void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navigationHandler=std::move(handler); }
 bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
@@ -837,6 +889,8 @@ void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v,bool span) { impl_->display(s,c,g,o,t,b,d,h,v,span); }
 void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g,bool span) { impl_->hide(s,c,g,span); }
+void DetailBridge::explainDisplay(uint32_t s,uint64_t c,uint64_t g,const std::string &heading,const std::vector<ExplainLine> &lines) { impl_->explainDisplay(s,c,g,heading,lines); }
+void DetailBridge::explainHide(uint32_t s,uint64_t c,uint64_t g) { impl_->explainHide(s,c,g); }
 void DetailBridge::stopAudio(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span) { impl_->stopAudio(s,c,g,o,id,span); }
 void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d,bool span) { impl_->next(s,c,g,o,d,span); }
 void DetailBridge::disable() { impl_->disable("requested"); }
