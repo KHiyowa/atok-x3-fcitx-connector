@@ -2,11 +2,11 @@
 
 ## 2026-10-29 解説・辞典共有viewerの最新状態
 
-- detail/explainの共有viewer改修は未commit。scopedな独立タブ、hide、generation管理を含む。navigation/audio関連テストを追加した。共有viewer改修とInputContext destroy時のUI更新抑止は別変更として扱い、前者単独のCTest件数は未確認。以前 `detail_engine_audio_navigation` にintermittent timeoutがあったため、最終成功と過去の不安定性を併記し、安定性を過剰に一般化しない。
-- 別branch `origin/report/proofreading-corrections` の `4718d67` は、InputContext destroy後のUI flushによるUAF分析を記録。親側REDで再現したとの報告がある。`clearPrediction(false)` による抑止はこの統合branchには含めず、実機での再発防止も未確認。
-- 実LE共存調査の結果は未受領。native Waylandでのshared viewer動作も未確認。製品Linuxの機能名は設定／manualに合わせて「解説ウィンドウ」とする。実際のWM window titleは未確認。
+- **2026-10-29 実LEの解説・電子辞典共存結果を受領**: 管理外 `investigation/atok-explain-dictionary-coexist-20261028-01/FINDINGS.md` によると、隔離fresh storeの実LEでHome後の解説0x87とEndの電子辞典0x8cは同一preedit上で独立cache/revisionとしてliveし、Endでは解説は消えない。ESC／focus-off／teardownではclearされる。おめ fixture の「お目」は対象spanのechoで本文なし。別positive fixture「津」では辞典本文266単位を確認。両方の本文が同時に揃う語、および統合viewerの実GUI表示は未確認。native Wayland／実デスクトップ成功や全語での挙動には一般化せず、詳細なunknownは同FINDINGS.md §6を維持する。
+- detail/explainの共有viewer改修を統合中。scopedな独立タブ、hide、generation管理を含み、navigation/audio関連テストを追加した。共有viewer改修とInputContext destroy時のUI更新抑止は別変更として扱い、前者単独のCTest件数は未確認。以前 `detail_engine_audio_navigation` にintermittent timeoutがあったため、過去の不安定性も記録する。
+- 別branch `origin/report/proofreading-corrections` の `4718d67` は、InputContext destroy後のUI flushによるUAF分析を記録。親側REDで再現したとの報告がある。クラッシュ修正はこの統合branchには含めず、実機での再発防止も未確認。
+- native Waylandでのshared viewer動作は未確認。製品Linuxの機能名は設定／manualに合わせて「解説ウィンドウ」とする。実際のWM window titleは未確認。
 - Konsole native Waylandの初回窓現象は、利用者報告では573faa4後の再起動でも再現しなかったため深追い不要。隔離KWinでの観測は実機原因の確定を意味しない。
-- 次回は作業ツリーの既存変更を維持し、対象ファイルを `docs/HANDOFF.md` と `docs/evidence/REPORT.md` に限定する。`D AGENTS.md`、`docs/.gui-trial.md.swp` 等を含む既存変更に触れず、commitしない。
 
 ## 校正・訂正候補（2026-10-28）
 
