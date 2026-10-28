@@ -52,10 +52,12 @@ QDBusMessage dispatch(const QDBusConnection &connection, const QDBusMessage &req
     return reply;
 }
 
-QDBusMessage callUpdate(const QDBusConnection &connection, const QByteArray &payload)
+QDBusMessage callUpdate(const QDBusConnection &connection, const QByteArray &payload,
+                        const QString &service=QStringLiteral("org.atokx3.DetailPlacement"),
+                        const QString &path=QStringLiteral("/Placement"))
 {
-    auto request=QDBusMessage::createMethodCall(QStringLiteral("org.atokx3.DetailPlacement"),
-                                                QStringLiteral("/Placement"),
+    auto request=QDBusMessage::createMethodCall(service,
+                                                path,
                                                 QStringLiteral("org.atokx3.DetailPlacement"),
                                                 QStringLiteral("UpdateGeometry"));
     request << QString::fromUtf8(payload);
@@ -142,6 +144,7 @@ int main(int argc, char **argv)
     const auto armed=receiver.current();
     assert(armed && *armed==QRectF(100,200,80,270));
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(2));
+
     const int armedChanges=changes;
     assert(sendUpdate(untrusted, kActiveOther));
     assert(sendUpdate(untrusted, kInactive));
@@ -162,6 +165,19 @@ int main(int argc, char **argv)
     assert(sendUpdate(bus, kActiveOther));
     assert(receiver.current()==QRectF(600,10,80,200));
     assert(receiver.currentWindowId()==std::optional<std::uint32_t>(2));
+
+    // Pane-specific receiver coexists with the legacy name and owns an
+    // independent object path/lease; clearing explain cannot clear detail.
+    PlacementBus explanation(bus, QStringLiteral("explain"));
+    assert(explanation.start());
+    assert(callUpdate(bus,kActiveOther,QStringLiteral("org.atokx3.DetailPlacement.explain"),
+                      QStringLiteral("/PlacementExplain")).type()==QDBusMessage::ReplyMessage);
+    assert(explanation.current()==QRectF(600,10,80,200));
+    assert(callUpdate(bus,kInactive,QStringLiteral("org.atokx3.DetailPlacement.explain"),
+                      QStringLiteral("/PlacementExplain")).type()==QDBusMessage::ReplyMessage);
+    assert(!explanation.current());
+    assert(receiver.current()==QRectF(600,10,80,200));
+    explanation.stop();
 
     // The same rectangle with a new anonymous window id is a new tracking
     // lifecycle: the change handler runs even though the geometry is equal,

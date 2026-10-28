@@ -1,5 +1,11 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-28 解説窓のKWin配置修正
+
+- 利用者はnative Waylandで解説の表示・消去を確認した一方、窓がカーソルに追従しないと報告。解説・辞典viewerの配置サービス名競合と解説paneがanchor対象外である点を修正。pane指定は配置受信機の起動前に適用する。
+- 隔離KWin 6.6.6で現ソースからビルドした両paneの同時起動、anchor移動への追従、解説paneのhide・終了時の独立性を検証（16項目成功）。解説paneの短時間での再起動では3回中2回、スクリプト再取得が遅れ一時的に固定位置へフォールバックした。実LE・実デスクトップでの追従は未確認。管理外証跡 `investigation/atok-explain-placement-20261028-01/FINDINGS.md`。
+- 独立Docker全CTestは修正前段のDebug 135/135、最終版のASan/UBSan/LSan 136/136成功。KWin配置OFFのviewerビルドも担当側で成功。
+
 ## 2026-10-28 校正解説のHome表示実装依頼
 
 - 解説表示変更の独立Docker検証でadapter C32／サニタイザーと全CTest ASan/UBSan/LSan 135/135が成功。実LE fresh storeの固定queryでHome後7項目、訂正span、Shift+Home非表示、設定オフ、通常COMMITを確認。解説query自体はLEを呼ばずストア差分なし。Home操作に関連する校正履歴はworker停止時に更新される観測がある。XvfbではFcitx・実LE・既存Qt viewerを通してHome後に本文が表示された。XIM focus-outは変換を取り消し窓を閉じる。preeditを保持するfocus遷移、native Wayland/KWinは未確認。詳細は管理外 `investigation/atok-explain-integration-20261028-01/REPORT.md` と `FOLLOWUP-focus-gui.md`。
@@ -7455,3 +7461,8 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - マニュアルの省入力候補窓を手掛かりに、チップとTabで開く一覧が異なる通知経路と判明。利用者が `f24d4d8` のチップ複数表示実装を取り消し、Tab／Shift+Tabの純正操作を隔離環境まで実装・検証するよう指示。履歴は保存したまま該当変更を逆適用し、Tab／ISO_Left_TabをATOKへの通常KEYとして追加した。独自候補移動・直接文字列確定は追加しない。
 - 親のTabキーmap REDはDockerで失敗を確認後、修正済みaddonで独立Debug全CTest **127/127（241秒）**。Disassemblerの隔離GUI `atok-prediction-tab-gui-20261027-01/run-tab-01` ではXvfb／GTK2 XIM／classicuiと実LEで「いつもお」→チップ→Tabで4候補・cursor0→Tab×2→Shift+Tab→Space→Enterを観測。KEY形状と画面、選択候補全文とLE正規COMMIT／entryの一致、フォーカス維持・一覧閉鎖を確認した。実LEはfresh tmpfs store・製品RO・networkなし。native Wayland、XWayland実デスクトップやキーバインド競合は未確認。
 - `46b3b72` 案内後、利用者から「行けた」「native Waylandについては特に問題もなさそう」と報告。今回のTab一覧操作について実機確認として記録する。XWaylandではフロート表示のためか推測候補が出ないとの報告もあり、利用者は制約として了承した。フロート表示との因果や他のXWaylandアプリでの再現は未確認で、原因を断定しない。
+
+### 2026-10-28 校正解説viewerのWayland配置
+
+- `investigation/atok-explain-placement-20261028-01/FINDINGS.md` の調査に基づき、explain paneの配置bus owner競合とanchor policy不参加を修正。通常detailの既存bus名・認証、矩形leaseの検証条件と複数可視window時の曖昧inactive方針は維持し、explainは専用service/path/ script DESTを使用する。explain可視化・hide・失敗時にanchorを同期する。
+- Docker（`atok-x3-fcitx5:prediction-development-20261025`、network無効、UID 1000、repo read-only、build tmpfs）でaddon・detail viewerおよびbus／script／anchor policy 3テストをビルド、3/3 PASS。`check-fcitx5.sh`の全体実行は追加IIIMF header `iml/SunIM.h` がなくbuild target `test_prediction_adapter` で停止した。実KWin／実GUIでの解説追従は未確認。detail/explain同時表示の重なりとpanel複数時の追従は未解決・保証外。

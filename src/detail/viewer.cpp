@@ -513,6 +513,10 @@ public:
         if(firstShowTimer_) firstShowTimer_->setInterval(firstShowTimeoutMs_);
     }
     void testNotifyFirstShowPlacement() { refreshAndReleaseFirstShow(); }
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+    void testStartPlacementReceiver() { startPlacementReceiver(); }
+    bool testPlacementReceiverStarted() const { return placementBus_ && placementBus_->started(); }
+#endif
 #endif
     // The external opener handles validated user-clicked http/https anchors.
     // The navigation handler receives a structured `navigate` request when the
@@ -521,9 +525,11 @@ public:
     using NavigationHandler = std::function<bool(const QJsonObject &)>;
     explicit Viewer(std::function<bool(const QUrl &)> externalOpener = {},
                     NavigationHandler navigationHandler = {},
-                    QString audioExecutable = QStringLiteral("/usr/bin/ffplay"))
+                    QString audioExecutable = QStringLiteral("/usr/bin/ffplay"),
+                    QString pane = QString())
         : audioPlayer_(std::move(audioExecutable)), externalOpener_(std::move(externalOpener)),
           navigationHandler_(std::move(navigationHandler)) {
+        placementPane_=std::move(pane);
         if (!externalOpener_) externalOpener_=[](const QUrl &url) { return QDesktopServices::openUrl(url); };
         traceEnabled_=atok::diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"),nullptr).detail;
         setWindowTitle(QStringLiteral("ATOK 同音語用例"));
@@ -592,6 +598,7 @@ public:
     // harnesses inject their own handler (or none), keeping the navigation
     // feature optional and fail-graceful.
     void setNavigationHandler(NavigationHandler handler) { navigationHandler_=std::move(handler); }
+    void setPlacementPane(QString pane) { placementPane_=std::move(pane); }
     void stopAudio() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; }
     void hide() {
         cancelFirstShow();
@@ -1280,7 +1287,7 @@ private:
     }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     void startPlacementReceiver() {
-        auto bus=std::make_unique<atok::detail::PlacementBus>(this);
+        auto bus=std::make_unique<atok::detail::PlacementBus>(placementPane_,this);
         bus->setChangeHandler([this]{ updateAdjacentPlacement(); });
         bus->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
         QString error;
@@ -1291,7 +1298,7 @@ private:
         }
         placementBus_=std::move(bus);
         if (backend_==Backend::Layer && qGuiApp->platformName().contains(QStringLiteral("wayland"))) {
-            placementScript_=std::make_unique<atok::detail::PlacementScript>(this);
+            placementScript_=std::make_unique<atok::detail::PlacementScript>(placementPane_,this);
             placementScript_->start();
         }
     }
@@ -1540,6 +1547,7 @@ private:
     bool traceEnabled_=false;
     bool layerProtocol_=false;
     bool layerShell_=false;
+    QString placementPane_;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     std::unique_ptr<atok::detail::PlacementBus> placementBus_;
     std::unique_ptr<atok::detail::PlacementScript> placementScript_;
@@ -1560,10 +1568,10 @@ int main(int argc,char **argv) {
     // Closing the detail window only hides it; stdin EOF remains the single
     // normal shutdown path for the helper.
     app.setQuitOnLastWindowClosed(false);
-    Viewer viewer;
     QString pane;
     for(int i=1;i+1<argc;++i) if(std::string(argv[i])=="--pane") pane=QString::fromLocal8Bit(argv[i+1]);
     if(!pane.isEmpty() && pane!=QStringLiteral("explain")) return 2;
+    Viewer viewer({}, {}, QStringLiteral("/usr/bin/ffplay"), pane);
     if(pane==QStringLiteral("explain")) viewer.setWindowTitle(QStringLiteral("ATOK 校正解説"));
     // The helper shares one duplex socket with the engine (dup2 onto stdin).
     // Navigation requests travel back on that same fd; the process stdout is

@@ -747,6 +747,7 @@ DetailAnchorRequest Engine::detailAnchorRequest() {
     auto &state = request.state;
     state.placementEnabled = true;
     state.detailDisplayed = detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
+    state.explainDisplayed = explainDisplayed_ && explainBridge_ && explainBridge_->enabled();
     state.active = active_ && !failed_ && !resetChecking_;
     state.focused = ic->hasFocus();
     state.snapshotValid = latestSnapshotValid_;
@@ -1323,6 +1324,7 @@ void Engine::closeExplainPane(const char *reason) {
     if (explainBridge_ && explainBridge_->enabled())
         explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
     explainDisplayed_=false;
+    syncDetailAnchor();
     traceExplain("hide",reason,0,0,0);
 }
 void Engine::failExplainClosed(const char *reason) {
@@ -1415,6 +1417,7 @@ void Engine::explainReply(const Request &q,const Reply &r) {
             if (explainBridge_ && explainBridge_->enabled())
                 explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
             explainDisplayed_=false; explainAppliedRevision_=0; explainAppliedSession_=session_;
+            syncDetailAnchor();
             traceExplain("apply","hidden",0,0,0);
             pendingExplain_=ExplainData{};
             return;
@@ -1430,6 +1433,7 @@ void Engine::explainReply(const Request &q,const Reply &r) {
             if(line.type==2) { heading=line.text.utf8; break; }
         explainBridge_->explainDisplay(session_,explainContextGeneration_,generation,heading,pendingExplain_.lines);
         explainDisplayed_=true;
+        syncDetailAnchor();
         explainAppliedRevision_=pendingExplain_.revision;
         explainAppliedSession_=session_;
         traceExplain("apply","visible",pendingExplain_.revision,pendingExplain_.lines.size(),1);

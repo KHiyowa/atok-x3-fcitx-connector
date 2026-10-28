@@ -54,6 +54,18 @@ int main(int argc,char **argv){
     { atok::detail::PlacementScript disabled(bus); if(disabled.start()) return 10; }
     qunsetenv("ATOK_DETAIL_KWIN_AUTOSTART");
     {
+        atok::detail::PlacementScript explanation(bus,QStringLiteral("explain"));
+        if(!explanation.start() || !pump([&]{return script.ran;})) return 26;
+        QFile f(api.scriptPath);
+        if(!f.open(QIODevice::ReadOnly)) return 27;
+        const auto source=f.readAll();
+        if(!source.contains("org.atokx3.DetailPlacement.explain") ||
+           !source.contains("/PlacementExplain")) return 28;
+        explanation.stop();
+        if(!pump([&]{return api.loaded.isEmpty();})) return 29;
+        script.ran=false;
+    }
+    {
         atok::detail::PlacementScript manager(bus);
         if(!manager.start() || !pump([&]{return script.ran;})) return 5;
         if(api.loaded.isEmpty() || api.scriptPath.isEmpty()) return 6;

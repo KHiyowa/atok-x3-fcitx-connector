@@ -30,9 +30,11 @@ public:
     using ChangeHandler = std::function<void()>;
 
     explicit PlacementBus(QObject *parent=nullptr);
+    explicit PlacementBus(QString pane, QObject *parent=nullptr);
     // The explicit connection is for private-bus tests and does not bypass any
     // authentication: the same owner/UID checks are always applied.
     explicit PlacementBus(const QDBusConnection &connection, QObject *parent=nullptr);
+    PlacementBus(const QDBusConnection &connection, QString pane, QObject *parent=nullptr);
     ~PlacementBus() override;
 
     bool start(QString *error=nullptr);
@@ -69,6 +71,8 @@ private:
     void notifyIfChanged();
 
     QDBusConnection bus_;
+    QString serviceName_;
+    QString objectPath_;
     QDBusServiceWatcher *watcher_=nullptr;
     QTimer *timer_=nullptr;
     GeometryLease lease_;

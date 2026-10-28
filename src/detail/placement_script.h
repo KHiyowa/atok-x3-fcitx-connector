@@ -16,7 +16,9 @@ class PlacementScript final : public QObject {
     Q_OBJECT
 public:
     explicit PlacementScript(QObject *parent=nullptr);
+    explicit PlacementScript(QString pane, QObject *parent=nullptr);
     explicit PlacementScript(const QDBusConnection &bus, QObject *parent=nullptr);
+    PlacementScript(const QDBusConnection &bus, QString pane, QObject *parent=nullptr);
     ~PlacementScript() override;
     bool start();
     void stop();
@@ -34,6 +36,7 @@ private:
     void unload();
     QString scriptObject(int id) const;
     QDBusConnection bus_;
+    QString pane_;
     QDBusServiceWatcher *serviceWatcher_=nullptr;
     QTimer *retryTimer_=nullptr, *renewTimer_=nullptr;
     QTemporaryFile *scriptFile_=nullptr;

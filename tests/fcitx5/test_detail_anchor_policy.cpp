@@ -19,6 +19,12 @@ int main() {
     eligible.frontend="wayland";
     eligible.ui="classicui";
     check(atok::useDetailAnchor(eligible), "hidden native v1 detail needs anchor");
+    auto explanation=eligible;
+    explanation.detailDisplayed=false;
+    explanation.explainDisplayed=true;
+    check(atok::useDetailAnchor(explanation), "visible explanation also needs native anchor");
+    explanation.panelEmpty=false;
+    check(!atok::useDetailAnchor(explanation), "explanation must not override occupied panel");
     for (auto member : {&atok::DetailAnchorState::placementEnabled,
                         &atok::DetailAnchorState::detailDisplayed,
                         &atok::DetailAnchorState::active,

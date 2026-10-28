@@ -109,6 +109,18 @@ image内の `kwin_wayland` のfile capabilityはbuild時に除去する。ホス
 - KWin Plasma/6.6の内部 `InputMethod::cursorRectangle()` は存在するが、`VirtualKeyboardDBus` の公開propertyにも `WorkspaceWrapper` のscript APIにも公開されていない。`workspace.cursorPos` はマウスポインタであって文字入力のカーソルではない。
 - 非表示になった最後の候補窓矩形を無期限に再利用すると、入力先の移動・変更後に誤配置する。既存leaseの期限・曖昧時の拒否を緩める解決策は採らない。
 
+## 2026-10-28 校正解説paneの配置
+
+`--pane explain` は通常detailとは別の `org.atokx3.DetailPlacement.explain`
+service/object path と専用KWin script DESTを使う。通常detailの既存service名は維持する。
+解説表示中もWayland anchor policyの対象になるが、従来のfocus・classicui・空panel・
+接続一意性・snapshot非表示条件は変えない。表示／非表示／失焦後にanchorを同期する。
+
+lease schema、同一UID/KWin owner確認、鮮度期限、および複数可視input-method窓を曖昧として
+inactiveにする安全方針は変更しない。このため両pane同時表示や候補panelとの重複位置が
+発生しないことは保証しない。Dockerのbus/build回帰はnative Wayland/KWin実機での配置成功を
+証明しない。実機入力経路での確認は利用者の手動試験が必要。
+
 今後は入力経路別に有効な座標またはcompositorによる入力カーソル基準のpopup配置経路を確認する必要がある。全Wayland方式で不可能と結論したわけではないが、現在の候補矩形通知だけでは解決しない。ホストのFcitx／KWin設定や既存UIの表示状態を変更する回避策は実施していない。
 
 確認した公開ソース（2026-10-24）:

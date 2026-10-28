@@ -17,12 +17,24 @@ constexpr int kBusTimeoutMs=500;
 } // namespace
 
 PlacementBus::PlacementBus(QObject *parent)
-    : PlacementBus(QDBusConnection::sessionBus(), parent)
+    : PlacementBus(QDBusConnection::sessionBus(), QString(), parent)
+{
+}
+
+PlacementBus::PlacementBus(QString pane, QObject *parent)
+    : PlacementBus(QDBusConnection::sessionBus(), std::move(pane), parent)
 {
 }
 
 PlacementBus::PlacementBus(const QDBusConnection &connection, QObject *parent)
-    : QObject(parent), bus_(connection)
+    : PlacementBus(connection, QString(), parent)
+{
+}
+
+PlacementBus::PlacementBus(const QDBusConnection &connection, QString pane, QObject *parent)
+    : QObject(parent), bus_(connection),
+      serviceName_(pane == QStringLiteral("explain") ? QStringLiteral("org.atokx3.DetailPlacement.explain") : QString::fromLatin1(kService)),
+      objectPath_(pane == QStringLiteral("explain") ? QStringLiteral("/PlacementExplain") : QString::fromLatin1(kPath))
 {
 }
 
@@ -53,7 +65,7 @@ bool PlacementBus::start(QString *error)
     // is a conflict. Qt returns true for RequestName(ALREADY_OWNER), so an
     // explicit ownership check is required before any cleanup path may call
     // unregisterService().
-    if (!queryNameOwner(QString::fromLatin1(kService)).isEmpty()) {
+    if (!queryNameOwner(serviceName_).isEmpty()) {
         delete watcher_;
         watcher_=nullptr;
         if (error) *error=QStringLiteral("placement service name already owned");
@@ -64,16 +76,16 @@ bool PlacementBus::start(QString *error)
     // convenience registerService uses DontQueueService/DontAllowReplacement;
     // the explicit ownership check above additionally covers ALREADY_OWNER on
     // this very connection.
-    if (!bus_.registerService(QString::fromLatin1(kService))) {
+    if (!bus_.registerService(serviceName_)) {
         delete watcher_;
         watcher_=nullptr;
         if (error) *error=QStringLiteral("placement service name unavailable");
         return false;
     }
     serviceRegistered_=true;
-    if (!bus_.registerObject(QString::fromLatin1(kPath), this,
+    if (!bus_.registerObject(objectPath_, this,
                              QDBusConnection::ExportScriptableSlots)) {
-        bus_.unregisterService(QString::fromLatin1(kService));
+        bus_.unregisterService(serviceName_);
         serviceRegistered_=false;
         delete watcher_;
         watcher_=nullptr;
@@ -103,11 +115,11 @@ void PlacementBus::stop()
         watcher_=nullptr;
     }
     if (objectRegistered_) {
-        bus_.unregisterObject(QString::fromLatin1(kPath), QDBusConnection::UnregisterNode);
+        bus_.unregisterObject(objectPath_, QDBusConnection::UnregisterNode);
         objectRegistered_=false;
     }
     if (serviceRegistered_) {
-        bus_.unregisterService(QString::fromLatin1(kService));
+        bus_.unregisterService(serviceName_);
         serviceRegistered_=false;
     }
     lease_.clear();

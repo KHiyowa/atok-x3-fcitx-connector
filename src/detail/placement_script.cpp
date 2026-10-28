@@ -20,8 +20,10 @@ constexpr auto scriptInterface="org.kde.kwin.Script";
 constexpr int timeoutMs=2500;
 constexpr int renewMs=100000; // Manual probe retains its independent 120s deadline.
 }
-PlacementScript::PlacementScript(QObject *p) : PlacementScript(QDBusConnection::sessionBus(),p) {}
-PlacementScript::PlacementScript(const QDBusConnection &b,QObject *p) : QObject(p),bus_(b) {
+PlacementScript::PlacementScript(QObject *p) : PlacementScript(QDBusConnection::sessionBus(),QString(),p) {}
+PlacementScript::PlacementScript(QString pane,QObject *p) : PlacementScript(QDBusConnection::sessionBus(),std::move(pane),p) {}
+PlacementScript::PlacementScript(const QDBusConnection &b,QObject *p) : PlacementScript(b,QString(),p) {}
+PlacementScript::PlacementScript(const QDBusConnection &b,QString pane,QObject *p) : QObject(p),bus_(b),pane_(std::move(pane)) {
     retryTimer_=new QTimer(this); retryTimer_->setSingleShot(true);
     connect(retryTimer_,&QTimer::timeout,this,&PlacementScript::retry);
     renewTimer_=new QTimer(this); renewTimer_->setSingleShot(true);
@@ -102,8 +104,13 @@ void PlacementScript::loadVerified(){
     if(!enabled_ || owner_.isEmpty()) return;
     QFile source(QStringLiteral(":/kwin/kwin_detail_placement.js"));
     if(!source.open(QIODevice::ReadOnly)) { retryTimer_->start(30000); return; }
+    QByteArray script=source.readAll();
+    if (pane_==QStringLiteral("explain"))
+        script.replace("var DEST = 'org.atokx3.DetailPlacement';",
+                       "var DEST = 'org.atokx3.DetailPlacement.explain';")
+              .replace("var PATH = '/Placement';", "var PATH = '/PlacementExplain';");
     auto *tmp=new QTemporaryFile(QDir::tempPath()+QStringLiteral("/atok-detail-XXXXXX.js"),this);
-    tmp->setAutoRemove(true); if(!tmp->open() || !tmp->setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || tmp->write(source.readAll())<0 || !tmp->flush()) { delete tmp; retryTimer_->start(30000); return; }
+    tmp->setAutoRemove(true); if(!tmp->open() || !tmp->setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || tmp->write(script)<0 || !tmp->flush()) { delete tmp; retryTimer_->start(30000); return; }
     scriptFile_=tmp; plugin_=QStringLiteral("org.atokx3.detail.")+QUuid::createUuid().toString(QUuid::WithoutBraces);
     auto check=QDBusMessage::createMethodCall(owner_,QString::fromLatin1(scriptingPath),QString::fromLatin1(scriptingInterface),QStringLiteral("isScriptLoaded"));
     check.setArguments({plugin_}); const auto e=epoch_; const auto o=owner_;

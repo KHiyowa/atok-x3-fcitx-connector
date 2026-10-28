@@ -10,6 +10,7 @@ namespace atok {
 struct DetailAnchorState {
     bool placementEnabled = false;
     bool detailDisplayed = false;
+    bool explainDisplayed = false;
     bool active = false;
     bool focused = false;
     bool snapshotValid = false;
@@ -24,7 +25,7 @@ struct DetailAnchorState {
 };
 
 inline bool useDetailAnchor(const DetailAnchorState &state) {
-    return state.placementEnabled && state.detailDisplayed && state.active &&
+    return state.placementEnabled && (state.detailDisplayed || state.explainDisplayed) && state.active &&
            state.focused && state.snapshotValid && state.snapshotFocused &&
            !state.snapshotVisible && state.connectionMatches && state.panelEmpty &&
            !state.clientSidePanel && !state.customPanel &&
