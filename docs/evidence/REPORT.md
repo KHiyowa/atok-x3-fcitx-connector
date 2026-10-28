@@ -1,5 +1,12 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-28 fcitx5 SIGSEGV（InputContext use-after-free）
+
+- 2026-10-28夜のSIGSEGV 4件（PID 7304／9264／10532／1960）は同一backtraceで、すべて`lifecycle destroy tracked=1 frontend=wayland`の直後に発生した。fcitx5 5.1.19の`InputContext::frontendName()`が、解放後に再利用されたInputContextのvtableを呼んで落ちている。
+- 原因はfcitx5 coreや`libxim.so`ではなく、ATOK addonの`Engine::destroyContext()`が`clearPrediction()`経由で破棄中InputContextに`updateUserInterface(InputPanel)`を予約すること。coreの`expire`は`ReservedFirst`、addonのdestroy watcherは`PreInputMethod`なので、expire後に期限切れポインタが再登録され、遅延UI flushが参照する。
+- `libxim.so`は`InputContextFlushUI`の最初のwatcherとして全InputContextの`frontendName()`を呼ぶため、backtrace上だけlibximが原因に見える。死んだcontextのfrontendは`wayland`でXIM固有ではない。最新commit `f9b0e59`はdocs追加のみで無関係。クラッシュbuildは`573faa4`。
+- 同種の誤りは2026-10-05の`destroyContext()`の`clearPanel()`にもあり、当時の証跡と同じbacktrace。修正は開発環境で行い、destroy中にUI更新を予約しないRED試験と隔離GUI検証を追加する。詳細は `docs/evidence/fcitx5-crash-2026-10-28/README.md`。
+
 ## 2026-10-28 解説窓のKWin配置修正
 
 - 利用者はnative Waylandで解説の表示・消去を確認した一方、窓がカーソルに追従しないと報告。解説・辞典viewerの配置サービス名競合と解説paneがanchor対象外である点を修正。pane指定は配置受信機の起動前に適用する。
