@@ -90,6 +90,10 @@ static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
 static int helperCapture()
 {
     if (std::getenv("ATOK_TEST_DETAIL_CRASH")) return 0;
+    if (const char *marker=std::getenv("ATOK_TEST_DETAIL_STARTS")) {
+        int starts=open(marker,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
+        if(starts>=0) { (void)write(starts,"S",1); close(starts); }
+    }
     int fd = open(std::getenv("ATOK_TEST_DETAIL_CAPTURE"), O_WRONLY|O_APPEND|O_CLOEXEC);
     if (fd < 0) return 2;
     char data[4096];
@@ -136,7 +140,7 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
-    const bool explainFixture=mode=="--explain" || mode=="--explain-stale";
+    const bool explainFixture=mode=="--explain" || mode=="--explain-stale" || mode=="--explain-dictionaries";
     const bool explainUnsupported=mode=="--explain-unsupported";
     const bool explainStale=mode=="--explain-stale";
     const bool cursorDiagnostics=mode=="--cursor-diagnostics" || mode=="--cursor-diagnostics-off";
@@ -180,7 +184,7 @@ int main(int argc, char **argv)
     const bool navigationMode = navigationStale || mode=="--navigation" || mode=="--audio-navigation";
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
-    const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
+    const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || mode=="--explain-dictionaries" || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
         std::string(argv[1])=="--end-hidden-dictionaries"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
@@ -433,6 +437,9 @@ int main(int argc, char **argv)
         }, lifetime ? 20u : (audioFixture || hiddenEndFixture) ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
+        const std::string helperStarts=mock.directory+"/helper-starts";
+        int startFile=open(helperStarts.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
+        check(startFile>=0,"helper start marker"); close(startFile);
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
         char executable[4096];
@@ -448,6 +455,7 @@ int main(int argc, char **argv)
         std::filesystem::create_directory(configHome);
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
+        setenv("ATOK_TEST_DETAIL_STARTS",helperStarts.c_str(),1);
         if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
         const std::string cursorLog=mock.directory+"/cursor.log";
@@ -545,10 +553,12 @@ int main(int argc, char **argv)
                             // issued, so the retention observation must cover
                             // it before expecting the newer transaction.
                             if(now-ready<1800000) {
-                                check(bytes.find("hide",retainedFrames.size())==std::string::npos,
+                                check(bytes.find("\"action\":\"hide\",\"scope\":\"detail\"",retainedFrames.size())==std::string::npos,
                                     "candidate navigation/empty detail must preserve displayed window");
                              } else if(stage==3) {
-                                check(bytes==retainedFrames,"empty detail must not replace or hide retained body");
+                                check(bytes.find("\"action\":\"hide\",\"scope\":\"detail\"",retainedFrames.size())==std::string::npos &&
+                                      bytes.find("detail-replacement",retainedFrames.size())==std::string::npos,
+                                      "empty detail must not replace or hide retained detail scope");
                                 fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_c));
                                 engine.keyEvent(entry,next);check(next.accepted(),"candidate with new detail accepted");
                                 stage=4;ready=now;
@@ -753,8 +763,8 @@ int main(int argc, char **argv)
                                         bytes.find("\"dictionaryId\":\"electronic:1\"",stopped)!=std::string::npos,
                                         "resolved navigation audio must receive its own stop identity");
                                 }
-                                if(bytes.rfind("hide")==std::string::npos || lastBody==std::string::npos ||
-                                   bytes.rfind("hide")<=lastBody) {
+                                const auto detailHide=bytes.rfind("\"action\":\"hide\",\"scope\":\"detail\"");
+                                if(detailHide==std::string::npos || lastBody==std::string::npos || detailHide<=lastBody) {
                                     check(now-ready<3000000,"commit did not hide detail window");
                                     event->setTime(now+10000);event->setOneShot();return true;
                                 }
@@ -807,23 +817,31 @@ int main(int argc, char **argv)
             unsetenv("ATOK_FCITX_TRACE_DETAIL");
             unlink(cursorLog.c_str());
         }
-        unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
+        unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_STARTS"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_TEST_DETAIL_NAVIGATION");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait();
-        if(mode=="--explain") {
+        if(mode=="--explain" || mode=="--explain-dictionaries") {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             check(frames.find("\"targetKind\":\"explain\"")!=std::string::npos &&
+                  frames.find("\"scope\":\"explain\"")!=std::string::npos &&
                   frames.find("\"format\":\"explain\"")!=std::string::npos &&
                   frames.find("\"spans\":\"01\"")!=std::string::npos,
-                  "correlated explanation query reaches independent viewer pane with UTF-16 spans");
+                  "correlated explanation query reaches independent viewer scope with UTF-16 spans");
+            if(mode=="--explain-dictionaries") {
+                check(frames.find("\"scope\":\"detail\"")!=std::string::npos,
+                      "detail and explanation frames share the helper transport");
+                std::ifstream starts(helperStarts,std::ios::binary);
+                const std::string count((std::istreambuf_iterator<char>(starts)),{});
+                check(count=="S","detail and explanation must start exactly one helper process");
+            }
         } else if(explainUnsupported || explainStale) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
-            check(frames.find("\"targetKind\":\"explain\"")==std::string::npos,
+            check(frames.find("\"format\":\"explain\"")==std::string::npos,
                   "unsupported or stale explanation reply must not open the pane");
         }
         unlink(capture.c_str());

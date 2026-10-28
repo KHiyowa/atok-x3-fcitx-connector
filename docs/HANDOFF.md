@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-29 解説・辞典共有viewerの最新状態
+
+- detail/explainの共有viewer改修は未commit。scopedな独立タブ、hide、generation管理を含む。navigation/audio関連テストを追加し、直近クラッシュ修正込みの独立Docker ASan／UBSan／LSan全CTest **137/137 PASS**。以前 `detail_engine_audio_navigation` にintermittent timeoutがあったため、最終成功と過去の不安定性を併記し、安定性を過剰に一般化しない。
+- 別branch `origin/report/proofreading-corrections` の `4718d67` は、InputContext destroy後のUI flushによるUAF分析を記録。親側REDで再現し、`clearPrediction(false)` の修正を確認したが、実機での再発防止は未確認。
+- 実LE共存調査の結果は未受領。native Waylandでのshared viewer動作も未確認。製品Linuxの機能名は設定／manualに合わせて「解説ウィンドウ」とする。実際のWM window titleは未確認。
+- Konsole native Waylandの初回窓現象は、利用者報告では573faa4後の再起動でも再現しなかったため深追い不要。隔離KWinでの観測は実機原因の確定を意味しない。
+- 次回は作業ツリーの既存変更を維持し、対象ファイルを `docs/HANDOFF.md` と `docs/evidence/REPORT.md` に限定する。`D AGENTS.md`、`docs/.gui-trial.md.swp` 等を含む既存変更に触れず、commitしない。
+
 ## 校正・訂正候補（2026-10-28）
 
 - **解説表示の隔離検証**: 0x87をadapter cacheに保持し、通常role専用の固定読取25→113で既存Qt補助viewerの独立paneへ渡す変更を検証中。Home固定の横取りやLEへの再操作はしない。独立Docker ASan/UBSan/LSan全CTest 135/135、C32 adapter試験成功。実LE fresh storeでHome後の7項目・flags・Shift+Home消去・設定オフを確認し、XvfbでFcitx＋実LE＋viewerを通す本文表示も確認した。XIM focus-outは変換を取り消し窓を閉じる；preeditを保持するfocus遷移とnative Wayland/KWinは未確認。管理外証跡 `investigation/atok-explain-integration-20261028-01/REPORT.md`、`FOLLOWUP-focus-gui.md`。Home以外へのキー再割当は静的に可能な設計だが動的に未確認。

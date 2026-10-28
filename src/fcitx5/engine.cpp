@@ -625,7 +625,7 @@ Engine::~Engine() {
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     waylandDetailAnchor_.reset();
 #endif
-    clearDetailFetch(); explainBridge_.reset(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
+    clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
 }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
@@ -747,7 +747,7 @@ DetailAnchorRequest Engine::detailAnchorRequest() {
     auto &state = request.state;
     state.placementEnabled = true;
     state.detailDisplayed = detailDisplayed_ && detailBridge_ && detailBridge_->enabled();
-    state.explainDisplayed = explainDisplayed_ && explainBridge_ && explainBridge_->enabled();
+    state.explainDisplayed = explainDisplayed_ && detailBridge_ && detailBridge_->enabled();
     state.active = active_ && !failed_ && !resetChecking_;
     state.focused = ic->hasFocus();
     state.snapshotValid = latestSnapshotValid_;
@@ -886,11 +886,14 @@ void Engine::syncDetailFeature() {
             // bridge performs a non-blocking fd close and a bounded detached
             // reap, so disabling the option never blocks the Fcitx loop.
             hideDetail(DetailReason::FeatureOff);
-            detailBridge_.reset();
+            if (!explainDisplayed_ && !explainQueryPending_) detailBridge_.reset();
         }
         return;
     }
-    if (detailBridge_ && detailBridge_->enabled()) return;
+    ensureDetailBridge();
+}
+bool Engine::ensureDetailBridge() {
+    if (detailBridge_ && detailBridge_->enabled()) return true;
     detailBridge_.reset();
     auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
     const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
@@ -899,11 +902,12 @@ void Engine::syncDetailFeature() {
         // optional detail window; normal input remains untouched.
         traceDetail("helper",DetailReason::HelperUnavailable);
         FCITX_WARN() << "ATOK installed detail viewer unavailable or unsafe; detail view disabled";
-        return;
+        return false;
     }
     detailBridge_=std::move(bridge);
     detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
     traceDetail("helper",DetailReason::HelperStarted);
+    return true;
 }
 void Engine::refreshDetailSettings() {
     traceSettings("refresh", "none", 0);
@@ -1263,14 +1267,14 @@ void Engine::showCandidates(const SnapshotData &state) {
         }, context_, detailMode_!=DetailMode::Disabled));
     syncDetailAnchor();
 }
-void Engine::clearPrediction() {
+void Engine::clearPrediction(bool updateUI) {
     ++predictionGeneration_; if (!predictionGeneration_) ++predictionGeneration_;
     predictionVisible_=false; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
     predictionSnapshot_=SnapshotData{};
     predictionExpectedSnapshot_=SnapshotData{}; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0; predictionPoisoned_=false;
     predictionLookupPending_=false; // Any pending one-shot belonged to this state.
-    if (auto *ic=context_.get(); ic && !candidatesVisible_) {
+    if (updateUI) if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
@@ -1308,21 +1312,9 @@ void Engine::traceExplain(const char *event,const char *reason,uint64_t revision
         event,reason,(unsigned long long)revision,lines,visible);
     std::fflush(stderr);
 }
-bool Engine::ensureExplainBridge() {
-    if (explainBridge_ && explainBridge_->enabled()) return true;
-    explainBridge_.reset();
-    auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
-    const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
-    if (!bridge->start(path,"explain")) {
-        traceExplain("helper","unavailable",0,0,0);
-        return false;
-    }
-    explainBridge_=std::move(bridge);
-    return true;
-}
 void Engine::closeExplainPane(const char *reason) {
-    if (explainBridge_ && explainBridge_->enabled())
-        explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
+    if (detailBridge_ && detailBridge_->enabled())
+        detailBridge_->explainHide(session_,detailContextGeneration_,++explainDisplaySerial_);
     explainDisplayed_=false;
     syncDetailAnchor();
     traceExplain("hide",reason,0,0,0);
@@ -1414,8 +1406,8 @@ void Engine::explainReply(const Request &q,const Reply &r) {
         }
         explainReplySeen_=explainSnapshotSeen_=false;
         if (!pendingExplain_.visible) {
-            if (explainBridge_ && explainBridge_->enabled())
-                explainBridge_->explainHide(session_,explainContextGeneration_,++explainDisplaySerial_);
+            if (detailBridge_ && detailBridge_->enabled())
+                detailBridge_->explainHide(session_,detailContextGeneration_,++explainDisplaySerial_);
             explainDisplayed_=false; explainAppliedRevision_=0; explainAppliedSession_=session_;
             syncDetailAnchor();
             traceExplain("apply","hidden",0,0,0);
@@ -1426,12 +1418,12 @@ void Engine::explainReply(const Request &q,const Reply &r) {
             pendingExplain_=ExplainData{};
             return;
         }
-        if (!ensureExplainBridge()) { failExplainClosed("helper"); return; }
+        if (!ensureDetailBridge()) { traceExplain("helper","unavailable",0,0,0); failExplainClosed("helper"); return; }
         const auto generation=++explainDisplaySerial_;
         std::string heading="校正解説";
         for(const auto &line:pendingExplain_.lines)
             if(line.type==2) { heading=line.text.utf8; break; }
-        explainBridge_->explainDisplay(session_,explainContextGeneration_,generation,heading,pendingExplain_.lines);
+        detailBridge_->explainDisplay(session_,detailContextGeneration_,generation,heading,pendingExplain_.lines);
         explainDisplayed_=true;
         syncDetailAnchor();
         explainAppliedRevision_=pendingExplain_.revision;
@@ -1715,7 +1707,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); ++explainContextGeneration_; hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
+    clearPrediction(false); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();

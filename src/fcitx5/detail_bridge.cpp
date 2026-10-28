@@ -757,7 +757,7 @@ struct DetailBridge::Impl {
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,const std::string &body) {
         auto t=jsonString(title), b=jsonString(body);
         if (t.empty()||b.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
-        std::string json="{\"version\":1,\"action\":\"display\",\"token\":\""+std::to_string(gen)+"\",\"identity\":{\"session\":"+
+        std::string json="{\"version\":1,\"action\":\"display\",\"scope\":\"detail\",\"token\":\""+std::to_string(gen)+"\",\"identity\":{\"session\":"+
             std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+
             std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":\"homonym\"},\"format\":\"plain\",\"kind\":\"同音語情報\""+
             ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語情報\",\"body\":"+b+"}]}";
@@ -792,7 +792,7 @@ struct DetailBridge::Impl {
              list+="{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+text+",\"resources\":"+resources+"}";
         }
         list+="]";
-        return std::string("{\"version\":1,\"action\":\"display\",\"token\":\"")+std::to_string(gen)+
+        return std::string("{\"version\":1,\"action\":\"display\",\"scope\":\"detail\",\"token\":\"")+std::to_string(gen)+
             "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
             ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
              ",\"dictionaryId\":"+(includeHomonym?"\"homonym\"":jsonString(entries.front().id.utf8))+
@@ -806,7 +806,7 @@ struct DetailBridge::Impl {
         else { traceBridge("frame","invalid"); disable("frame_invalid"); }
     }
     void hide(uint32_t session,uint64_t cg,uint64_t gen,bool currentSpan=false) {
-        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
+        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"scope\":\"detail\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
             ",\"ordinal\":0,\"dictionaryId\":\"homonym\""+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (framed.empty()) { traceBridge("frame","invalid"); return; }
@@ -848,7 +848,7 @@ struct DetailBridge::Impl {
         list+="]";
         const auto bodyJson=jsonString(body);
         if(bodyJson.empty()) { traceBridge("frame","explain_invalid"); return; }
-        const auto json=std::string("{\"version\":1,\"action\":\"display\",\"token\":\"")+std::to_string(gen)+
+        const auto json=std::string("{\"version\":1,\"action\":\"display\",\"scope\":\"explain\",\"token\":\"")+std::to_string(gen)+
             "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
             ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":0,\"dictionaryId\":\"explain\""+
             ",\"targetKind\":\"explain\"},\"format\":\"explain\",\"kind\":"+kind+",\"heading\":"+name+
@@ -861,7 +861,7 @@ struct DetailBridge::Impl {
         sendDisplay(std::move(framed),session,cg,gen,0,"explain",false,false);
     }
     void explainHide(uint32_t session,uint64_t cg,uint64_t gen) {
-        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"identity\":{\"session\":"+std::to_string(session)+
+        auto framed=frame("{\"version\":1,\"action\":\"hide\",\"scope\":\"explain\",\"identity\":{\"session\":"+std::to_string(session)+
             ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
             ",\"ordinal\":0,\"dictionaryId\":\"explain\",\"targetKind\":\"explain\"}}");
         if (framed.empty()) { traceBridge("frame","invalid"); return; }
