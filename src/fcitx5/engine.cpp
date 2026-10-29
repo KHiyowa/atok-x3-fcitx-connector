@@ -1267,14 +1267,14 @@ void Engine::showCandidates(const SnapshotData &state) {
         }, context_, detailMode_!=DetailMode::Disabled));
     syncDetailAnchor();
 }
-void Engine::clearPrediction() {
+void Engine::clearPrediction(bool updateUI) {
     ++predictionGeneration_; if (!predictionGeneration_) ++predictionGeneration_;
     predictionVisible_=false; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionRequestId_=predictionRevisionHi_=predictionRevisionLo_=0;
     predictionSnapshot_=SnapshotData{};
     predictionExpectedSnapshot_=SnapshotData{}; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0; predictionPoisoned_=false;
     predictionLookupPending_=false; // Any pending one-shot belonged to this state.
-    if (auto *ic=context_.get(); ic && !candidatesVisible_) {
+    if (updateUI) if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
@@ -1707,7 +1707,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
+    clearPrediction(false); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();

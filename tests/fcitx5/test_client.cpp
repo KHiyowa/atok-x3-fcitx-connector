@@ -467,7 +467,8 @@ public:
         if (clientPreedit) setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
         created();
     }
-    ~TestContext() override { destroying=true; destroy(); }
+    ~TestContext() override { if (!destroying) destroyForTest(); }
+    void destroyForTest() { destroying=true; destroy(); }
     const char *frontend() const override { return "atok-test"; }
     void commitStringImpl(const std::string &value) override { commits.push_back(value); }
     void deleteSurroundingTextImpl(int,unsigned) override {}
@@ -712,13 +713,20 @@ void destroyingContextMustNotUpdateUITest() {
         ic->focusIn(); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
         fcitx::InputContextEvent first(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,first);
         bool destroyed=false;
+        unsigned lateFlush=0;
+        auto *target=ic.get();
+        auto flushWatcher=instance.watchEvent(fcitx::EventType::InputContextFlushUI,
+            fcitx::EventWatcherPhase::PreInputMethod,[&](fcitx::Event &event) {
+                auto &contextEvent=static_cast<fcitx::InputContextEvent &>(event);
+                if (destroyed && contextEvent.inputContext()==target) ++lateFlush;
+            });
         auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
             [&](fcitx::EventSourceTime *timer,uint64_t) {
                 if (!engine.busy()) {
                     if (!destroyed) {
-                        ic.reset(); destroyed=true;
+                        destroyed=true; ic->destroyForTest();
                         check(!updates,"Engine must not update preedit on a context being destroyed");
-                    } else instance.eventLoop().exit();
+                    } else { check(!lateFlush,"destroyed context must not receive deferred UI flush"); instance.eventLoop().exit(); }
                 }
                 timer->setNextInterval(5000); timer->setOneShot(); return true;
             });

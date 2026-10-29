@@ -77,7 +77,7 @@ private:
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
-    void clearPrediction();
+    void clearPrediction(bool updateUI=true);
     void maybeQueryPrediction(const Request &);
     // Proofreading explanation (0x87 ExplainView) is a separate optional,
     // read-only cache query issued once after a KEY transaction. It is not
