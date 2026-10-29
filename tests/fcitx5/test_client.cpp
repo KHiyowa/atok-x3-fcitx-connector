@@ -82,6 +82,19 @@ Bytes text(std::initializer_list<uint16_t> units) {
     for (auto unit : units) { data.push_back(unit>>8); data.push_back(unit); }
     return data;
 }
+/* An AUX reply for the read-only 漢字入力モード GetProperty.  The payload keeps
+   the real LE shape: schema 4 / 7 integers / 3 strings, with the queried token
+   echoed and only the enum label varied. */
+Bytes inputModeReply(const Bytes &query, bool kana) {
+    check(u32(query.data()+8)==AuxGet,"mode reply must answer an AUX Get");
+    const uint32_t token=u32(query.data()+44);
+    Bytes aux=integers({4,7,3,7,3,0x04300003,token,1,0,1});
+    for (const Bytes &value : {text({0x5165,0x529b,0x30fb,0x5909,0x63db}),
+                               text({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9}),
+                               kana ? text({0x30ab,0x30ca,0x6f22}) : text({0xff32,0x6f22})})
+        aux.insert(aux.end(),value.begin(),value.end());
+    return response(query,AuxReply,aux);
+}
 Bytes state(uint32_t caret=1) {
     Bytes data=integers({1,0,0,0,0,0,0,caret});
     auto value=text({0x3042,0xd83d,0xde00}); data.insert(data.end(), value.begin(), value.end());
@@ -1871,6 +1884,230 @@ void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
     std::cout<<"PASS verified automatic input mode kana="<<kana<<" invalid="<<invalid<<"\n";
 }
 
+/* Application exit destroys the FE InputContext and its LE session.  The next
+   application (a new context) must not inherit the previous session's verified
+   input mode as still-known: after Create/Focus it has to re-read
+   漢字入力モード and hold every key until that readback completes.  Otherwise
+   the FE keeps using the FE config default, which is a different value from the
+   stored LE mode.  This fixture models the カナ漢 LE: the first session proves
+   the kana mapping, destroy must force a second readback, and the deferred key
+   must still map to halfwidth kana. */
+void destroyedContextForcesModeReadbackTest(bool omitSecondReadback=false) {
+    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE",
+                            "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY","ATOK_FCITX_ENABLE_NATIVE",
+                            "ATOKX3_NATIVE_WORKER","ATOKX3_LE_MODULE","ATOK_FCITX_DETAIL_HELPER"})
+        unsetenv(key);
+    Mock mock([omitSecondReadback](int fd) {
+        uint32_t firstSession=0, secondSession=0;
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"first session Create/Focus order");
+            if (type==Create) firstSession=u32(q.data()+16);
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto first=readFrame(fd);
+        check(u32(first.data()+8)==AuxGet,"first focus must read the actual input mode");
+        check(u32(first.data()+40)==0x04200003,"mode query must be read-only GetProperty");
+        writeBytes(fd,inputModeReply(first,/*kana=*/true));
+        writeBytes(fd,response(first,Done,integers({0})));
+        auto kana=readFrame(fd);
+        check(u32(kana.data()+8)==Key && u32(kana.data()+24)==0xff81u,
+              "verified カナ漢 must map the physical key to halfwidth kana");
+        writeBytes(fd,response(kana,Done,integers({0})));
+        auto out=readFrame(fd);
+        check(u32(out.data()+8)==Focus && u32(out.data()+20)==0,"context destroy flow starts with focus-out");
+        writeBytes(fd,response(out,Done,integers({0})));
+        auto destroy=readFrame(fd);
+        check(u32(destroy.data()+8)==Destroy,"the ended context must destroy its LE session");
+        check(u32(destroy.data()+16)==firstSession,"destroy must target the first session");
+        writeBytes(fd,response(destroy,Done,integers({0})));
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"new context must create and focus a new LE session");
+            if (type==Create) secondSession=u32(q.data()+16);
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        check(secondSession!=firstSession,"a destroyed context cannot be reused as a new session");
+        auto second=readFrame(fd);
+        const uint32_t secondType=u32(second.data()+8);
+        std::string observed="type="+std::to_string(secondType);
+        if (secondType==Key && second.size()>=28) observed+=" keyChar="+std::to_string(u32(second.data()+24));
+        check(secondType==AuxGet,
+              ("new LE session after context destroy must re-read 漢字入力モード before any key; observed "+observed).c_str());
+        check(u32(second.data()+40)==0x04200003,"new-session mode query must be read-only GetProperty");
+        if (omitSecondReadback) {
+            // A successful transaction boundary without the matching AUX_REPLY
+            // is not a usable mode readback. The queued key must be discarded,
+            // never sent using the FE default or the destroyed session's mode.
+            writeBytes(fd,response(second,Done,integers({0})));
+            uint8_t probe;
+            check(recv(fd,&probe,1,0)==0,"missing new-session mode reply must not release a queued KEY");
+            return;
+        }
+        writeBytes(fd,inputModeReply(second,/*kana=*/true));
+        writeBytes(fd,response(second,Done,integers({0})));
+        auto deferred=readFrame(fd);
+        check(u32(deferred.data()+8)==Key && u32(deferred.data()+24)==0xff81u,
+              "key deferred until the new-session readback must use the verified kana mapping");
+        writeBytes(fd,response(deferred,Done,integers({0})));
+        auto finish=readFrame(fd);
+        check(u32(finish.data()+8)==Destroy,"the second context must destroy its own LE session");
+        check(u32(finish.data()+16)==secondSession,"second destroy must target the second session");
+        writeBytes(fd,response(finish,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"destroyed context test must not leave extra requests");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-destroy-mode",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        fcitx::KeyEvent first(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+        engine.keyEvent(entry,first);
+        check(first.accepted(),"first key must be held for the initial mode readback");
+        std::unique_ptr<TestContext> next;
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0) {
+                        check(ic.inputPanel().clientPreedit().empty() && ic.commits.empty(),
+                              "mode-gated key must not synthesize input output");
+                        ic.focusOut();
+                        fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                        stage=1;
+                    } else if (stage==1) {
+                        ic.destroyForTest();
+                        stage=2;
+                    } else if (stage==2) {
+                        next=std::make_unique<TestContext>(instance.inputContextManager());
+                        next->focusIn();
+                        fcitx::InputContextEvent in(next.get(),fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,in);
+                        fcitx::KeyEvent deferred(next.get(),fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+                        engine.keyEvent(entry,deferred);
+                        check(deferred.accepted(),"new-session key must be held until the mode readback completes");
+                        stage=3;
+                    } else if (stage==3) {
+                        check(next->inputPanel().clientPreedit().empty() && next->commits.empty() &&
+                              next->forwards.empty(),"new-session readback path must not synthesize input output");
+                        if (omitSecondReadback) {
+                            check(!engine.busy(),"missing mode readback must fail closed rather than stay busy");
+                            check(next->commits.empty() && next->forwards.empty(),
+                                  "missing mode readback must not commit or forward the deferred key");
+                            instance.eventLoop().exit();
+                            stage=4;
+                            return true;
+                        }
+                        // Tear the second context down while the worker mock is still
+                        // connected so its DESTROY is acknowledged instead of leaving a
+                        // pending request during Engine destruction.
+                        next->destroyForTest();
+                        stage=4;
+                    } else {
+                        check(next->commits.empty() && next->forwards.empty(),
+                              "second context destruction must not synthesize input output");
+                        instance.eventLoop().exit();
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout<<"PASS destroyed context requires a fresh input-mode readback before keys"
+             <<(omitSecondReadback?"; missing reply drops deferred key":"")<<"\n";
+}
+
+/* Regression guard for the normal case: a plain focus handoff between two live
+   contexts reuses one LE session and must NOT issue another mode readback or
+   drop the verified kana mapping.  Only context destruction invalidates it. */
+void contextHandoffKeepsVerifiedModeTest() {
+    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE",
+                            "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY","ATOK_FCITX_ENABLE_NATIVE",
+                            "ATOKX3_NATIVE_WORKER","ATOKX3_LE_MODULE","ATOK_FCITX_DETAIL_HELPER"})
+        unsetenv(key);
+    Mock mock([](int fd) {
+        uint32_t session=0;
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"handoff session Create/Focus order");
+            if (type==Create) session=u32(q.data()+16);
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto get=readFrame(fd);
+        check(u32(get.data()+8)==AuxGet,"handoff fixture starts with the initial mode readback");
+        writeBytes(fd,inputModeReply(get,/*kana=*/true));
+        writeBytes(fd,response(get,Done,integers({0})));
+        auto aKey=readFrame(fd);
+        check(u32(aKey.data()+8)==Key && u32(aKey.data()+24)==0xff81u,
+              "handoff fixture verifies the kana mapping in context A");
+        writeBytes(fd,response(aKey,Done,integers({0})));
+        auto out=readFrame(fd);
+        check(u32(out.data()+8)==Focus && u32(out.data()+20)==0,"handoff starts with focus-out");
+        writeBytes(fd,response(out,Done,integers({0})));
+        auto in=readFrame(fd);
+        check(u32(in.data()+8)==Focus && u32(in.data()+20)==1,
+              "focus handoff must re-focus the retained LE session, not create one");
+        check(u32(in.data()+16)==session,"focus handoff must not switch LE sessions");
+        writeBytes(fd,response(in,Done,integers({0})));
+        auto bKey=readFrame(fd);
+        check(u32(bKey.data()+8)==Key && u32(bKey.data()+24)==0xff81u,
+              "focus handoff must keep the verified kana mapping without another readback");
+        writeBytes(fd,response(bKey,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"ordinary focus handoff must not issue a redundant mode readback");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-handoff-mode",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext a(instance.inputContextManager()), b(instance.inputContextManager());
+        Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        a.focusIn(); fcitx::InputContextEvent first(&a,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,first);
+        fcitx::KeyEvent aKey(&a,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+        engine.keyEvent(entry,aKey);
+        check(aKey.accepted(),"context A key must be held for the initial mode readback");
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0) {
+                        check(a.inputPanel().clientPreedit().empty() && a.commits.empty(),
+                              "handoff fixture key must not synthesize input output");
+                        a.focusOut();
+                        fcitx::InputContextEvent out(&a,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                        stage=1;
+                    } else if (stage==1) {
+                        b.focusIn();
+                        fcitx::InputContextEvent in(&b,fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,in);
+                        fcitx::KeyEvent bKey(&b,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+                        engine.keyEvent(entry,bKey);
+                        check(bKey.accepted(),"handoff key to B must be accepted");
+                        stage=2;
+                    } else {
+                        check(a.commits.empty() && b.commits.empty() && b.forwards.empty(),
+                              "handoff must not synthesize input output");
+                        instance.eventLoop().exit();
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout<<"PASS ordinary focus handoff keeps the verified mode without another readback\n";
+}
+
 void propertyAuxMenuTest(bool dicut=false) {
     unsetenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
     Mock mock([](int fd) {
@@ -2208,9 +2445,14 @@ int main(int argc, char **argv) {
         if (argc==5 && std::string(argv[1])=="--real-aux-empty") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"empty"); return 0; }
         if (argc==5 && std::string(argv[1])=="--real-aux-cancel-before") { realAuxCoexistenceTest(argv[2],argv[3],argv[4],"cancel-before"); return 0; }
         if (argc==2 && std::string(argv[1])=="--unsolicited-after-done") { unsolicitedAfterDoneTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--destroy-mode-readback") { destroyedContextForcesModeReadbackTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--destroy-mode-missing-readback") { destroyedContextForcesModeReadbackTest(true); return 0; }
+        if (argc==2 && std::string(argv[1])=="--handoff-mode") { contextHandoffKeepsVerifiedModeTest(); return 0; }
         propertyAuxMenuTest(); propertyAuxMenuTest(true);
         nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
+        destroyedContextForcesModeReadbackTest(); destroyedContextForcesModeReadbackTest(true);
+        contextHandoffKeepsVerifiedModeTest();
         unsolicitedAfterDoneTest();
         malformedOptionalDoneTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);

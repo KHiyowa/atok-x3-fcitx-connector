@@ -7475,3 +7475,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - `investigation/atok-explain-placement-20261028-01/FINDINGS.md` の調査に基づき、explain paneの配置bus owner競合とanchor policy不参加を修正。通常detailの既存bus名・認証、矩形leaseの検証条件と複数可視window時の曖昧inactive方針は維持し、explainは専用service/path/ script DESTを使用する。explain可視化・hide・失敗時にanchorを同期する。
 - Docker（`atok-x3-fcitx5:prediction-development-20261025`、network無効、UID 1000、repo read-only、build tmpfs）でaddon・detail viewerおよびbus／script／anchor policy 3テストをビルド、3/3 PASS。`check-fcitx5.sh`の全体実行は追加IIIMF header `iml/SunIM.h` がなくbuild target `test_prediction_adapter` で停止した。実KWin／実GUIでの解説追従は未確認。detail/explain同時表示の重なりとpanel複数時の追従は未解決・保証外。
+### 2026-10-29 Kate終了後の全角英数：destroy後readback欠落と隔離切り分け
+
+- **実機報告**: Kate native Waylandで入力後にKateを終了し、Konsoleで入力すると全角英数になる。ATOK設定画面を開いてOKで閉じるとひらがなに戻って復旧する。修正版を使った実機確認は未実施であり、実機との原因一致は未確定。
+- 先行source調査（管理外 `investigation/atok-input-mode-kate-konsole-20261029-01/FINDINGS.md`）では、context破棄時にFEの `kanaMode_` を保存既定値へ戻す一方で `modeKnown_` を無効化しないため、新LE sessionのactivate時に漢字入力モードreadbackが省略される経路を特定。FEがascii経路で流し、LEがカナ漢状態なら全角英数になる仮説が、設定OK時の再readback・復旧報告とも整合するが、実機値と遷移traceは未採取。
+- 実LE fresh store probe（管理外 `investigation/atok-input-mode-destroy-probe-20261029-01/FINDINGS.md`）では、全／部分SC破棄、破棄順序差、worker再起動後も `漢字入力モード` readbackは `カナ漢` のまま。したがって本probe範囲ではSC破棄によるLEグローバルモード変更は観測せず、製品側候補を否定。カナ漢期に作られた新SCへのascii `a` はpreedit `ａ`（U+FF41）から全角英数COMMIT、半角カナkeysym `0xff81` は `ち` をCOMMIT。ascii挙動はSC創造時のグローバルモードに固定され、後のSave／設定GUI OK相当（Save+Finish）では変わらない。readbackは共通のグローバル値に追随する。よってOKによる復旧はLE側の文字処理変更ではなく、FE側のkeysym経路再同期とする説明に整合する。
+- FE修正は `destroyContext` で `modeKnown_` 等のreadback状態を無効化し、`kanaMode_` の保存既定値への復帰を維持するもの。新sessionではreadback完了までキーをdeferし、応答欠落時はキーを送らず破棄する。親mock REDはdestroy後の新sessionにAuxGetが来ないことを検出。修正後の `destroyedContextForcesModeReadbackTest`（通常／readback欠落）と `contextHandoffKeepsVerifiedModeTest` が成功し、既存focus handoffではreadbackを追加せず、確認済みモードを維持する。
+- 検証境界: mock試験および実LE fresh-store CLIの境界検証であり、Kate／Konsole native Waylandの再現・受入ではない。実機 `ConnectorConfig::KanaMode` 値、漢字入力モード実値、destroy→activate時のFE stateは未採取。独立Docker ASan／UBSan／LSan全CTest **137/137 PASS**。修正・テストは未commit。既存証跡は上書きせず、本項を追記。

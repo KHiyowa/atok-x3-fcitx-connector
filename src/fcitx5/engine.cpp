@@ -1712,6 +1712,15 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
     syncDetailFeature();
+    // The LE session ends with this context, and so does every value it
+    // verified.  A later context receives a new session and must read
+    // 漢字入力モード back before any key; otherwise the FE would keep the
+    // config default while the LE kept its own stored mode.  A pending query
+    // belongs to the destroyed session and its late replies are dropped by the
+    // epoch/session checks, so it must not gate the new context forever.
+    modeKnown_=false; modeQueryPending_=false; modeReplySeen_=false; queriedMode_=-1;
+    modeReplyBytes_.clear();
+    kanaMode_=config_.kanaMode.value();
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
@@ -1722,7 +1731,6 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // down its UI. Invalidate callbacks/state, but never schedule UI work on it.
     ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
-    kanaMode_=config_.kanaMode.value();
     resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});

@@ -1,5 +1,15 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-29 Kate終了後の全角英数（destroy時のモードreadback再取得・実機未確認）
+
+- **利用者実機報告（native Wayland）**: Kateで入力→Kateを終了→Konsoleで入力すると**全角英数**で入力される。クラッシュではない。**ATOK設定画面を開いてOKで閉じると文字種がひらがなに戻り、そのまま直る**。修正版での実機確認はまだ行っていない。
+- **機構（source＋隔離実測から）**: `Engine::destroyContext` が `kanaMode_` をFcitx側の保存既定（`ConnectorConfig::KanaMode`、既定false）へ戻す一方で `modeKnown_` を無効化していなかった。そのためアプリ終了でcontextを作り直した直後の新LE sessionは `activate` の `!modeKnown_` ガードに阻まれて `漢字入力モード` のreadbackを発行せず、FEが**未検証のasciiローマ字経路**でキーを流す。LE実モードは `カナ漢` のままなので、ATOKがasciiを全角パススルーして全角英数になる。設定GUI OKはSave callbackで `modeKnown_` を落として再readbackするため復旧する、という説明が報告と整合する。
+- **実LE fresh store probe（管理外 `investigation/atok-input-mode-destroy-probe-20261029-01/FINDINGS.md`）**: SC破棄（全破棄／peerのみ破棄／focused・deactivate後破棄の順序差／worker再起動）のいずれでもグローバル `漢字入力モード` は **`カナ漢` 不変**で、破棄がモードを書き換える候補（製品側）は否定。`カナ漢` 期に作られたSCへascii `a` を流すと preedit **`ａ`(U+FF41)**→Enterで**全角英数COMMIT**、半角カナkeysym(0xff81)は **`ち`** で正常。**SCのascii入力挙動は創造時のグローバルモードに固定**され、後のSaveでは既存SCは変わらない。設定GUI OK相当（Save+noop+Finish）は破棄後の新SCでも成功しreadbackも一致するが、ascii→全角の挙動自体は変わらない。＝「OKで直る」はFE側のkeysym種切替であり、LEの文字処理ではない。
+- **FE修正（未commit）**: `Engine::destroyContext` で `modeKnown_`／`modeQueryPending_`／`modeReplySeen_`／`queriedMode_`／`modeReplyBytes_` を無効化し、`kanaMode_` を保存既定へ戻す代入を関数前方へ移した。破棄済みsessionのpending queryはepoch/session検査で遅延replyが捨てられるため、新contextを永久にbusyにしない。新contextはCreate/Focus後に `漢字入力モード` を再readbackし、その完了までキーをdeferする。
+- **mock試験（RED→GREEN）**: `tests/fcitx5/test_client.cpp` に `destroyedContextForcesModeReadbackTest`（通常／readback欠落の2 variant、CLI `--destroy-mode-readback`／`--destroy-mode-missing-readback`）と、回帰ガード `contextHandoffKeepsVerifiedModeTest`（`--handoff-mode`）を追加。REDは「destroy後の新sessionでAuxGetが届かず、キーがasciiで先に出る」。修正後、**当該3 caseはGREEN**（mock試験成功の報告）。readback欠落variantはキーを送らずfail-closedで捨てる。既存のfocus handoff（session維持のA→B）はreadbackを追加せず `kanaMode_` を保持することを確認し、readbackの過剰連投を避けている。
+- **実機との一致は未確定**: 実機の `ConnectorConfig::KanaMode` 保存値と実LEの `漢字入力モード` 実値、destroy→activate時の `modeKnown_`／`kanaMode_` 遷移は未採取。Kate／Konsole native Waylandそのものは隔離で再現できず（コンテナ内成功を実GUI成功と扱わない）、本件はmock＋LE境界の非GUI切り分けに留まる。管理外の先行調査は `investigation/atok-input-mode-kate-konsole-20261029-01/FINDINGS.md`。
+- **状態**: 独立DockerでASan／UBSan／LSan全CTest **137/137 PASS**。修正の実機確認は未実施。commitはしていない（作業ツリーに `src/fcitx5/engine.cpp` と `tests/fcitx5/test_client.cpp` の変更が残る）。既存証跡は上書きせず追記のみ。`D AGENTS.md` と `docs/.gui-trial.md.swp` は対象外として保持する。
+
 ## 2026-10-29 解説・辞典共有viewerの最新状態
 
 - **2026-10-29 実LEの解説・電子辞典共存結果を受領**: 管理外 `investigation/atok-explain-dictionary-coexist-20261028-01/FINDINGS.md` によると、隔離fresh storeの実LEでHome後の解説0x87とEndの電子辞典0x8cは同一preedit上で独立cache/revisionとしてliveし、Endでは解説は消えない。ESC／focus-off／teardownではclearされる。おめ fixture の「お目」は対象spanのechoで本文なし。別positive fixture「津」では辞典本文266単位を確認。両方の本文が同時に揃う語、および統合viewerの実GUI表示は未確認。native Wayland／実デスクトップ成功や全語での挙動には一般化せず、詳細なunknownは同FINDINGS.md §6を維持する。
