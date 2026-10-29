@@ -7559,3 +7559,19 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 別の実KWinプロトコル再生試験では、修正版connectorが出力する形のキー列で、Ctrl保持中（応答遅延ありを含む）のCtrl修飾、Shift矢印の繰返し、Ctrl＋Shiftの変化、consume時のbaseキー／stray releaseなしを確認。実connector mock試験、KWinプロトコル再生、実プロセス接続確認を別の層として扱い、同一のキーが全層を貫通したとは主張しない。報告の機械判定18/18は残存不具合の期待観測も含むため、18機能すべての修正成功を意味しない。
 - **残存不具合を実測**: `lane_delayed_release` でLE応答前にCtrlを離す列を送ると、code-onlyのbase keyが届いた時の実効修飾は空で、素のaになった。元の「Ctrlを保持してもaになる」現象への修正候補だが、物理modifierの早期解放まで含む完全なsnapshot保持は未解決。
 - 隔離KWinはfake-input globalを公開せず、hostデバイスを使わない制約下では物理入力→IM→LEの一気通貫注入が成立しなかった。X11ネストによる注入もIMを通らず、この用途の成功とは扱っていない。実機での手動確認または隔離環境の追加整備が必要。ホスト設定変更・実機GUI操作・実ホーム接続は行っていない。未commit・未導入のまま。
+
+### 8f3f675導入後の利用者報告
+
+- 利用者はnative WaylandのKateでCtrl＋A/X/C/VおよびShift＋左右が効くことを確認したと報告。これは報告された操作の実機確認であり、全アプリ・全タイミングでの保証とはしない。エージェントによる実機GUI操作は行っていない。
+- 別件として、未確定文字列がない状態で変換キーを押すたびに直接入力相当とひらがな入力が切り替わると報告。追加確認ではFcitxの表示はATOKのままで英字が入力される。Fcitx自体のON/OFFとは区別し、空状態・ATOK active時のHenkan配送を調査中。修正はまだ行っていない。
+
+### 2026-10-30 Fcitx addonの空状態変換キー抑止（実機未確認）
+
+- `8f3f675` 起点で `BlockIdleConversionKeys` を追加（default False）。ON時、未確定文字列なしではFcitx既存global hotkey処理を保持し、globalが扱わないHenkan／Muhenkanのfallback配送をATOKへ送らない。未確定中の配送は従来どおり。exact ordered queue decisionとreplay経路でも判定し、空状態判定後はconversion placeholderを除去して後続KEY予約を保持する。modifier付きキーもHenkan／Muhenkanの同じsymbol判定対象。設定UI名・tooltipとdesktop manualを追加。
+- RED追加で発見した「先行Enterが空状態にした後のMuhenkan global OFF」を維持するよう修正。ordered conversionは空でもFcitx global pipelineへreplayし、unhandled fallbackだけをkeyEventで抑止する。新規config＋10 trigger variantsを11/11 PASS、既存重点native12＋conversion14＋Ctrl+C9＋keymap1を36/36 PASS（計47/47）。Docker `atok-x3-fcitx5:resolute` Debug、専用 `/tmp/opencode/atok-conversion-option-coder-20261030-01/`、network無効・readonly source/root・UID 1000・peer UID/socket検査変更なし。これはcoder側のfocused検証のみで、親sessionの独立全CTest結果を含まない。
+- 実機Wayland／XWayland GUI、実home設定、製品LEでの挙動は未確認。8f3f675導入後に報告されたnative modifier shortcut成功は別操作・別確認で、本機能の実機成功を意味しない。ATOKモード／キー割当／製品asset変更なし。commit・push・導入なし。
+
+#### 最終親独立検証（commit前）
+
+- Docker Debug全CTestは **157/161 PASS、4 FAIL**（`ctest-green.log`）。失敗は従来と同じ `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope` で、今回も手を加えていない。追加11件と既存重点36件はDebugで **47/47 PASS**。同47件をASan/UBSan・リーク検出有効で独立再ビルドして **47/47 PASS**（`sanitize-green.log`）。全161件のsanitizer成功を意味しない。
+- 親ログは `/tmp/opencode/atok-conversion-option-parent-20261029-01/` に保持。検証はnetworkなし・root／source read-only・UID1000・private executable tmpfsで実施。実GUIや実homeには接続せず、停止したATOKキー割当の調査も再開していない。利用者の実機導入後はFcitx addonで本設定を明示的にONにする必要がある（既定OFF）。

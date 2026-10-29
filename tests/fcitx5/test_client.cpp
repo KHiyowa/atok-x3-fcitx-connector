@@ -11,6 +11,7 @@
 #include <fcitx/statusarea.h>
 #include <fcitx-utils/event.h>
 #include <cstdlib>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
@@ -1213,18 +1214,24 @@ public:
     }
 };
 void conversionTriggerTest(const std::string &mode) {
+    const bool optionCase=mode.rfind("block-",0)==0;
+    const bool block=optionCase && mode!="block-off-idle-henkan";
+    const bool blockFollowing=mode=="block-pending-following";
+    const bool blockIdle=mode=="block-idle-henkan" || mode=="block-idle-muhenkan" ||
+        mode=="block-off-idle-henkan";
+    const bool blocked=block && (blockIdle || mode=="block-pending-clear" || mode=="block-mode" || blockFollowing);
     const bool nativePrefix=mode=="native-prefix-barrier";
     const bool remapped=mode=="idle-remapped";
-    const bool unassigned=mode=="idle-unassigned" || mode=="pending-unassigned";
+    const bool unassigned=mode=="idle-unassigned" || mode=="pending-unassigned" || mode=="block-idle-muhenkan";
     const bool offFollowing=mode=="pending-off-following";
-    const bool following=mode=="pending-order" || mode=="pending-unassigned" || offFollowing;
+    const bool following=mode=="pending-order" || mode=="pending-unassigned" || offFollowing || blockFollowing;
     const bool refocused=mode=="pending-refocus";
     const bool cancelled=mode=="pending-cancel" || refocused;
-    const bool modeGate=mode=="mode-deferred";
-    const bool idle=mode=="idle-cycle" || remapped || mode=="idle-unassigned" || modeGate;
-    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled || nativePrefix;
-    const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing;
-    const bool henkan=mode=="compose-henkan" || remapped;
+    const bool modeGate=mode=="mode-deferred" || mode=="block-mode";
+    const bool idle=mode=="idle-cycle" || remapped || mode=="idle-unassigned" || modeGate || blockIdle || mode=="block-global";
+    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled || nativePrefix || mode=="block-pending-compose";
+    const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing || mode=="block-pending-clear" || blockFollowing || mode=="block-pending-global";
+    const bool henkan=mode=="compose-henkan" || remapped || (optionCase && mode!="block-idle-muhenkan" && mode!="block-global" && mode!="block-pending-global");
     const auto sym=henkan ? FcitxKey_Henkan : FcitxKey_Muhenkan;
     auto empty=[] { return integers({1,0,0,0,0,0,0,0,0,0}); };
     Mock mock([=](int fd) {
@@ -1253,13 +1260,16 @@ void conversionTriggerTest(const std::string &mode) {
             writeBytes(fd,response(q,Snapshot,empty()));
             writeBytes(fd,response(q,Done,integers({0})));
         }
-        if (unassigned) {
+        if (blocked) {
+            // No idle Henkan/Muhenkan KEY may reach the worker.  This includes
+            // the ordered decision after Enter and the initial readback gate.
+        } else if (unassigned) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)==0x1d && u32(q.data()+24)==0xff22,
                   "unassigned empty Muhenkan retains the normal engine path");
             writeBytes(fd,response(q,Forward,integers({0x1d,0xff22,0})));
             writeBytes(fd,response(q,Done,integers({0})));
-        } else if (idle || clear || cancelled) {
+        } else if ((idle && !blockIdle) || clear || cancelled) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Focus && (u32(q.data()+20)==0 || refocused),
                   "empty conversion trigger must retain Fcitx deactivation");
@@ -1284,6 +1294,7 @@ void conversionTriggerTest(const std::string &mode) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)=='B',
                   "conversion decision must retain its queue position before following input");
+            if (blockFollowing) writeBytes(fd,response(q,Forward,integers({'B','b',0})));
             writeBytes(fd,response(q,Commit,text({'b'})));
             writeBytes(fd,response(q,Snapshot,empty()));
             writeBytes(fd,response(q,Done,integers({0})));
@@ -1293,6 +1304,11 @@ void conversionTriggerTest(const std::string &mode) {
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     if (modeGate) setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
     const std::filesystem::path home=std::getenv("FCITX_CONFIG_HOME");
+    if (optionCase) {
+        std::filesystem::create_directories(home/"conf");
+        std::ofstream config(home/"conf/atokx3.conf");
+        config << "BlockIdleConversionKeys=" << (block ? "True" : "False") << '\n';
+    }
     const auto data=home/"trigger-data";
     std::filesystem::create_directories(data/"fcitx5/addon");
     std::filesystem::create_directories(data/"fcitx5/inputmethod");
@@ -1402,7 +1418,7 @@ void conversionTriggerTest(const std::string &mode) {
                             ic.destroyForTest();
                             instance.eventLoop().exit(); return true;
                         }
-                        check(instance.state()==(((idle || clear) && !unassigned) ? 1 : 2),
+                        check(instance.state()==(((idle || clear) && !unassigned && !blocked && !blockIdle) ? 1 : 2),
                               "trigger disposition must use state at its ordered queue position");
                         check(ic.commits==(clear && following && !offFollowing ? std::vector<std::string>{"x","b"} :
                               clear ? std::vector<std::string>{"x"} :
@@ -1410,7 +1426,7 @@ void conversionTriggerTest(const std::string &mode) {
                               "trigger routing must not synthesize a commit");
                         if (!idle && !clear) check(ic.releases==(following ? std::vector<bool>{false,true} : std::vector<bool>{true}),
                               "captured composing trigger release must pass once without a second LE KEY");
-                        if (unassigned) check(ic.releases==std::vector<bool>{false,true} &&
+                        if (unassigned && !blocked) check(ic.releases==std::vector<bool>{false,true} &&
                               ic.forwards.size()==2 && ic.forwards[0].sym()==sym && ic.forwards[1].sym()==sym,
                               "unassigned conversion key must preserve worker FORWARD and paired release once");
                         if (offFollowing) {
@@ -1422,7 +1438,10 @@ void conversionTriggerTest(const std::string &mode) {
                             check(ic.forwardTimes[ic.forwardTimes.size()-2]==333 && ic.forwardTimes.back()==334,
                                   "input after OFF preserves press/release timestamps");
                         }
-                        if (following && !offFollowing) check(ic.deliveryOrder==(clear ? std::vector<std::string>{"commit:x","press","release","commit:b"} :
+                        if (blockFollowing) check(std::count_if(ic.forwards.begin(),ic.forwards.end(),[](const fcitx::Key &key) {
+                            return key.sym()==FcitxKey_b;
+                        })==1,"blocked conversion must not corrupt the following worker FORWARD key reservation");
+                        if (following && !offFollowing && !blockFollowing) check(ic.deliveryOrder==(clear ? std::vector<std::string>{"commit:x","press","release","commit:b"} :
                               std::vector<std::string>{"press","release","commit:b"}),
                               "conversion release must stay before following input output");
                         ic.destroyForTest();
@@ -1437,6 +1456,29 @@ void conversionTriggerTest(const std::string &mode) {
     if (modeGate) unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
     mock.wait();
     std::cout << "PASS real Fcitx global conversion trigger routing " << mode << '\n';
+}
+void conversionBlockConfigTest() {
+    char a0[]="atok-conversion-config",a1[]="--disable=all"; char *args[]={a0,a1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    Engine engine(&instance);
+    auto value=[](Engine &target) {
+        fcitx::RawConfig raw; target.getConfig()->save(raw);
+        auto node=raw.get("BlockIdleConversionKeys");
+        check(bool(node),"idle conversion blocking must be exposed as an addon option");
+        return node->value();
+    };
+    check(value(engine)=="False","idle conversion blocking must default to legacy behavior");
+    fcitx::RawConfig description; engine.getConfig()->dumpDescription(description);
+    std::ostringstream output; check(fcitx::writeAsIni(description,output),"conversion option UI description");
+    check(output.str().find("未確定文字列がないとき")!=std::string::npos,
+          "conversion blocking needs a visible Japanese addon setting");
+    fcitx::RawConfig changed; changed.setValueByPath("BlockIdleConversionKeys","True");
+    engine.setConfig(changed); check(value(engine)=="True","enable idle conversion blocking");
+    engine.reloadConfig(); check(value(engine)=="True","reload persists conversion option");
+    { Engine restarted(&instance); check(value(restarted)=="True","restart persists conversion option"); }
+    changed.setValueByPath("BlockIdleConversionKeys","False"); engine.setConfig(changed);
+    engine.reloadConfig(); check(value(engine)=="False","conversion option can be disabled again");
+    std::cout << "PASS conversion blocking addon config default/save/reload/restart/disable\n";
 }
 void engineTest() {
     Mock mock([](int fd) {
@@ -2966,6 +3008,7 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==2 && std::string(argv[1])=="--conversion-block-config") { conversionBlockConfigTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--native-forward-modifiers") {
             const std::string mode=argv[2];
             check(mode=="forward" || mode=="prefix" || mode=="consume" || mode=="composing" ||
@@ -2979,7 +3022,10 @@ int main(int argc, char **argv) {
                   mode=="pending-compose" || mode=="pending-clear" || mode=="pending-order" ||
                   mode=="idle-remapped" || mode=="idle-unassigned" || mode=="pending-cancel" ||
                   mode=="pending-unassigned" || mode=="pending-off-following" || mode=="pending-refocus" ||
-                  mode=="mode-deferred" || mode=="native-prefix-barrier",
+                  mode=="mode-deferred" || mode=="native-prefix-barrier" || mode=="block-idle-henkan" ||
+                  mode=="block-idle-muhenkan" || mode=="block-off-idle-henkan" || mode=="block-compose-henkan" ||
+                  mode=="block-pending-clear" || mode=="block-pending-compose" || mode=="block-mode" || mode=="block-global" ||
+                  mode=="block-pending-following" || mode=="block-pending-global",
                   "unknown conversion trigger test mode");
             conversionTriggerTest(mode); return 0;
         }

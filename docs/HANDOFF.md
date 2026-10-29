@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 未確定文字列なしの変換キー抑止（実機未確認）
+
+- HEAD `8f3f675` 起点で、Fcitx addon設定 `BlockIdleConversionKeys`（既定False）を追加。True時はATOKがactiveでも未確定文字列がないHenkan／Muhenkanをworkerへ送らず、Fcitxの既存global割当を先に尊重し、割当が処理しないfallbackだけを抑止する。未確定中は従来どおりATOKへ送る。到着時の状態でなく既存のordered queue decisionで再判定し、replay経路にも同じgateを置く。キー割当・モード・製品資産は変更しない。
+- UI名は「未確定文字列がないとき、変換・無変換をATOKに渡さない」。tooltipはFcitx ON/OFF設定尊重、US配列＋外付け変換キー向け、未確定中はATOKへ配送する旨。
+- addon実装とmock testsを追加した。pending中にEnterが先にclearした後のFcitx global Muhenkan OFFが保たれるよう、空状態のpending conversionは必ず通常global hotkey pipelineへreplayし、unhandled fallback時だけEngine内で抑止する。replay token handlerより前でfallback gateを適用。Docker `atok-x3-fcitx5:resolute`、network無効・readonly source/root・UID 1000で、新規11件と既存重点36件をDebugで47/47 PASS（coder scratch `/tmp/opencode/atok-conversion-option-coder-20261030-01/`）。親の独立全CTest／最終検証は別途。実機Wayland／XWayland GUI、実home設定、製品LEは未確認。native modifier shortcut成功報告（8f3f675導入後）とは別件として扱う。commit／導入なし。
+- 最終親独立検証: Debug全CTest **157/161 PASS、4 FAIL**。失敗は従来と同じ `fcitx_ipc`／`fcitx_installed_dicut_menu`／`fcitx_installed_gui`／`fcitx_installed_scope` で変更していない。重点47件はDebug・ASan/UBSan/LSanとも **47/47 PASS**。ログは `/tmp/opencode/atok-conversion-option-parent-20261029-01/{ctest-green.log,sanitize-green.log}`。本設定の実機確認・導入は未実施。調査は利用者指示で停止したままで、ATOKのキー割当調査や変更は再開していない。
+
 ## 2026-10-29 native Wayland修飾キー転送修正（未commit・未導入）
 
 - 現branchは `fix/spec-alignment`、HEAD `97cb5d3`（下記のCtrl・変換routing第1段はこのcommitに含まれる）。その後のKate native WaylandでCtrl+A/Vが素のa/vになる報告を受け、native `wayland` frontendに限り、LEがFORWARDしたキーをphysical code-onlyで配送する修正を追加した。修飾キー単体は通常のfrontend経路へ残し、LEのキー所有判定は維持する。

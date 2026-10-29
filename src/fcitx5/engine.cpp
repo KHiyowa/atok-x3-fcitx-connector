@@ -1967,6 +1967,11 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
+    const auto conversionSym=incoming.sym();
+    if (config_.blockIdleConversionKeys.value() && !compositionActive_ &&
+        (conversionSym==FcitxKey_Henkan || conversionSym==FcitxKey_Muhenkan)) {
+        event.filterAndAccept(); return;
+    }
     if (replayingConversionTrigger_ && conversionReplayToken_ && !event.isRelease()) {
         auto mapped=mapKey(event.rawKey());
         if (!mapped) return;
