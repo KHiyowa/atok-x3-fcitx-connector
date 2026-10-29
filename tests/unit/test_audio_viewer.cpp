@@ -84,13 +84,34 @@ int main(int argc,char **argv)
     assert(!viewer.isVisible()&&kill(second,0)<0);
     identity={{"session",2},{"contextGeneration",4},{"compositionGeneration",3},{"ordinal",2},
         {"dictionaryId","homonym"},{"targetKind","candidate"}};
-    for(int offset=0;offset<audio.size();offset+=65536) {
+    auto chunkFor=[&](int offset) {
         QJsonObject chunk{{"version",1},{"action","audio-chunk"},{"identity",identity},{"token","combined"},
             {"dictionaryId","electronic:0"},{"key",17},{"format",17},{"total",audio.size()},
             {"offset",offset},{"data",QString::fromLatin1(audio.mid(offset,65536).toBase64())}};
-        assert(viewer.message(chunk));
-    }
+        return chunk;
+    };
+    // Preserve an in-flight dictionary audio resource across independent
+    // explanation display, update, and hide events in the same context.
+    assert(viewer.message(chunkFor(0)));
+    QJsonObject explanationIdentity{{"session",2},{"contextGeneration",4},
+        {"compositionGeneration",1},{"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}};
+    QJsonArray explanationLines{QJsonObject{{"type",2},{"text","解説"},{"spans","00"}},
+        QJsonObject{{"type",0},{"text","説明本文"},{"spans","0000"}}};
+    auto explanationDisplay=[&](int generation) {
+        return QJsonObject{{"version",1},{"action","display"},{"scope","explain"},
+            {"token",QString::number(generation)},{"identity",explanationIdentity},
+            {"format","explain"},{"kind","校正解説"},{"heading","校正解説"},
+            {"dictionaries",QJsonArray{QJsonObject{{"id","explain"},{"name","校正解説"},
+                {"format","explain"},{"body","解説"},{"lines",explanationLines}}}}};
+    };
+    assert(viewer.message(explanationDisplay(1)));
+    assert(viewer.message(explanationDisplay(2)));
+    assert(viewer.message({{"version",1},{"action","hide"},{"scope","explain"},
+        {"identity",QJsonObject{{"session",2},{"contextGeneration",4},
+            {"compositionGeneration",2},{"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}}}}));
+    for(int offset=65536;offset<audio.size();offset+=65536) assert(viewer.message(chunkFor(offset)));
     QJsonObject combined{{"version",1},{"action","display"},{"token","combined"},{"identity",identity},
+        {"scope","detail"},
         {"format","plain"},{"kind","Homonym"},{"heading","word"},
         {"dictionaries",QJsonArray{QJsonObject{{"id","homonym"},{"name","Homonym"},{"body","text"}},
             QJsonObject{{"id","electronic:0"},{"name","Dictionary"},{"format","atok"},

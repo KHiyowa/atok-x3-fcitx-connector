@@ -627,6 +627,66 @@ public:
         if (!boundedString(identity.value("dictionaryId"),256,256,identityDictionary)) return reject();
         if (action=="hide") {
             if (ordinal!=0) return reject();
+            if (o.contains("scope")) {
+                if (!o.value("scope").isString()) return reject();
+                const auto scope=o.value("scope").toString();
+                if (scope!="detail" && scope!="explain") return reject();
+                if((scope=="explain" && (identityDictionary!=QStringLiteral("explain") ||
+                                          targetKind!=QStringLiteral("explain"))) ||
+                   (scope=="detail" && (identityDictionary==QStringLiteral("explain") ||
+                                         targetKind==QStringLiteral("explain")))) return true;
+                if (context<contextGeneration_ ||
+                    ((session!=contextSession_ || context!=contextGeneration_) &&
+                     !(contextGeneration_<0 && session==displaySession_ && context==displayContext_))) return true;
+                if(contextGeneration_<0) { contextSession_=session; contextGeneration_=context; }
+                double &last=scope=="explain" ? explainGeneration_ : detailGeneration_;
+                double &dead=scope=="explain" ? explainTombstone_ : detailTombstone_;
+                // A hide belongs to its own producer's generation stream.
+                // In particular, do not let an older hide erase a newer
+                // snapshot (or compare an explanation to the detail stream).
+                if(generation<last) return true;
+                last=std::max(last,generation); dead=std::max(dead,generation);
+                if(scope=="detail") {
+                    audioPlayer_.stop();
+                    audioChunks_.clear(); audioReservedBytes_=0;
+                    pendingNavigation_=false;
+                    disarmNavigationTimeout();
+                    cancelNavigationAudio();
+                    // A detail snapshot may contain several tabs (for example
+                    // homonym plus electronic dictionaries). Remove the whole
+                    // scope, not just its identity tab, while leaving explain
+                    // tabs and their selected content intact.
+                    const auto ids=detailTabs_.ids;
+                    detailTabs_={};
+                    for(auto it=ids.crbegin();it!=ids.crend();++it) clearScopedTab(*it);
+                    return true;
+                }
+                // Remove only the explanation group's tabs. The detail group
+                // may have advanced independently since this explanation.
+                const auto explanation=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
+                if (explanation==ids_.end()) return true;
+                const auto index=static_cast<std::size_t>(explanation-ids_.begin());
+                if (index>=contents_.size() || index>=static_cast<std::size_t>(fullTitles_.size()) || index>=tabRevisions_.size() ||
+                    index>=sounds_.size() || index>=links_.size() || index>=images_.size() || index>=copyRegions_.size()) return true;
+                ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
+                explainTabs_={};
+                contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(index));
+                fullTitles_.removeAt(static_cast<qsizetype>(index));
+                tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
+                sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(index));
+                links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(index));
+                images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(index));
+                copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(index));
+                tabs_->removeTab(static_cast<int>(index));
+                tabs_->setVisible(ids_.size()>1);
+                if (ids_.empty()) { hide(); return true; }
+                const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
+                tabs_->setCurrentIndex(selected);
+                kind_->setText(fullTitles_[selected]);
+                setWindowTitle(fullTitles_[selected]);
+                setTabContent(static_cast<std::size_t>(selected));
+                return true;
+            }
             if (generation>=generation_) {
                 generation_=std::max(generation_,generation);
                 // A close boundary invalidates any outstanding traversal so a
@@ -673,6 +733,15 @@ public:
         if (action!="display") return reject();
         const bool currentSpan=targetKind==QStringLiteral("span");
         const bool explainPane=targetKind==QStringLiteral("explain");
+        const bool scoped=o.contains("scope");
+        QString scope;
+        bool staleContext=false;
+        if(scoped) {
+            if(!o.value("scope").isString()) return reject();
+            scope=o.value("scope").toString();
+            if((scope!="detail" && scope!="explain") || (scope=="explain")!=explainPane) return reject();
+            staleContext=context<contextGeneration_;
+        }
         if(session==0 || (!currentSpan && !explainPane && ordinal==0) ||
            ((currentSpan || explainPane) && ordinal!=0) || identityDictionary.isEmpty()) return reject();
         const auto tokenValue=o.value("token");
@@ -682,6 +751,8 @@ public:
         if (!formatValue.isString()) return reject();
         const auto format=formatValue.toString();
         if (format!="plain" && format!="atok" && format!="explain") return reject();
+        // Explanations may now be one tab in the regular dictionary viewer.
+        // The legacy explain target remains accepted while callers migrate.
         if (explainPane && (ordinal!=0 || identityDictionary!=QStringLiteral("explain") || format!="explain")) return reject();
         if (!explainPane && format=="explain") return reject();
         QString kind,heading;
@@ -705,13 +776,14 @@ public:
                 if (!entry.isObject()) return reject();
                 const auto d=entry.toObject();
                 QString id,name,body;
-                QString entryFormat=format;
+                 QString entryFormat=format=="explain" ?
+                     (d.value("id").toString()==QStringLiteral("explain") ? QStringLiteral("explain") : QStringLiteral("plain")) : format;
                  if(d.contains("format") && (!d.value("format").isString() ||
                     ((entryFormat=d.value("format").toString())!="plain" && entryFormat!="atok" && entryFormat!="explain"))) return reject();
                 if (!boundedString(d.value("id"),256,256,id) || id.isEmpty() ||
                     !boundedString(d.value("name"),1024,256,name) || name.isEmpty() ||
                     !boundedString(d.value("body"),262144,262144,body)) return reject();
-                if (explainPane && (id!=QStringLiteral("explain") || entryFormat!="explain" || d.contains("resources") || d.contains("sections"))) return reject();
+                if (entryFormat=="explain" && (id!=QStringLiteral("explain") || d.contains("resources") || d.contains("sections"))) return reject();
                 if (ids.end()!=std::find(ids.begin(),ids.end(),id)) return reject();
                 ids.push_back(id); names.push_back(name);
                 const auto revision=++nextRevision;
@@ -760,7 +832,7 @@ public:
                     }
                 }
                 if (entryFormat=="explain") {
-                    if (!explainPane || !d.value("lines").isArray()) return reject();
+                    if (!d.value("lines").isArray()) return reject();
                     const auto lines=d.value("lines").toArray();
                     if(lines.isEmpty() || lines.size()>16) return reject();
                     std::size_t aggregate=0;
@@ -820,10 +892,21 @@ public:
             }
         } catch (...) { return reject(); }
         if(!identityDictionaryFound) return reject();
+        if(scoped) {
+            if(staleContext) return true;
+            if(session!=contextSession_ || context!=contextGeneration_) {
+                contextSession_=session; contextGeneration_=context;
+                detailGeneration_=explainGeneration_=detailTombstone_=explainTombstone_=0;
+                clearContentForContext();
+            }
+            const double last=scope=="explain" ? explainGeneration_ : detailGeneration_;
+            const double tomb=scope=="explain" ? explainTombstone_ : detailTombstone_;
+            if(generation<=last || generation<=tomb) return true;
+        }
         // A valid stale show is a successful no-op: keep current contents visible.
-        if(generation<=generation_) return true;
-        audioPlayer_.stop();
-        for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+        if(!scoped && generation<=generation_) return true;
+        if(!scoped || scope==QStringLiteral("detail")) audioPlayer_.stop();
+        if(!scoped || scope==QStringLiteral("detail")) for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
             if(it->second.identitySession==session && it->second.identityContext==context &&
                it->second.identityGeneration==generation && it->second.identityOrdinal==ordinal &&
                it->second.identityTarget==targetKind && it->second.identityDictionary==identityDictionary &&
@@ -847,31 +930,72 @@ public:
             return true;
         }
         const bool wasVisible=isVisible();
+        // Scoped producers own independent tab groups. Replace just the
+        // producer's snapshot, then compose detail before explanation. Keep
+        // the legacy single-frame path untouched.
+        const auto selectedId = tabs_->currentIndex() >= 0 &&
+            static_cast<std::size_t>(tabs_->currentIndex()) < ids_.size()
+            ? ids_[static_cast<std::size_t>(tabs_->currentIndex())] : QString();
+        if(scoped) {
+            ScopedTabs snapshot;
+            snapshot.ids=ids; snapshot.titles=names;
+            snapshot.contents=std::move(builtContents); snapshot.links=std::move(builtLinks);
+            snapshot.images=std::move(builtImages); snapshot.copyRegions=std::move(builtCopyRegions);
+            snapshot.sounds=std::move(builtSounds); snapshot.revisions=std::move(builtRevisions);
+            snapshot.heading=heading; snapshot.kind=kind;
+            if(scope==QStringLiteral("detail")) detailTabs_=std::move(snapshot);
+            else explainTabs_=std::move(snapshot);
+            const auto &groups={detailTabs_,explainTabs_};
+            ids_.clear(); fullTitles_.clear(); contents_.clear(); links_.clear(); images_.clear();
+            copyRegions_.clear(); sounds_.clear(); tabRevisions_.clear();
+            for(const auto &group:groups) {
+                ids_.insert(ids_.end(),group.ids.begin(),group.ids.end());
+                fullTitles_.append(group.titles);
+                contents_.insert(contents_.end(),group.contents.begin(),group.contents.end());
+                links_.insert(links_.end(),group.links.begin(),group.links.end());
+                images_.insert(images_.end(),group.images.begin(),group.images.end());
+                copyRegions_.insert(copyRegions_.end(),group.copyRegions.begin(),group.copyRegions.end());
+                sounds_.insert(sounds_.end(),group.sounds.begin(),group.sounds.end());
+                tabRevisions_.insert(tabRevisions_.end(),group.revisions.begin(),group.revisions.end());
+            }
+            names=fullTitles_;
+        } else {
+            detailTabs_={}; explainTabs_={};
+        }
         // Commit only after the complete message validates and renders.
-        generation_=generation;
+        if(!scoped) generation_=generation;
+        else if(scope=="explain") explainGeneration_=generation;
+        else {
+            // The shared viewer still has one active detail traversal stream.
+            // Explanation snapshots are independent and must not perturb it;
+            // advancing detail invalidates its previous links/responses.
+            generation_=generation;
+            detailGeneration_=generation;
+        }
         renderSerial_=nextRevision;
-        tabRevisions_=std::move(builtRevisions);
-        contents_=std::move(builtContents);
-        sounds_=std::move(builtSounds);
-        links_=std::move(builtLinks);
-        images_=std::move(builtImages);
-        copyRegions_=std::move(builtCopyRegions);
-        fullTitles_=names;
-        ids_=ids;
+        if(!scoped) {
+            tabRevisions_=std::move(builtRevisions); contents_=std::move(builtContents);
+            sounds_=std::move(builtSounds); links_=std::move(builtLinks); images_=std::move(builtImages);
+            copyRegions_=std::move(builtCopyRegions); fullTitles_=names; ids_=ids;
+        }
         while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
         for (const auto &name : names) {
             const int tab=tabs_->addTab(name);
             tabs_->setTabToolTip(tab,name);
         }
         static_cast<CompactTabBar *>(tabs_)->setFullTitles(names);
-        const auto identityIndex=static_cast<int>(std::find(ids.begin(),ids.end(),identityDictionary)-ids.begin());
+        auto selected=std::find(ids_.begin(),ids_.end(),selectedId);
+        const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
+            static_cast<int>(std::find(ids_.begin(),ids_.end(),identityDictionary)-ids_.begin());
         tabs_->setCurrentIndex(identityIndex);
         tabs_->setVisible(names.size()>1);
-        displaySession_=session; displayContext_=context; displayGeneration_=generation;
-        displayOrdinal_=ordinal; displayDictionary_=identityDictionary; displayTargetKind_=targetKind;
-        displayToken_=displayToken;
-        pendingNavigation_=false;
-        disarmNavigationTimeout();
+        if(!scoped || scope==QStringLiteral("detail")) {
+            displaySession_=session; displayContext_=context; displayGeneration_=generation;
+            displayOrdinal_=ordinal; displayDictionary_=identityDictionary; displayTargetKind_=targetKind;
+            displayToken_=displayToken;
+            pendingNavigation_=false;
+            disarmNavigationTimeout();
+        }
         clearMiss();
         kind_->setText(fullTitles_[identityIndex]); heading_->setText(heading); setTabContent(static_cast<std::size_t>(identityIndex));
         // An already visible passive viewer only changes its contents. Showing
@@ -1434,12 +1558,43 @@ protected:
     void closeEvent(QCloseEvent *event) override {
         cancelFirstShow();
         event->accept();
+        detailTombstone_=std::max(detailTombstone_,detailGeneration_);
+        explainTombstone_=std::max(explainTombstone_,explainGeneration_);
         audioPlayer_.stop();
         pendingNavigation_=false;
         cancelNavigationAudio();
         hide();
     }
 private:
+    struct ScopedTabs {
+        std::vector<QString> ids,contents;
+        QStringList titles;
+        std::vector<std::vector<atok::detail::Link>> links;
+        std::vector<QVector<DecodedImage>> images;
+        std::vector<std::vector<atok::detail::CopyRegion>> copyRegions;
+        std::vector<std::vector<atok::detail::Sound>> sounds;
+        std::vector<std::uint64_t> revisions;
+        QString heading,kind;
+    };
+    void clearScopedTab(const QString &id) {
+        auto found=std::find(ids_.begin(),ids_.end(),id);
+        if(found==ids_.end()) return;
+        const auto i=static_cast<std::size_t>(found-ids_.begin());
+        ids_.erase(found); contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(i));
+        fullTitles_.removeAt(static_cast<qsizetype>(i)); tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(i));
+        sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(i)); links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(i));
+        images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(i)); copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(i));
+        tabs_->removeTab(static_cast<int>(i)); tabs_->setVisible(ids_.size()>1);
+        if(ids_.empty()) { hide(); return; }
+        const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
+        kind_->setText(fullTitles_[selected]); setWindowTitle(fullTitles_[selected]); setTabContent(static_cast<std::size_t>(selected));
+    }
+    void clearContentForContext() {
+        detailTabs_={}; explainTabs_={};
+        ids_.clear(); contents_.clear(); fullTitles_.clear(); tabRevisions_.clear(); sounds_.clear(); links_.clear(); images_.clear(); copyRegions_.clear();
+        while(tabs_->count()) tabs_->removeTab(tabs_->count()-1);
+        tabs_->hide(); hide();
+    }
     enum class Backend { Offscreen, Xcb, Layer, QtToplevel, LayerUnavailable };
     const char *backendName() const {
         switch (backend_) {
@@ -1541,6 +1696,9 @@ private:
     std::function<bool()> testPlacementApply_;
 #endif
     double generation_=0;
+    double contextGeneration_=-1, contextSession_=0;
+    double detailGeneration_=0, explainGeneration_=0, detailTombstone_=0, explainTombstone_=0;
+    ScopedTabs detailTabs_,explainTabs_;
     double displaySession_=0,displayContext_=0,displayGeneration_=0,displayOrdinal_=0;
     QString displayDictionary_;
     QString displayTargetKind_;

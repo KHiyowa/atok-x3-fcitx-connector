@@ -87,7 +87,6 @@ private:
     void explainReply(const Request &, const Reply &);
     void failExplainClosed(const char *reason);
     void closeExplainPane(const char *reason);
-    bool ensureExplainBridge();
     void traceExplain(const char *event, const char *reason, uint64_t revision,
                       size_t lines, int visible);
     // One-shot re-evaluation of the prediction lookup on the client's drain
@@ -119,6 +118,7 @@ private:
     void sendNavigationCancel();
     void retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries, bool includeHomonym);
     void syncDetailFeature();
+    bool ensureDetailBridge();
     void refreshDetailSettings();
     void queueDetailSettingsProbe();
     void completeDetailReadback(bool valid, const char *queryDoneReason=nullptr,
@@ -135,10 +135,6 @@ private:
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
     std::unique_ptr<DetailBridge> detailBridge_;
-    // A separate viewer instance/process (`--pane explain`) keeps the
-    // explanation window's generation and hide lifetime independent of the
-    // homonym/electronic-dictionary window.
-    std::unique_ptr<DetailBridge> explainBridge_;
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     std::unique_ptr<WaylandDetailAnchor> waylandDetailAnchor_;
 #endif
@@ -275,7 +271,7 @@ private:
     bool explainDisplayed_=false;
     uint64_t explainInputGeneration_=0, explainExpectedEpoch_=0;
     uint64_t explainAppliedRevision_=0, explainAppliedSession_=0;
-    uint64_t explainDisplaySerial_=0, explainContextGeneration_=1;
+    uint64_t explainDisplaySerial_=0;
     uint32_t explainRequestId_=0;
     std::string explainExpectedPreedit_;
     SnapshotData explainExpectedSnapshot_;

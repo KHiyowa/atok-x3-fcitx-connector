@@ -44,13 +44,16 @@ change, hide, close or EOF stops it. `stop-audio` with the current display ident
 stops playback without hiding retained dictionary text, including on candidate
 movement before a replacement body is available.
 
-`display` schema (unknown fields are ignored):
+`display` schema (unknown fields are ignored). The current Fcitx bridge marks
+ordinary homonym/electronic-dictionary snapshots with `scope:"detail"`; legacy
+clients may omit scope. Scoped detail updates replace only the detail snapshot,
+including all of its tabs, while preserving the explanation and its selection.
 
 ```json
 {"version":1,"action":"display","token":"opaque-request-token",
  "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
               "ordinal":2,"dictionaryId":"homonym"},
- "format":"plain","kind":"同音語情報","heading":"候補見出し",
+  "scope":"detail","format":"plain","kind":"同音語情報","heading":"候補見出し",
  "dictionaries":[{"id":"homonym","name":"同音語情報","body":"plain body",
    "sections":[{"heading":"同音語見出し","body":"plain entry"}]}]}
 ```
@@ -89,14 +92,15 @@ the selected entry's body as a compatibility fallback for clients that ignore
 
 ## Proofreading explanation pane
 
-The same viewer executable can be started as an independent process with
-`--pane explain`. The bridge uses this separate instance so explanation hide and
-generation state cannot replace or navigate the homonym/electronic-dictionary
-window. This pane is independent of the PropertyAux homonym-detail display
-setting; it is populated only by the LE's observed `0x87100001..03` events and
-the correlated read-only IPC query 25/113.
+The explanation is an independent `explain` scope in the same viewer process and
+window used for homonym/electronic-dictionary details. Every display and hide
+frame carries `scope:"detail"` or `scope:"explain"`; each scope has its own
+display generation and hide tombstone. Updating, hiding, or failing either scope
+must not clear the other scope. Explanation remains independent of the
+PropertyAux homonym-detail display setting; it is populated only by the LE's
+observed `0x87100001..03` events and the correlated read-only IPC query 25/113.
 
-An explanation display uses `targetKind:"explain"`, `dictionaryId:"explain"`,
+An explanation display uses `scope:"explain"`, `targetKind:"explain"`, `dictionaryId:"explain"`,
 and `ordinal:0`. Its message and only dictionary entry use `format:"explain"`;
 the entry has a bounded `lines` array (1..16) of `{type,text,spans}`. Types 2,
 0, 3, and 4 render respectively as a bold heading, body, indented example, and
@@ -104,7 +108,7 @@ smaller note. `spans` is exactly `text`'s UTF-16 unit length and contains only
 `0`/`1`; each contiguous `1` range is underlined after HTML escaping. A range
 may not split a surrogate pair. The body is a plain-text compatibility join;
 resources, markup, navigation, external URLs, audio and tab cycling are not
-accepted or generated for this pane. Pane frames retain the ordinary 262144-byte
+accepted or generated for this scope. Frames retain the ordinary 262144-byte
 bound; oversized output is dropped whole, never truncated. A normal `hide`
 with the same explain identity installs the usual generation tombstone.
 

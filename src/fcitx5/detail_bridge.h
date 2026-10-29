@@ -69,10 +69,8 @@ public:
                  const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym,
                   const std::vector<HomonymEntry> &homonyms, bool currentSpan=false);
     void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration, bool currentSpan=false);
-    // Proofreading explanation pane (a separate instance started with
-    // `--pane explain`). Identity is fixed to dictionaryId "explain" and
-    // targetKind "explain" with ordinal 0; it is unrelated to candidate,
-    // span, tab, audio or navigation identity.
+    // Proofreading explanation is an independent scope in the same helper
+    // process, with dictionaryId/targetKind "explain" and ordinal 0.
     void explainDisplay(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                         const std::string &heading, const std::vector<ExplainLine> &lines);
     void explainHide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration);

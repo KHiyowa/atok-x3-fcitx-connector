@@ -1,5 +1,13 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-29 解説・辞典共有viewerの更新
+
+- 未commitのdetail/explain shared viewer差分は、scoped independent tabs、hide、generation管理を含む。navigation/audio testsを追加した。共有viewer変更とInputContext destroy時のUI更新抑止は別変更として扱い、前者単独のCTest件数は未確認。なお以前 `detail_engine_audio_navigation` でintermittent timeoutがあったため、その履歴も保持する。
+- `origin/report/proofreading-corrections` の `4718d67` に、InputContext destroy後のUI flushによるUAF分析がある。親REDで再現したとの報告がある。`clearPrediction(false)` 修正はこの統合branchに含めず、実機で再発しないことも未確認。
+- 実LE共存調査結果は未受領。native Wayland上のshared viewerも未確認。製品Linuxの設定／manual上の名称は「解説ウィンドウ」に統一するが、実WMのwindow titleは未確認。
+- Konsole native Waylandの初回窓現象は、利用者報告では573faa4適用後の再起動でも再現せず、深追い不要。隔離KWinでの仮説・観測から実機原因を確定しない。
+- 本追記は既存証跡を保持するための追加記録であり、既存の未commit差分・`D AGENTS.md`・swapファイルには触れていない。commit／実機操作は行っていない。
+
 ## 2026-10-28 解説窓のKWin配置修正
 
 - 利用者はnative Waylandで解説の表示・消去を確認した一方、窓がカーソルに追従しないと報告。解説・辞典viewerの配置サービス名競合と解説paneがanchor対象外である点を修正。pane指定は配置受信機の起動前に適用する。
