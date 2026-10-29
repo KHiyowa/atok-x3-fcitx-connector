@@ -101,6 +101,15 @@ Bytes inputModeReply(const Bytes &query, bool kana) {
         aux.insert(aux.end(),value.begin(),value.end());
     return response(query,AuxReply,aux);
 }
+void answerDefaultCharacterTypeReadback(int fd) {
+    auto q=readFrame(fd); check(u32(q.data()+8)==AuxGet,"verified input mode must be followed by character type readback");
+    check(u32(q.data()+40)==0x04200003,"default character type fixture must use read-only GetProperty");
+    const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+    const auto key=text({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+    Bytes aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+    for (const auto &s : {section,key,text({0x3072,0x3089,0x304c,0x306a})}) aux.insert(aux.end(),s.begin(),s.end());
+    writeBytes(fd,response(q,AuxReply,aux)); writeBytes(fd,response(q,Done,integers({0})));
+}
 Bytes state(uint32_t caret=1) {
     Bytes data=integers({1,0,0,0,0,0,0,caret});
     auto value=text({0x3042,0xd83d,0xde00}); data.insert(data.end(), value.begin(), value.end());
@@ -927,6 +936,7 @@ void ctrlCopyRoutingTest(const std::string &mode) {
             writeBytes(fd,inputModeReply(q,false));
             writeBytes(fd,response(q,Snapshot,empty()));
             writeBytes(fd,response(q,Done,integers({0})));
+            answerDefaultCharacterTypeReadback(fd);
         }
         if (seed) {
             auto q=readFrame(fd);
@@ -1246,6 +1256,7 @@ void conversionTriggerTest(const std::string &mode) {
             writeBytes(fd,inputModeReply(q,false));
             writeBytes(fd,response(q,Snapshot,empty()));
             writeBytes(fd,response(q,Done,integers({0})));
+            answerDefaultCharacterTypeReadback(fd);
         }
         if (!idle) {
             auto q=readFrame(fd);
@@ -2410,6 +2421,209 @@ void realKanaSaveTest(const char *workerSocket, bool inactive=false, bool native
     std::cout<<"PASS real Engine/AuxService "<<(native?"native ":"")<<"Save/Finish/reopen readback: roman あ -> kana ち inactive="<<inactive<<"\n";
 }
 
+// Input character type is independent of 漢字入力モード.  Both alphabet
+// choices override kana mapping without turning ATOK off; kana choices retain
+// the verified underlying input mode.
+void propertyAuxCharacterTypeTest(const std::string &choice, bool kana) {
+    const bool cancel=choice=="focus-cancel";
+    int ready[2]={-1,-1},resume[2]={-1,-1};
+    if (cancel) check(pipe2(ready,O_CLOEXEC|O_NONBLOCK)==0 && pipe2(resume,O_CLOEXEC)==0,"character cancellation handshake");
+    const bool alphabet=choice=="wide-alpha" || choice=="half-alpha" || choice=="wide-alpha-no-code";
+    const bool invalid=choice=="unknown" || choice=="missing" || choice=="wrong-token" || choice=="failed" || choice=="truncated";
+    Bytes label;
+    if (choice=="hiragana") label=text({0x3072,0x3089,0x304c,0x306a});
+    else if (choice=="wide-kana") label=text({0x5168,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca});
+    else if (choice=="half-kana") label=text({0x534a,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca});
+    else if (choice=="wide-alpha" || choice=="wide-alpha-no-code") label=text({0x5168,0x89d2,0x82f1,0x6570});
+    else if (choice=="half-alpha") label=text({0x534a,0x89d2,0x82f1,0x6570});
+    else if (invalid || cancel) label=choice=="unknown" ? text({0x003f}) : text({0x5168,0x89d2,0x82f1,0x6570});
+    else check(false,"unknown character type fixture");
+    Mock mock([&](int fd) {
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"character type initialization order");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto mode=readFrame(fd);
+        writeBytes(fd,inputModeReply(mode,kana));
+        writeBytes(fd,response(mode,Done,integers({0})));
+        auto get=readFrame(fd);
+        check(u32(get.data()+8)==AuxGet,"first key must wait for input character type readback");
+        check(u32(get.data()+40)==0x04200003,"character type synchronization is read-only");
+        const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+        const auto key=text({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+        Bytes suffix=section; suffix.insert(suffix.end(),key.begin(),key.end());
+        check(get.size()>=suffix.size() && std::equal(suffix.rbegin(),suffix.rend(),get.rbegin()),
+              "character type query must name 入力・変換/入力文字種 exactly");
+        if (cancel) {
+            char byte='x'; check(write(ready[1],&byte,1)==1,"signal character query in flight");
+            check(read(resume[0],&byte,1)==1,"wait for focus cancellation before replying");
+        }
+        Bytes aux=integers({4,7,3,7,3,0x04300003,u32(get.data()+44)+(choice=="wrong-token" ? 1u : 0u),1,0,1});
+        for (const auto &value : {section,key,label}) aux.insert(aux.end(),value.begin(),value.end());
+        if (choice=="truncated") aux=integers({4,7,3});
+        if (choice!="missing") writeBytes(fd,response(get,AuxReply,aux));
+        // Done is the readback boundary, not merely receiving the AUX label.
+        writeBytes(fd,response(get,Done,integers({choice=="failed" ? 1u : 0u})));
+        if (invalid || cancel) {
+            if (cancel) {
+                auto focus=readFrame(fd); check(u32(focus.data()+8)==Focus && u32(focus.data()+20)==0,"cancel must retain ordered focus-out");
+                writeBytes(fd,response(focus,Done,integers({0})));
+            }
+            uint8_t probe; auto received=recv(fd,&probe,1,0);
+            check(received==0 || (choice=="truncated" && received<0 && errno==ECONNRESET),
+                  "unverified character type must not guess or replay queued input");
+            return;
+        }
+        auto first=readFrame(fd);
+        check(u32(first.data()+8)==Key && u32(first.data()+24)==(kana && !alphabet ? 0xff81u : uint32_t('a')),
+              "alphabet character types must override kana layout, kana types must preserve actual input mode");
+        writeBytes(fd,response(first,Commit,text({0x0078})));
+        writeBytes(fd,response(first,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"character type readback must not mutate ATOK or disable it");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char a0[]="atok-character-type-test",a1[]="--disable=all"; char *args[]={a0,a1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        fcitx::KeyEvent first(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),choice=="wide-alpha-no-code" ? 0 : 38)); engine.keyEvent(entry,first);
+        check(first.accepted(),"first character waits for both verified settings");
+        bool focusCancelled=false;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (cancel && !focusCancelled) {
+                    char byte; if (read(ready[0],&byte,1)==1) {
+                        ic.focusOut(); fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out); focusCancelled=true;
+                        check(write(resume[1],&byte,1)==1,"release stale character reply");
+                    }
+                }
+                if (!engine.busy()) {
+                    check(!cancel || focusCancelled,"focus cancellation must precede stale reply");
+                    check(ic.commits==(invalid || cancel ? std::vector<std::string>{} : std::vector<std::string>{"x"}) && ic.forwards.empty(),
+                          "character type override must keep ATOK active and process its output");
+                    instance.eventLoop().exit();
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE"); mock.wait();
+    if (cancel) for (int fd : {ready[0],ready[1],resume[0],resume[1]}) close(fd);
+    std::cout << "PASS character type " << choice << " kana=" << kana << '\n';
+}
+void propertyAuxCharacterTypeSaveTest() {
+    char directory[]="/tmp/opencode/atok-character-save-XXXXXX";
+    check(mkdtemp(directory),"character type GUI endpoint");
+    const std::string auxSocket=std::string(directory)+"/aux.sock";
+    const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+    const auto key=text({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+    const std::vector<Bytes> labels={text({0x3072,0x3089,0x304c,0x306a}),
+        text({0x5168,0x89d2,0x82f1,0x6570}),text({0x534a,0x89d2,0x82f1,0x6570}),
+        text({0x3072,0x3089,0x304c,0x306a})};
+    Mock mock([&](int fd) {
+        unsigned saved=0,keys=0,characterReads=0; uint32_t inputSession=0;
+        for (;;) {
+            uint8_t probe; auto n=recv(fd,&probe,1,MSG_PEEK); check(n>=0,"character save socket peek");
+            if (!n) break;
+            auto q=readFrame(fd); const auto type=u32(q.data()+8);
+            if (type==Create) { check(!inputSession,"save must retain existing input session"); inputSession=u32(q.data()+16); }
+            else if (type==AuxGet) {
+                check(u32(q.data()+40)==0x04200003,"save synchronization only uses GetProperty");
+                if (q.size()>=key.size() && std::equal(key.rbegin(),key.rend(),q.rbegin())) {
+                    check(u32(q.data()+16)==inputSession,"character type must be read for existing input session");
+                    Bytes aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+                    for (const auto &s : {section,key,labels.at(saved)}) aux.insert(aux.end(),s.begin(),s.end());
+                    writeBytes(fd,response(q,AuxReply,aux)); ++characterReads;
+                } else writeBytes(fd,inputModeReply(q,true));
+            } else if (type==NativeAuxSave || type==AuxSave) {
+                const auto command=u32(q.data()+40);
+                check(command==0x04200004 || command==0x0420000a,"only native Save and Finish are expected");
+                if (command==0x04200004) {
+                    check(saved+1<labels.size(),"bounded character type saves"); ++saved;
+                    check(q.size()>=labels[saved].size() && std::equal(labels[saved].rbegin(),labels[saved].rend(),q.rbegin()),
+                          "save exact requested input character type");
+                }
+                writeBytes(fd,response(q,AuxReply,integers({4,6,0,6,0,command+0x100000,u32(q.data()+44),1,0})));
+            } else if (type==Key) {
+                check(keys==saved && characterReads>=saved+1,"each saved character type needs verified readback before input");
+                check(u32(q.data()+16)==inputSession && u32(q.data()+24)==(saved==0 || saved==3 ? 0xff81u : uint32_t('a')),
+                      "same live input session must switch kana -> wide alphabet -> half alphabet -> kana");
+                ++keys; writeBytes(fd,response(q,Commit,text({uint16_t('0'+saved)})));
+            } else {
+                if (type!=CreateGui && type!=Focus && type!=Destroy)
+                    std::cerr << "character save unexpected operation=" << type << '\n';
+                check(type==CreateGui || type==Focus || type==Destroy,
+                      "unexpected character type save operation");
+            }
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        check(keys==4 && saved==3,"all saved transitions must be exercised");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_AUX_SOCKET",auxSocket.c_str(),1); setenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE","1",1);
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    {
+        char a0[]="atok-character-save-test",a1[]="--disable=all"; char *args[]={a0,a1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+        auto sendKey=[&] { fcitx::KeyEvent e(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38)); engine.keyEvent(entry,e); check(e.accepted(),"character save key accepted"); };
+        auto gui=[&](unsigned target) {
+            pid_t pid=fork(); check(pid>=0,"character save GUI fork"); if (pid) return pid;
+            try {
+                alarm(10); int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0); check(fd>=0,"character save GUI socket");
+                sockaddr_un address{}; address.sun_family=AF_UNIX; std::strcpy(address.sun_path,auxSocket.c_str());
+                check(connect(fd,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0,"character save GUI connect");
+                uint32_t id=0;
+                auto request=[&](uint32_t type,const Bytes &payload=Bytes{}) {
+                    writeBytes(fd,encode({type,1,payload},++id));
+                    for (;;) {
+                        auto r=decode(readFrame(fd)); check(r.request==id && r.session==1,"character save GUI response identity");
+                        check(r.type!=Error,"character type native Save must succeed");
+                        if (r.type==Done) { check(r.code==0,"character save DONE success"); break; }
+                        check(r.type==AuxReply,"character save only AUX replies");
+                    }
+                };
+                request(Create);
+                Bytes payload=integers({4,5,3,5,3,0x04200004,17,1});
+                for (const auto &s : {section,key,labels.at(target)}) payload.insert(payload.end(),s.begin(),s.end());
+                request(NativeAuxSave,payload);
+                request(NativeAuxSave,integers({4,4,0,4,0,0x0420000a,0}));
+                request(Destroy); close(fd); _exit(0);
+            } catch (const std::exception &e) { std::cerr << "character save GUI: " << e.what() << '\n'; _exit(2); }
+        };
+        unsigned target=0; pid_t child=-1; bool waitingKey=true; sendKey();
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (waitingKey) {
+                        check(ic.commits.size()==target+1 && ic.commits.back()==std::to_string(target),"mapped input still uses ATOK output");
+                        check(ic.forwards.empty() && ic.hasFocus(),"character type must not disable ATOK or steal focus");
+                        if (target==3) { instance.eventLoop().exit(); return true; }
+                        child=gui(++target); waitingKey=false;
+                    } else {
+                        int status=0; if (waitpid(child,&status,WNOHANG)==child) {
+                            child=-1; check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"character save GUI success");
+                            sendKey(); waitingKey=true;
+                        }
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),15000000);
+        if (child>0) { kill(child,SIGTERM); waitpid(child,nullptr,0); }
+    }
+    unsetenv("ATOK_AUX_SOCKET"); unsetenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE"); mock.wait();
+    std::filesystem::remove_all(directory);
+    std::cout << "PASS character type native Save/Finish same-session alphabet override and kana restoration\n";
+}
 void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
     // This fixture models the legacy-worker E_REQUEST compatibility response
     // explicitly because it also asserts EOF immediately after its last key.
@@ -2431,6 +2645,7 @@ void propertyAuxAutomaticModeTest(bool kana, bool invalid=false) {
         writeBytes(fd,response(get,AuxReply,aux));
         writeBytes(fd,response(get,Done,integers({0})));
         if (!invalid) {
+            answerDefaultCharacterTypeReadback(fd);
             auto key=readFrame(fd);
             check(u32(key.data()+8)==Key && u32(key.data()+24)==(kana ? 0xff81u : uint32_t('a')),
                   "deferred first key uses verified mode, not the manual default");
@@ -2503,6 +2718,7 @@ void destroyedContextForcesModeReadbackTest(bool omitSecondReadback=false) {
         check(u32(first.data()+40)==0x04200003,"mode query must be read-only GetProperty");
         writeBytes(fd,inputModeReply(first,/*kana=*/true));
         writeBytes(fd,response(first,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
         auto kana=readFrame(fd);
         check(u32(kana.data()+8)==Key && u32(kana.data()+24)==0xff81u,
               "verified カナ漢 must map the physical key to halfwidth kana");
@@ -2538,6 +2754,7 @@ void destroyedContextForcesModeReadbackTest(bool omitSecondReadback=false) {
         }
         writeBytes(fd,inputModeReply(second,/*kana=*/true));
         writeBytes(fd,response(second,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
         auto deferred=readFrame(fd);
         check(u32(deferred.data()+8)==Key && u32(deferred.data()+24)==0xff81u,
               "key deferred until the new-session readback must use the verified kana mapping");
@@ -2636,6 +2853,7 @@ void contextHandoffKeepsVerifiedModeTest() {
         check(u32(get.data()+8)==AuxGet,"handoff fixture starts with the initial mode readback");
         writeBytes(fd,inputModeReply(get,/*kana=*/true));
         writeBytes(fd,response(get,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
         auto aKey=readFrame(fd);
         check(u32(aKey.data()+8)==Key && u32(aKey.data()+24)==0xff81u,
               "handoff fixture verifies the kana mapping in context A");
@@ -2648,6 +2866,7 @@ void contextHandoffKeepsVerifiedModeTest() {
               "focus handoff must re-focus the retained LE session, not create one");
         check(u32(in.data()+16)==session,"focus handoff must not switch LE sessions");
         writeBytes(fd,response(in,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
         auto bKey=readFrame(fd);
         check(u32(bKey.data()+8)==Key && u32(bKey.data()+24)==0xff81u,
               "focus handoff must keep the verified kana mapping without another readback");
@@ -3008,6 +3227,10 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==2 && std::string(argv[1])=="--character-type-save") { propertyAuxCharacterTypeSaveTest(); return 0; }
+        if (argc==4 && std::string(argv[1])=="--character-type") {
+            propertyAuxCharacterTypeTest(argv[2],std::string(argv[3])=="kana"); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--conversion-block-config") { conversionBlockConfigTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--native-forward-modifiers") {
             const std::string mode=argv[2];

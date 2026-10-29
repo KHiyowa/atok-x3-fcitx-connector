@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 入力文字種とFcitxキーマップの連動（Docker検証済み）
+
+- 開始HEADは `efaf039`、branch `fix/spec-alignment`。利用者より同commitの変換キー抑止は「想定通り」と実機報告があった。続く依頼は「全角英数／半角英数ならFcitxから英字キーを送る」ことで、ATOKをOFFにする機能ではない。変換キー割当調査は停止を維持する。
+- 漢字入力モードと入力文字種を別に保持し、英数文字種だけカナ配列を無効にする。ひらがな／全角・半角カタカナへ戻すと、実読取りした漢字入力モードに従う。設定をキーマップ変更目的で上書きしない。
+- 親が追加した文字種18ケースは、初期5文字種×2入力モード、未知／欠落／token不一致／DONE失敗／切れた応答、hardware codeなしの英数、focus取消、native Save/Finish後のかな→全角英数→半角英数→かなの送信切替を検査する。SaveテストはmockによるFcitx送信値の確認。調査で既存native Finishの通常sessionへの再読込みを確認し、`docs/settings-coverage.md` §5.10には5文字種の既存context実LE反映成功証跡がある（§5.7の失敗はその修正前）。今回新たな実LE試験やworker変更は行っていない。
+- 親独立Docker Debug全CTestは **175/179 PASS、4 FAIL**。失敗は従来と同じ `fcitx_ipc`／`fcitx_installed_dicut_menu`／`fcitx_installed_gui`／`fcitx_installed_scope`。同4件を除く全175件はASan/UBSan・リーク検出有効の直列実行で **175/175 PASS**。新規18件も両buildで成功。ログ `/tmp/opencode/atok-character-type-parent-20261030-01/{ctest-full-02.log,sanitize-final.log}`。途中のsanitizer並列実行では既存音声navigationのdeadline超過が1回あったが、同build単独5回と最終直列全回帰で成功した（timeoutは変更していない）。
+- 文字種Getは漢字入力モードGetの直後に直列queueへ挿入し、既に待つ入力より先に完了させる。取消・reset・destroyの境界で文字種キャッシュを失効。未知・欠落は診断付きfail-closedで、未検証値のまま入力を配送しない。
+- 実GUI受入は未実施。`docs/character-type-desktop-test.md` に同じ入力欄での英数切替・かな復帰、native Wayland／XWayland別の手順を記載。保存値連動のみで、キー操作によるlive文字種の常時追跡は対象外。利用者の追加指示により本変更をcommit対象とする。push・実機導入は行っていない。
+
 ## 2026-10-30 未確定文字列なしの変換キー抑止（実機未確認）
 
 - HEAD `8f3f675` 起点で、Fcitx addon設定 `BlockIdleConversionKeys`（既定False）を追加。True時はATOKがactiveでも未確定文字列がないHenkan／Muhenkanをworkerへ送らず、Fcitxの既存global割当を先に尊重し、割当が処理しないfallbackだけを抑止する。未確定中は従来どおりATOKへ送る。到着時の状態でなく既存のordered queue decisionで再判定し、replay経路にも同じgateを置く。キー割当・モード・製品資産は変更しない。

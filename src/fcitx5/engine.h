@@ -171,6 +171,8 @@ private:
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();
     bool layoutConfigValid_=true;
     bool kanaMode_=false;
+    bool alphabetCharacterType_=false, characterTypeKnown_=false, characterTypeQueryPending_=false, characterTypeReplySeen_=false, characterTypeFailed_=false;
+    Bytes characterTypeReplyBytes_;
     bool propertyModeOptIn_=false, propertyNativeSaveOptIn_=false, modeQueryPending_=false, modeKnown_=false;
     bool modeReplySeen_=false;
     int queriedMode_=-1;

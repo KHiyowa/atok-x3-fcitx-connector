@@ -7575,3 +7575,21 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - Docker Debug全CTestは **157/161 PASS、4 FAIL**（`ctest-green.log`）。失敗は従来と同じ `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope` で、今回も手を加えていない。追加11件と既存重点36件はDebugで **47/47 PASS**。同47件をASan/UBSan・リーク検出有効で独立再ビルドして **47/47 PASS**（`sanitize-green.log`）。全161件のsanitizer成功を意味しない。
 - 親ログは `/tmp/opencode/atok-conversion-option-parent-20261029-01/` に保持。検証はnetworkなし・root／source read-only・UID1000・private executable tmpfsで実施。実GUIや実homeには接続せず、停止したATOKキー割当の調査も再開していない。利用者の実機導入後はFcitx addonで本設定を明示的にONにする必要がある（既定OFF）。
+
+#### efaf039導入後の利用者報告
+
+- 利用者より変換キー抑止設定について「想定通りの動作」との実機報告があった。全入力経路や全アプリでの確認とは一般化しない。続いて依頼された入力文字種の英数連動は別機能として検証する。ATOKの変換キー割当調査は停止を維持する。
+
+### 2026-10-30 入力文字種とFcitx送信キーの連動
+
+- 読取り対象は公開GetProperty `入力・変換/入力文字種`。全角英数・半角英数では英字キー、それ以外の3文字種では読取り済みの漢字入力モードに従う。ATOKのON/OFF、漢字入力モードやキー割当を連動目的で変更しない。初期および既存の保存・Finish後読取りに追加し、両設定のDONE成功まで入力を保留する。未知・欠落・不正応答でかな扱いへ推測しない。
+- 調査成果は管理外 `investigation/atok-character-type-sync-20261030-01/FINDINGS.md`。既存native Save/Main Finishの通常session再読込みと、文字種5択の既存context反映を確認した過去証跡（settings coverage §5.10）を参照した。§5.7の既存context staleはfan-out修正前の証跡であり、現行実装の一般的な制約とはしない。新たな製品probe・worker改修は行っていない。
+- 公開SNAPSHOTはlive文字種をexportしないため、今回の対象は保存値の連動であり、キー操作による一時的な文字種変更の常時追跡ではない。文字種を保存できるnative routeを対象とし、legacy kana-only保存方針やbusy barrierを緩めない。実GUI受入は `docs/character-type-desktop-test.md` に記載する。
+
+#### 親REDと最終独立検証
+
+- 初期5文字種×2入力モード、未知／欠落／token不一致／DONE失敗／切れた応答、hardware codeなし英数、focus取消、native Save/Finishの同一session切替を合わせた18件を追加。初期REDは文字種Get前のKEY到着で失敗した（`red-wide-alpha.log`）。SaveテストのGUI roleは実測type10に合わせ、切れた応答では早期切断のECONNRESETも許容するが入力byte到着は拒否する。
+- 実装は漢字入力モードと英数overrideを別保持し、文字種Getを待機入力より先に直列queueへ挿入する。focus／reset／destroyでは文字種状態を失効させる。不正・欠落読取りは診断付きfail-closedとし、無言で将来キーを飲み続けたり、かな扱いへ推測したりしない。既存mockにはひらがなの明示読取りを追加し、既存のキー値や順序assertionは維持した。
+- 親Docker Debug全CTest **175/179 PASS、4 FAIL**（`ctest-full-02.log`）。失敗は従来の `fcitx_ipc`／`fcitx_installed_dicut_menu`／`fcitx_installed_gui`／`fcitx_installed_scope` と同じ。coder側の179/179報告とは検証環境が異なるため、親側の結果を最終記録とする。
+- ASan/UBSan・リーク検出有効では、上記4件を明示除外して直列の全175件が **175/175 PASS**（`sanitize-final.log`）。途中の並列runは174/175で、`detail_engine_audio_navigation` がhelper待機deadline超過。ASan/UBSan診断はなく、同じbuildでの単独5連続runと最終直列全回帰は成功した。途中失敗ログも保存し、timeoutを緩めていない。
+- 証跡は `/tmp/opencode/atok-character-type-parent-20261030-01/`。networkなし・root/source read-only・UID1000・private tmpfsで実行し、peer UID/socketの安全検査は変更していない。実GUI・実home・ホスト設定には接続せず、commit・push・導入も行っていない。今回の実LE入力を通した新たなeffect試験は未実施で、18件の成功を実GUIの成功とは扱わない。

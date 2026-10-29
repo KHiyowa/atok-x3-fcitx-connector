@@ -75,6 +75,7 @@ struct Request {
     bool internal=false;
     uint64_t auxTag=0; // Local AuxService routing token; never encoded.
     bool inputModeQuery=false; // Client-local classification for mode readback.
+    bool characterTypeQuery=false; // Read-only PropertyAux character-type readback.
     bool detailSettingsProbe=false; // Idle STATE probe for the ATOK detail preference.
     bool detailSettingsQuery=false; // Read-only GetProperty; errors fail only the detail feature.
     uint64_t detailSettingsGeneration=0; // Local stale-result guard; never encoded.

@@ -21,6 +21,7 @@ public:
     ~AsyncClient();
     bool connect(const std::string &path);
     bool enqueue(Request request);
+    bool enqueueAhead(Request request);
     bool cancelQueuedAux(uint64_t tag);
     bool enqueueLocal(std::function<void()> callback);
     // Place a state-dependent request decision at this exact queue position.

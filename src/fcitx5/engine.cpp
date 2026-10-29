@@ -241,6 +241,35 @@ Bytes modeQueryPayload() {
     append({0x5165,0x529b,0x30fb,0x5909,0x63db}); append({0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9});
     return b;
 }
+Bytes characterTypeQueryPayload() {
+    Bytes b=integers({4,5,2,5,2,0x04200003,1,1});
+    auto append=[&b](std::initializer_list<uint16_t> s) { put(b,s.size()); for (auto c:s) { b.push_back(c>>8); b.push_back(c); } };
+    append({0x5165,0x529b,0x30fb,0x5909,0x63db}); append({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+    return b;
+}
+bool decodeCharacterType(const Bytes &b,uint32_t token,bool &alphabet) {
+    if (b.size()<40 || u32(b.data())!=4 || u32(b.data()+4)!=7 || u32(b.data()+8)!=3) return false;
+    const uint32_t expected[]={7,3,0x04300003,token,1,0,1};
+    for (size_t i=0;i<7;++i) if (u32(b.data()+12+i*4)!=expected[i]) return false;
+    size_t off=40;
+    std::vector<std::vector<uint16_t>> strings;
+    for (int i=0;i<3;++i) {
+        if (off+4>b.size()) return false;
+        uint32_t n=u32(b.data()+off); off+=4;
+        if (n>32768 || uint64_t(n)*2>b.size()-off) return false;
+        strings.emplace_back(); strings.back().reserve(n);
+        for (uint32_t j=0;j<n;++j) { strings.back().push_back(uint16_t(b[off])<<8|b[off+1]); off+=2; }
+    }
+    const std::vector<uint16_t> section={0x5165,0x529b,0x30fb,0x5909,0x63db};
+    const std::vector<uint16_t> key={0x5165,0x529b,0x6587,0x5b57,0x7a2e};
+    if (off!=b.size() || strings[0]!=section || strings[1]!=key) return false;
+    const auto &v=strings[2];
+    const std::vector<uint16_t> wa={0x5168,0x89d2,0x82f1,0x6570}, ha={0x534a,0x89d2,0x82f1,0x6570};
+    const std::vector<uint16_t> hi={0x3072,0x3089,0x304c,0x306a}, wk={0x5168,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca}, hk={0x534a,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca};
+    if (v==wa || v==ha) { alphabet=true; return true; }
+    if (v==hi || v==wk || v==hk) { alphabet=false; return true; }
+    return false;
+}
 void appendAuxText(Bytes &b,std::initializer_list<uint16_t> text) {
     put(b,text.size());
     for (auto c:text) { b.push_back(c>>8); b.push_back(c); }
@@ -784,6 +813,7 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
             // belong to the pre-save settings. The settings refresh below
             // closes them before its probe/GetProperty transactions can run.
             modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
+            characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false;
             if (active_ && !resetChecking_) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q));
@@ -1199,7 +1229,7 @@ void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uin
     drainDeferredKeysIfReady();
 }
 void Engine::drainDeferredKeysIfReady() {
-    if (modeQueryPending_ || detailSettingsPending_ || resetChecking_ ||
+    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettingsPending_ || resetChecking_ ||
         (auxService_ && auxService_->savePending())) return;
     auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
     for (const auto &key:deferred) {
@@ -1826,7 +1856,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
                                 for (const auto &key:queued) if (key.epoch==epoch_ && focused) {
-                                    if (modeQueryPending_ || detailSettingsPending_) deferredKeys_.push_back(key);
+                                    if (modeQueryPending_ || characterTypeQueryPending_ || detailSettingsPending_) deferredKeys_.push_back(key);
                                     else dispatchDeferredKey(key);
                                 }
                                 if (focused && queued.empty()) refreshDetailSettings();
@@ -1867,6 +1897,9 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
+        } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ && !characterTypeQueryPending_ && !characterTypeFailed_) {
+            Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
+            characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
         }
         refreshDetailSettings();
     }
@@ -1895,7 +1928,8 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
     syncDetailFeature();
     handoffReady_=false;
-    if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
+    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
     if (client_.alive() && !resetChecking_) {
@@ -1916,7 +1950,8 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
     syncDetailFeature();
-    if (modeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
+    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
@@ -1943,6 +1978,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // epoch/session checks, so it must not gate the new context forever.
     modeKnown_=false; modeQueryPending_=false; modeReplySeen_=false; queriedMode_=-1;
     modeReplyBytes_.clear();
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
     kanaMode_=config_.kanaMode.value();
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
@@ -1991,7 +2027,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || detailSettingsPending_ || (modeReadbackEnabled() && !modeKnown_) ||
+    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettingsPending_ || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
         if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -2160,7 +2196,7 @@ bool Engine::submitKey(const DeferredKey &event) {
                 if (placeholder!=keys_.end()) keys_.erase(placeholder);
                 return std::nullopt;
             }
-            auto mapped=kanaMode_ ? kanaLayout_->map(event.raw) : mapKey(event.raw);
+            auto mapped=kanaMode_ && !alphabetCharacterType_ ? kanaLayout_->map(event.raw) : mapKey(event.raw);
             if (!mapped) {
                 forwardRawKey(ic,event.raw,false,event.time);
                 if (placeholder!=keys_.end()) keys_.erase(placeholder);
@@ -2186,14 +2222,15 @@ bool Engine::submitKey(const DeferredKey &event) {
         auto request=decide();
         return !request || client_.enqueue(std::move(*request));
     }
-    if (kanaMode_ && !layoutConfigValid_) {
+    const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
+    if (effectiveKana && !layoutConfigValid_) {
         client_.abort("configured kana keymap unavailable"); return true;
     }
-    if (kanaMode_ && !event.release && !event.raw.code()) {
+    if (effectiveKana && !event.release && !event.raw.code()) {
         client_.abort("kana input requires a frontend XKB hardware keycode"); return true;
     }
     auto mapped=event.release ? std::nullopt :
-        (kanaMode_ ? kanaLayout_->map(event.raw) : mapKey(event.raw));
+        (kanaMode_ && !alphabetCharacterType_ ? kanaLayout_->map(event.raw) : mapKey(event.raw));
     if (mapped) {
         ++candidateGeneration_;
         keys_.push_back({event.raw, event.time, *mapped, false});
@@ -2878,6 +2915,11 @@ void Engine::reply(const Request &q, const Reply &r) {
         if (modeReplySeen_) { client_.abort("duplicate input mode AUX reply"); return; }
         modeReplyBytes_=r.opaqueBytes; modeReplySeen_=true; return;
     }
+    if (q.characterTypeQuery && r.type==AuxReply) {
+        if (q.epoch!=epoch_ || resetChecking_ || !active_ || q.session!=session_) return;
+        if (characterTypeReplySeen_) { client_.abort("duplicate character type AUX reply"); return; }
+        characterTypeReplyBytes_=r.opaqueBytes; characterTypeReplySeen_=true; return;
+    }
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
     if (r.type==Done && r.code) { client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
@@ -2956,11 +2998,17 @@ void Engine::reply(const Request &q, const Reply &r) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
                 if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
+            } else if (modeReadbackEnabled() && active_ && modeKnown_ && !characterTypeKnown_ &&
+                       !characterTypeQueryPending_ && !characterTypeFailed_ &&
+                       !(auxService_ && auxService_->savePending())) {
+                Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
+                characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+                if (!characterTypeQueryPending_) { client_.abort("could not queue post-reset character type query"); return; }
             }
             if (active_) refreshDetailSettings();
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
-            if (modeQueryPending_ || detailSettingsPending_ || (auxService_ && auxService_->savePending())) return;
+            if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettingsPending_ || (auxService_ && auxService_->savePending())) return;
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
             for (const auto &key:deferred) {
                 if (!client_.alive()) break;
@@ -3022,11 +3070,29 @@ void Engine::reply(const Request &q, const Reply &r) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
                 modeQueryPending_=false; modeKnown_=false; return;
             }
-            if (!modeReplySeen_ || !decodeInputMode(modeReplyBytes_,queriedMode_)) { client_.abort("input mode query missing valid LE AUX reply"); return; }
+            if (!modeReplySeen_ || !decodeInputMode(modeReplyBytes_,queriedMode_) ||
+                (queriedMode_!=0 && queriedMode_!=1)) { client_.abort("input mode query missing valid LE AUX reply"); return; }
             modeReplyBytes_.clear();
             kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false;
-            drainDeferredKeysIfReady();
+            characterTypeKnown_=false; characterTypeFailed_=false;
+            Request character{AuxGet,session_,characterTypeQueryPayload(),epoch_}; character.characterTypeQuery=true;
+            characterTypeQueryPending_=client_.enqueueAhead(std::move(character)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            if (!characterTypeQueryPending_) { client_.abort("could not queue character type readback"); return; }
         }
+        if (q.characterTypeQuery) {
+            if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
+                characterTypeQueryPending_=false; return;
+            }
+            bool alphabet=false;
+            if (!characterTypeReplySeen_ || !decodeCharacterType(characterTypeReplyBytes_,1,alphabet)) {
+                characterTypeQueryPending_=false; characterTypeFailed_=true; deferredKeys_.clear();
+                client_.abort("character type query missing valid LE AUX reply");
+                return;
+            }
+            characterTypeReplyBytes_.clear(); alphabetCharacterType_=alphabet; characterTypeKnown_=true;
+            characterTypeQueryPending_=false;
+        }
+        if (q.inputModeQuery || q.characterTypeQuery) drainDeferredKeysIfReady();
         maybeQueryDetail(q);
         maybeQueryPrediction(q);
         maybeQueryExplain(q);

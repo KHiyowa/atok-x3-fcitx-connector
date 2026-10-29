@@ -264,6 +264,13 @@ int main(int argc, char **argv)
                         writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
                         writeBytes(fd,response(q,Done,integers({0})));continue;
                     }
+                    if(strings.size()==2&&strings[1]==u"入力文字種") {
+                        auto aux=integers({4,7,3,7,3,0x04300003,token,1,0,1});
+                        utf16Text(aux,strings[0]);utf16Text(aux,strings[1]);utf16Text(aux,u"ひらがな");
+                        writeBytes(fd,response(q,AuxReply,aux));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
                     check(strings.size()==3&&strings[1]==u"同音語用例の表示"&&strings[2]==u"同音語用例の遅延表示",
                           "two requested ATOK detail keys");
                     check(u32(q.data()+24)==5&&u32(q.data()+28)==3&&u32(q.data()+32)==5&&

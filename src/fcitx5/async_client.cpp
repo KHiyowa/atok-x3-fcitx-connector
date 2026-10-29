@@ -95,6 +95,14 @@ bool AsyncClient::enqueue(Request r) {
     if (!decisionActive_) pump();
     return alive();
 }
+bool AsyncClient::enqueueAhead(Request r) {
+    if (fd_<0) return false;
+    if (queue_.size()+decisionFollowups_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    destination.push_front({std::move(r),{}, {}});
+    if (decisionActive_) return true;
+    pump(); return alive();
+}
 bool AsyncClient::cancelQueuedAux(uint64_t tag) {
     if (!tag) return false;
     bool removed=false;

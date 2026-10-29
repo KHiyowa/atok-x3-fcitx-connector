@@ -442,7 +442,10 @@ Get/`0x04200003`、`0x04200007`）はnative Save operationとして拒否しま�
 
 worker/AddServiceは受け取ったnative payloadをLEへ送り、実LE replyの共通6整数ACK shapeとDONEを
 観測します。LE handlerのstatusが1/0であっても、全設定値が保存されたことや個別設定の効果を保証
-するものではありません。Finish後のFcitx入力方式同期に必要なmode Get以外の保存内容readbackは
+するものではありません。Finish後のFcitx入力方式同期では、漢字入力モードに続いて入力文字種を
+read-only GetPropertyで取得します。全角英数／半角英数の場合だけFcitxのカナ配列マッピングを
+抑止し、それ以外は漢字入力モードに従います。ATOKのON/OFFや保存設定自体は変更しません。
+読取りが不明・欠落・不正の場合に保留キーを推測して配送しません。その他の保存内容readbackは
 行いません。純正PropertyAux GUIによる実保存・GUI後入力は未確認です。専用画面試験はfresh store
 のみで、実ホームや既存ユーザーデータには接続しません。
 

@@ -36,6 +36,15 @@ def aux_mode_reply():
     return data + text("入力・変換") + text("漢字入力モード") + text("Ｒ漢")
 
 
+def aux_character_type_reply():
+    data = integers(4, 7, 3, 7, 3, 0x04300003, 1, 1, 0, 1)
+    return data + text("入力・変換") + text("入力文字種") + text("ひらがな")
+
+
+def aux_get_payload(key):
+    return integers(4, 5, 2, 5, 2, 0x04200003, 1, 1) + text("入力・変換") + text(key)
+
+
 path = pathlib.Path(sys.argv[2])
 time.sleep(0.15)  # Exercise bounded startup buffering before the socket exists.
 listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -53,8 +62,14 @@ try:
         def send(reply_kind, data):
             peer.sendall(integers(16 + len(data), version, reply_kind, request, session) + data)
         if kind == AUX_GET:
-            # Native mode query: current AUX_REPLY shape, no removed settings protocol.
-            send(AUX_REPLY, aux_mode_reply())
+            # Explicit default readbacks for only the two known read-only
+            # properties; reject unexpected queries instead of masking them.
+            if payload == aux_get_payload("漢字入力モード"):
+                send(AUX_REPLY, aux_mode_reply())
+            elif payload == aux_get_payload("入力文字種"):
+                send(AUX_REPLY, aux_character_type_reply())
+            else:
+                raise ValueError("unexpected AUX_GET payload")
         elif kind == KEY:
             code, char, modifiers = struct.unpack("!3I", payload)
             assert modifiers == 0

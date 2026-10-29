@@ -62,6 +62,13 @@ int main(int argc,char **argv) {
                     writeBytes(fd,response(q,AuxReply,integers({4,6,0,6,0,command+0x100000,token,1,0})));
                 } else if(type==AuxGet) {
                     auto values=texts();check(values.size()>=2,"getter text shape");
+                    if(values.size()==2&&values[1]==u"入力文字種") {
+                        auto aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+                        saveText(aux,u"入力・変換");saveText(aux,u"入力文字種");saveText(aux,u"ひらがな");
+                        writeBytes(fd,response(q,AuxReply,aux));
+                        if(type!=Destroy)writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,dictionaryEnabled)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
                     auto count=values.size()==3?5u:3u;
                     if(count==5) {
                         readbackOwed=false;
