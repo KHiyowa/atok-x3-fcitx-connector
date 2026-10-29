@@ -1047,6 +1047,130 @@ void ctrlCopyRoutingTest(const std::string &mode) {
     mock.wait();
     std::cout << "PASS Ctrl+C routing " << mode << " (key delivery only, not clipboard integration)\n";
 }
+// Exercise the public frontend boundary separately from the compositor: native
+// Wayland must receive code-only returned keys, while other frontends keep raw
+// symbols/modifiers. The real compositor protocol is tested in isolation too.
+void nativeForwardModifiersTest(const std::string &mode) {
+    const bool native=mode!="legacy";
+    const bool consume=mode=="consume" || mode=="composing" || mode=="copy-consume";
+    const bool composed=mode=="composing";
+    const bool shift=mode=="shift";
+    const bool multiple=mode=="multiple";
+    const bool repeat=mode=="repeat";
+    const bool prefix=mode=="prefix" || shift || multiple;
+    const bool noCode=mode=="no-code";
+    const bool cancelled=mode=="focus-cancel";
+    const auto sym=shift ? FcitxKey_Left : mode=="copy-consume" ? FcitxKey_c : FcitxKey_a;
+    const uint32_t code=noCode ? 0u : shift ? 113u : sym==FcitxKey_c ? 54u : 38u;
+    const auto modifiers=fcitx::KeyStates(shift ? fcitx::KeyState::Shift : fcitx::KeyState::Ctrl);
+    const auto wireCode=shift ? 0x25u : sym==FcitxKey_c ? uint32_t('C') : uint32_t('A');
+    const auto wireMod=shift ? 1u : 2u;
+    const unsigned count=multiple || repeat ? 3 : 1;
+    auto empty=[] { return integers({1,0,0,0,0,0,0,0,0,0}); };
+    Mock mock([=](int fd) {
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"native forwarding activation order");
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (composed) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)=='A' && !u32(q.data()+28),"native composing seed");
+            writeBytes(fd,response(q,Snapshot,state())); writeBytes(fd,response(q,Done,integers({0})));
+        }
+        for (unsigned i=0;i<count;++i) {
+            const auto expectedSym=multiple && i==1 ? FcitxKey_v : sym;
+            const auto expectedWire=multiple && i==1 ? uint32_t('V') : wireCode;
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==expectedWire &&
+                  u32(q.data()+24)==uint32_t(expectedSym) && u32(q.data()+28)==wireMod,
+                  "native shortcut ownership must remain with LE, without an idle whitelist");
+            if (mode=="delayed") usleep(120000);
+            if (!consume) writeBytes(fd,response(q,Forward,integers({expectedWire,uint32_t(expectedSym),wireMod})));
+            writeBytes(fd,response(q,Snapshot,composed ? state() : empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (cancelled) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==Focus && u32(q.data()+20)==0,"native forwarding focus cancellation");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        drainPredictionQueries(fd,"unexpected native shortcut transaction");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char a0[]="atok-native-forward",a1[]="--disable=all"; char *args[]={a0,a1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        class NativeContext : public TestContext {
+        public:
+            using TestContext::TestContext;
+            const char *frontend() const override { return "wayland"; }
+        };
+        NativeContext wayland(instance.inputContextManager()); TestContext other(instance.inputContextManager());
+        TestContext &ic=native ? static_cast<TestContext &>(wayland) : other;
+        ic.focusIn(); Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in);
+        unsigned stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0 && composed) {
+                        fcitx::KeyEvent seed(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,seed);
+                        check(seed.accepted(),"native seed accepted"); stage=1;
+                    } else if (stage<2) {
+                        const auto prefixSym=shift ? FcitxKey_Shift_L : FcitxKey_Control_L;
+                        const auto prefixCode=shift ? 50u : 37u;
+                        if (prefix) {
+                            fcitx::KeyEvent down(&ic,fcitx::Key(prefixSym,fcitx::KeyStates(),prefixCode),false,100);
+                            engine.keyEvent(entry,down);
+                            check(!down.accepted(),"native modifier prefix must remain on the faithful frontend path");
+                        }
+                        for (unsigned i=0;i<count;++i) {
+                            fcitx::Key raw(multiple && i==1 ? FcitxKey_v : sym,modifiers,multiple && i==1 ? 55u : code);
+                            fcitx::KeyEvent down(&ic,raw,false,200+i*2); engine.keyEvent(entry,down);
+                            check(down.accepted(),"native base shortcut must wait for LE ownership decision");
+                            if (!repeat || i==count-1) {
+                                fcitx::KeyEvent up(&ic,raw,true,201+i*2); engine.keyEvent(entry,up);
+                                check(up.accepted(),"native queued release remains ordered");
+                                if (repeat) {
+                                    fcitx::KeyEvent duplicate(&ic,raw,true,202+i*2); engine.keyEvent(entry,duplicate);
+                                    check(duplicate.accepted(),"duplicate release must be handled without a stray forward");
+                                }
+                            }
+                        }
+                        if (prefix) {
+                            fcitx::KeyEvent up(&ic,fcitx::Key(prefixSym,modifiers,prefixCode),true,300);
+                            engine.keyEvent(entry,up);
+                            check(!up.accepted(),"native modifier release must remain on the faithful frontend path");
+                        }
+                        if (cancelled) {
+                            ic.focusOut(); fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                            engine.deactivate(entry,out);
+                        }
+                        stage=2;
+                    } else {
+                        check(ic.commits.empty(),"native shortcut routing must not synthesize text");
+                        check(ic.forwards.size()==(consume || cancelled ? 0u : repeat ? count+1 : count*2u),
+                              "LE-consumed shortcut must not emit a press or a stray release");
+                        for (unsigned i=0;i<ic.forwards.size();++i) {
+                            const auto &key=ic.forwards[i];
+                            check(key.code()==int(multiple && i/2==1 ? 55u : code) &&
+                                  ic.releases[i]==(repeat ? i==count : bool(i%2)) &&
+                                  ic.forwardTimes[i]==int(repeat ? (i<count ? 200+i*2 : 201+(count-1)*2) : 200+i),
+                                  "native forwarding preserves physical code, pair order and event time");
+                            if (native && code) check(key.sym()==FcitxKey_None && !key.states(),
+                                  "native returned shortcut must use the code-only frontend branch");
+                            else check(key.sym()==sym && key.states()==modifiers,
+                                       "non-native and no-code forwarding retain original symbol and modifiers");
+                        }
+                        instance.eventLoop().exit(); return true;
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),3000000);
+    }
+    mock.wait(); std::cout << "PASS native forward modifiers " << mode << '\n';
+}
 void conversionKeyMappingTest() {
     for (auto sym : {FcitxKey_Henkan,FcitxKey_Muhenkan}) {
         for (auto mods : {fcitx::KeyStates(),fcitx::KeyStates(fcitx::KeyState::Ctrl_Shift)}) {
@@ -1089,6 +1213,7 @@ public:
     }
 };
 void conversionTriggerTest(const std::string &mode) {
+    const bool nativePrefix=mode=="native-prefix-barrier";
     const bool remapped=mode=="idle-remapped";
     const bool unassigned=mode=="idle-unassigned" || mode=="pending-unassigned";
     const bool offFollowing=mode=="pending-off-following";
@@ -1097,7 +1222,7 @@ void conversionTriggerTest(const std::string &mode) {
     const bool cancelled=mode=="pending-cancel" || refocused;
     const bool modeGate=mode=="mode-deferred";
     const bool idle=mode=="idle-cycle" || remapped || mode=="idle-unassigned" || modeGate;
-    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled;
+    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled || nativePrefix;
     const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing;
     const bool henkan=mode=="compose-henkan" || remapped;
     const auto sym=henkan ? FcitxKey_Henkan : FcitxKey_Muhenkan;
@@ -1203,7 +1328,13 @@ void conversionTriggerTest(const std::string &mode) {
         group.inputMethodList().push_back(fcitx::InputMethodGroupItem("keyboard-us"));
         group.inputMethodList().push_back(fcitx::InputMethodGroupItem("atokx3"));
         group.setDefaultInputMethod("atokx3"); instance.inputMethodManager().setGroup(std::move(group));
-        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        class TriggerContext : public TestContext {
+            bool native_;
+        public:
+            TriggerContext(fcitx::InputContextManager &manager,bool native) : TestContext(manager),native_(native) {}
+            const char *frontend() const override { return native_ ? "wayland" : "atok-test"; }
+        };
+        TriggerContext ic(instance.inputContextManager(),nativePrefix); ic.focusIn();
         check(instance.state()==1,"trigger fixture begins inactive");
         fcitx::KeyEvent on(&ic,fcitx::Key(remapped ? FcitxKey_Muhenkan : FcitxKey_Henkan));
         check(ic.keyEvent(on) && instance.state()==2 && instance.inputMethod(&ic)=="atokx3",
@@ -1227,6 +1358,12 @@ void conversionTriggerTest(const std::string &mode) {
                             fcitx::KeyEvent trigger(&ic,fcitx::Key(sym));
                             check(ic.keyEvent(trigger),"pending composition trigger accepted");
                             check(instance.state()==2,"pending trigger must not prematurely deactivate IME");
+                            if (nativePrefix) {
+                                fcitx::KeyEvent modifier(&ic,fcitx::Key(FcitxKey_Control_L,fcitx::KeyStates(),37),false,401);
+                                check(!ic.keyEvent(modifier),"native prefix must bypass a pending conversion replay barrier");
+                                fcitx::KeyEvent up(&ic,fcitx::Key(FcitxKey_Control_L,fcitx::KeyState::Ctrl,37),true,402);
+                                check(!ic.keyEvent(up),"native prefix release must bypass the conversion replay barrier");
+                            }
                             fcitx::KeyEvent release(&ic,fcitx::Key(sym),true); ic.keyEvent(release);
                             if (following) {
                                 fcitx::KeyEvent b(&ic,fcitx::Key(FcitxKey_b));
@@ -2829,12 +2966,20 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==3 && std::string(argv[1])=="--native-forward-modifiers") {
+            const std::string mode=argv[2];
+            check(mode=="forward" || mode=="prefix" || mode=="consume" || mode=="composing" ||
+                  mode=="copy-consume" || mode=="shift" || mode=="multiple" || mode=="delayed" ||
+                  mode=="no-code" || mode=="legacy" || mode=="focus-cancel" || mode=="repeat","unknown native modifier mode");
+            nativeForwardModifiersTest(mode); return 0;
+        }
         if (argc==3 && std::string(argv[1])=="--conversion-trigger") {
             const std::string mode=argv[2];
             check(mode=="idle-cycle" || mode=="compose-henkan" || mode=="compose-muhenkan" ||
                   mode=="pending-compose" || mode=="pending-clear" || mode=="pending-order" ||
                   mode=="idle-remapped" || mode=="idle-unassigned" || mode=="pending-cancel" ||
-                  mode=="pending-unassigned" || mode=="pending-off-following" || mode=="pending-refocus" || mode=="mode-deferred",
+                  mode=="pending-unassigned" || mode=="pending-off-following" || mode=="pending-refocus" ||
+                  mode=="mode-deferred" || mode=="native-prefix-barrier",
                   "unknown conversion trigger test mode");
             conversionTriggerTest(mode); return 0;
         }

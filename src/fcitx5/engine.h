@@ -141,6 +141,8 @@ private:
     };
     void dispatchDeferredKey(const DeferredKey &);
     bool submitKey(const DeferredKey &);
+    bool nativeWayland(const fcitx::InputContext *ic) const;
+    void forwardRawKey(fcitx::InputContext *ic, const fcitx::Key &key, bool release, int time);
     fcitx::Instance *instance_;
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
@@ -293,6 +295,7 @@ private:
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;
+    std::deque<uint32_t> nativeForwardedCodes_;
     uint64_t nextPendingKeyToken_=1;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> cursorWatcher_;

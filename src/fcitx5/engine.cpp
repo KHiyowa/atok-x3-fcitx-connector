@@ -40,6 +40,14 @@
 
 namespace atok {
 namespace {
+bool nativeModifierKey(fcitx::KeySym sym) {
+    return sym==FcitxKey_Shift_L || sym==FcitxKey_Shift_R ||
+        sym==FcitxKey_Control_L || sym==FcitxKey_Control_R ||
+        sym==FcitxKey_Alt_L || sym==FcitxKey_Alt_R ||
+        sym==FcitxKey_Meta_L || sym==FcitxKey_Meta_R ||
+        sym==FcitxKey_Super_L || sym==FcitxKey_Super_R ||
+        sym==FcitxKey_Hyper_L || sym==FcitxKey_Hyper_R;
+}
 // Installed settings GUI: an absolute, real (lstat, so a final symlink is
 // rejected) file owned by root or this user, never group/other writable.
 // lstat still resolves symlinked directories such as the merged-/usr lib path,
@@ -546,6 +554,7 @@ Engine::Engine(fcitx::Instance *instance)
         fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
             if (static_cast<fcitx::InputContextEvent &>(event).inputContext()==context_.get()) {
                 if (++focusGeneration_==0) ++focusGeneration_;
+                nativeForwardedCodes_.clear();
             }
         });
     conversionTriggerWatcher_=instance_->watchEvent(fcitx::EventType::InputContextKeyEvent,
@@ -555,6 +564,11 @@ Engine::Engine(fcitx::Instance *instance)
             auto sym=key.rawKey().sym();
             auto *ic=key.inputContext();
             if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
+            // Modifier prefixes must never enter the queued frontend replay
+            // path (which uses forwardKey and would auto-pair the press).
+            // keyEvent() below also leaves them unaccepted for the native
+            // frontend's faithful physical modifier path.
+            if (nativeWayland(ic) && nativeModifierKey(sym)) return;
             const bool conversion=sym==FcitxKey_Henkan || sym==FcitxKey_Muhenkan;
             if (conversion && active_ && !failed_) {
                 if (workerStarting_) {
@@ -638,7 +652,7 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
             // preceding trigger caused Fcitx to deactivate this Engine.
             if (target && target==context_.get() && sid==session_ &&
                 focusGeneration==focusGeneration_ && target->hasFocus())
-                target->forwardKey(raw,true,time);
+                forwardRawKey(target,raw,true,time);
             return std::nullopt;
         }
         if (!target || target!=context_.get() || sid!=session_ || epoch!=epoch_ ||
@@ -678,7 +692,7 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
         if (conversionReplayRequest_) return std::move(conversionReplayRequest_);
         if (!accepted) {
             erasePlaceholder();
-            target->forwardKey(raw,false,time);
+            forwardRawKey(target,raw,false,time);
         } else erasePlaceholder();
         return std::nullopt;
     };
@@ -730,7 +744,7 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
         } guard(replayingConversionTrigger_,conversionReplayToken_,conversionReplayRequest_);
         fcitx::KeyEvent replay(target,raw,release,time);
         const bool accepted=target->keyEvent(replay);
-        if (!accepted) target->forwardKey(raw,release,time);
+        if (!accepted) forwardRawKey(target,raw,release,time);
         return std::nullopt;
     };
     if (!client_.enqueueDecision(std::move(decision))) {
@@ -1700,7 +1714,7 @@ void Engine::failure(const std::string &reason) {
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); conversionBarrierPending_=0; ++epoch_;
-    failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
+    failed_=true; active_=false; created_=false; keys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
 void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
@@ -1767,7 +1781,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         hideDetail(DetailReason::ContextChange);
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
         context_.unwatch(); context_=ic->watch(); handoffReady_=false;
-        keys_.clear();
+        keys_.clear(); nativeForwardedCodes_.clear();
     }
     if (!session_) {
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
@@ -1826,7 +1840,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                         if (!nativeWorker_ || nativeWorker_->exited() || fcitx::now(CLOCK_MONOTONIC)>=workerReadyDeadline_) {
                             workerStarting_=false; startupKeys_.clear(); conversionBarrierPending_=0;
                             active_=false; created_=false; failed_=true;
-                            session_=0; context_.unwatch(); keys_.clear();
+                            session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
                             if (nativeWorker_) {
                                 const pid_t timedOutPid=nativeWorker_->pid();
                                 nativeWorker_->stop();
@@ -1871,7 +1885,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     const auto deactivatedFromEpoch=epoch_;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
     conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
     conversionOffSession_=replayingConversionTrigger_ ? session_ : 0;
@@ -1896,6 +1910,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
+    nativeForwardedCodes_.clear();
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
@@ -1940,10 +1955,12 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
     resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
-    auto old=session_; session_=0; context_.unwatch(); keys_.clear();
+    auto old=session_; session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
+    const auto incoming=event.rawKey();
+    if (nativeWayland(event.inputContext()) && nativeModifierKey(incoming.sym())) return;
     if (workerStarting_ && context_.get()==event.inputContext()) {
         if (startupKeys_.size()>=256) { if (client_.alive()) client_.abort("native worker startup input queue limit exceeded"); return; }
         startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -1985,7 +2002,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     const bool ctrlCopySym=raw.sym()==FcitxKey_c || raw.sym()==FcitxKey_C;
     if (!event.isRelease() && ctrlCopySym && (raw.states() & ctrl) &&
         !((raw.states() & ~capsNumRepeat) & ~ctrl) && !compositionActive_ &&
-        (!client_.busy() || replayingConversionTrigger_))
+        (!client_.busy() || replayingConversionTrigger_) && !nativeWayland(event.inputContext()))
         return; // Preserve the frontend's natural application-shortcut path while idle.
     const bool plainEnd=raw.sym()==FcitxKey_End &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat));
@@ -2119,7 +2136,7 @@ bool Engine::submitKey(const DeferredKey &event) {
     const auto tolerated=fcitx::KeyStates{fcitx::KeyState::Ctrl,fcitx::KeyState::CapsLock,
                                            fcitx::KeyState::NumLock,fcitx::KeyState::Repeat};
     const auto sym=event.raw.sym();
-    if (!event.release && (sym==FcitxKey_c || sym==FcitxKey_C) &&
+    if (!nativeWayland(context_.get()) && !event.release && (sym==FcitxKey_c || sym==FcitxKey_C) &&
         (event.raw.states() & ctrl) && !(event.raw.states() & ~tolerated)) {
         auto ref=context_; const auto sid=session_; const auto epoch=event.epoch;
         const auto token=client_.busy() ? nextPendingKeyToken_++ : 0;
@@ -2134,13 +2151,13 @@ bool Engine::submitKey(const DeferredKey &event) {
                 return std::nullopt;
             }
             if (!compositionActive_) {
-                ic->forwardKey(event.raw,false,event.time);
+                forwardRawKey(ic,event.raw,false,event.time);
                 if (placeholder!=keys_.end()) keys_.erase(placeholder);
                 return std::nullopt;
             }
             auto mapped=kanaMode_ ? kanaLayout_->map(event.raw) : mapKey(event.raw);
             if (!mapped) {
-                ic->forwardKey(event.raw,false,event.time);
+                forwardRawKey(ic,event.raw,false,event.time);
                 if (placeholder!=keys_.end()) keys_.erase(placeholder);
                 return std::nullopt;
             }
@@ -2182,9 +2199,29 @@ bool Engine::submitKey(const DeferredKey &event) {
         auto release=event.release; auto time=event.time; auto epoch=event.epoch;
         return client_.enqueueLocal([this, ref, sid, raw, release, time, epoch] {
             auto *ic=ref.get();
-            if (ic && sid==session_ && epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->forwardKey(raw, release, time);
+            if (ic && sid==session_ && epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus())
+                forwardRawKey(ic,raw,release,time);
         });
     }
+}
+bool Engine::nativeWayland(const fcitx::InputContext *ic) const {
+    return ic && ic->frontendName()=="wayland";
+}
+void Engine::forwardRawKey(fcitx::InputContext *ic,const fcitx::Key &key,bool release,int time) {
+    if (!ic) return;
+    if (nativeWayland(ic) && key.code()) {
+        if (release) {
+            auto it=std::find(nativeForwardedCodes_.begin(),nativeForwardedCodes_.end(),uint32_t(key.code()));
+            if (it==nativeForwardedCodes_.end()) return;
+            nativeForwardedCodes_.erase(it);
+        } else if (std::find(nativeForwardedCodes_.begin(),nativeForwardedCodes_.end(),uint32_t(key.code()))==nativeForwardedCodes_.end()) {
+            if (nativeForwardedCodes_.size()>=256) return;
+            nativeForwardedCodes_.push_back(uint32_t(key.code()));
+        }
+        ic->forwardKey(fcitx::Key(FcitxKey_None,fcitx::KeyStates(),key.code()),release,time);
+        return;
+    }
+    ic->forwardKey(key,release,time);
 }
 void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==QueryExplain) { explainReply(q,r); return; }
@@ -2968,7 +3005,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 hideDetail(DetailReason::ContextChange);
                 ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
                 context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
-                handoffReady_=false; keys_.clear(); compositionActive_=false;
+                handoffReady_=false; keys_.clear(); nativeForwardedCodes_.clear(); compositionActive_=false;
                 active_=true;
                 client_.enqueue({Focus,session_,integers({1}),epoch_});
                 refreshDetailSettings();
@@ -3000,7 +3037,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             client_.abort("unexpected FORWARD key mismatch"); return;
         }
         auto &key=keys_.front(); key.forwarded=true;
-        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->forwardKey(key.raw, false, key.time);
+        if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) forwardRawKey(ic,key.raw,false,key.time);
     } else if (r.type==Commit) {
         if (traceLifecycle_ && (q.epoch!=epoch_ || resetChecking_))
             FCITX_INFO() << "ATOK discarded stale COMMIT session=" << q.session << " epoch=" << q.epoch;

@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-29 native Wayland修飾キー転送修正（未commit・未導入）
+
+- 現branchは `fix/spec-alignment`、HEAD `97cb5d3`（下記のCtrl・変換routing第1段はこのcommitに含まれる）。その後のKate native WaylandでCtrl+A/Vが素のa/vになる報告を受け、native `wayland` frontendに限り、LEがFORWARDしたキーをphysical code-onlyで配送する修正を追加した。修飾キー単体は通常のfrontend経路へ残し、LEのキー所有判定は維持する。
+- nativeのCtrl+C特例も外してLEのFORWARD／消費判定に統一。非native経路の既存動作は保持。nativeでLEが消費したキーのstray releaseは抑止し、repeat・focus／epoch境界の台帳を管理する。codeがない場合は従来のsymbol／modifiers配送へ戻す。
+- 親独立Docker検証: Debug全CTest **146/150 PASS、4 FAIL**。失敗は従来と同じ `fcitx_ipc`／`fcitx_installed_dicut_menu`／`fcitx_installed_gui`／`fcitx_installed_scope`。重点36件（native12＋conversion14＋Ctrl+C9＋keymap1）はDebug・ASan/UBSan/LSanとも **36/36 PASS**。ログは `/tmp/opencode/atok-native-forward-parent-20261029-01/{ctest-green-01.log,sanitize-green-01.log}`。
+- 隔離実KWinで修正版の送信列を再生すると、Ctrl保持中の転送・Shift矢印・複合修飾・LE消費時の無配送を確認できた。実KWin＋実Fcitx＋addon＋mock LEの起動／Create・Focus・STATE接続も成立。ただし物理キーをIMへ注入する経路が隔離環境にないため、キー配送の一気通貫試験ではない（`investigation/atok-native-forward-fullstack-20261029-01/`）。
+- **残る制約**: LE応答前に物理Ctrlを離すと、code-only転送時のseat修飾は既に解除され、素のaになる場合を隔離KWinで実測。保持中でも修飾が落ちる不具合への修正であって、全タイミングの修飾保持を保証する修正ではない。実機Kateで未確認、未commit・未導入。ホスト設定・実ホーム・実機GUIは変更していない。
+
 ## 2026-10-29 Ctrl+C・変換キーrouting（Docker検証済み・未commit）
 
 - `fix/ctrl-ime-key-routing`（開始HEAD `ae5a0d9`）で標準Ctrl+Cの空／未確定振分けに加え、Henkan／Muhenkanを未確定中はLEへ、空状態はFcitx通常処理へ通す変更を実装。保留キーの順序、IME OFF後の後続入力、focus世代も扱う。

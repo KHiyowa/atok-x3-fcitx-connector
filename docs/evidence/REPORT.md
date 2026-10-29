@@ -7525,3 +7525,37 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - Docker `atok-x3-fcitx5:resolute`、networkなし、read-only root／source、UID 1000、private executable tmpfs、外部scratchで親が独立再ビルド。Debug全CTestは **133/137 PASS、4 FAIL**（`ctest-final-03.log`）。失敗は `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。変更前HEADとの同条件比較で既に再現した4件と同じ失敗で、今回の追加回帰は観測されなかった。環境根因は未確定で、安全検査は維持した。
 - Debug全suiteには `fcitx_conversion_trigger_pending-refocus` を含む変換routing 13件、keymap 1件、Ctrl+C 9件が登録され、これら重点 **23/23 PASS**。同じ23件をASan/UBSan（`detect_leaks=1:abort_on_error=1`、`halt_on_error=1`）でも独立検証し **23/23 PASS**（`sanitize-final-03.log`）。sanitizer全137件を実行したという意味ではない。上記の22件・132/136件は中間版の履歴であり、この最終結果と区別する。
 - 最終ログは `/tmp/opencode/atok-key-routing-parent-20261029-01/` に保持。未commit・未push・未導入。元worktreeやホストの入力設定は変更していない。一般unused/custom Ctrl割当・custom Ctrl+Cの意味保全・clipboard通知は未実装、実GUIと実native startupは未確認のまま。利用者の手動確認手順は `docs/key-routing-desktop-test.md`。全要件完成や実クリップボード成功とは扱わない。
+
+## 2026-10-29 KateでのCtrl+A未選択報告と隔離調査
+
+- 利用者報告: `97cb5d3` 導入済みのKateで「漢字」を確定後、ATOK ONのままCtrl+Aを押しても選択表示されず、続くCtrl+Cでコピーできない。入力経路は未確認。実GUIやユーザー設定へのアクセスは行っていない。
+- 現実装ではCtrl+Aは空状態でもLEへ送信し、LEからのFORWARDを受けてアプリへ戻す。Ctrl+Cの空状態fast pathはCtrl+Aに適用されない。実LE・fresh store既定設定の隔離probeでは、新規idleおよび「かんじ」確定後RESET済みidleのCtrl+A/CはいずれもFORWARD、未確定中はいずれもFORWARDなし。実ユーザーのキー割当や、RESETのない確定直後の実GUI経路を再現した結果ではない。
+- LEのFORWARDはKateでの選択成功を保証しない。実ユーザーの割当差、FORWARD照合失敗、Waylandの非同期配送・modifierタイミング等は未確認。証跡は管理外 `investigation/atok-ctrl-a-delivery-probe-20261029-01/FINDINGS.md` と同dirのログ。製品資産read-only、networkなし、fresh storeで実施。終了処理の調査は再開していない。
+
+### Ctrl+Aの転送経路の追加隔離調査
+
+- 利用者の追加報告: 同じKateではATOK OFFならCtrl+Aで選択でき、ATOK ONでCtrl+Aを押した後もかな入力は継続できた。Kateのnative Wayland／XWayland経路は未確認。
+- mock workerと実connectorを使った隔離試験では、Ctrl+AのFORWARDに含まれるkeysym・code・Ctrl状態・event timeはconnectorのforwardKeyまで保持され、releaseもpressより後だった。120ms応答遅延では物理離鍵後にpress転送が到着し得る。これはmock上の観測であり、実Wayland seatへの配送結果ではない。
+- fcitx5 5.1.19ソース上、native Wayland frontendのforwardは元の時刻の代わりにfrontend側時刻を使い、modifierは別のseat状態に依存する経路がある。遅延した転送時に物理Ctrlが既に離されていれば、アプリがCtrlなしと解釈する競合は成立し得るが、今回のKate現象の原因と実証されたわけではない。隔離fresh storeの実LEでは空状態のCtrl+A 5回は全てFORWARD。実ユーザーのキー割当や実機のmodifier到着順は未確認。
+- 詳細と試験ログは管理外 `investigation/atok-ctrl-a-forward-20261029-01/FINDINGS.md`。コード・実機設定への変更なし。Ctrl+Aを無条件に先回りする修正はATOKのカスタムキー割当を壊す可能性があるため実施していない。
+
+### native Wayland修飾キーの追加報告と隔離KWin試験
+
+- 利用者はnative WaylandのKateで、ATOK ON時にCtrlを保持してAを押しても `a` が入力され、Shift＋左右でも選択できないと報告。マウス等で選択後のCtrl+Cはコピーでき、ATOK OFFで貼付可能。一方ATOK ONでCtrl+Vは `v` になる。実機のキー割当や配送ログは未採取。
+- 調査報告 `investigation/atok-native-forward-modifiers-20261029-01/FINDINGS.md`: fcitx5 5.1.19のWayland IM v1とKWin 6.6.6のtext-input-v3経路のソースを確認。隔離KWinにIM v1インジェクタとtext-input-v3／wl_keyboardレコーダを接続した試験では、修飾状態を設定してからkeysymをforwardした場合に `a` の実効Controlが失われた。一方faithful relay相当ではControl＋aとShift＋Leftの修飾が保持された。これは実connector・Kateを組み合わせた再現ではなく、実機の原因を単独で確定するものではない。
+- 隔離fresh store実LE試験では空状態のCtrl+V／Shift＋矢印はFORWARD、未確定中は消費された。実ユーザーのカスタム割当は未確認。修飾キーを含むforward経路は有力な原因候補だが、無条件のキー別passはATOK割当を損なう恐れがあるため、変更していない。実機設定や実ホームには触れていない。
+
+### native Wayland修飾キー転送の修正と親独立検証（未commit）
+
+- 調査成果 `investigation/atok-native-forward-fix-20261029-01/` では、public APIのcode-only `forwardKey` と修飾キー単体の通常経路維持を組み合わせる案を、隔離実KWinへのプロトコル入力とconnector境界のmock試験で確認した。この時点のKWin試験は実fcitx＋connector全経路ではない。
+- 親が `nativeForwardModifiersTest` を追加し、code-only配送未対応・prefix accept・LE消費キーのstray release・native Ctrl+CのLE所有判定回避のREDを確認。実装担当がnative `wayland` frontendだけの配送helperと転送台帳を追加。native Ctrl+CはLE判定へ統一し、無条件A/Vホワイトリストは追加していない。非nativeのraw symbol／modifier配送とCtrl+C動作は維持。physical codeなしは従来配送へfallbackする。
+- 親追加repeat試験でもREDを確認し、同codeの連続Downを一度だけ登録してUp一度で解除するよう修正。台帳は最大256件、focus／epoch等で消去する。native prefixがconversion barrierに取り込まれない追加caseは修正後にPASSした回帰ガードであり、このcase単体のREDは未確認。
+- 親独立Docker Debug全CTestは **146/150 PASS、4 FAIL**（`ctest-green-01.log`）。4件は `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope` で、以前の同条件baselineでも再現したものと同じ。これらは修正せず保持。重点36件（native-forward12＋conversion-trigger14＋Ctrl+C9＋keymap1）はDebugで全てPASSし、ASan/UBSan・リーク検出有効でも **36/36 PASS**（`sanitize-green-01.log`）。全150件のsanitizer実行ではない。
+- 親ログは `/tmp/opencode/atok-native-forward-parent-20261029-01/`。readonly source／root、networkなし、UID1000、private executable tmpfsで実施。未commit・未push・未導入。実KWin＋実fcitx＋connectorの隔離全経路は別途検証中で、実機Kateや全修飾タイミングでの成功とは扱わない。実製品試験はfresh storeのみ、実ホーム・実機GUI・ホスト設定は変更していない。
+
+### 隔離KWinを含む検証結果と残る制約
+
+- 管理外 `investigation/atok-native-forward-fullstack-20261029-01/` に追加証跡を保存。隔離実KWin6.6.6＋実fcitx5 5.1.19＋実connector＋mock LEでaddon読込み、IM v1活性化、keyboard grab／keymap／modifiers同期、Create・Focus・STATE接続を確認した。これは起動・接続確認であり、物理キーからLEまでの配送試験ではない。
+- 別の実KWinプロトコル再生試験では、修正版connectorが出力する形のキー列で、Ctrl保持中（応答遅延ありを含む）のCtrl修飾、Shift矢印の繰返し、Ctrl＋Shiftの変化、consume時のbaseキー／stray releaseなしを確認。実connector mock試験、KWinプロトコル再生、実プロセス接続確認を別の層として扱い、同一のキーが全層を貫通したとは主張しない。報告の機械判定18/18は残存不具合の期待観測も含むため、18機能すべての修正成功を意味しない。
+- **残存不具合を実測**: `lane_delayed_release` でLE応答前にCtrlを離す列を送ると、code-onlyのbase keyが届いた時の実効修飾は空で、素のaになった。元の「Ctrlを保持してもaになる」現象への修正候補だが、物理modifierの早期解放まで含む完全なsnapshot保持は未解決。
+- 隔離KWinはfake-input globalを公開せず、hostデバイスを使わない制約下では物理入力→IM→LEの一気通貫注入が成立しなかった。X11ネストによる注入もIMを通らず、この用途の成功とは扱っていない。実機での手動確認または隔離環境の追加整備が必要。ホスト設定変更・実機GUI操作・実ホーム接続は行っていない。未commit・未導入のまま。
