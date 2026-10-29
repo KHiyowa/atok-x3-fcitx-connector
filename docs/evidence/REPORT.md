@@ -1,5 +1,11 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-29 3e8b55c導入後のKate→Konsole実機報告
+
+- 利用者は `3e8b55c` 導入後、「落ちてない + 文字種問題なくなった」と報告した。Kateを終了してKonsole（native Wayland）へ切り替える際の文字種とクラッシュ有無を手動確認した報告として記録する。
+- 報告範囲はこのアプリ切替と確認された入力に限られる。全アプリ・全条件での非クラッシュや文字種正常を保証せず、長時間安定性、他frontend／XWayland、別の切替順序は未確認。ログや詳細な再現手順は受領していない。
+- これは利用者による実機確認であり、エージェントが実GUIを操作・再検証した結果ではない。既存証跡を上書きせず追記し、commitしていない。既存 `D AGENTS.md` とswapファイルには触れていない。
+
 ## 2026-10-29 解説・辞典共有viewerの更新
 
 - **2026-10-29 実LE共存結果の受領による時点更新**: 下記「実LE共存調査結果は未受領」は記録当時の状態であり、現在は管理外 `investigation/atok-explain-dictionary-coexist-20261028-01/FINDINGS.md` の隔離実LE fresh-store結果を受領済み。Home後の解説0x87とEndの電子辞典0x8cは独立cache／revisionとして同一preedit上でliveし、Endは解説を消さない。ESC／focus-off／teardownではclearされる。おめ fixture の「お目」はspan echoで辞典本文なし。一方、別の辞典ありpositive fixture「津」では本文266単位を確認した。両本文が同時に存在するfixtureと統合viewerの実GUI表示は未確認。native Wayland／実デスクトップの成功とは扱わず、`FINDINGS.md` §6のunknown（`8c100005`の意味、辞典索引条件、Home clear後のcache revision、Shift+End等）を維持する。
