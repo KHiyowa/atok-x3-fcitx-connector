@@ -37,6 +37,8 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
     case FcitxKey_Home: return mapped(0x24,0xff50);
     case FcitxKey_End: return mapped(0x23,0xff57);
     case FcitxKey_Delete: return mapped(0x7f,0xffff);
+    case FcitxKey_Henkan: return mapped(0x1c,0xff23);
+    case FcitxKey_Muhenkan: return mapped(0x1d,0xff22);
     case FcitxKey_at: return mapped(512,'@');
     case FcitxKey_grave: return mapped(192,'`');
     case FcitxKey_asciicircum: return mapped(514,'^');

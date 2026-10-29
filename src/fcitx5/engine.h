@@ -41,6 +41,7 @@ private:
         int time;
         std::array<uint32_t, 3> wire;
         bool forwarded=false;
+        uint64_t token=0;
     };
     // Stable reasons for the opt-in detail diagnostics.  They are emitted as
     // short names so a field report can distinguish a normal empty lookup from
@@ -125,11 +126,20 @@ private:
                                 uint32_t request=0);
     void drainDeferredKeysIfReady();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
+    void routeConversionTrigger(fcitx::KeyEvent &, bool barrierReserved=false,
+                                uint64_t capturedFocusGeneration=0);
+    void routeQueuedFrontendKey(fcitx::KeyEvent &, bool barrierReserved=false,
+                                uint64_t capturedFocusGeneration=0);
     void openPropertyAux();
     void openDicUT();
     bool startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                          bool allowDicut, bool installed);
-    struct DeferredKey { fcitx::Key raw; bool release; int time; uint64_t epoch; };
+    struct DeferredKey {
+        fcitx::Key raw; bool release; int time; uint64_t epoch;
+        bool conversionTrigger=false, frontendReplay=false;
+        uint64_t focusGeneration=0;
+    };
+    void dispatchDeferredKey(const DeferredKey &);
     bool submitKey(const DeferredKey &);
     fcitx::Instance *instance_;
     AsyncClient client_;
@@ -182,6 +192,10 @@ private:
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;
     uint64_t epoch_=1;
+    uint64_t focusGeneration_=1;
+    uint64_t conversionOffFromEpoch_=0, conversionOffToEpoch_=0;
+    uint64_t conversionOffFocusGeneration_=0;
+    uint32_t conversionOffSession_=0;
     uint64_t compositionGeneration_=1, detailTicket_=0, detailContextGeneration_=1;
     uint32_t detailRequestId_=0;
     uint32_t detailExpectedOrdinal_=0;
@@ -279,8 +293,15 @@ private:
     uint64_t candidateGeneration_=0;
     std::shared_ptr<int> candidateLifetime_=std::make_shared<int>(0);
     std::deque<PendingKey> keys_;
+    uint64_t nextPendingKeyToken_=1;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> cursorWatcher_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> conversionTriggerWatcher_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> focusInWatcher_, focusOutWatcher_;
+    bool replayingConversionTrigger_=false;
+    uint64_t conversionReplayToken_=0;
+    std::optional<Request> conversionReplayRequest_;
+    size_t conversionBarrierPending_=0;
     std::string lastCursorSample_;
     uint32_t cursorSamples_=0;
     std::unique_ptr<fcitx::EventSourceTime> heartbeat_;

@@ -23,6 +23,9 @@ public:
     bool enqueue(Request request);
     bool cancelQueuedAux(uint64_t tag);
     bool enqueueLocal(std::function<void()> callback);
+    // Place a state-dependent request decision at this exact queue position.
+    // A null result means the work was handled locally and the pump continues.
+    bool enqueueDecision(std::function<std::optional<Request>()> decision);
     // Event-loop callback run when the client is fully idle (no current
     // request, no queued work): once at registration if already idle, and at
     // each idle boundary crossed by pump(). The owner re-checks its own state
@@ -31,12 +34,17 @@ public:
     void setOptionalFaultHandler(OptionalFaultHandler handler) { optionalFault_=std::move(handler); }
     void close();
     bool alive() const { return fd_>=0; }
-    bool busy() const { return connecting_ || current_.has_value() || !queue_.empty(); }
+    bool busy() const { return connecting_ || current_.has_value() || decisionActive_ ||
+                               !queue_.empty() || !decisionFollowups_.empty(); }
     // Request currently being sent, if any; 0 while wire-idle.
     uint32_t currentRequestType() const { return current_ ? current_->type : 0; }
     void abort(const std::string &reason);
 private:
-    struct Work { std::optional<Request> request; std::function<void()> local; };
+    struct Work {
+        std::optional<Request> request;
+        std::function<void()> local;
+        std::function<std::optional<Request>()> decision;
+    };
     void pump();
     void interest();
     void deadline();
@@ -55,6 +63,10 @@ private:
     OptionalFaultHandler optionalFault_;
     uint32_t serial_=0, error_=0;
     std::deque<Work> queue_;
+    // Work enqueued re-entrantly by an ordered decision is placed immediately
+    // after that decision, ahead of later already-queued input.
+    std::deque<Work> decisionFollowups_;
+    bool decisionActive_=false;
     std::optional<Request> current_;
     Bytes outgoing_, incoming_;
     size_t sent_=0;

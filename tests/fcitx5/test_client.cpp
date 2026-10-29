@@ -1,6 +1,11 @@
 #include "async_client.h"
 #include "keymap.h"
 #include "engine.h"
+#include <fcitx/addonfactory.h>
+#include <fcitx/addonloader.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/inputmethodgroup.h>
+#include <fcitx/inputmethodmanager.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/userinterfacemanager.h>
 #include <fcitx/statusarea.h>
@@ -474,6 +479,8 @@ public:
     std::vector<std::string> commits;
     std::vector<fcitx::Key> forwards;
     std::vector<bool> releases;
+    std::vector<int> forwardTimes;
+    std::vector<std::string> deliveryOrder;
     bool destroying=false;
     unsigned *destroyUpdates=nullptr;
     explicit TestContext(fcitx::InputContextManager &manager, bool clientPreedit=true) : InputContext(manager,"atok-headless-test") {
@@ -483,10 +490,14 @@ public:
     ~TestContext() override { if (!destroying) destroyForTest(); }
     void destroyForTest() { destroying=true; destroy(); }
     const char *frontend() const override { return "atok-test"; }
-    void commitStringImpl(const std::string &value) override { commits.push_back(value); }
+    void commitStringImpl(const std::string &value) override {
+        commits.push_back(value); deliveryOrder.push_back("commit:"+value);
+    }
     void deleteSurroundingTextImpl(int,unsigned) override {}
     void forwardKeyImpl(const fcitx::ForwardKeyEvent &event) override {
         forwards.push_back(event.rawKey()); releases.push_back(event.isRelease());
+        forwardTimes.push_back(event.time());
+        deliveryOrder.push_back(event.isRelease() ? "release" : "press");
     }
     void updatePreeditImpl() override { if (destroying && destroyUpdates) ++*destroyUpdates; }
 };
@@ -885,6 +896,410 @@ void serialContextHandoffTest() {
         run(instance.eventLoop());
     }
     mock.wait(); std::cout << "PASS idle serial frontend handoff A to B and back with isolated commits\n";
+}
+// Ctrl+C is an application shortcut when composition is empty.  The decision
+// must use the state after preceding accepted input, not its arrival snapshot.
+void ctrlCopyRoutingTest(const std::string &mode) {
+    const bool modeDeferred=mode=="mode-deferred";
+    const bool cancelled=mode=="pending-cancel";
+    const bool locks=mode=="idle-locks";
+    const bool seed=mode=="composition" || mode=="pending-clear";
+    const bool pending=mode=="pending-clear" || mode=="pending-compose" || cancelled;
+    const bool owned=mode=="idle-owned";
+    const bool modified=mode=="idle-modified";
+    const bool consume=mode=="composition" || mode=="pending-compose" || owned || modified;
+    const auto rawSym=owned ? FcitxKey_F7 : locks ? FcitxKey_C : FcitxKey_c;
+    const auto modifiers=locks ? fcitx::KeyStates{fcitx::KeyState::Ctrl,fcitx::KeyState::CapsLock,fcitx::KeyState::NumLock} :
+        fcitx::KeyStates(modified ? fcitx::KeyState::Ctrl_Shift : fcitx::KeyState::Ctrl);
+    auto empty=[] {
+        // Focused, empty preedit, no candidates, no feedback.
+        return integers({1,0,0,0,0,0,0,0,0,0});
+    };
+    Mock mock([=](int fd) {
+        for (auto expected : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==expected,"copy activation order");
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (modeDeferred) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==AuxGet,"copy waits for initial mode readback");
+            writeBytes(fd,inputModeReply(q,false));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (seed) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)=='A',"copy seed key");
+            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (pending) {
+            auto q=readFrame(fd);
+            const auto expected=seed ? 10u : uint32_t('A');
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==expected,"copy preceding key order");
+            if (seed) writeBytes(fd,response(q,Commit,text({'x'})));
+            writeBytes(fd,response(q,Snapshot,consume ? state() : empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (consume) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && q.size()==32 &&
+                  u32(q.data()+20)==(owned ? 0x76u : uint32_t('C')) &&
+                  u32(q.data()+24)==uint32_t(rawSym) && u32(q.data()+28)==(modified ? 3u : 2u),
+                  "composition or ATOK-owned/modified shortcut must reach ATOK unchanged");
+            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (pending && !cancelled) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)=='B',
+                  "following key must remain behind the Ctrl+C disposition");
+            writeBytes(fd,response(q,Commit,text({'b'})));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (cancelled) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Focus && u32(q.data()+20)==0,
+                  "focus loss must cancel pending Ctrl+C without a KEY");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        drainPredictionQueries(fd,"empty Ctrl+C must not be sent to the worker");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    if (modeDeferred) setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-copy-test",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        unsigned stage=0;
+        if (modeDeferred) {
+            fcitx::Key copy(rawSym,modifiers,54);
+            fcitx::KeyEvent press(&ic,copy,false,321); engine.keyEvent(entry,press);
+            check(press.accepted(),"copy waits behind startup/mode readback");
+            fcitx::KeyEvent release(&ic,copy,true,322); engine.keyEvent(entry,release);
+            check(release.accepted(),"copy release waits behind startup/mode readback");
+            stage=2;
+        }
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0 && seed) {
+                        fcitx::KeyEvent a(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,a);
+                        check(a.accepted(),"copy seed accepted"); stage=1;
+                    } else if (stage<2) {
+                        if (pending) {
+                            fcitx::KeyEvent prior(&ic,fcitx::Key(seed ? FcitxKey_Return : FcitxKey_a));
+                            engine.keyEvent(entry,prior); check(prior.accepted(),"copy preceding key accepted");
+                        }
+                        fcitx::Key copy(rawSym,modifiers,54);
+                        fcitx::KeyEvent press(&ic,copy,false,321); engine.keyEvent(entry,press);
+                        // An idle fast path may leave the original event to the
+                        // frontend; otherwise the queued path must forward it.
+                        if (!press.accepted()) {
+                            check(!consume && !pending,"composition/pending copy must not bypass ordering");
+                            ic.forwardKey(copy,false,321);
+                        }
+                        fcitx::KeyEvent release(&ic,copy,true,322); engine.keyEvent(entry,release);
+                        if (!release.accepted()) ic.forwardKey(copy,true,322);
+                        if (pending && !cancelled) {
+                            fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,next);
+                            check(next.accepted(),"following key accepted behind the pending copy");
+                        }
+                        if (cancelled) {
+                            ic.focusOut();
+                            fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                            engine.deactivate(entry,out);
+                        }
+                        stage=2;
+                    } else {
+                        if (cancelled) {
+                            check(ic.forwards.empty() && ic.commits.empty(),
+                                  "cancelled copy decision/release must not leak into another focus");
+                            instance.eventLoop().exit(); return true;
+                        }
+                        const auto presses=consume ? 0u : 1u;
+                        check(ic.forwards.size()==presses+1,"copy press/release must be delivered exactly once");
+                        check(ic.releases==(consume ? std::vector<bool>{true} : std::vector<bool>{false,true}),
+                              "copy release must remain after its press");
+                        for (const auto &key:ic.forwards)
+                            check(key.sym()==rawSym && key.states()==fcitx::KeyStates(modifiers) && key.code()==54,
+                                  "copy passthrough must preserve raw symbol, Ctrl and hardware code");
+                        const auto expectedCommits=mode=="pending-clear" ? std::vector<std::string>{"x","b"} :
+                            pending ? std::vector<std::string>{"b"} : std::vector<std::string>{};
+                        check(ic.commits==expectedCommits,
+                              "copy routing must not synthesize or duplicate a commit");
+                        if (pending) check(ic.deliveryOrder==(consume ? std::vector<std::string>{"release","commit:b"} :
+                            std::vector<std::string>{"commit:x","press","release","commit:b"}),
+                            "copy disposition/release must precede the following key output");
+                        instance.eventLoop().exit(); return true;
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop());
+    }
+    if (modeDeferred) unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout << "PASS Ctrl+C routing " << mode << " (key delivery only, not clipboard integration)\n";
+}
+void conversionKeyMappingTest() {
+    for (auto sym : {FcitxKey_Henkan,FcitxKey_Muhenkan}) {
+        for (auto mods : {fcitx::KeyStates(),fcitx::KeyStates(fcitx::KeyState::Ctrl_Shift)}) {
+            const auto mapped=mapKey(fcitx::Key(sym,mods));
+            check(mapped && (*mapped)[0]==(sym==FcitxKey_Henkan ? 0x1cu : 0x1du),
+                  "conversion keys need IIIMF CONVERT/NONCONVERT codes, not X keysyms");
+            check((*mapped)[1]==uint32_t(sym) && (*mapped)[2]==(mods ? 3u : 0u),
+                  "conversion mapping must preserve exact verified keyChar and modifiers");
+        }
+    }
+    std::cout << "PASS Henkan/Muhenkan IIIMF key codes and modifiers\n";
+}
+// Static test addons let the real Instance dispatch global hotkeys before its
+// regular engine handler. No desktop, system configuration or GUI is involved.
+class TriggerTestKeyboard : public fcitx::InputMethodEngine {
+public:
+    std::vector<fcitx::InputMethodEntry> listInputMethods() override {
+        std::vector<fcitx::InputMethodEntry> entries;
+        entries.emplace_back("keyboard-us","Keyboard","en","keyboard"); return entries;
+    }
+    void keyEvent(const fcitx::InputMethodEntry &,fcitx::KeyEvent &) override {}
+};
+class TriggerTestAtok : public Engine {
+public:
+    using Engine::Engine;
+    std::vector<fcitx::InputMethodEntry> listInputMethods() override {
+        std::vector<fcitx::InputMethodEntry> entries;
+        entries.emplace_back("atokx3","ATOK","ja","atokx3"); return entries;
+    }
+};
+class TriggerTestKeyboardFactory : public fcitx::AddonFactory {
+public:
+    fcitx::AddonInstance *create(fcitx::AddonManager *) override { return new TriggerTestKeyboard; }
+};
+class TriggerTestAtokFactory : public fcitx::AddonFactory {
+public:
+    Engine *engine=nullptr;
+    fcitx::AddonInstance *create(fcitx::AddonManager *manager) override {
+        engine=new TriggerTestAtok(manager->instance()); return engine;
+    }
+};
+void conversionTriggerTest(const std::string &mode) {
+    const bool remapped=mode=="idle-remapped";
+    const bool unassigned=mode=="idle-unassigned" || mode=="pending-unassigned";
+    const bool offFollowing=mode=="pending-off-following";
+    const bool following=mode=="pending-order" || mode=="pending-unassigned" || offFollowing;
+    const bool refocused=mode=="pending-refocus";
+    const bool cancelled=mode=="pending-cancel" || refocused;
+    const bool modeGate=mode=="mode-deferred";
+    const bool idle=mode=="idle-cycle" || remapped || mode=="idle-unassigned" || modeGate;
+    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled;
+    const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing;
+    const bool henkan=mode=="compose-henkan" || remapped;
+    const auto sym=henkan ? FcitxKey_Henkan : FcitxKey_Muhenkan;
+    auto empty=[] { return integers({1,0,0,0,0,0,0,0,0,0}); };
+    Mock mock([=](int fd) {
+        for (auto type : {Create,Focus}) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==type,"trigger activation request order");
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (modeGate) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==AuxGet,"conversion trigger must wait behind initial mode readback");
+            writeBytes(fd,inputModeReply(q,false));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (!idle) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)=='A',"trigger seed key");
+            if (pending) usleep(30000);
+            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (clear) {
+            auto q=readFrame(fd); check(u32(q.data()+8)==Key && u32(q.data()+20)==10,"trigger preceding Enter");
+            writeBytes(fd,response(q,Commit,text({'x'})));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (unassigned) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==0x1d && u32(q.data()+24)==0xff22,
+                  "unassigned empty Muhenkan retains the normal engine path");
+            writeBytes(fd,response(q,Forward,integers({0x1d,0xff22,0})));
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else if (idle || clear || cancelled) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Focus && (u32(q.data()+20)==0 || refocused),
+                  "empty conversion trigger must retain Fcitx deactivation");
+            writeBytes(fd,response(q,Done,integers({0})));
+            if (refocused && u32(q.data()+20)==0) {
+                auto focus=readFrame(fd);
+                check(u32(focus.data()+8)==Focus && u32(focus.data()+20)==1,
+                      "refocus must not replay old conversion or following keys");
+                writeBytes(fd,response(focus,Snapshot,empty()));
+                writeBytes(fd,response(focus,Done,integers({0})));
+            }
+        } else {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==(henkan ? 0x1cu : 0x1du) &&
+                  u32(q.data()+24)==uint32_t(sym) && u32(q.data()+28)==0,
+                  "composing trigger must reach LE exactly once with IIIMF code/keyChar");
+            if (following) writeBytes(fd,response(q,Forward,integers({henkan ? 0x1cu : 0x1du,uint32_t(sym),0})));
+            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        if (following && !offFollowing) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && u32(q.data()+20)=='B',
+                  "conversion decision must retain its queue position before following input");
+            writeBytes(fd,response(q,Commit,text({'b'})));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        drainPredictionQueries(fd,"unexpected conversion trigger transaction or release KEY");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    if (modeGate) setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    const std::filesystem::path home=std::getenv("FCITX_CONFIG_HOME");
+    const auto data=home/"trigger-data";
+    std::filesystem::create_directories(data/"fcitx5/addon");
+    std::filesystem::create_directories(data/"fcitx5/inputmethod");
+    for (const auto &addon : {"keyboard","atokx3"}) {
+        std::ofstream file(data/"fcitx5/addon"/(std::string(addon)+".conf"));
+        file << "[Addon]\nName=" << addon << "\nLibrary=" << addon
+             << "\nType=StaticLibrary\nCategory=InputMethod\nOnDemand=False\n"
+                "[Addon/Dependencies]\n0=core:5.1.19\n";
+    }
+    for (const auto &name : {"keyboard-us","atokx3"}) {
+        std::ofstream file(data/"fcitx5/inputmethod"/(std::string(name)+".conf"));
+        file << "[InputMethod]\nName=" << name << "\nAddon="
+             << (std::string(name)=="atokx3" ? "atokx3" : "keyboard") << "\nLangCode=ja\n";
+    }
+    { std::ofstream file(home/"config");
+      file << "[Hotkey]\nActivateKeys=\nDeactivateKeys=\nTriggerKeys=\nAltTriggerKeys=\n"
+              "[Hotkey/ActivateKeys]\n0=" << (remapped ? "Muhenkan" : "Henkan")
+           << "\n[Hotkey/DeactivateKeys]\n0=" << (unassigned ? "F7" : remapped ? "Henkan" : "Muhenkan") << '\n'; }
+    setenv("FCITX_DATA_DIRS",(data/"fcitx5").c_str(),1);
+    {
+        TriggerTestAtokFactory atokFactory; TriggerTestKeyboardFactory keyboardFactory;
+        fcitx::StaticAddonRegistry registry{{"atokx3",&atokFactory},{"keyboard",&keyboardFactory}};
+        char a0[]="atok-trigger-test",a1[]="--disable=all",a2[]="--enable=atokx3,keyboard";
+        char *args[]={a0,a1,a2}; optind=0;
+        fcitx::Instance instance(3,args);
+        instance.addonManager().registerDefaultLoader(&registry); instance.initialize();
+        check(instance.addonManager().addon("atokx3",true),"trigger fixture must load its static connector addon");
+        instance.inputMethodManager().refresh();
+        check(instance.inputMethodManager().entry("atokx3") && instance.inputMethodManager().entry("keyboard-us"),
+              "trigger fixture must load both real registered input-method entries");
+        auto group=instance.inputMethodManager().currentGroup();
+        group.inputMethodList().clear();
+        group.inputMethodList().push_back(fcitx::InputMethodGroupItem("keyboard-us"));
+        group.inputMethodList().push_back(fcitx::InputMethodGroupItem("atokx3"));
+        group.setDefaultInputMethod("atokx3"); instance.inputMethodManager().setGroup(std::move(group));
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        check(instance.state()==1,"trigger fixture begins inactive");
+        fcitx::KeyEvent on(&ic,fcitx::Key(remapped ? FcitxKey_Muhenkan : FcitxKey_Henkan));
+        check(ic.keyEvent(on) && instance.state()==2 && instance.inputMethod(&ic)=="atokx3",
+              "empty Henkan must activate ATOK through core global hotkey dispatch");
+        check(atokFactory.engine,"global trigger must activate the actual connector engine");
+        auto &engine=*atokFactory.engine;
+        unsigned stage=0;
+        if (modeGate) {
+            fcitx::KeyEvent trigger(&ic,fcitx::Key(sym));
+            check(ic.keyEvent(trigger) && instance.state()==2,"mode-deferred conversion must not switch IME before readback");
+            fcitx::KeyEvent release(&ic,fcitx::Key(sym),true); ic.keyEvent(release);
+            stage=2;
+        }
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (!engine.busy()) {
+                    if (stage==0 && !idle) {
+                        fcitx::KeyEvent a(&ic,fcitx::Key(FcitxKey_a)); check(ic.keyEvent(a),"seed through core pipeline");
+                        stage=1;
+                        if (pending && !clear) {
+                            fcitx::KeyEvent trigger(&ic,fcitx::Key(sym));
+                            check(ic.keyEvent(trigger),"pending composition trigger accepted");
+                            check(instance.state()==2,"pending trigger must not prematurely deactivate IME");
+                            fcitx::KeyEvent release(&ic,fcitx::Key(sym),true); ic.keyEvent(release);
+                            if (following) {
+                                fcitx::KeyEvent b(&ic,fcitx::Key(FcitxKey_b));
+                                check(ic.keyEvent(b),"following input accepted after conversion decision");
+                            }
+                            if (refocused) {
+                                fcitx::KeyEvent b(&ic,fcitx::Key(FcitxKey_b));
+                                check(ic.keyEvent(b),"input behind conversion is reserved before focus loss");
+                            }
+                            if (cancelled) ic.focusOut();
+                            if (refocused) ic.focusIn();
+                            stage=2;
+                        }
+                    } else if (stage<2) {
+                        if (clear) {
+                            fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                            check(ic.keyEvent(enter),"Enter before trigger accepted");
+                        }
+                        fcitx::KeyEvent trigger(&ic,fcitx::Key(sym));
+                        check(ic.keyEvent(trigger),"conversion trigger accepted through core pipeline");
+                        if (!idle) check(instance.state()==2,"composition/pending trigger must not immediately switch IME off");
+                        fcitx::KeyEvent release(&ic,fcitx::Key(sym),true); ic.keyEvent(release);
+                        if (following) {
+                            fcitx::KeyEvent b(&ic,fcitx::Key(FcitxKey_b,fcitx::KeyStates(),56),false,333);
+                            check(ic.keyEvent(b),"following input accepted after cleared conversion decision");
+                            if (offFollowing) {
+                                fcitx::KeyEvent bRelease(&ic,fcitx::Key(FcitxKey_b,fcitx::KeyStates(),56),true,334);
+                                check(ic.keyEvent(bRelease),"following release remains ordered after deferred IME OFF");
+                            }
+                        }
+                        stage=2;
+                    } else {
+                        if (cancelled) {
+                            check(ic.commits.empty() && ic.forwards.empty(),
+                                  "focus-out must cancel deferred conversion press/release without leaking output");
+                            ic.destroyForTest();
+                            instance.eventLoop().exit(); return true;
+                        }
+                        check(instance.state()==(((idle || clear) && !unassigned) ? 1 : 2),
+                              "trigger disposition must use state at its ordered queue position");
+                        check(ic.commits==(clear && following && !offFollowing ? std::vector<std::string>{"x","b"} :
+                              clear ? std::vector<std::string>{"x"} :
+                              following ? std::vector<std::string>{"b"} : std::vector<std::string>{}),
+                              "trigger routing must not synthesize a commit");
+                        if (!idle && !clear) check(ic.releases==(following ? std::vector<bool>{false,true} : std::vector<bool>{true}),
+                              "captured composing trigger release must pass once without a second LE KEY");
+                        if (unassigned) check(ic.releases==std::vector<bool>{false,true} &&
+                              ic.forwards.size()==2 && ic.forwards[0].sym()==sym && ic.forwards[1].sym()==sym,
+                              "unassigned conversion key must preserve worker FORWARD and paired release once");
+                        if (offFollowing) {
+                            check(ic.forwards.size()>=2 && ic.releases[ic.releases.size()-2]==false && ic.releases.back(),
+                                  "input following deferred IME OFF must reach the application, not be lost or sent to LE");
+                            for (size_t i=ic.forwards.size()-2;i<ic.forwards.size();++i)
+                                check(ic.forwards[i].sym()==FcitxKey_b && ic.forwards[i].code()==56 && !ic.forwards[i].states(),
+                                      "input after OFF preserves original symbol, modifiers and hardware code");
+                            check(ic.forwardTimes[ic.forwardTimes.size()-2]==333 && ic.forwardTimes.back()==334,
+                                  "input after OFF preserves press/release timestamps");
+                        }
+                        if (following && !offFollowing) check(ic.deliveryOrder==(clear ? std::vector<std::string>{"commit:x","press","release","commit:b"} :
+                              std::vector<std::string>{"press","release","commit:b"}),
+                              "conversion release must stay before following input output");
+                        ic.destroyForTest();
+                        instance.eventLoop().exit(); return true;
+                    }
+                }
+                timer->setNextInterval(5000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),3000000);
+    }
+    unsetenv("FCITX_DATA_DIRS");
+    if (modeGate) unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout << "PASS real Fcitx global conversion trigger routing " << mode << '\n';
 }
 void engineTest() {
     Mock mock([](int fd) {
@@ -2414,6 +2829,24 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==3 && std::string(argv[1])=="--conversion-trigger") {
+            const std::string mode=argv[2];
+            check(mode=="idle-cycle" || mode=="compose-henkan" || mode=="compose-muhenkan" ||
+                  mode=="pending-compose" || mode=="pending-clear" || mode=="pending-order" ||
+                  mode=="idle-remapped" || mode=="idle-unassigned" || mode=="pending-cancel" ||
+                  mode=="pending-unassigned" || mode=="pending-off-following" || mode=="pending-refocus" || mode=="mode-deferred",
+                  "unknown conversion trigger test mode");
+            conversionTriggerTest(mode); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--conversion-keymap") { conversionKeyMappingTest(); return 0; }
+        if (argc==3 && std::string(argv[1])=="--ctrl-copy-routing") {
+            const std::string mode=argv[2];
+            check(mode=="idle" || mode=="composition" || mode=="pending-clear" || mode=="pending-compose" ||
+                  mode=="idle-owned" || mode=="idle-modified" || mode=="mode-deferred" ||
+                  mode=="pending-cancel" || mode=="idle-locks",
+                  "unknown copy routing test mode");
+            ctrlCopyRoutingTest(mode); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--installed-menu") { installedPropertyMenuTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--installed-dicut-menu") { installedDicutMenuActivationTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--native-startup-timeout") { nativeStartupTimeoutTest(); return 0; }

@@ -38,7 +38,7 @@ void AsyncClient::close() {
     if (source_) source_->setEnabled(false);
     if (timer_) timer_->setEnabled(false);
     if (fd_>=0) ::close(fd_);
-    fd_=-1; connecting_=false; queue_.clear(); current_.reset();
+    fd_=-1; connecting_=false; queue_.clear(); decisionFollowups_.clear(); current_.reset();
     incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
 }
 void AsyncClient::abort(const std::string &reason) {
@@ -85,27 +85,44 @@ void AsyncClient::connected() {
 }
 bool AsyncClient::enqueue(Request r) {
     if (!alive()) return false;
-    if (queue_.size()>=256) {
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    if (queue_.size()+decisionFollowups_.size()>=256) {
         if (r.auxTag || r.detailSettingsProbe || r.detailSettingsQuery) return false;
         abort("IPC queue limit exceeded"); return false;
     }
     const auto session=r.session, type=static_cast<uint32_t>(r.type);
-    queue_.push_back({std::move(r), {}}); log("request_enqueued",0,session,type,0,queue_.size()); pump(); return alive();
+    destination.push_back({std::move(r), {}, {}}); log("request_enqueued",0,session,type,0,queue_.size());
+    if (!decisionActive_) pump();
+    return alive();
 }
 bool AsyncClient::cancelQueuedAux(uint64_t tag) {
     if (!tag) return false;
     bool removed=false;
-    for (auto it=queue_.begin();it!=queue_.end();) {
-        if (it->request && it->request->auxTag==tag) { it=queue_.erase(it); removed=true; }
-        else ++it;
-    }
+    auto cancel=[tag,&removed](std::deque<Work> &queue) {
+        for (auto it=queue.begin();it!=queue.end();) {
+            if (it->request && it->request->auxTag==tag) { it=queue.erase(it); removed=true; }
+            else ++it;
+        }
+    };
+    cancel(queue_); cancel(decisionFollowups_);
     if (removed && diag()) std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=cancel auxTag=%llu queue=%zu\n",(unsigned long long)tag,queue_.size());
     return removed;
 }
 bool AsyncClient::enqueueLocal(std::function<void()> callback) {
     if (!alive()) return false;
-    if (queue_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
-    queue_.push_back({{}, std::move(callback)}); pump(); return alive();
+    if (queue_.size()+decisionFollowups_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    destination.push_back({{}, std::move(callback), {}});
+    if (!decisionActive_) pump();
+    return alive();
+}
+bool AsyncClient::enqueueDecision(std::function<std::optional<Request>()> decision) {
+    if (!alive()) return false;
+    if (queue_.size()+decisionFollowups_.size()>=256) { abort("IPC queue limit exceeded"); return false; }
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    destination.push_back({{}, {}, std::move(decision)});
+    if (!decisionActive_) pump();
+    return alive();
 }
 void AsyncClient::setLocalDrainHook(std::function<void()> hook) {
     if (fd_>=0 && !connecting_ && !current_ && queue_.empty()) hook();
@@ -116,7 +133,20 @@ void AsyncClient::pump() {
     if (!alive() || connecting_ || current_) return;
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
-        if (!work.request) { work.local(); if (!alive()) return; continue; }
+        if (work.decision) {
+            decisionActive_=true;
+            work.request=work.decision();
+            decisionActive_=false;
+            while (!decisionFollowups_.empty()) {
+                queue_.push_front(std::move(decisionFollowups_.back()));
+                decisionFollowups_.pop_back();
+            }
+        }
+        if (!work.request) {
+            if (work.local) work.local();
+            if (!alive()) return;
+            continue;
+        }
         if (serial_==UINT32_MAX) { abort("request ID exhausted"); return; }
         current_=std::move(work.request); error_=0; sent_=0;
         outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;

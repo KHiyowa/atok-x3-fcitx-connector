@@ -7488,3 +7488,40 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 実LE fresh store probe（管理外 `investigation/atok-input-mode-destroy-probe-20261029-01/FINDINGS.md`）では、全／部分SC破棄、破棄順序差、worker再起動後も `漢字入力モード` readbackは `カナ漢` のまま。したがって本probe範囲ではSC破棄によるLEグローバルモード変更は観測せず、製品側候補を否定。カナ漢期に作られた新SCへのascii `a` はpreedit `ａ`（U+FF41）から全角英数COMMIT、半角カナkeysym `0xff81` は `ち` をCOMMIT。ascii挙動はSC創造時のグローバルモードに固定され、後のSave／設定GUI OK相当（Save+Finish）では変わらない。readbackは共通のグローバル値に追随する。よってOKによる復旧はLE側の文字処理変更ではなく、FE側のkeysym経路再同期とする説明に整合する。
 - FE修正は `destroyContext` で `modeKnown_` 等のreadback状態を無効化し、`kanaMode_` の保存既定値への復帰を維持するもの。新sessionではreadback完了までキーをdeferし、応答欠落時はキーを送らず破棄する。親mock REDはdestroy後の新sessionにAuxGetが来ないことを検出。修正後の `destroyedContextForcesModeReadbackTest`（通常／readback欠落）と `contextHandoffKeepsVerifiedModeTest` が成功し、既存focus handoffではreadbackを追加せず、確認済みモードを維持する。
 - 検証境界: mock試験および実LE fresh-store CLIの境界検証であり、Kate／Konsole native Waylandの再現・受入ではない。実機 `ConnectorConfig::KanaMode` 値、漢字入力モード実値、destroy→activate時のFE stateは未採取。独立Docker ASan／UBSan／LSan全CTest **137/137 PASS**。修正・テストは未commit。既存証跡は上書きせず、本項を追記。
+
+## 2026-10-29 標準Ctrl+C routing 第1段（未commit・限定機能）
+
+- main起点の `fix/ctrl-ime-key-routing`、開始HEAD `ae5a0d9`。`src/fcitx5/engine.{h,cpp}` と必要最小限の `src/fcitx5/async_client.{h,cpp}` に、標準Ctrl+Cだけのcomposition gateを実装した。空状態は自然なアプリshortcut経路、composition中は従来どおりLEへ送る。先行KEY等が残る場合、AsyncClientの同じqueue位置で決定・送信し、後続release/KEYを追い越さない。mode/startup deferredも共通submit経路で再判定する。raw key・release順とstrict FORWARD照合を維持。
+- `CMakeLists.txt` に `fcitx_ctrl_copy_{idle,composition,pending-clear,pending-compose,idle-owned,idle-modified,mode-deferred,pending-cancel,idle-locks}` を登録。Docker image `atok-x3-fcitx5:resolute`、repo read-only mount、network無効、UID 1000で外部scratch buildを実施。上記9 CTestが **9/9 PASS**（CTest合計4.78秒）。詳細ログ: `/tmp/opencode/atok-key-routing-stage1-20261029-02/ctest-nine.log`。各CLI variantの個別実行ログ: `/tmp/opencode/atok-key-routing-stage1-20261029-02/nine-variants.log`。
+- 先行の追加修正時には同Docker設定で `test_fcitx_ipc` 全体を直接実行しPASSした（単一実行ファイル内のテスト群。全CTest suite PASSという意味ではない）。本追記段では追加9 variantをCTestで実行した。親所有の `/tmp/opencode/atok-key-routing-parent-20261029-01/debug` は実行・変更していない。
+- **境界**: 対象は標準Ctrl+Cの限定routingのみ。custom Ctrl割当、一般Ctrl unused routing、Henkan/Muhenkan、clipboardの実動作は未対応。native Wayland modifier timing、Fcitx global hotkey precedence、実GUI入力は未確認。conversion-keymap REDは未実装・未登録・未実行。全体完成・製品入力成功を主張しない。
+- 変更は未commit。ホスト導入、実GUI操作、実home／実ユーザーデータ接続はなし。今回の保存ログは上記scratch pathであり、過去の2026-10-21 `/tmp/opencode/le-key-20261021/` は消失済みと報告された別証跡である。過去成果を今回のログで代替したり、消失したものとして今回の保存ログを扱ったりしない。
+
+### 親独立検証の追記（2026-10-29、親報告）
+
+- 同branch現sourceのDocker Debug（Qt OFF）全CTestは **119/123 PASS、4 FAIL**: `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。親報告ではいずれもnative worker installed unavailable等の環境理由。変更前 `git archive HEAD`（`ae5a0d9`）を同じ条件で検証しても同じ4件が同理由でFAILし、本変更由来の回帰とは観測されなかった。環境側の根因は未確定であり、安全検査は緩めていない。
+- 親報告のCtrlCopy9は通常Debug **9/9 PASS**、ASan/UBSan（`ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`、`UBSAN_OPTIONS=halt_on_error=1`）も **9/9 PASS**。`mode-deferred`／`pending-cancel`／`idle-locks` standaloneもPASS。ログは親所有 `/tmp/opencode/atok-key-routing-parent-20261029-01/` の `ctest-retry.log`、`baseline-failures.log`、`sanitize-copy.log`、`parent-*.log` に保存されている。これは親の独立結果であり、この段では再実行していない。
+- 初回の全suite試行は120秒でtimeoutし、scratch dir mode 775による安全検査拒否もあったため、親がdirを0700にして再試行したとの報告。timeout・環境障害はPASS扱いにせず、上記の最終119/123結果と区別する。
+- CLI `--conversion-keymap` は親がRED（exit 1、未マップ）を確認。次段待ちのため未登録・未実装。本追記では新規build/testを実行していない。未commit／未push、host未導入、実GUI未確認。全体機能完成とは扱わない。
+
+## 2026-10-29 変換キーrouting追加・親Docker検証結果
+
+- 第1段の標準Ctrl+C routingに続き、Henkan／Muhenkanを追加。キー対応はHenkan `{keyCode=0x1c,keyChar=0xff23}`、Muhenkan `{keyCode=0x1d,keyChar=0xff22}`。未確定中はFcitx global hotkey処理より前に捕捉し、LEへ一度だけ送る。空状態は通常のFcitx key pipelineへ再投入して、利用者の現在のglobal割当を尊重する。保留中は先行KEY等の完了位置で状態を判断し、キー順・raw code／timestampを維持する設計。
+- 親による中間Docker検証: `sanitize-final-02.log` は変換trigger 12 variant＋keymap 1 variant＋Ctrl+C 9 variantの **22/22 PASS**（ASan/UBSan、LSan有効）。この試験群のmode-deferredは隔離mock内のmode gateであり、実native worker startup試験ではない。`ctest-final-01.log` はDebug **131/135 PASS、4 FAIL**で、失敗は `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。変更前HEADでも同じ4件が同理由で再現した結果は前節のとおり。環境根因は未確定。
+- その後、IME OFF後に届くpress/releaseの新inactive経路への一度限り配送、およびfocusOut→focusIn後に古い保留入力を漏らさないfocus世代判定を追加。前者のfocused sanitizer試験は `sanitize-final-02.log` に含まれPASS。後者は `trigger-refocus-red-02.log` で旧挙動のREDを確認し、追加後のDebug全CTestで回帰caseがPASSした。
+- 最終親Docker Debug全CTestは **132/136 PASS、4 FAIL**（`ctest-final-02.log`）。失敗は `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。同じ4件は変更前HEADのbaselineでも同理由で再現したとの親記録があり、今回もnative worker／製品LE不在等の環境依存失敗。環境根因は未確定で、安全検査を緩めた回避はしていない。追加のfocus回帰caseを含むDebug suiteの完了結果である。
+- **sanitizerの境界**: `sanitize-final-02.log` はfocus回帰case追加前の22件（Ctrl+C 9＋変換routing 12＋keymap 1）が **22/22 PASS**。追加のfocus回帰caseを含む23件sanitizer suiteは未実行／未確認であり、23件すべてのASan/UBSan/LSan成功とは記録しない。
+- 検証用fixtureでは `FCITX_DATA_DIRS` をfixtureのpkgdata pathへ設定する初期化修正、およびevent loop終了前に `ic.destroyForTest()` を行うtest-only順序修正を使用。これらのfixture都合は製品動作の実機確認を意味しない。
+- **未対応・確認待ち**: 標準Ctrl+C以外の一般unused Ctrl/custom ATOK割当（binding schema未検証）、custom Ctrl+Cの意味保全、clipboard通知／実コピー、native Wayland modifier競合、実GUI。LE配送成功と注目文節コピー成功を同一視しない。導入・実GUI受入はまだ行っていない。
+- 製品終了クラッシュ調査は再開していない。証跡ログは親所有 `/tmp/opencode/atok-key-routing-parent-20261029-01/` に保持。既存記録は上書きせず追記。
+
+### 上記focus回帰の検証範囲について訂正
+
+- 上記の「追加後のDebug全CTestで回帰caseがPASS」「追加のfocus回帰caseを含むDebug suite」は誤記。`ctest-final-02.log` の132/136結果には `pending-refocus` は登録されていない。この時点の `pending-refocus` は `trigger-refocus-red-02.log` でREDを確認した段階であり、修正・最終再検証中。22件のsanitizer結果にも同caseは含まれない。
+
+### 最終親独立検証（focus回帰修正後）
+
+- `pending-refocus` を修正し、focus世代とsessionの確認で旧保留イベントを無効化する。通常のglobal OFFによるepoch変更とfocus喪失を区別し、OFF後の後続入力配送は維持する。
+- Docker `atok-x3-fcitx5:resolute`、networkなし、read-only root／source、UID 1000、private executable tmpfs、外部scratchで親が独立再ビルド。Debug全CTestは **133/137 PASS、4 FAIL**（`ctest-final-03.log`）。失敗は `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。変更前HEADとの同条件比較で既に再現した4件と同じ失敗で、今回の追加回帰は観測されなかった。環境根因は未確定で、安全検査は維持した。
+- Debug全suiteには `fcitx_conversion_trigger_pending-refocus` を含む変換routing 13件、keymap 1件、Ctrl+C 9件が登録され、これら重点 **23/23 PASS**。同じ23件をASan/UBSan（`detect_leaks=1:abort_on_error=1`、`halt_on_error=1`）でも独立検証し **23/23 PASS**（`sanitize-final-03.log`）。sanitizer全137件を実行したという意味ではない。上記の22件・132/136件は中間版の履歴であり、この最終結果と区別する。
+- 最終ログは `/tmp/opencode/atok-key-routing-parent-20261029-01/` に保持。未commit・未push・未導入。元worktreeやホストの入力設定は変更していない。一般unused/custom Ctrl割当・custom Ctrl+Cの意味保全・clipboard通知は未実装、実GUIと実native startupは未確認のまま。利用者の手動確認手順は `docs/key-routing-desktop-test.md`。全要件完成や実クリップボード成功とは扱わない。

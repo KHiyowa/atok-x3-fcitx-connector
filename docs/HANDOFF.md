@@ -1,5 +1,19 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-29 Ctrl+C・変換キーrouting（Docker検証済み・未commit）
+
+- `fix/ctrl-ime-key-routing`（開始HEAD `ae5a0d9`）で標準Ctrl+Cの空／未確定振分けに加え、Henkan／Muhenkanを未確定中はLEへ、空状態はFcitx通常処理へ通す変更を実装。保留キーの順序、IME OFF後の後続入力、focus世代も扱う。
+- 最終親Docker Debug全CTestは **133/137 PASS、4 FAIL**。失敗は変更前HEADでも同理由で再現した `fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`（環境根因は未確定）。Ctrl+C 9件＋変換routing 13件＋keymap 1件はDebug・ASan/UBSan/LSanとも **23/23 PASS**。`pending-refocus` も含む。最終ログは `/tmp/opencode/atok-key-routing-parent-20261029-01/{ctest-final-03.log,sanitize-final-03.log}`。
+- 変換キーはHenkan `{0x1c,0xff23}`、Muhenkan `{0x1d,0xff22}`。標準Ctrl+C以外の一般unused/custom Ctrl割当とcustom Ctrl+Cの意味保全は未実装。clipboard通知も未対応のため、LEへ届くことを注目文節のclipboardコピー成功とは扱わない。
+- 実GUI未確認。native WaylandとXWaylandを分けた利用者手動確認は `docs/key-routing-desktop-test.md`。native worker起動のコード経路対応を、本mock fixtureの隔離mode-readback試験で実native startup確認済みとはしない。製品終了クラッシュ調査は再開していない。
+
+## 2026-10-29 Ctrl+C routing 第1段（未commit）
+
+- main起点の `fix/ctrl-ime-key-routing`（開始HEAD `ae5a0d9`）で、標準Ctrl+Cに限り、空状態はアプリへ、composition中はLEへ送る第1段を実装。先行IPC完了位置でのexact queue decisionとraw key照合を含む。詳細証跡は `docs/evidence/REPORT.md` 末尾。
+- カスタムCtrl割当／一般Ctrl unused routing／変換・無変換／clipboard実体は未対応。native Waylandのmodifier race・実GUI入力は未確認。全体機能完成ではない。
+- 2026-10-29のDocker mock CTestは本段の9 variantのみ9/9 PASS。別途、先行段の `test_fcitx_ipc` 実行結果はREPORTに範囲を分けて記録。commit・host導入・実GUI操作なし。
+- 親独立全CTestはDebug 119/123 PASS、4 FAILは変更前HEADのbaselineでも同理由で4/4再現（回帰とは観測されず、環境根因は未確定）。CtrlCopy9はDebug・ASan/UBSanとも9/9 PASS。初回全suiteのtimeout等もREPORTに記録。conversion-keymap REDは次段待ち。
+
 ## 2026-10-29 3e8b55c導入後のKate→Konsole実機報告
 
 - 利用者は `3e8b55c` 導入後、「落ちてない + 文字種問題なくなった」と報告。Kateを終了した後、Konsole（native Wayland）へ切り替えた際の文字種とアプリ切替時クラッシュについて、利用者の手動確認範囲では問題が解消したものとして記録する。

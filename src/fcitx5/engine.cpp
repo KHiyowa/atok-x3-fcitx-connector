@@ -536,6 +536,59 @@ Engine::Engine(fcitx::Instance *instance)
             auto *ic=static_cast<fcitx::InputContextEvent &>(event).inputContext();
             if (detailDisplayed_ && ic==context_.get()) traceCursor("cursor_changed",ic);
         });
+    focusInWatcher_=instance_->watchEvent(fcitx::EventType::InputContextFocusIn,
+        fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
+            if (static_cast<fcitx::InputContextEvent &>(event).inputContext()==context_.get()) {
+                if (++focusGeneration_==0) ++focusGeneration_;
+            }
+        });
+    focusOutWatcher_=instance_->watchEvent(fcitx::EventType::InputContextFocusOut,
+        fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
+            if (static_cast<fcitx::InputContextEvent &>(event).inputContext()==context_.get()) {
+                if (++focusGeneration_==0) ++focusGeneration_;
+            }
+        });
+    conversionTriggerWatcher_=instance_->watchEvent(fcitx::EventType::InputContextKeyEvent,
+        fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
+            if (replayingConversionTrigger_) return;
+            auto &key=static_cast<fcitx::KeyEvent &>(event);
+            auto sym=key.rawKey().sym();
+            auto *ic=key.inputContext();
+            if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
+            const bool conversion=sym==FcitxKey_Henkan || sym==FcitxKey_Muhenkan;
+            if (conversion && active_ && !failed_) {
+                if (workerStarting_) {
+                    if (startupKeys_.size()>=256) return;
+                    startupKeys_.push_back({key.rawKey(),key.isRelease(),key.time(),epoch_,true,false,focusGeneration_});
+                    ++conversionBarrierPending_;
+                    key.filterAndAccept();
+                    return;
+                }
+                if (!session_) return;
+                const bool readbackPending=modeQueryPending_ || detailSettingsPending_ ||
+                    (modeReadbackEnabled() && !modeKnown_) || (auxService_ && auxService_->savePending());
+                // Preserve the frontend's normal dispatch when there is no
+                // preceding input whose completion could change composition.
+                if (!compositionActive_ && !client_.busy() && keys_.empty() &&
+                    startupKeys_.empty() && deferredKeys_.empty() && !readbackPending && !resetChecking_ &&
+                    !conversionBarrierPending_) return;
+                if (conversionBarrierPending_) {
+                    routeQueuedFrontendKey(key);
+                    return;
+                }
+                routeConversionTrigger(key);
+                return;
+            }
+            if (!conversionBarrierPending_) return;
+            if (workerStarting_) {
+                if (startupKeys_.size()>=256) return;
+                startupKeys_.push_back({key.rawKey(),key.isRelease(),key.time(),epoch_,false,true,focusGeneration_});
+                ++conversionBarrierPending_;
+                key.filterAndAccept();
+                return;
+            }
+            routeQueuedFrontendKey(key);
+        });
     heartbeat_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC)+2000000, 0,
         [this](fcitx::EventSourceTime *timer, uint64_t) {
             if (created_ && session_ && client_.alive() && !client_.busy())
@@ -547,6 +600,155 @@ Engine::Engine(fcitx::Instance *instance)
         return detailAnchorRequest();
     }, traceDetail_);
 #endif
+}
+void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
+                                   uint64_t capturedFocusGeneration) {
+    auto *ic=event.inputContext();
+    if (!ic || !active_ || !session_ || ic!=context_.get() || !ic->hasFocus() || failed_)
+        return;
+    // Put both halves at their original place in the serialized client queue.
+    // The decision is deliberately made only when preceding KEY/mode work has
+    // completed, so an Enter that cleared composition wins over this trigger.
+    const auto raw=event.rawKey();
+    const auto time=event.time();
+    const bool release=event.isRelease();
+    const auto ref=context_;
+    const auto sid=session_;
+    const auto epoch=epoch_;
+    const auto focusGeneration=capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_;
+    if (!barrierReserved) ++conversionBarrierPending_;
+    const auto token=release ? uint64_t{0} : nextPendingKeyToken_++;
+    if (token) keys_.push_back({raw,time,{},false,token});
+    auto erasePlaceholder=[this,token] {
+        if (!token) return;
+        auto it=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
+            return key.token==token;
+        });
+        if (it!=keys_.end()) keys_.erase(it);
+    };
+    auto decision=[this,ref,sid,epoch,focusGeneration,raw,time,release,token,erasePlaceholder]() -> std::optional<Request> {
+        struct BarrierRelease {
+            size_t &pending;
+            explicit BarrierRelease(size_t &value) : pending(value) {}
+            ~BarrierRelease() { if (pending) --pending; }
+        } barrier(conversionBarrierPending_);
+        auto *target=ref.get();
+        if (release) {
+            // The release belongs to the original focused context even if the
+            // preceding trigger caused Fcitx to deactivate this Engine.
+            if (target && target==context_.get() && sid==session_ &&
+                focusGeneration==focusGeneration_ && target->hasFocus())
+                target->forwardKey(raw,true,time);
+            return std::nullopt;
+        }
+        if (!target || target!=context_.get() || sid!=session_ || epoch!=epoch_ ||
+            focusGeneration!=focusGeneration_ || !active_ ||
+            !created_ || !target->hasFocus() || failed_ || resetChecking_) {
+            erasePlaceholder();
+            return std::nullopt;
+        }
+        auto placeholder=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
+            return token && key.token==token;
+        });
+        if (compositionActive_) {
+            auto mapped=mapKey(raw);
+            if (!mapped) {
+                if (placeholder!=keys_.end()) keys_.erase(placeholder);
+                return std::nullopt;
+            }
+            ++candidateGeneration_;
+            if (placeholder!=keys_.end()) {
+                placeholder->wire=*mapped;
+                placeholder->token=0;
+            } else keys_.push_back({raw,time,*mapped,false});
+            return Request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),epoch};
+        }
+        // Empty state: replay through Fcitx's normal key pipeline so its current
+        // Henkan/Muhenkan global assignments (including user overrides) remain authoritative.
+        struct ReplayGuard {
+            bool &flag;
+            uint64_t &token;
+            std::optional<Request> &request;
+            ReplayGuard(bool &f,uint64_t &t,std::optional<Request> &r,uint64_t value)
+                : flag(f),token(t),request(r) { flag=true; token=value; request.reset(); }
+            ~ReplayGuard() { flag=false; token=0; }
+        } guard(replayingConversionTrigger_,conversionReplayToken_,conversionReplayRequest_,token);
+        fcitx::KeyEvent replay(target,raw,release,time);
+        const bool accepted=target->keyEvent(replay);
+        if (conversionReplayRequest_) return std::move(conversionReplayRequest_);
+        if (!accepted) {
+            erasePlaceholder();
+            target->forwardKey(raw,false,time);
+        } else erasePlaceholder();
+        return std::nullopt;
+    };
+    if (!client_.enqueueDecision(std::move(decision))) {
+        if (token) {
+            auto placeholder=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
+                return key.token==token;
+            });
+            if (placeholder!=keys_.end()) keys_.erase(placeholder);
+        }
+        if (conversionBarrierPending_) --conversionBarrierPending_;
+        return;
+    }
+    event.filterAndAccept();
+}
+void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
+                                   uint64_t capturedFocusGeneration) {
+    auto *ic=event.inputContext();
+    if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
+    if (!barrierReserved) ++conversionBarrierPending_;
+    const auto ref=context_;
+    const auto raw=event.rawKey();
+    const bool release=event.isRelease();
+    const int time=event.time();
+    const auto sid=session_;
+    const auto epoch=epoch_;
+    const auto focusGeneration=capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_;
+    auto decision=[this,ref,raw,release,time,sid,epoch,focusGeneration]() -> std::optional<Request> {
+        struct BarrierRelease {
+            size_t &pending;
+            explicit BarrierRelease(size_t &value) : pending(value) {}
+            ~BarrierRelease() { if (pending) --pending; }
+        } barrier(conversionBarrierPending_);
+        auto *target=ref.get();
+        if (!target || target!=context_.get() || sid!=session_ ||
+            focusGeneration!=focusGeneration_ || !target->hasFocus()) return std::nullopt;
+        const bool sameEpoch=epoch==epoch_;
+        const bool orderedGlobalOff=!active_ && conversionOffFromEpoch_==epoch &&
+            conversionOffToEpoch_==epoch_ && conversionOffSession_==sid &&
+            conversionOffFocusGeneration_==focusGeneration;
+        if (!sameEpoch && !orderedGlobalOff) return std::nullopt;
+        struct ReplayGuard {
+            bool &flag;
+            uint64_t &token;
+            std::optional<Request> &request;
+            ReplayGuard(bool &f,uint64_t &t,std::optional<Request> &r)
+                : flag(f),token(t),request(r) { flag=true; token=0; request.reset(); }
+            ~ReplayGuard() { flag=false; token=0; }
+        } guard(replayingConversionTrigger_,conversionReplayToken_,conversionReplayRequest_);
+        fcitx::KeyEvent replay(target,raw,release,time);
+        const bool accepted=target->keyEvent(replay);
+        if (!accepted) target->forwardKey(raw,release,time);
+        return std::nullopt;
+    };
+    if (!client_.enqueueDecision(std::move(decision))) {
+        if (conversionBarrierPending_) --conversionBarrierPending_;
+        return;
+    }
+    event.filterAndAccept();
+}
+void Engine::dispatchDeferredKey(const DeferredKey &key) {
+    auto *ic=context_.get();
+    if (!ic || key.epoch!=epoch_ || !active_ || !ic->hasFocus()) return;
+    if (key.conversionTrigger) {
+        fcitx::KeyEvent trigger(ic,key.raw,key.release,key.time);
+        routeConversionTrigger(trigger,true,key.focusGeneration);
+    } else if (key.frontendReplay) {
+        fcitx::KeyEvent replay(ic,key.raw,key.release,key.time);
+        routeQueuedFrontendKey(replay,true,key.focusGeneration);
+    } else submitKey(key);
 }
 bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                              bool allowDicut, bool installed) {
@@ -986,10 +1188,9 @@ void Engine::drainDeferredKeysIfReady() {
     if (modeQueryPending_ || detailSettingsPending_ || resetChecking_ ||
         (auxService_ && auxService_->savePending())) return;
     auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-    auto *ic=context_.get();
     for (const auto &key:deferred) {
         if (!client_.alive()) break;
-        if (key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+        dispatchDeferredKey(key);
     }
 }
 void Engine::scheduleDetailRetry() {
@@ -1498,7 +1699,7 @@ void Engine::failure(const std::string &reason) {
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
-    deferredKeys_.clear(); ++epoch_;
+    deferredKeys_.clear(); conversionBarrierPending_=0; ++epoch_;
     failed_=true; active_=false; created_=false; keys_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
@@ -1612,7 +1813,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
                                 for (const auto &key:queued) if (key.epoch==epoch_ && focused) {
                                     if (modeQueryPending_ || detailSettingsPending_) deferredKeys_.push_back(key);
-                                    else submitKey(key);
+                                    else dispatchDeferredKey(key);
                                 }
                                 if (focused && queued.empty()) refreshDetailSettings();
                                 if (auto *ic=context_.get()) {
@@ -1623,7 +1824,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                             return false;
                         }
                         if (!nativeWorker_ || nativeWorker_->exited() || fcitx::now(CLOCK_MONOTONIC)>=workerReadyDeadline_) {
-                            workerStarting_=false; startupKeys_.clear(); active_=false; created_=false; failed_=true;
+                            workerStarting_=false; startupKeys_.clear(); conversionBarrierPending_=0;
+                            active_=false; created_=false; failed_=true;
                             session_=0; context_.unwatch(); keys_.clear();
                             if (nativeWorker_) {
                                 const pid_t timedOutPid=nativeWorker_->pid();
@@ -1662,12 +1864,18 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
     if (workerStarting_) {
-        workerStarting_=false; active_=false; startupKeys_.clear(); ++epoch_; session_=0; created_=false;
+        workerStarting_=false; active_=false; startupKeys_.clear(); conversionBarrierPending_=0;
+        ++epoch_; session_=0; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); return;
     }
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
+    const auto deactivatedFromEpoch=epoch_;
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); clearPanel();
+    conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
+    conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
+    conversionOffSession_=replayingConversionTrigger_ ? session_ : 0;
+    conversionOffFocusGeneration_=replayingConversionTrigger_ ? focusGeneration_ : 0;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
     detailSettingsProbeSeen_=false; detailSettingsReplySeen_=false; detailSettingsReplyBytes_.clear();
@@ -1742,6 +1950,20 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
+    if (replayingConversionTrigger_ && conversionReplayToken_ && !event.isRelease()) {
+        auto mapped=mapKey(event.rawKey());
+        if (!mapped) return;
+        auto placeholder=std::find_if(keys_.begin(),keys_.end(),[this](const PendingKey &key) {
+            return key.token==conversionReplayToken_;
+        });
+        if (placeholder==keys_.end()) return;
+        ++candidateGeneration_;
+        placeholder->wire=*mapped;
+        placeholder->token=0;
+        conversionReplayRequest_=Request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),epoch_};
+        event.filterAndAccept();
+        return;
+    }
     if (resetChecking_) {
         if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
@@ -1754,6 +1976,17 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
+    // Ctrl+C is sent to ATOK only while the current input state has a
+    // composition.  If an earlier IPC transaction is outstanding, make the
+    // decision at its drain boundary rather than using the arrival snapshot.
+    const auto capsNumRepeat=fcitx::KeyStates{fcitx::KeyState::CapsLock,fcitx::KeyState::NumLock,
+                                                fcitx::KeyState::Repeat};
+    const auto ctrl=fcitx::KeyStates(fcitx::KeyState::Ctrl);
+    const bool ctrlCopySym=raw.sym()==FcitxKey_c || raw.sym()==FcitxKey_C;
+    if (!event.isRelease() && ctrlCopySym && (raw.states() & ctrl) &&
+        !((raw.states() & ~capsNumRepeat) & ~ctrl) && !compositionActive_ &&
+        (!client_.busy() || replayingConversionTrigger_))
+        return; // Preserve the frontend's natural application-shortcut path while idle.
     const bool plainEnd=raw.sym()==FcitxKey_End &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat));
     if (plainEnd && !event.isRelease()) traceCursor("end",event.inputContext());
@@ -1882,6 +2115,55 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
+    const auto ctrl=fcitx::KeyStates(fcitx::KeyState::Ctrl);
+    const auto tolerated=fcitx::KeyStates{fcitx::KeyState::Ctrl,fcitx::KeyState::CapsLock,
+                                           fcitx::KeyState::NumLock,fcitx::KeyState::Repeat};
+    const auto sym=event.raw.sym();
+    if (!event.release && (sym==FcitxKey_c || sym==FcitxKey_C) &&
+        (event.raw.states() & ctrl) && !(event.raw.states() & ~tolerated)) {
+        auto ref=context_; const auto sid=session_; const auto epoch=event.epoch;
+        const auto token=client_.busy() ? nextPendingKeyToken_++ : 0;
+        if (token) keys_.push_back({event.raw,event.time,{},false,token});
+        auto decide=[this,ref,sid,event,epoch,token]() -> std::optional<Request> {
+            auto placeholder=token ? std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
+                return key.token==token;
+            }) : keys_.end();
+            auto *ic=ref.get();
+            if (!ic || sid!=session_ || epoch!=epoch_ || resetChecking_ || !active_ || !ic->hasFocus()) {
+                if (placeholder!=keys_.end()) keys_.erase(placeholder);
+                return std::nullopt;
+            }
+            if (!compositionActive_) {
+                ic->forwardKey(event.raw,false,event.time);
+                if (placeholder!=keys_.end()) keys_.erase(placeholder);
+                return std::nullopt;
+            }
+            auto mapped=kanaMode_ ? kanaLayout_->map(event.raw) : mapKey(event.raw);
+            if (!mapped) {
+                ic->forwardKey(event.raw,false,event.time);
+                if (placeholder!=keys_.end()) keys_.erase(placeholder);
+                return std::nullopt;
+            }
+            ++candidateGeneration_;
+            if (placeholder!=keys_.end()) {
+                placeholder->wire=*mapped;
+                placeholder->token=0;
+            } else keys_.push_back({event.raw,event.time,*mapped,false});
+            return Request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),event.epoch};
+        };
+        if (token) {
+            const bool queued=client_.enqueueDecision(std::move(decide));
+            if (!queued) {
+                auto placeholder=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
+                    return key.token==token;
+                });
+                if (placeholder!=keys_.end()) keys_.erase(placeholder);
+            }
+            return queued;
+        }
+        auto request=decide();
+        return !request || client_.enqueue(std::move(*request));
+    }
     if (kanaMode_ && !layoutConfigValid_) {
         client_.abort("configured kana keymap unavailable"); return true;
     }
@@ -2640,7 +2922,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
             for (const auto &key:deferred) {
                 if (!client_.alive()) break;
-                if (key.epoch==epoch_ && active_ && ic && ic->hasFocus()) submitKey(key);
+                dispatchDeferredKey(key);
             }
             return;
         }
@@ -2692,7 +2974,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 refreshDetailSettings();
             } else pendingHandoffTarget_.unwatch();
         }
-        if (q.type==Create) created_=true;
+        if (q.type==Create) { created_=true; drainDeferredKeysIfReady(); }
         if (q.type==Key && !keys_.empty()) keys_.pop_front();
         if (q.inputModeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
@@ -2711,9 +2993,11 @@ void Engine::reply(const Request &q, const Reply &r) {
         return;
     }
     if (r.type==Forward) {
-        if (q.type!=Key || q.session!=session_ || keys_.empty() || keys_.front().forwarded ||
-            keys_.front().wire!=r.key) {
-            client_.abort("unexpected FORWARD; refusing guessed or duplicate key"); return;
+        if (q.type!=Key || q.session!=session_ || keys_.empty()) {
+            client_.abort("unexpected FORWARD without pending KEY"); return;
+        }
+        if (keys_.front().forwarded || keys_.front().wire!=r.key) {
+            client_.abort("unexpected FORWARD key mismatch"); return;
         }
         auto &key=keys_.front(); key.forwarded=true;
         if (ic && q.epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus()) ic->forwardKey(key.raw, false, key.time);
