@@ -1668,7 +1668,7 @@ void candidateTest() {
                               "candidate rendering / label / cursor");
                         for (int i=0;i<list->size();++i) {
                             check(list->candidate(i).hasCustomLabel() &&
-                                  list->candidate(i).customLabel().toString()==std::to_string(i+1)+" ",
+                                  list->candidate(i).customLabel().toString()==std::to_string(i+1)+". ",
                                   "candidate display label includes separation");
                         }
                         check(list->candidate(0).text().toString()=="a" &&

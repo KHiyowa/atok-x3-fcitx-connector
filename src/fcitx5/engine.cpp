@@ -376,7 +376,7 @@ public:
                 if (showHomonym) comment += "▶";
                 if (showDictionary) comment += "＞";
             }
-            const std::string customLabel = prediction ? std::string{} : std::to_string(i+1) + " ";
+            const std::string customLabel = prediction ? std::string{} : std::to_string(i+1) + ". ";
             words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,customLabel,
                 state.pageStart+i+1, callback_, context));
         }
