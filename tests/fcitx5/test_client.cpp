@@ -1665,16 +1665,14 @@ void candidateTest() {
                         first=ic.inputPanel().candidateList();
                         list->candidate(0).select(&ic); // Stale, even after DONE.
                         first->toPageable()->prev(); // No page before the first.
-                        fcitx::KeyEvent page(&ic,fcitx::Key(FcitxKey_Page_Down)); engine->keyEvent(entry,page);
-                        check(page.accepted(),"PageDown must use lookup navigation");
                         first->toPageable()->next(); first->candidate(0).select(&ic); // No duplicates while busy.
                     } else if (stage==2) {
                         last=ic.inputPanel().candidateList();
                         check(last && last->size()==3 && last->cursorIndex()==0 && last->candidate(0).text().toString()=="j" &&
                               last->toPageable()->hasPrev() && !last->toPageable()->hasNext(),"partial last page");
                         first->candidate(0).select(&ic); // Old page must not select a new ordinal.
-                        last->toPageable()->next();
-                        fcitx::KeyEvent page(&ic,fcitx::Key(FcitxKey_Page_Up)); engine->keyEvent(entry,page);
+                        last->toPageable()->next(); // No page after the last.
+                        last->toPageable()->prev();
                     } else if (stage==3) {
                         retained=ic.inputPanel().candidateList();
                         retained->candidate(2).select(&ic); retained->candidate(2).select(&ic);
@@ -2074,12 +2072,12 @@ void realTest(const char *socket) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && list->cursorIndex()!=candidateCursor,
                            "Up must move the LE candidate cursor from the current selection");
-                     std::cout << "PASS real Up candidate navigation and PageDown / PageUp mapping; Down is ATOK input\n";
-                     key(FcitxKey_Page_Down); stage=8;
-                 } else if (stage==8) {
-                     auto list=ic->inputPanel().candidateList();
-                     check(list && list->toPageable()->hasPrev(),"real next page missing");
-                     key(FcitxKey_Page_Up); ++stage;
+                      std::cout << "PASS real Up candidate navigation; Page keys are ATOK input\n";
+                      list->toPageable()->next(); stage=8;
+                  } else if (stage==8) {
+                      auto list=ic->inputPanel().candidateList();
+                      check(list && list->toPageable()->hasPrev(),"real next page missing");
+                      list->toPageable()->prev(); ++stage;
                  } else if (stage==9) {
                      auto list=ic->inputPanel().candidateList();
                      check(list && !list->toPageable()->hasPrev() && list->toPageable()->hasNext(),"real previous page did not return");

@@ -1,7 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 PageUp／PageDownのATOK配送
+
+- 利用者の承認により、候補一覧表示中もPageUp／PageDownを固定の候補ページ操作へ変換せず、ATOKへKEYとして渡す。利用者の設定ではPageUpが末尾1文字確定、PageDownが先頭1文字確定。画面上の候補ページ操作と候補クリックは既存経路を維持する。
+- 親独立Docker Debug／ASan・UBSan全CTestは各 **198/198 PASS**。Pageキーの配送、候補リストのnext／prev、busy・境界・stale clickを合成fixtureで確認。ログ `/tmp/opencode/atok-page-fix-20261030-01/{red.log,parent-debug.log,parent-sanitize.log}`。実GUIは未確認。利用者の指示で本変更をcommitする。push・実機導入は未実施。
+- Page以外の固定キー処理がATOKのカスタム割当と衝突する可能性について、disassembler `ses_e73efeb20ffemWLGoSd6SwdUI1` が別途調査中。Page修正だけで他キーを変更しない。
+- **固定キー監査結果**: 管理外 `investigation/atok-fixed-key-interception-audit-20261030-01/FINDINGS.md`。HEAD `4fc4eb7`の候補一覧表示中には無修飾↑がLOOKUP 5へ固定変換され、ATOKのカスタム割当と衝突し得る。Pageキーは今回の未commit修正で透過予定。Insert等の`mapKey`未対応キーはLEへKEY送信されずアプリへ返る経路があり、純正helpのInsert取消に影響し得る。合成FEでの検証であり、実GUI・再割当対照・↑の純正実LE動作は未確認。今回の修正範囲はPageのみで、↑や未対応キーは変更していない。
+
 ## 2026-10-30 変換中の下キー部分確定（実GUI未確認）
 
+- **利用者による実GUI確認**: commit `4fc4eb7`の候補一覧表示中の↓部分確定・Shift+↓1音確定はいずれもOK、↑もOKと報告。PageUp／PageDownは候補一覧表示中に無反応、非表示では動くとのこと。利用者のATOK設定ではPageUpが末尾1文字確定、PageDownが先頭1文字確定。候補クリック結果、アプリ・入力経路、以前のPage動作は未報告。Pageキーの配送経路・純正割当の限定調査を開始し、設定変更や実装は行っていない。
+- 利用者から候補クリックも正しく動作したと追加報告。前項の候補クリック未報告を訂正する。
+- **Pageキー限定調査**: `investigation/atok-page-key-routing-20261030-01/FINDINGS.md`。候補一覧表示中の無修飾PageUp／PageDownはaddonがLOOKUP 6／7へ変換し、1ページしかない場合はLOOKUPさえ送らず消費する。非表示ではKEYを送る。隔離実LEではKEYが表示中でもPageUpで末尾1文字、PageDownで先頭1文字を確定。純正helpとも整合。横取りは旧実装から存在し、`4fc4eb7`による新規回帰ではない。PageキーをATOKへ渡す修正は未着手で、候補ページ操作の扱いを含め利用者の方針確認待ち。
 - **部分確定修正**: 利用者の承認を受け、候補一覧の有無にかかわらず無修飾↓をATOKへKEYとして渡す。↑・PageUp／PageDown・候補クリックは従来経路を維持し、Shift+↓もKEY配送を維持。親の合成fixtureは候補表示中／非表示の↓と表示中Shift+↓の配送を確認。親独立Docker Debug／ASan・UBSanは各 **197/197 PASS**（`/tmp/opencode/atok-down-fix-20261030-01/{parent-debug-02.log,parent-sanitize-02.log}`）。実GUIは未確認。利用者の指示で本変更をcommitする。push・導入は未実施。以下の「実装なし」は調査時点の履歴。
 - 利用者より↓／Shift+↓が候補操作に取られLEへ届かない疑い。管理外 `investigation/atok-down-key-routing-20261030-01/FINDINGS.md` の限定調査では、候補一覧表示中の無修飾↓はaddonがLOOKUP 4へ変換するためKEYは届かない。Shift+↓は合成FEでKEY配送、隔離実LEでは1音確定。純正help上は↓が部分確定、Shift+↓が1音確定で別機能。実GUIの入力経路／スタイル／設定とShift+↓の結果は未確認。修正は行っていない。
 - 利用者から実環境のShift+↓は1音確定し、↓／Shift+↓の割当は標準のままと補足あり。前項のShift+↓実GUI未確認は訂正。アプリ・入力経路は未報告。

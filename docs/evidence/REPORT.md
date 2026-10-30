@@ -7677,6 +7677,12 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - coderが無修飾↓だけのKEY透過を実装。初回の新fixtureは途中のSTATEや解説照会を想定しておらず、修正後も偽失敗したため、親がそれらに正規の応答を返すようfixtureを修正（↓のKEY配送・修飾の検査は維持）。`/tmp/opencode/atok-down-fix-20261030-01/green-03.log` で新fixture成功。coderの初回全回帰はdetail helper安全検査で多数失敗し、scratch権限の影響が疑われるため安全検査を緩めず再実行を依頼。最終全回帰・実GUIは未完了。
 - coderがscratchをmode 700にして再実行し、Debug **197/197 PASS**（`/tmp/opencode/atok-down-key-coder-20261030-01/debug-ctest-02.log`）。旧real LE用試験の「↓は候補移動」を除き、↑の候補移動およびページ移動・候補クリックの検査は保持。real LE用の↑検査は今回のCTestで実行されていない。親独立全Debug／ASan/UBSanを再実行中。実GUI・再割当は未確認。
 - 親独立Docker Debug／ASan・UBSan全回帰とも **197/197 PASS**（`/tmp/opencode/atok-down-fix-20261030-01/{parent-debug-02.log,parent-sanitize-02.log}`）。初回はtmpfs容量不足でASanビルドが停止し、Debugログも途中で切れたため、過去の不要な自分の一時buildだけを削除して再実行した。証跡ログは保持。隔離実LEでのKEY機能調査は修正前workerの直接観測であり、修正後addonを経由した実GUI成功とはしない。commit・実機導入は未実施。
+- **利用者実GUI確認（commit `4fc4eb7`）**: 複数文節の候補一覧表示中、↓で部分確定・Shift+↓で1音確定・↑の操作はいずれもOK。PageUp／PageDownは候補一覧表示中には無反応、候補一覧非表示時は動くと報告。利用者設定上、PageUpは末尾1文字確定、PageDownは先頭1文字確定とのこと。候補クリックの結果、アプリ・入力経路および過去のPage動作は未報告。Pageキー経路を別途調査中で、製品の正式名称・工場設定を未確認のまま断定しない。
+- 追加報告で候補クリックも正しく動作すると確認。前項の候補クリック未報告を訂正する。
+- **Pageキーの限定調査**: 管理外 `investigation/atok-page-key-routing-20261030-01/FINDINGS.md`。候補一覧表示中の無修飾PageUp／PageDownはaddonが候補ページ移動のLOOKUP 6／7へ変換、1ページしかない場合はページ移動自体が行われずキーが消費される。候補一覧非表示時はKEY配送。隔離実LEでKEYを直接送ると一覧表示／非表示いずれでもPageUpは末尾1文字、PageDownは先頭1文字確定となり純正helpと整合した。LOOKUP 6／7は候補ページ操作でCOMMITしない。Pageキー横取りは旧実装から存在し、直前の↓修正による新規回帰ではない。利用者の「各々」はfactory storeで再現できず、向きの確認は別語で行った。修正・実GUI設定変更はしていない。
+- 利用者がPageキーをATOKへ透過する修正を承認。親が表示中PageUp／PageDown、表示中Shift+PageUp、非表示PageDownをKEYとして送るsynthetic FE fixtureを追加し、現HEADでは `page_routing` がLOOKUP変換でREDとなることを `/tmp/opencode/atok-page-fix-20261030-01/red.log` で確認。候補リスト上のページ操作・クリックは維持し、実装をcoderへ委譲中。実GUI設定変更・実装完了・commitはまだ行っていない。
+- Pageキーの横取りを除去した後、候補リストのnext／prev・LOOKUP 6／7・busy中重複拒否・ページ境界・stale clickの合成検査を維持。親独立Docker Debug／ASan・UBSan全CTestはそれぞれ **198/198 PASS**（`/tmp/opencode/atok-page-fix-20261030-01/{parent-debug.log,parent-sanitize.log}`）。実GUIでのPageキーや画面上のページ操作は未確認。commit・push・実機導入は行っていない。
+- 利用者の「他のキーにも同様の現象があるか」との質問に対し、管理外 `investigation/atok-fixed-key-interception-audit-20261030-01/FINDINGS.md` でHEAD `4fc4eb7`の経路と合成FEを調査。Pageキー以外では候補一覧表示中の無修飾↑をLOOKUP 5へ固定変換し、ATOKのキー再割当と衝突し得る。また`mapKey`未対応のInsert等はLEへKEY送信されずアプリへ返る経路があり、純正helpのInsert取消に影響し得る。↑の純正実LE対照、Insertの実GUI、ATOK再割当やfrontend設定は未確認。busy時の安全検査を緩めず、Page以外のキーは今回変更していない。
 
 ### 2026-10-30 「たいしょう」候補窓なし同音語用例（調査のみ）
 

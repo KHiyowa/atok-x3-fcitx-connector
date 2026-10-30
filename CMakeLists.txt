@@ -570,6 +570,17 @@ if(BUILD_TESTING)
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     add_test(NAME down_routing COMMAND test_down_routing)
     set_tests_properties(down_routing PROPERTIES TIMEOUT 15)
+    add_executable(test_page_routing tests/fcitx5/test_page_routing.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    target_link_libraries(test_page_routing PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
+    target_compile_options(test_page_routing PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(test_page_routing PRIVATE
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_page_routing>"
+        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    add_test(NAME page_routing COMMAND test_page_routing)
+    set_tests_properties(page_routing PROPERTIES TIMEOUT 15)
     add_executable(test_window_actions tests/fcitx5/test_window_actions.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
     target_link_libraries(test_window_actions PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
     target_compile_options(test_window_actions PRIVATE -Wall -Wextra -Werror)

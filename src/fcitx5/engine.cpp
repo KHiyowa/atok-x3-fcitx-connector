@@ -2098,16 +2098,6 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         lookup(candidateGeneration_,5,0);
         event.filterAndAccept(); return;
     }
-    if (!event.isRelease() && candidatesVisible_ &&
-        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
-        (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down)) {
-        auto list=event.inputContext()->inputPanel().candidateList();
-        if (list && list->toPageable()) {
-            if (raw.sym()==FcitxKey_Page_Up) list->toPageable()->prev();
-            else list->toPageable()->next();
-        }
-        event.filterAndAccept(); return;
-    }
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
