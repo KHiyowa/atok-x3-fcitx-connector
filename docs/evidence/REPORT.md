@@ -1,5 +1,10 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-31 残りキー配送の修正と検証
+
+- 利用者が↑のATOK透過と、Insert／KP_Insert／KP_Enter、F2〜F5／F11、Ctrl+F11／F12の追加を選択。テンキー数字・無修飾F1／F12・未確認修飾は対象外。配送値とfactory fresh storeの実LE対照は管理外 `investigation/atok-remaining-key-semantics-20261030-01/FINDINGS.md`。↑は標準設定の観測範囲で従来LOOKUPとKEYが一致したが、再割当は未検証。
+- 追加テストは旧実装でInsert未対応と↑のLOOKUP変換を検出（`/tmp/opencode/atok-remaining-fix-20261031-01/red.log`）。旧↑LOOKUP前提の詳細表示fixtureをKEY配送へ移行後、親独立Docker Debug・ASan/UBSan全回帰は各 **198/198 PASS**（同ディレクトリ `final-debug.log`／`final-sanitize.log`）。途中の旧fixtureによる失敗や担当環境のviewer安全検査失敗、容量不足は各ログに保持。実GUIとCtrl+F11／F12の窓表示は未確認。commit・push・導入は未実施。
+
 ## 2026-10-29 3e8b55c導入後のKate→Konsole実機報告
 
 - 利用者は `3e8b55c` 導入後、「落ちてない + 文字種問題なくなった」と報告した。Kateを終了してKonsole（native Wayland）へ切り替える際の文字種とクラッシュ有無を手動確認した報告として記録する。
@@ -7682,6 +7687,10 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - **Pageキーの限定調査**: 管理外 `investigation/atok-page-key-routing-20261030-01/FINDINGS.md`。候補一覧表示中の無修飾PageUp／PageDownはaddonが候補ページ移動のLOOKUP 6／7へ変換、1ページしかない場合はページ移動自体が行われずキーが消費される。候補一覧非表示時はKEY配送。隔離実LEでKEYを直接送ると一覧表示／非表示いずれでもPageUpは末尾1文字、PageDownは先頭1文字確定となり純正helpと整合した。LOOKUP 6／7は候補ページ操作でCOMMITしない。Pageキー横取りは旧実装から存在し、直前の↓修正による新規回帰ではない。利用者の「各々」はfactory storeで再現できず、向きの確認は別語で行った。修正・実GUI設定変更はしていない。
 - 利用者がPageキーをATOKへ透過する修正を承認。親が表示中PageUp／PageDown、表示中Shift+PageUp、非表示PageDownをKEYとして送るsynthetic FE fixtureを追加し、現HEADでは `page_routing` がLOOKUP変換でREDとなることを `/tmp/opencode/atok-page-fix-20261030-01/red.log` で確認。候補リスト上のページ操作・クリックは維持し、実装をcoderへ委譲中。実GUI設定変更・実装完了・commitはまだ行っていない。
 - Pageキーの横取りを除去した後、候補リストのnext／prev・LOOKUP 6／7・busy中重複拒否・ページ境界・stale clickの合成検査を維持。親独立Docker Debug／ASan・UBSan全CTestはそれぞれ **198/198 PASS**（`/tmp/opencode/atok-page-fix-20261030-01/{parent-debug.log,parent-sanitize.log}`）。実GUIでのPageキーや画面上のページ操作は未確認。commit・push・実機導入は行っていない。
+- 利用者からcommit `8dbad13`について「動いてます」と実機確認報告を受領。アプリ・入力経路や画面上のページ操作の個別結果は未報告。続けて他のキーへの対応を依頼された。
+- 利用者は、Homeによる解説とEndによる同音語用例を統合タブ化した現在の実装について、純正Linux版で同時表示されるのか、通常の表示経路で通知が発生するのか質問。統合タブはアドオン側の設計であり、純正UIの同時表示や、任意のHome操作で通知が出ることの証明ではない。残キーの調査後、状態・設定別のLE通知／本文取得と純正UI側の条件を区別して調査する。現時点では未確認。
+- 並行調査 `investigation/atok-linux-explain-homonym-coexistence-20261030-01/FINDINGS.md`: 隔離fresh storeの校正指摘「おめにかかっていただく」→Space→Homeで0x87本文／SHOW通知とq25のvisible=1・7行を観測。指摘のない「つ」→Space→Homeおよび解説表示「しない」では解説通知なし。Homeは無条件の解説表示キーではないが、条件付きの標準通知経路は実在する。
+- 同一session／preeditでHome→Endは解説cache可視を保ちつつ電子辞典8c SHOWを観測。End→Homeは8c HIDE後に解説を出すため順序差あり。今回の校正語では電子辞典本文がなく、同音語88 SHOWも観測していない。純正UIは解説・用例・辞典に別window objectを持つが、実際の2窓同時表示は未検証。現addonはHomeを固定判定せず通知後にq25を読む。End PAGEを全タブへ写像するのはaddon独自で、detailDisplayed_がない解説単独時は巡回しない。実GUI・両本文が揃う語・再割当は未確認。
 - 利用者の「他のキーにも同様の現象があるか」との質問に対し、管理外 `investigation/atok-fixed-key-interception-audit-20261030-01/FINDINGS.md` でHEAD `4fc4eb7`の経路と合成FEを調査。Pageキー以外では候補一覧表示中の無修飾↑をLOOKUP 5へ固定変換し、ATOKのキー再割当と衝突し得る。また`mapKey`未対応のInsert等はLEへKEY送信されずアプリへ返る経路があり、純正helpのInsert取消に影響し得る。↑の純正実LE対照、Insertの実GUI、ATOK再割当やfrontend設定は未確認。busy時の安全検査を緩めず、Page以外のキーは今回変更していない。
 
 ### 2026-10-30 「たいしょう」候補窓なし同音語用例（調査のみ）

@@ -1,8 +1,8 @@
 /* Extra lifetime regressions for the optional detail window.
  *
  * The parent --lifetime trial covers the basic kind0 retention/replacement
- * order.  These modes separately exercise candidate Lookup (which must not
- * hide), deactivate/reset close boundaries, and a stale reply that arrives
+ * order.  These modes separately exercise candidate navigation via KEY (which
+ * must not hide), deactivate/reset close boundaries, and a stale reply that arrives
  * after a newer key was already sent.  Reuse the headless fixture rather than
  * any desktop session. */
 #define main existing_client_test_main
@@ -85,7 +85,7 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode = argc > 1 ? argv[1] : "";
-    const bool lookupMode = mode == "--lookup";
+    const bool navigationMode = mode == "--key-navigation";
     const bool closeMode = mode == "--close";
     const bool focusMode = mode == "--focus";
     const bool raceMode = mode == "--race";
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     const bool closePendingMode = mode == "--close-pending";
     const bool heartbeatMode = mode == "--auto-heartbeat";
     const bool autoMode = mode == "--auto-delay" || heartbeatMode;
-    check(lookupMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode,
+    check(navigationMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode,
         "unknown lifetime mode");
     try {
         // The marker directory must exist before the mock process is forked
@@ -103,9 +103,10 @@ int main(int argc, char **argv)
         check(marks,"lifetime mock marker directory");
         const std::string marksPath=marks;
         check(setenv("ATOK_LIFETIME_MOCK_MARKS",marksPath.c_str(),1)==0,"marker env");
-        Mock mock([lookupMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode](int fd) {
+        Mock mock([navigationMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode](int fd) {
             bool shown = false;
-            unsigned keyCount = 0, lookupCount = 0;
+            unsigned keyCount = 0;
+            bool navigationKeySeen = false;
             uint32_t prevType = 0;
             for (;;) {
                 unsigned char first[4];
@@ -131,12 +132,17 @@ int main(int argc, char **argv)
                 if (type == Key) {
                     ++keyCount;
                     auto code = u32(q.data()+20);
+                    if (navigationMode && code==0x26) {
+                        check(u32(q.data()+24)==0xff52 && u32(q.data()+28)==0,
+                              "candidate Up must be delivered as an unmodified ATOK KEY");
+                        navigationKeySeen=true;
+                    }
                     if (code == 10) {
                         Bytes commit; asciiText(commit, "a");
                         writeBytes(fd, response(q, Commit, commit)); shown = false;
                     } else shown = true;
                 } else if (type == Lookup) {
-                    ++lookupCount;
+                    check(!navigationMode,"candidate Up must not be converted to LOOKUP");
                 } else if (type == State) {
                     // The reset barrier is always a back-to-back
                     // FOCUS -> STATE pair.  The periodic heartbeat STATE is a
@@ -150,8 +156,8 @@ int main(int argc, char **argv)
                     if(closePendingMode) writeMockMark("close-pending-first-getdetail");
                     uint32_t kind = 1;
                     std::string body;
-                    if (lookupMode) {
-                        if (keyCount == 1 && lookupCount >= 1) kind = 0;
+                    if (navigationMode) {
+                        if (keyCount == 2 && navigationKeySeen) kind = 0;
                         else body = keyCount == 1 ? "detail-old" : "detail-new";
                     } else if (closeMode || focusMode || closePendingMode) {
                         if (keyCount == 1) body = "detail-old";
@@ -187,11 +193,11 @@ int main(int argc, char **argv)
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
                 writeBytes(fd, response(q, Done, integers({0})));
-                if (type == GetDetail && lookupMode && keyCount == 1 && lookupCount >= 1)
-                    // Mark the full kind=0 lookup transaction (detail reply,
+                if (type == GetDetail && navigationMode && keyCount == 2 && navigationKeySeen)
+                    // Mark the full kind=0 navigation transaction (detail reply,
                     // snapshots and DONE) as complete, so the harness can
                     // assert retention after the engine observed the DONE.
-                    writeMockMark("lookup-kind0-done");
+                    writeMockMark("key-navigation-kind0-done");
                 prevType = type;
             }
         // Initial-display modes span the native 1.5 s reservation (race and
@@ -285,7 +291,7 @@ int main(int argc, char **argv)
                             engine.deactivate(entry,out); stage=3; ready=now;
                         } else if (stage==1 && bytes.find("detail-old")!=std::string::npos) {
                             displayedFrames=bytes;
-                            if (lookupMode) {
+                            if (navigationMode) {
                                 auto list=ic.inputPanel().candidateList();
                                 check(list && list->size()>0,"candidate list available for lookup");
                                 fcitx::KeyEvent nav(&ic,fcitx::Key(FcitxKey_Up));
@@ -319,18 +325,18 @@ int main(int argc, char **argv)
                                 } else if(now-ready>=500000) {
                                     check(false,"visible detail replacement was not immediate");
                                 }
-                            } else if (lookupMode) {
-                                if (!mockMarkSeen("lookup-kind0-done")) {
+                            } else if (navigationMode) {
+                                if (!mockMarkSeen("key-navigation-kind0-done")) {
                                     // The kind=0 response only means something
                                     // once its whole transaction (reply plus
                                     // DONE) reached the engine.
-                                    if (now-ready>2500000) check(false,"lookup kind0 GetDetail never completed its transaction");
+                                    if (now-ready>2500000) check(false,"KEY navigation kind0 GetDetail never completed its transaction");
                                     check(bytes.find("hide",displayedFrames.size())==std::string::npos,
-                                        "lookup must not hide while its closed detail is pending");
+                                        "KEY navigation must not hide while its closed detail is pending");
                                 } else {
-                                    check(bytes==displayedFrames,"lookup with empty detail must retain body and window");
+                                    check(bytes==displayedFrames,"KEY navigation with empty detail must retain body and window");
                                     fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
-                                    engine.keyEvent(entry,next); check(next.accepted(),"lookup replacement key");
+                                    engine.keyEvent(entry,next); check(next.accepted(),"navigation replacement key");
                                     stage=3; ready=now;
                                 }
                             } else if (emptyMode) {
@@ -356,15 +362,15 @@ int main(int argc, char **argv)
                             // Close/focus keep a held 800 ms reply; already
                             // visible replacements and race recovery are prompt.
                             const uint64_t settle=(closeMode || focusMode || closePendingMode ||
-                                lookupMode || emptyMode) ? 1800000 : (raceMode ? 2500000 : 300000);
+                                navigationMode || emptyMode) ? 1800000 : (raceMode ? 2500000 : 300000);
                             if (now-ready < settle) {
                                 event->setTime(now+10000);event->setOneShot();return true;
                             }
-                            if (lookupMode) {
-                                check(mockMarkSeen("lookup-kind0-done"),"lookup kind0 GetDetail never confirmed received");
+                            if (navigationMode) {
+                                check(mockMarkSeen("key-navigation-kind0-done"),"KEY navigation kind0 GetDetail never confirmed received");
                                 check(bytes.find("detail-new")!=std::string::npos,"valid lookup update not displayed");
                                 check(bytes.find("hide",displayedFrames.size())==std::string::npos,
-                                    "lookup update must not hide retained window");
+                                    "KEY navigation update must not hide retained window");
                                 fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                 engine.keyEvent(entry,enter); stage=4; ready=now;
                             } else if (raceMode) {

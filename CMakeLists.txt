@@ -709,7 +709,7 @@ if(BUILD_TESTING)
             target_compile_definitions(${anchor_engine_target} PRIVATE ATOK_DETAIL_KWIN_PLACEMENT=1)
         endforeach()
     endif()
-    add_test(NAME detail_lifetime_lookup COMMAND test_detail_lifetime_engine --lookup)
+    add_test(NAME detail_lifetime_key_navigation COMMAND test_detail_lifetime_engine --key-navigation)
     add_test(NAME detail_lifetime_close COMMAND test_detail_lifetime_engine --close)
     add_test(NAME detail_lifetime_focus COMMAND test_detail_lifetime_engine --focus)
     add_test(NAME detail_lifetime_race COMMAND test_detail_lifetime_engine --race)
@@ -717,7 +717,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_lifetime_close_pending COMMAND test_detail_lifetime_engine --close-pending)
     add_test(NAME detail_lifetime_auto_delay COMMAND test_detail_lifetime_engine --auto-delay)
     add_test(NAME detail_lifetime_auto_heartbeat COMMAND test_detail_lifetime_engine --auto-heartbeat)
-    set_tests_properties(detail_lifetime_lookup detail_lifetime_close detail_lifetime_focus
+    set_tests_properties(detail_lifetime_key_navigation detail_lifetime_close detail_lifetime_focus
         detail_lifetime_race detail_lifetime_empty detail_lifetime_close_pending
         detail_lifetime_auto_delay detail_lifetime_auto_heartbeat PROPERTIES TIMEOUT 15)
     add_executable(test_dicut_relay tests/fcitx5/test_dicut_relay.cpp)

@@ -2093,11 +2093,6 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         if (predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_)
             predictionLookupPending_=true;
     }
-    if (!event.isRelease() && candidatesVisible_ && raw.sym()==FcitxKey_Up &&
-        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat))) {
-        lookup(candidateGeneration_,5,0);
-        event.filterAndAccept(); return;
-    }
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {

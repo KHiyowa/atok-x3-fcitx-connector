@@ -306,6 +306,22 @@ void protocolTests() {
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Alt)))[2]==8,"Alt translation");
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Meta)))[2]==4,"Meta translation");
     check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Super)),"Super must not be guessed as Meta");
+    check(mapKey(fcitx::Key(FcitxKey_Insert))==std::array<uint32_t,3>{155,0,0},"Insert cancels conversion without inserting a character");
+    check(mapKey(fcitx::Key(FcitxKey_KP_Insert))==std::array<uint32_t,3>{155,0,0},"keypad Insert mapping");
+    check(mapKey(fcitx::Key(FcitxKey_KP_Enter))==std::array<uint32_t,3>{10,0,0},"keypad Enter mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F2))==std::array<uint32_t,3>{113,0,0},"F2 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F3))==std::array<uint32_t,3>{114,0,0},"F3 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F4))==std::array<uint32_t,3>{115,0,0},"F4 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F5))==std::array<uint32_t,3>{116,0,0},"F5 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F11))==std::array<uint32_t,3>{122,0,0},"F11 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F11,fcitx::KeyState::Ctrl))==std::array<uint32_t,3>{122,0,2},"Ctrl F11 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_F12,fcitx::KeyState::Ctrl))==std::array<uint32_t,3>{123,0,2},"Ctrl F12 mapping");
+    check(mapKey(fcitx::Key(FcitxKey_KP_Enter,fcitx::KeyState::NumLock))==std::array<uint32_t,3>{10,0,0},"NumLock keypad Enter mapping");
+    for(auto sym:{FcitxKey_F1,FcitxKey_F12,FcitxKey_KP_1,FcitxKey_KP_Add})
+        check(!mapKey(fcitx::Key(sym)),"excluded key remains forwarded");
+    check(!mapKey(fcitx::Key(FcitxKey_Insert,fcitx::KeyState::Ctrl)),"modified Insert remains forwarded");
+    check(!mapKey(fcitx::Key(FcitxKey_F2,fcitx::KeyState::Shift)),"modified F2 remains forwarded");
+    check(!mapKey(fcitx::Key(FcitxKey_F11,fcitx::KeyState::Super)),"Super F11 remains forwarded");
     KanaLayout kana;
     check(kana.available(),"standard XKB kana layout");
     auto kanaKey=[&](fcitx::KeySym sym,uint32_t code,fcitx::KeyStates mods=fcitx::KeyStates{}) {

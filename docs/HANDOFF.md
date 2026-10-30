@@ -1,7 +1,16 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-31 残りキーのATOK配送（実GUI未確認）
+
+- 利用者の承認により、候補一覧表示中の↑をLOOKUP 5ではなくATOKへKEY配送。無修飾Insert／KP_Insert・KP_Enter・F2〜F5・F11とCtrl+F11／F12を追加。CapsLock／NumLock／Repeatは許容し、他の未確認修飾は対象外。テンキー数字、無修飾F1／F12は変更しない。
+- 隔離fresh store実LE対照は管理外 `investigation/atok-remaining-key-semantics-20261030-01/FINDINGS.md`。標準設定での↑のKEYと従来LOOKUPの観測結果は一致。InsertのkeyCharは文字誤入力を避け0とする。Ctrl+F11／F12の実GUIウィンドウ表示、再割当、native Wayland／XWaylandは未確認。
+- 親独立Docker Debug／ASan・UBSan全CTest各 **198/198 PASS**（`/tmp/opencode/atok-remaining-fix-20261031-01/{red.log,final-debug.log,final-sanitize.log}`）。旧↑LOOKUP前提の詳細表示テストはKEY配送に移行し表示維持・更新を検査。実GUI確認は未実施。利用者の指示で本変更をcommitする。push・導入は未実施。
+
 ## 2026-10-30 PageUp／PageDownのATOK配送
 
+- **利用者実GUI確認**: commit `8dbad13`について「動いてます」と報告を受領。アプリ・入力経路や個別のページ操作の結果は未報告。続けて他のキーへの対応を依頼された。
+- 利用者は追加で、純正Linux版でHomeの解説とEndの同音語用例が同時表示されるか、現在のキー操作で解説通知がそもそも届くかを質問。統合タブはアドオン側の設計であり、純正UIの同時表示を意味しない。進行中の残キー調査の後、実LE通知・本文取得条件と純正UIの表示条件を区別して調べる。未調査のため確定しない。
+- **解説・用例の調査結果**: `investigation/atok-linux-explain-homonym-coexistence-20261030-01/FINDINGS.md`。fresh storeの校正指摘「おめにかかっていただく」→Space→Homeで0x87解説通知・q25本文7行を実測。指摘なし「つ」ではHomeで解説通知なし。「解説表示しない」でも通知なし。Home後Endでは解説cacheを保ったまま電子辞典SHOW通知が発生し、逆順End後Homeでは電子辞典HIDEが発生。今回両本文が揃う語・純正2窓の実際の同時表示は未確認。同音語0x88 SHOWも今回未観測。現在addonの統合巡回は独自UIで、detailDisplayed_がない解説単独状態でEndによる巡回は起きない。調査のみ、実装変更なし。
 - 利用者の承認により、候補一覧表示中もPageUp／PageDownを固定の候補ページ操作へ変換せず、ATOKへKEYとして渡す。利用者の設定ではPageUpが末尾1文字確定、PageDownが先頭1文字確定。画面上の候補ページ操作と候補クリックは既存経路を維持する。
 - 親独立Docker Debug／ASan・UBSan全CTestは各 **198/198 PASS**。Pageキーの配送、候補リストのnext／prev、busy・境界・stale clickを合成fixtureで確認。ログ `/tmp/opencode/atok-page-fix-20261030-01/{red.log,parent-debug.log,parent-sanitize.log}`。実GUIは未確認。利用者の指示で本変更をcommitする。push・実機導入は未実施。
 - Page以外の固定キー処理がATOKのカスタム割当と衝突する可能性について、disassembler `ses_e73efeb20ffemWLGoSd6SwdUI1` が別途調査中。Page修正だけで他キーを変更しない。

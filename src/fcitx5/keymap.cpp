@@ -15,6 +15,27 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
         return std::optional<std::array<uint32_t,3>>({code,character,modifiers});
     };
     auto sym=key.sym();
+    const auto ignored=fcitx::KeyStates{fcitx::KeyState::CapsLock,fcitx::KeyState::NumLock,
+                                        fcitx::KeyState::Repeat};
+    const auto effective=states & ~ignored;
+    if (sym==FcitxKey_Insert || sym==FcitxKey_KP_Insert) {
+        if (effective) return {};
+        return mapped(155,0);
+    }
+    if (sym==FcitxKey_KP_Enter) {
+        if (effective) return {};
+        return mapped(10,0);
+    }
+    if (sym>=FcitxKey_F2 && sym<=FcitxKey_F5) {
+        if (effective) return {};
+        return mapped(113u+sym-FcitxKey_F2,0);
+    }
+    if (sym==FcitxKey_F11 || sym==FcitxKey_F12) {
+        if (sym==FcitxKey_F11 && effective!=fcitx::KeyStates{} &&
+            effective!=fcitx::KeyStates(fcitx::KeyState::Ctrl)) return {};
+        if (sym==FcitxKey_F12 && effective!=fcitx::KeyStates(fcitx::KeyState::Ctrl)) return {};
+        return mapped((sym==FcitxKey_F11?122u:123u),0);
+    }
     if (sym==FcitxKey_Tab) return mapped(9,0xff09);
     if (sym==FcitxKey_ISO_Left_Tab) return mapped(9,0xfe20);
     if (sym>=FcitxKey_a && sym<=FcitxKey_z)
