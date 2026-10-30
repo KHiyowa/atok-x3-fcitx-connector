@@ -568,7 +568,7 @@ if(BUILD_TESTING)
         ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
-    foreach(window_action IN ITEMS open-end open-ctrl-end open-shift-end open-letter cycle close duplicate no-action internal-only focus-cancel legacy disabled failed-done shared-explain)
+    foreach(window_action IN ITEMS open-end open-ctrl-end open-shift-end open-letter cycle close duplicate no-action internal-only focus-cancel legacy disabled failed-done shared-explain auto-hide-new-candidate auto-close-same-displayed auto-close-same-pending)
         add_test(NAME window_actions_${window_action} COMMAND test_window_actions ${window_action})
         set_tests_properties(window_actions_${window_action} PROPERTIES TIMEOUT 15)
     endforeach()

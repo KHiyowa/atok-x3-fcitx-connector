@@ -7655,3 +7655,13 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - Docker Debug全CTest **193/193 PASS**（`ctest-full-06.log`）、ASan/UBSan・リーク検出有効・直列全CTest **193/193 PASS**（`sanitize-full-06.log`）。以前baseline扱いの4件も今回は除外せず全成功。新通知14件だけでなく、設定保存、hidden span、heartbeat、音声navigation、世代取消、解説同居を含む全回帰で成功した。
 - Qt表示関連 **11/11 PASS**（`viewer-06.log`）。adapter 5 fixtureはC32／ASan/UBSanとも全成功（`test_*-{c32,sanitize}-03.log`）。Python unitは250件成功・2 skip（`python-unit-06.log`、前述のpropertyaux build fixture除外）。最終ログは `/tmp/opencode/atok-window-actions-parent-20261030-01/`。途中のRED・失敗・中断ログを保持する。
 - 現workerの実LE限定検証対象とworker／adapter／CLI parserのhashは修復後も不変。実GUI・再割当キー・多辞典選択／last-usedの受入は未実施で、通知のCLI成功をそれらの成功へ拡張しない。手順は `docs/window-actions-desktop-test.md`。commit・push・実機導入・実環境設定変更は行っていない。
+
+### 2026-10-30 「きょうと」初回の自動辞典表示が出ない報告
+
+- HEAD `ee61948`で利用者から、広辞苑有効・「きょうと」→Space2回→候補一覧の「教徒」を選択して待っても辞典が出ず、さらにSpaceで候補を進めて戻すと表示されると報告。辞典マークは表示される。実環境の待機時間とキー間隔は未確認。
+- 限定調査 `investigation/atok-detail-hide-space-probe-20261030-01/FINDINGS.md`。fresh storeの実LEで初期SpaceがユーザーKEY由来HIDE通知を発することを確認。現FEはHIDEで自動表示予約を取り消すが、同一DONE内で再予約するため、それだけでは今回の原因と断定できない。表示後の通知KEYでは詳細再取得を抑止する新ゲートもある。
+- 辞典マークのavailability cacheと本文cacheは別。空の辞典結果は自動再試行されず、次のKEY／選択変更まで終端する既存経路がある。一方、隔離環境の陽性語「津」ではマーク付き候補に本文が即時返った。利用者環境の「教徒」の本文取得結果は未確認であり、空応答や通知干渉を原因確定としない。実GUI操作・利用者設定変更は行っていない。
+- 追加経路調査 `investigation/atok-detail-hide-reservation-20261030-02/FINDINGS.md` で前段の「同一DONE内で再予約」との記述を訂正。先行隔離実LEではSpace2の同一snapshotに候補一覧「教徒」とHIDEがあり、現FEはHIDEでlatest snapshotを無効化した後、同じDONEの自動予約をgateで省略する。STATE heartbeatも当該snapshotを復元せず、後続KEYなしで予約されない経路を確認した。利用者の実GUIで同じ経路が発火したとまでは未確認。利用者は操作を素早く続け、初回は待ち続けても出ないと報告した。
+- 親がautomatic設定・新visible候補と同時HIDEのsynthetic FE fixtureを追加し、`/tmp/opencode/atok-auto-hide-20261030-01/red-02.log`で8秒以内にdisplayが出ずREDを確認。最初の`red.log`はhelper配置scratchの権限不備による無効な試行として保持。coderへ同一候補での明示closeや世代検査を維持した修正を依頼。空q19を無条件再試行する仕様は追加しない。
+- coderは新候補のHIDE後に認証済みsnapshotを維持する修正を実施し、Debug **194/194 PASS**（`/tmp/opencode/atok-auto-hide-20261030-01/green-debug-final2.log`）。新fixtureは8秒の観察を維持し、mockが5秒で先に終了していた緊急alarmのみ12秒へ修正。自動設定下の同一候補HIDEで再表示しないことを追加検証中。親独立回帰・実GUI受入は未完了。
+- coderは自動表示済み／待機中それぞれで同一候補のHIDE後に2.2秒以上再表示しないfixtureを追加（`identity-close.log`対象6件成功）。親独立Docker回帰はDebug **196/196 PASS**（`parent-debug.log`）、ASan/UBSan **196/196 PASS**（`parent-sanitize.log`）、Qt関連 **11/11 PASS**（`parent-viewer.log`）。ログは `/tmp/opencode/atok-auto-hide-20261030-01/`。実GUIで今回の症状が解消したか、再割当クローズを含む操作の実機結果は未確認。commit・実機導入は行っていない。

@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 新候補での自動辞典表示予約
+
+- 利用者報告: 広辞苑ありで「きょうと」を入力し素早くSpaceを2回、候補一覧の「教徒」で待ち続けても初回は辞典が出ない。別候補へ進んで戻すと表示され、辞典マークは出る。HEAD `ee61948`で調査開始。
+- 隔離実LEの同じ候補遷移では、新候補のsnapshotとHIDEが同じKEY応答に含まれる。従来FEはHIDE時にsnapshotを破棄し、その後の自動表示予約まで失っていた。修正では新候補の認証snapshotを保持して予約を継続し、同一候補の明示HIDEは従来どおり閉じたままにする。利用者環境での実原因・修正効果は実GUI未確認。空の辞典結果に対する無条件retryは追加していない。
+- 新規FE 3件は、新候補とHIDEの同時到着、自動表示済みの同一候補HIDE、表示待ち中の同一候補HIDEを検査。親独立Docker Debug **196/196 PASS**、ASan/UBSan **196/196 PASS**、Qt関連 **11/11 PASS**。ログ `/tmp/opencode/atok-auto-hide-20261030-01/{red-02.log,parent-debug.log,parent-sanitize.log,parent-viewer.log}`。調査は管理外 `investigation/atok-detail-hide-reservation-20261030-02/FINDINGS.md`。
+- 利用者の指示により本変更をcommitする。実機導入は未実施。native WaylandとXWaylandは別々に、利用者が同じ「きょうと」→Space2→教徒で待ち、初回表示および明示クローズ後の非再表示を確認する。操作・設定はエージェントが変更しない。
+
 ## 2026-10-30 窓操作通知の実装（親独立回帰・限定実LE検証済み、実GUI未確認）
 
 - **最終結果**: 親独立DockerでDebug **193/193 PASS**、ASan/UBSan・リーク検出有効の直列実行も **193/193 PASS**。従来baseline扱いの4件も除外せず成功。Qt表示関連 **11/11 PASS**、adapter 5 fixtureはC32／ASan/UBSanとも成功、Python unitは250件成功・2 skip（外部full source／書込みを要するpropertyaux build fixtureのみ除外）。親ログ `/tmp/opencode/atok-window-actions-parent-20261030-01/{ctest-full-06.log,sanitize-full-06.log,viewer-06.log,python-unit-06.log}`。以下の停止・途中失敗は作業経緯であり、最新状態は本項を参照する。

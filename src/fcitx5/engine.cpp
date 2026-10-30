@@ -2892,7 +2892,21 @@ void Engine::reply(const Request &q, const Reply &r) {
     }
     if (r.type==Snapshot) compositionActive_=!r.state.preedit.utf8.empty() || r.state.visible;
     if(r.type==Snapshot && q.type==Key && r.session==q.session && q.epoch==epoch_ && q.session==session_) {
+        if (latestSnapshotValid_) {
+            keyActionPreviousSnapshot_=latestSnapshot_;
+            keyActionPreviousSnapshotValid_=true;
+        } else if (keyActionSnapshot_.focused && keyActionSnapshotSession_==q.session &&
+                   keyActionSnapshotEpoch_==q.epoch) {
+            // A preceding hidden/empty KEY snapshot is intentionally not kept
+            // as latestSnapshot_ by the close path. It is still the relevant
+            // comparison point for this next KEY's candidate identity.
+            keyActionPreviousSnapshot_=keyActionSnapshot_;
+            keyActionPreviousSnapshotValid_=true;
+        } else {
+            keyActionPreviousSnapshotValid_=false;
+        }
         keyActionSnapshot_=r.state; keyActionSnapshotPending_=true;
+        keyActionSnapshotSession_=q.session; keyActionSnapshotEpoch_=q.epoch;
     }
     auto *ic=context_.get();
     if (r.type==Snapshot && r.session==session_ && q.epoch==epoch_ && !resetChecking_ && active_) {
@@ -3016,7 +3030,26 @@ void Engine::reply(const Request &q, const Reply &r) {
                     if(action.origin!=1 || action.sequence<=lastWindowActionSequence_) continue;
                     lastWindowActionSequence_=action.sequence;
                     if(detailMode_!=DetailMode::Manual && detailMode_!=DetailMode::Automatic) continue;
-                    if(action.kind==3) { hideDetail(DetailReason::SnapshotHidden); continue; }
+                    if(action.kind==3) {
+                        // A product HIDE can accompany the first visible
+                        // snapshot for a newly selected candidate.  That closes
+                        // the old window, but must not discard the authenticated
+                        // snapshot needed by the automatic first-display path.
+                        // A HIDE for the same conversion identity remains an
+                        // explicit close and is never reopened.
+                        const bool newCandidate=keyActionPreviousSnapshotValid_ &&
+                            coherentDetailCandidate(keyActionSnapshot_,false) &&
+                            (!coherentDetailCandidate(keyActionPreviousSnapshot_,true) ||
+                             keyActionPreviousSnapshot_.preedit.utf8!=keyActionSnapshot_.preedit.utf8 ||
+                             keyActionPreviousSnapshot_.ordinal!=keyActionSnapshot_.ordinal ||
+                             snapshotPageKey(keyActionPreviousSnapshot_)!=snapshotPageKey(keyActionSnapshot_));
+                        const auto authenticated=keyActionSnapshot_;
+                        hideDetail(DetailReason::SnapshotHidden);
+                        if(newCandidate) {
+                            latestSnapshot_=authenticated; latestSnapshotValid_=true;
+                        }
+                        continue;
+                    }
                     if(action.kind==2) {
                         traceDetail("window_next_gate",DetailReason::KeyPress,detailDisplayed_?1:0,
                                     detailDisplaySnapshotValid_?1u:0u,detailDisplayOrdinal_,action.sequence,detailTicket_);
@@ -3054,6 +3087,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                 }
             }
             keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear();
+            keyActionPreviousSnapshotValid_=false;
         }
         // A key accepted just before focus-out can produce a composition only
         // when its serialized reply reaches the client. If focus-out's

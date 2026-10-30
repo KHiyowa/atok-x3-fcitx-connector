@@ -56,8 +56,13 @@ void test(const std::string &mode,const char *self) {
     const bool disabled=mode=="disabled";
     const bool badDone=mode=="failed-done";
     const bool shared=mode=="shared-explain";
+    const bool autoHide=mode=="auto-hide-new-candidate";
+    const bool autoCloseDisplayed=mode=="auto-close-same-displayed";
+    const bool autoClosePending=mode=="auto-close-same-pending";
+    const bool autoClose=autoCloseDisplayed||autoClosePending;
+    const bool autoDelay=autoHide||autoClose;
     const bool openOnly=mode=="open-end" || mode=="open-shift-end" || mode=="open-letter" || mode=="open-ctrl-end";
-    check(noAction||internalOnly||stale||duplicate||unsupported||closeTest||disabled||badDone||openOnly||shared||mode=="cycle",
+    check(noAction||internalOnly||stale||duplicate||unsupported||closeTest||disabled||badDone||openOnly||shared||autoHide||autoClose||mode=="cycle",
           "unknown window action scenario");
     int ready[2]={-1,-1},resume[2]={-1,-1};
     if (stale) check(pipe2(ready,O_CLOEXEC|O_NONBLOCK)==0 && pipe2(resume,O_CLOEXEC)==0,"stale action handshake");
@@ -87,19 +92,20 @@ void test(const std::string &mode,const char *self) {
                         check(key==u"同音語用例の表示" && str()==u"同音語用例の遅延表示","action settings keys");
                         auto b=integers({4,7,5,7,5,0x04300003,token,1,0,2});
                         for (const auto &s:{section,key,std::u16string(disabled?u"しない":u"する"),
-                                           std::u16string(u"同音語用例の遅延表示"),std::u16string(u"しない")}) append(b,s);
+                                           std::u16string(u"同音語用例の遅延表示"),std::u16string(autoDelay?u"する":u"しない")}) append(b,s);
                         writeBytes(fd,response(q,AuxReply,b));
                     }
                 }
             } else if (type==Key) {
-                ++keyCount; composing=true;
+                ++keyCount; composing=!(autoDelay && keyCount==1);
                 if (keyCount==2) {
                     const auto expected=mode=="open-letter"?uint32_t('B'):0x23u;
                     const auto modifier=mode=="open-shift-end"?1u:mode=="open-letter"||mode=="open-end"?0u:2u;
                     check(u32(q.data()+20)==expected && u32(q.data()+28)==modifier,
                           "display key must reach ATOK unchanged, not be intercepted as fixed End");
-                    if (!noAction && !unsupported) actions={{1,1,internalOnly?2u:1u,"electronic:1"}};
-                } else if (keyCount==3) actions={{5,closeTest?3u:2u,1,""}};
+                    if(autoHide) actions={{1,3,1,""}};
+                    else if (!autoClose && !noAction && !unsupported) actions={{1,1,internalOnly?2u:1u,"electronic:1"}};
+                } else if (keyCount==3) actions={{5,(closeTest||autoClose)?3u:2u,1,""}};
                 if (stale && keyCount==2) {
                     char c='x'; check(write(ready[1],&c,1)==1,"notify pending user action");
                     check(read(resume[0],&c,1)==1,"release action after focus cancellation");
@@ -145,8 +151,10 @@ void test(const std::string &mode,const char *self) {
             writeBytes(fd,response(q,Done,integers({0})));
         }
         check(keyCount>=2,"both initial and assigned display key must reach the worker");
-        if (!noAction&&!internalOnly&&!stale&&!unsupported&&!disabled&&!badDone) check(detailReads>=1,"verified open must acquire detail");
-    });
+        if (!noAction&&!internalOnly&&!stale&&!unsupported&&!disabled&&!badDone&&!autoClosePending) check(detailReads>=1,"verified open must acquire detail");
+    // This scenario intentionally observes the full 8-second no-input window;
+    // keep the mock's emergency alarm beyond that assertion interval.
+    }, autoDelay ? 12 : 5);
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);setenv("ATOK_FCITX_DETAIL_HELPER",self,1);
     setenv("ATOK_WINDOW_ACTION_CAPTURE",file,1);
@@ -180,6 +188,21 @@ void test(const std::string &mode,const char *self) {
                             return frame.find("\"scope\":\"explain\"")!=std::string::npos;
                         }),detailFrames.end());
                         auto displays=countAction(detailFrames,"display");
+                        if(autoClosePending && stage==2) {
+                            if(!settled) settled=now;
+                            if(now-settled>=200000) { key(FcitxKey_End); stage=3; settled=now; }
+                        } else if(autoClosePending && stage==3) {
+                            check(displays==0,"same-identity HIDE before the automatic delay must not display");
+                            if(now-settled>2200000){instance.eventLoop().exit();return true;}
+                        } else if(autoCloseDisplayed && stage==2 && displays>0) {
+                            check(displays==1,"automatic detail should display once before same-identity close");
+                            key(FcitxKey_End); stage=3; settled=now;
+                        } else if(autoCloseDisplayed && stage==3) {
+                            check(displays==1 && countAction(detailFrames,"hide")>0,
+                                  "same-identity HIDE closes the displayed automatic detail");
+                            if(now-settled>2200000){instance.eventLoop().exit();return true;}
+                        }
+                        if(!autoClose) {
                         const bool expectOpen=!noAction&&!internalOnly&&!unsupported&&!disabled&&!badDone&&!stale;
                         if(!expectOpen) {
                             check(displays==0 && countAction(frames,"next")==0,"unverified/internal action must not open or cycle");
@@ -196,11 +219,11 @@ void test(const std::string &mode,const char *self) {
                                     check(countAction(explainFrames,"display")==1 && countAction(explainFrames,"hide")==0,
                                           "window command with unchanged input must retain explanation tabs");
                                 }
-                                check(std::any_of(frames.begin(),frames.end(),[](const auto &frame) {
+                                if(!autoHide) check(std::any_of(frames.begin(),frames.end(),[](const auto &frame) {
                                     return frame.find("\"action\":\"display\"")!=std::string::npos &&
                                         frame.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos;
                                 }),"initial tab must honor the user notification's selected dictionary, not the internal scan's last slot");
-                                if(openOnly){instance.eventLoop().exit();return true;}
+                                if(openOnly||autoHide){instance.eventLoop().exit();return true;}
                                 key(FcitxKey_End);stage=3;settled=now;
                             } else if(closeTest) {
                                 if(countAction(frames,"hide")>0){instance.eventLoop().exit();return true;}
@@ -217,6 +240,7 @@ void test(const std::string &mode,const char *self) {
                                 if(duplicate && stage==3){key(FcitxKey_End);stage=4;settled=now;}
                                 if(now-settled>150000){instance.eventLoop().exit();return true;}
                             }
+                        }
                         }
                     }
                 }

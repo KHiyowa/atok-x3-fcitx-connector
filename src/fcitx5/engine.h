@@ -225,6 +225,10 @@ private:
     bool detailDisplaySnapshotValid_=false;
     uint64_t lastWindowActionSequence_=0;
     SnapshotData keyActionSnapshot_;
+    uint32_t keyActionSnapshotSession_=0;
+    uint64_t keyActionSnapshotEpoch_=0;
+    SnapshotData keyActionPreviousSnapshot_;
+    bool keyActionPreviousSnapshotValid_=false;
     bool keyActionSnapshotPending_=false;
     bool explainKeyClosePending_=false;
     std::string preferredElectronicDictionary_;
