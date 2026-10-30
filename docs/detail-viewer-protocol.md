@@ -18,6 +18,23 @@ The length must be 1..262144. Frames may be fragmented or coalesced. A malformed
 oversize, or invalid-UTF-8/JSON message hides the window; EOF hides it and exits.
 The helper never displays content before it receives a valid `display` message.
 
+## ATOK window-action integration (2026-10-30)
+
+The addon no longer intercepts a fixed End shortcut. It forwards keys to ATOK
+and applies verified user-KEY SHOW/PAGE/HIDE notifications after successful DONE
+(worker snapshot schema 3; see `ipc-v1.md`). Internal dictionary acquisition must
+not open, advance, or close the helper as a side effect.
+
+SHOW acquires the current content. If the worker supplies a safely mapped
+`electronic:N` preference present in the returned entries, the addon uses it in
+the display identity so the existing viewer selects that dictionary initially.
+Subsequent `next` messages retain that same display identity. PAGE sends one local
+`next`, cycling through the unified homonym, dictionary, and explanation tabs,
+including wraparound; it does not cause another LE page request. HIDE clears
+`scope:"detail"`, preserving independently displayed explanation content.
+Explanation acquisition itself remains driven by its existing notifications.
+No cross-conversion/session/restart last-used persistence is added.
+
 ## Audio transfer and explicit playback (2026-10-24 implementation)
 
 MP3/WAV data uses separate `audio-chunk` messages before the matching `display`;
@@ -272,10 +289,10 @@ preflight is a read-only check, not package installation. The native addon optio
 enables/disables the feature while input is idle, without persistent environment
 edits. See [desktop checks](detail-window-desktop-test.md) for the manual gate.
 
-The bridge exports all entries in the selected homonym group as literal plain-text sections (1..9, LE cache order) in a single `同音語情報` tab. The limit of 9 is the adapter's local array capacity, not a product limit, and the group contains the cached nonempty members rather than every conversion candidate. The viewer renders section headings bold with the exact limits above; body-only legacy details remain a single plain block. Any available electronic-dictionary bodies remain restricted ATOK markup in passive tabs. Unmodified
-End cycles those tabs only while the focused candidate UI is active; it is consumed
-locally and is never injected into the worker or application. Modified End and End
-outside candidate conversion retain normal key behavior. Existing candidate comments are retained. Offscreen/headless
+The bridge exports all entries in the selected homonym group as literal plain-text sections (1..9, LE cache order) in a single `同音語情報` tab. The limit of 9 is the adapter's local array capacity, not a product limit, and the group contains the cached nonempty members rather than every conversion candidate. The viewer renders section headings bold with the exact limits above; body-only legacy details remain a single plain block. Any available electronic-dictionary bodies remain restricted ATOK markup in passive tabs.
+ATOK's configured display/page keys reach the worker normally; their verified
+notifications control the unified tabs as described above. There is no fixed
+unmodified-End interception. Existing candidate comments are retained. Offscreen/headless
 tests do not establish native Wayland placement or real-desktop focus preservation.
 
 ## Visible-window lifetime

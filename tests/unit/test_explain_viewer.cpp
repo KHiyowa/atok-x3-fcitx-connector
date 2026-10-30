@@ -32,6 +32,23 @@ int main(int argc,char **argv) {
         QJsonObject{{"type",0},{"text","拝読いただきたい"},{"spans","00111100"}},
         QJsonObject{{"type",3},{"text","例示"},{"spans","00"}},
         QJsonObject{{"type",4},{"text","注記"},{"spans","00"}}};
+    {
+        Viewer notified;
+        auto preferred=detailDisplay(1);
+        auto identity=preferred["identity"].toObject();identity["dictionaryId"]="electronic:0";
+        preferred["identity"]=identity;
+        assert(notified.message(preferred));
+        auto *notifiedTabs=notified.findChild<QTabBar*>();assert(notifiedTabs);
+        assert(notifiedTabs->currentIndex()==1); // LE-selected dictionary, not first tab.
+        assert(notified.message(display(1,lines)) && notifiedTabs->count()==3);
+        auto next=QJsonObject{{"version",1},{"action","next"},{"identity",identity}};
+        assert(notified.message(next) && notifiedTabs->currentIndex()==2); // explanation participates
+        assert(notified.message(next) && notifiedTabs->currentIndex()==0); // wrap to homonyms
+        assert(notified.message(next) && notifiedTabs->currentIndex()==1);
+        identity["ordinal"]=0;
+        assert(notified.message(QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},{"identity",identity}}));
+        assert(notifiedTabs->count()==1 && notified.isVisible()); // unrelated explanation remains
+    }
     /* Scoped displays arrive in both orders and retain independent bodies. */
     assert(viewer.message(detailDisplay(1)));
     assert(viewer.message(display(1,lines)));

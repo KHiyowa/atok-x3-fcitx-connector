@@ -428,6 +428,13 @@ if(BUILD_TESTING)
             target_link_options(test_prediction_adapter PRIVATE ${ATOK_PREDICTION_M32})
         endif()
         add_test(NAME prediction_adapter COMMAND test_prediction_adapter)
+        add_executable(test_window_actions_adapter tests/unit/test_window_actions_adapter.c src/host/atok_adapter.c)
+        target_include_directories(test_window_actions_adapter PRIVATE "${ATOK_IIIMF_SOURCE_DIR}/include" src/host)
+        target_compile_options(test_window_actions_adapter PRIVATE -Wall -Wextra -Werror ${ATOK_PREDICTION_M32})
+        if(ATOK_PREDICTION_M32)
+            target_link_options(test_window_actions_adapter PRIVATE ${ATOK_PREDICTION_M32})
+        endif()
+        add_test(NAME window_actions_adapter COMMAND test_window_actions_adapter)
     endif()
     add_executable(test_native_save_policy tests/unit/test_native_save_policy.c src/ipc/native_save_policy.c)
     target_include_directories(test_native_save_policy PRIVATE src/ipc)
@@ -552,6 +559,19 @@ if(BUILD_TESTING)
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     add_executable(test_detail_save_engine tests/fcitx5/test_detail_save_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    add_executable(test_window_actions tests/fcitx5/test_window_actions.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
+    target_link_libraries(test_window_actions PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
+    target_compile_options(test_window_actions PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(test_window_actions PRIVATE
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_window_actions>"
+        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    foreach(window_action IN ITEMS open-end open-ctrl-end open-shift-end open-letter cycle close duplicate no-action internal-only focus-cancel legacy disabled failed-done shared-explain)
+        add_test(NAME window_actions_${window_action} COMMAND test_window_actions ${window_action})
+        set_tests_properties(window_actions_${window_action} PROPERTIES TIMEOUT 15)
+    endforeach()
     target_link_libraries(test_detail_save_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
     target_compile_options(test_detail_save_engine PRIVATE -Wall -Wextra -Werror)
     target_compile_definitions(test_detail_save_engine PRIVATE

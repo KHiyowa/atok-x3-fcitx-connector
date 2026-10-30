@@ -96,15 +96,16 @@ def snapshot(data):
     for _ in range(count):
         comment, offset = text(data, offset)
         comments.append(comment)
-    # Optional SNAPSHOT schema 2 trail: one detail u32 per candidate. A schema 1
-    # snapshot ends after comments and has no per-candidate flags.
+    # Optional SNAPSHOT schema 2/3 trail: detail flags followed by a bounded
+    # action batch. Schema 1 ends after comments.
     detail_flags = []
+    window_actions = []
     if offset < len(data):
         if offset + 8 > len(data):
             raise ValueError('truncated snapshot schema')
         schema, flag_count = struct.unpack_from('!2I', data, offset)
         offset += 8
-        if schema != 2 or flag_count != count:
+        if schema not in (2, 3) or flag_count != count:
             raise ValueError('invalid snapshot detail flags')
         if offset + 4 * flag_count > len(data):
             raise ValueError('truncated snapshot detail flags')
@@ -112,12 +113,36 @@ def snapshot(data):
         if any(flags & ~3 for flags in detail_flags):
             raise ValueError('unknown snapshot detail flag bits')
         offset += 4 * flag_count
+        if schema == 3:
+            if offset + 4 > len(data):
+                raise ValueError('missing snapshot action count')
+            action_count = struct.unpack_from('!I', data, offset)[0]
+            offset += 4
+            if action_count > 32:
+                raise ValueError('too many snapshot actions')
+            previous = 0
+            for _ in range(action_count):
+                if offset + 20 > len(data):
+                    raise ValueError('truncated snapshot action')
+                hi, lo, family, kind, origin = struct.unpack_from('!5I', data, offset)
+                offset += 20
+                sequence = (hi << 32) | lo
+                selected, offset = text(data, offset)
+                if (not sequence or sequence <= previous or family not in (1, 2) or
+                        kind not in (1, 2, 3) or origin not in (1, 2, 3)):
+                    raise ValueError('invalid snapshot action')
+                if selected and (len(selected) != 12 or not selected.startswith('electronic:') or
+                                 selected[-1] not in '0123456789'):
+                    raise ValueError('invalid selected dictionary ID')
+                window_actions.append(dict(sequence=sequence, family=family, kind=kind,
+                                           origin=origin, selected_dictionary_id=selected))
+                previous = sequence
     if offset != len(data):
         raise ValueError("trailing snapshot data")
     return dict(focused=focused, visible=visible, total=total, ordinal=ordinal,
                 page_count=count, page_ordinal=page_ordinal, page_start=start,
                 caret=caret, preedit=preedit, candidates=candidates, feedback=feedback,
-                comments=comments, detail_flags=detail_flags)
+                comments=comments, detail_flags=detail_flags, window_actions=window_actions)
 
 
 class Client:

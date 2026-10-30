@@ -7593,3 +7593,65 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親Docker Debug全CTest **175/179 PASS、4 FAIL**（`ctest-full-02.log`）。失敗は従来の `fcitx_ipc`／`fcitx_installed_dicut_menu`／`fcitx_installed_gui`／`fcitx_installed_scope` と同じ。coder側の179/179報告とは検証環境が異なるため、親側の結果を最終記録とする。
 - ASan/UBSan・リーク検出有効では、上記4件を明示除外して直列の全175件が **175/175 PASS**（`sanitize-final.log`）。途中の並列runは174/175で、`detail_engine_audio_navigation` がhelper待機deadline超過。ASan/UBSan診断はなく、同じbuildでの単独5連続runと最終直列全回帰は成功した。途中失敗ログも保存し、timeoutを緩めていない。
 - 証跡は `/tmp/opencode/atok-character-type-parent-20261030-01/`。networkなし・root/source read-only・UID1000・private tmpfsで実行し、peer UID/socketの安全検査は変更していない。実GUI・実home・ホスト設定には接続せず、commit・push・導入も行っていない。今回の実LE入力を通した新たなeffect試験は未実施で、18件の成功を実GUIの成功とは扱わない。
+
+### 2026-10-30 同音語用例・電子辞典表示キーの設定追従調査（第1段）
+
+- 開始HEAD `6573c06`、調査のみの依頼。管理外 `investigation/atok-detail-key-assignment-20261030-01/FINDINGS.md` に現行コード経路と同梱X3 Linuxマニュアルの根拠を保存した。現行Fcitxは修飾なしEndを固定判定して明示取得・ローカルタブ切替を行うため、ATOKのキー再割当には追従しない。マニュアルでは「同音語用例ウィンドウオープン／表示切替」「同音語用例ウィンドウクローズ」がスタイル・入力状態別に再割当可能。MS-IMEスタイルのCtrl+Endや未割当スタイルも記載されている。
+- 実現候補は、既存公開GetKeyValueを使ってATOKの割当を読み取り、Fcitxの固定End判定を割当データに基づく照合へ変更する方式。workerの読取り許可は静的確認済みだが、通常roleでの今回の実LE往復、対象機能ID／キーID／状態と修飾の対応、および割当変更後の実動作は未確認。機能ID等の限定静的解析を別の調査sessionへ委譲した。新IPCが不要で済む可能性はあるが、実装契約の確定前に断定しない。
+- LE通知を表示要求として使う方式も候補だが、既存証跡の2回目End通知 `0x8c100005` の意味と表示解除通知が未確定。初回表示・巡回・解除すべてを受動通知だけで実現可能とはしない。Fcitx独自設定の追加だけではATOK設定への追従にならない。
+- 第1段では新たな製品起動・再割当probe・buildを行っていない。製品資産・ユーザー設定・実homeは無変更。実装・commit・pushは行わず、保存済み証跡を上書きしていない。過去の変換キー割当・終了クラッシュ調査は停止を維持する。
+
+#### 第2段：割当データの限定静的解析と到達点
+
+- 管理外 `investigation/atok-detail-key-identifiers-20261030-01/FINDINGS.md` に対象2機能の識別子・キー変換・スタイルレコードの追加静的調査を保存した。既存Docker imageの解析ツールを使用し、実LE起動・GUI操作・保存設定変更は行っていない。
+- 取得データに10byteレコード（16bit値5個）の反復と同じキー識別子の複数レコードがあること、およびLEの修飾キー変換の根拠が得られた。一方、状態に対応するスロット／サブテーブル、修飾・タグの解釈、表示とクローズの機能ID対応は、実際の再割当前後の差分と突き合わせる必要がある。
+- 追加報告には工場スタイルのEndレコードと過去のEnd通知を根拠とするID帰属の断定もあるが、それだけでは状態・レコード選択・IDの意味を一意に確定できないため、親側では実装用の確定表として採用しない。未確認ビットを落とした下位byte照合や、複数の推定IDをまとめた許可集合を現時点で実装しない。
+- 結論は「ATOK割当の読取りを使う方式が有力で、既存AUX transportを利用できる見込み。ただし安全なキー判定に必要な対応表は未確定」。新しいIPC type不要の可能性と、現行IPCだけで全表示／巡回／解除を実証済みであることは区別する。
+- 次段の最小対照は、隔離fresh storeの純正キーカスタマイズで対象機能を状態別に変更し、変更前後のGetKeyValue差分と、新キー発火・旧キー非発火・保存後の既存session反映を照合すること。実デスクトップでの操作は利用者手動とし、変更前のスタイル・割当を控えて復元する。今回この対照は実施しておらず、実装やユーザー設定変更へは進んでいない。
+
+#### 意味的な表示操作通知の追加調査依頼
+
+- 利用者より、純正キーカスタマイズでは「オープン」「クローズ」それぞれに4つのキーを設定できると補足があり、割当をFE側へ複製せず通知を使えないか再調査を依頼された。GUI上の4つの割当と、静的に観測したレコードの4スロットが同じ意味だとは推測しない。
+- 「窓の描画がFE責務」であることは「キー判定もFE責務」の根拠にはならない。本文・cacheの到着とユーザーのopen/cycle/close操作要求を区別し、純正クライアントが受ける通知と、現host／adapterが捨てる経路を限定調査する。前段のShift+End通知未観測だけを根拠にclose通知が存在しないとは断定しない。
+- 追加調査を管理外 `investigation/atok-detail-window-actions-20261030-01/` に依頼。既存End2回目通知、同音語側show/hide、他AUXやlookup経路、LE側の表示状態とFE独自取得のずれ、内部取得が生む通知とユーザーKEY由来通知の区別を対象とする。実装・設定変更・実GUI操作は進めない。
+
+#### 操作通知の追加調査結果・前段の訂正
+
+- 管理外 `investigation/atok-detail-window-actions-20261030-01/FINDINGS.md` と新規の隔離2runを受領。既存trace worker＋同世代LEを用い、network無効・製品RO・fresh tmpfs store・UID1000・peer UID・32bit・core無効で公開KEYだけを投入した。現HEADのaddonを通した実GUI試験ではない。
+- 工場既定Endで `0x8c100001` SHOW、2回目Endで `0x8c100005` PAGE、Shift+Endで `0x8c100002` HIDEを本文あり／なし両条件で確認。純正BasicAuxの受信処理と照合し、PAGEは受信者側のローカルページ送り、HIDEは冪等な窓非表示と確認した。前段の「Shift+Endは通知なし」はraw traceの見落としだったため撤回する。古い証跡は上書きせず、本追記と追加レポート§2を訂正根拠とする。
+- キーの意味判定をATOKへ任せ、FEがopen/page/hide通知を受ける方式を優先検討できる。キー4つずつの割当をFEへ複製する必要があるとはいえない。ただし、再割当キーで同じ通知が届く動的対照は未実施。既存adapterはSHOW／PAGEを公開しておらず、取得処理自身も同じ通知を発生させるため、原因transaction・世代・操作番号を安全にFEへ渡す追加が必要。IPC互換・新typeの要否は次段で設計し、無変更で実現済みとはしない。
+- PAGE通知は純正のページ送りであり、現FEの「解説も含む統合タブ順送り」とは意味が異なる。統合タブ順送りはFE側の方針として明示的に維持・対応づける必要がある。単一辞典の観測から多辞典での全巡回挙動まで断定しない。解説0x87の通知駆動は別経路のまま維持する。
+- 辞典metadata `0x8c100003` は選択中index・辞典名/pathの順序付き一覧を含む。選択情報に合わせて表示できる見込みだが、新変換・別session・worker再起動後に「最後に使った辞典」が復元されるかは未検証。辞典ごとのenableは今回照会のヒット状態であり、ユーザー設定のON/OFFとは区別する。
+- 全辞典取得はLEの選択を一時的に変更する。成功時の復元は既存コードにあるが、q19失敗経路での選択未復元の可能性を静的に指摘した。これは新たな実機不具合再現ではない。通知内の選択を「ユーザーが最後に使った辞典」とみなす前に、内部走査由来通知の除外と復元失敗の扱いを検証する必要がある。
+- 調査時点ではproduction／testsを変更しておらず、実装・commit・push・実GUI設定変更は行っていない。残る最小対照は純正再割当後の通知と、多辞典で選択を変えた後の新変換・再open時の選択情報である。
+
+### 2026-10-30 窓操作通知の実装・親独立検証（途中経過）
+
+- 利用者の実装承認後、親がRED fixtureを先に追加し、実装担当へ委譲した。新FE fixtureの初回baselineは13件中12 RED／legacy 1 PASS。追加した解説同居を含む14件は実装後に14/14 PASS。対象は既定End・修飾キー・文字キーのLE配送、通知のないEnd非横取り、SHOW/NEXT/HIDE、内部取得の副作用抑制、sequence重複、focus取消、DONE失敗、無効設定、旧schema、選択辞典identityの保持。
+- 親ログ領域 `/tmp/opencode/atok-window-actions-parent-20261030-01/`。`red.log`は変更前、`interim.log`は新FE14件成功。`ctest-full-01.log`は旧End前提fixtureの多数失敗を含む初回全193件回帰で、成功証跡として扱わない。既存本文・identity・タイミング検査を残して通知mockへ移行中。
+- C32と64bit ASan/UBSanでadapter 5 fixture（base／electronic／prediction／explain／window-actions）が成功。ただしその後追加したinit直後のoriginと不正homonym制御通知のassertionを含む再試験は別扱い。`adapter-02.log`は不正homonym制御通知がfatal扱いとなるREDを示し、実装担当へ修正を依頼した。
+- Qt6 offscreenの純粋viewer/model 10件は成功（`viewer-02.log`）。親追加の実Qt検査はLE選択辞典の初期タブ、解説を含む折返し、detailのみ非表示後の解説保持を確認。同ログの既存FE共有viewer fixture 1件は通知mock移行前のflag数不一致で失敗し、回帰修正対象に含めた。
+- Python IPC parser 4件成功。全unit探索の初回はnoexecの一時領域と外部IIIMF前提によりエラー。exec指定のコンテナtmpfsで再実行し、外部full IIIMF source／source書込みを要する`test_propertyaux_build`を除く250件は成功（2 skip、`python-unit-02.log`）。初回ログも保持する。
+- ここまでの試験はコンテナ内CLI／offscreenであり、実デスクトップ入力や純正再割当キーの実LE受入成功とはしない。クラウド担当の利用上限でローカル担当へ差分を引継ぎ、最終Debug／sanitizer回帰と現worker実LE試験を継続する。commit・push・実環境設定変更は行っていない。
+- **後続訂正・実LE検証中断**: 独立検証担当は `Unsupported package for hologram/Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp` により起動失敗。現workerの実LE試験は完了しておらず、AGENTSに従い親・実装担当では代行しない。前段の「継続する」のうち、継続対象はsynthetic回帰のみとなった。以前のtrace workerで得た通知意味の証拠を、今回workerの実装動作証拠へ読み替えない。
+- **実装停止の追記**: local-coder0も `Unsupported package for clara0/qwen3.8:27b-uncensored-262k`／出力なしで終了した。クラウド利用上限と併せて実装を委譲できないため、親が実装を代行せず未完了で停止。HEADは `6573c0669ad87e7b6b5d053d274e977740fb7c10` のまま。新FE14件はASan/UBSanでも14/14 PASS（`sanitize-actions-01.log`）だが、既存全回帰・最新adapter RED修正・現worker実LE検証は未完了。変更と途中ログを保持し、commit・push・実機導入は行っていない。
+- 利用者による環境再起動・設定簡素化後、新規coder／disassemblerへ再依頼した。新規disassembler `ses_e7552e3c8ffee8AW2zoLUox1WB` も `Unsupported package for hologram/Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp` で失敗し、現worker実LE検証は再開できなかった。旧session再利用ではなく新規依頼の結果。親では代行せず、実装担当の結果とは分けて扱う。
+- coder修正後の親独立adapter 5 fixtureはC32／ASan/UBSan全成功（`test_*-{c32,sanitize}-03.log`、最新不正881 REDを含む）。Qt関連11件も全成功（`viewer-04.log`）。サーバー再起動で中断された全回帰shellは利用者指示で再実行し、`sanitize-full-05.log`は既知4件を除いて174/189成功、15失敗だった。設定保存7件、音声辞典／span、即時表示重複取得、hidden辞典／spanのheartbeat保持、cursor診断2件、stale navigationをcoderへ修復依頼した。成功した狭いfixture群で全回帰成功を代用しない。現worker実LE検証も新規disassemblerへ再依頼し、結果は未確定。
+
+#### 再試行後の現worker実LE検証（限定成功）
+
+- 新規disassemblerの検証が完了。管理外 `investigation/atok-window-actions-implementation-probe-20261030-03/FINDINGS.md`、`out-build/source-hashes.txt`、各runの`result.json`に記録。現WIPからC32ビルドしたworker SHA256は `81f2c08e03bde02e659c33f84e7a6508044f508f9fdafd448ac2d0110785a069`。旧trace workerではない。親は受領時にworker source `cb655e27…`、adapter `509d8adf…`、CLI parser `2cfc63e9…` の一致を再確認した。
+- networkなし・root／製品RO・既存overlay・fresh tmpfs store・UID1000・peer UID・32bit・core無効で3runを実施。「津」のEnd SHOW→End PAGE→ShiftEnd HIDEがfamily 2、kind 1/2/3、origin 1、sequence 5→6→7となること、sequence非ゼロ単調、STATEのバッチ空を確認。内部q19／q22由来通知はorigin 2で、KEYバッチへ混入しなかった。本文なし対照のguard拒否と、失敗要求での通知バッチ破棄も観測。
+- 選択辞典IDは空または`electronic:0`で、私有pathの送出なし。内部scan後の安定IDと本文一致は確認できたが、KEY由来SHOWのIDは全run空だった。初回辞典ID対応、KEY SHOWでの非空ID、多辞典での選択復元は未実証。成功pathのscan前後本文一致は観測したが、単一辞典のため多辞典切替の復元を証明するものではない。init origin 3も当該runで窓pushがなく、live確認ではなく単体試験での確認に留まる。
+- 再割当キー、last-used保持、実GUI／Wayland／XWayland別入力成功は対象外。worker CLI契約の限定成功とFEの全回帰は分けて扱う。親Debug全回帰は `ctest-full-05.log`で177/193成功、16失敗（ASanの15件にaudio navigationを追加）。過去の既知4件は今回Debugで全成功しており、以後の目標は全193件成功。coderによる修復を継続中。
+
+#### FE残件修復後の回帰
+
+- coderよりDebug193/193、ASan/UBSan193/193成功を受領し、親が両ログ末尾を確認した。保存fixtureのschema 3整合、通知KEYに対する重複詳細取得の抑止、解説hideとdetail hideの分離、非同期KEY配送確認を修正。ログは `/tmp/opencode/atok-window-actions-fix-20261030-01/{ctest-debug-full-02.log,ctest-sanitize-full-01.log}`。worker／adapter／CLI parserは実LE検証時のhashと一致することを親で再確認した。
+- 親独立の最新Debug／全sanitizer／Qt回帰を再実行中。Python unitは最新差分でも250件成功・2 skip（`python-unit-06.log`）。外部full IIIMF source／source書込みを要する`test_propertyaux_build`は今回のread-only実行から除外した。途中失敗ログを上書きせず保持し、完了した試験のみを成功として記録する。
+
+#### 親独立の最終結果
+
+- Docker Debug全CTest **193/193 PASS**（`ctest-full-06.log`）、ASan/UBSan・リーク検出有効・直列全CTest **193/193 PASS**（`sanitize-full-06.log`）。以前baseline扱いの4件も今回は除外せず全成功。新通知14件だけでなく、設定保存、hidden span、heartbeat、音声navigation、世代取消、解説同居を含む全回帰で成功した。
+- Qt表示関連 **11/11 PASS**（`viewer-06.log`）。adapter 5 fixtureはC32／ASan/UBSanとも全成功（`test_*-{c32,sanitize}-03.log`）。Python unitは250件成功・2 skip（`python-unit-06.log`、前述のpropertyaux build fixture除外）。最終ログは `/tmp/opencode/atok-window-actions-parent-20261030-01/`。途中のRED・失敗・中断ログを保持する。
+- 現workerの実LE限定検証対象とworker／adapter／CLI parserのhashは修復後も不変。実GUI・再割当キー・多辞典選択／last-usedの受入は未実施で、通知のCLI成功をそれらの成功へ拡張しない。手順は `docs/window-actions-desktop-test.md`。commit・push・実機導入・実環境設定変更は行っていない。

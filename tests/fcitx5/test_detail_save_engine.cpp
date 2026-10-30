@@ -6,11 +6,14 @@
 static void saveText(Bytes &out,const std::u16string &s) {
     put(out,s.size());for(auto c:s){out.push_back(c>>8);out.push_back(c);}
 }
-static Bytes saveState(bool shown,bool dictionaryEnabled=true) {
+static Bytes saveState(bool shown,bool dictionaryEnabled=true,uint32_t actionKind=0,uint32_t sequence=0) {
     auto b=integers({1,shown?1u:0u,shown?1u:0u,shown?1u:0u,
         shown?1u:0u,shown?1u:0u,0,shown?1u:0u});
     saveText(b,shown?u"a":u"");if(shown)saveText(b,u"a");
-    put(b,shown?1:0);if(shown){put(b,0);saveText(b,u"ordinary-short-comment");put(b,2);put(b,1);put(b,dictionaryEnabled?3:1);}
+    put(b,shown?1:0);if(shown){put(b,0);saveText(b,u"ordinary-short-comment");}
+    put(b,3);put(b,shown?1:0);if(shown)put(b,dictionaryEnabled?3:1);
+    put(b,actionKind?1:0);
+    if(actionKind){put(b,0);put(b,sequence);put(b,2);put(b,actionKind);put(b,1);saveText(b,u"electronic:0");}
     return b;
 }
 int main(int argc,char **argv) {
@@ -30,6 +33,7 @@ int main(int argc,char **argv) {
     try {
         Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary](int fd) {
             bool shown=false;std::u16string display=u"する",delay=u"する";
+            uint32_t actionSequence=0;
             bool dictionaryEnabled=true;
             bool cachedDictionaryEnabled=true;
             bool readbackOwed=false;
@@ -40,6 +44,7 @@ int main(int argc,char **argv) {
                 if(n<0&&errno==EINTR)continue;
                 check(n>0,"save fixture receive");
                 auto q=readFrame(fd);auto type=u32(q.data()+8),sid=u32(q.data()+16);
+                uint32_t windowActionKind=0;
                 auto texts=[&]() {
                     size_t off=32+4*u32(q.data()+24);std::vector<std::u16string> out;
                     while(off<q.size()) {
@@ -86,6 +91,7 @@ int main(int argc,char **argv) {
                 } else if(type==Key) {
                     if(earlyKey)check(!readbackOwed,"input must not overtake post-save setting readback");
                     auto code=u32(q.data()+20);shown=code!=10;
+                    if(shown&&(code==0xff57u||code==0x23u))windowActionKind=1;
                     if(code==10){Bytes commit;saveText(commit,u"a");writeBytes(fd,response(q,Commit,commit));}
                 } else if(type==GetDetail) {
                     auto body=integers({2,1,1});saveText(body,u"a");saveText(body,u"");
@@ -110,7 +116,8 @@ int main(int argc,char **argv) {
                 }
                 if(type!=Destroy) {
                     writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,
-                        disabledStaleDictionary?cachedDictionaryEnabled:dictionaryEnabled)));
+                        disabledStaleDictionary?cachedDictionaryEnabled:dictionaryEnabled,
+                        windowActionKind,windowActionKind?++actionSequence:0)));
                     if(sid!=1)writeBytes(fd,responseSession(q,Snapshot,sid,saveState(false)));
                 }
                 writeBytes(fd,response(q,Done,integers({0})));

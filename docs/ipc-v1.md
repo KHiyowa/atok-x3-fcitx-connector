@@ -19,6 +19,34 @@ version fieldは3のままで、旧typeの意味は変更しない追加だが�
 
 ## framing
 
+### 2026-10-30 追加: 窓操作通知（snapshot schema 3）
+
+snapshotの既存本文・コメントに続く拡張を、次の形式に更新する。
+framingのversionは3のまま。workerとアドオン、CLIクライアントを同時に更新する。
+
+```text
+schema:u32=3, flagCount:u32, detailFlags[flagCount]:u32,
+actionCount:u32,
+actions[actionCount]: {
+  sequence_hi:u32, sequence_lo:u32,
+  family:u32, kind:u32, origin:u32, selectedDictionaryId:text
+}
+```
+
+- `flagCount`とフラグの意味はschema 2から不変。`actionCount`は最大32。
+- sequenceはsession内で非ゼロ・単調増加。1バッチ内も昇順。上限超過時はバッチ全体を破棄する。
+- family: `1=同音語用例`、`2=電子辞典`。kind: `1=表示`、`2=送り`、`3=非表示`。
+- origin: `1=利用者KEY`、`2=内部取得等`、`3=生成・focus等のライフサイクル`。
+- `selectedDictionaryId`は対応が判明した`electronic:0`〜`electronic:9`、または空文字。
+  製品辞典のパスは送らない。選択のヒントであり、本文取得の認可には使わない。
+- 操作は状態キャッシュではなく当該要求の通知。STATEで再送しない。
+  FEは成功したKEYのDONE後に、session・世代・sequenceを照合してorigin 1だけを適用する。
+  失敗・取消・古い要求の操作や、内部の辞典走査が生む表示／送り／非表示をUI操作として使わない。
+- 送りは統合ビューアの全タブを1つ進める。LEへ追加の送り要求は送らない。
+  非表示は用例・辞典のscopeを対象とし、独立した解説scopeを保持する。
+- 新クライアントはschema 1/2も受理するが、通知のない旧workerに対する固定End横取りは行わない。
+  旧クライアントがschema 3を読めるという互換性は保証しない。
+
 ### 2026-10-28 追加: 省入力・校正候補集合 (schema 2)
 
 - `QUERY_PREDICTION=23`: `schema:u32=2` のみ。通常入力roleが既存cacheを観察する。schema 1は拒否する。

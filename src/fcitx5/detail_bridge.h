@@ -66,8 +66,9 @@ public:
                   const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym=true);
     void display(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
                  uint32_t ordinal, const std::string &title, const std::string &body,
-                 const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym,
-                  const std::vector<HomonymEntry> &homonyms, bool currentSpan=false);
+                  const std::vector<DictionaryEntry> &dictionaries, bool includeHomonym,
+                   const std::vector<HomonymEntry> &homonyms, bool currentSpan=false,
+                   const std::string &preferredDictionaryId={});
     void hide(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration, bool currentSpan=false);
     // Proofreading explanation is an independent scope in the same helper
     // process, with dictionaryId/targetKind "explain" and ordinal 0.

@@ -1,5 +1,31 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 窓操作通知の実装（親独立回帰・限定実LE検証済み、実GUI未確認）
+
+- **最終結果**: 親独立DockerでDebug **193/193 PASS**、ASan/UBSan・リーク検出有効の直列実行も **193/193 PASS**。従来baseline扱いの4件も除外せず成功。Qt表示関連 **11/11 PASS**、adapter 5 fixtureはC32／ASan/UBSanとも成功、Python unitは250件成功・2 skip（外部full source／書込みを要するpropertyaux build fixtureのみ除外）。親ログ `/tmp/opencode/atok-window-actions-parent-20261030-01/{ctest-full-06.log,sanitize-full-06.log,viewer-06.log,python-unit-06.log}`。以下の停止・途中失敗は作業経緯であり、最新状態は本項を参照する。
+- 手動受入は `docs/window-actions-desktop-test.md`。workerとアドオンの同時更新が必要。実GUI、再割当キーでの通知対照、多辞典の選択復元、変換／session／再起動を越えたlast-used保持は未確認。last-used独自永続化は追加していない。利用者の指示で本変更をコミットする。push・実機導入・実環境設定変更は行っていない。
+
+- 利用者承認により下記調査から実装へ移行。固定End横取り／キー割当読戻しではなく、ATOKのSHOW/PAGE/HIDE通知を統合ビューアへ接続する。PAGEは解説を含む全タブのローカル順送り、HIDEはdetail scopeだけを非表示にする。解説取得の独立通知経路は維持する。
+- snapshot schema 3に最大32件のsequence・family・kind・origin・選択辞典IDを追加。成功したKEYのDONE後だけ適用し、内部取得・古い世代・重複のUI副作用を抑制。worker／アドオン／CLIを同時に更新する。schema 1/2の受理は維持するが、旧workerへのEnd横取りfallbackは廃止。
+- 親独立の新規FE14件は全成功。選択辞典からの初期表示・解説込みのタブ折返し・scope別非表示の実Qt試験も成功。初回全193件のDebug回帰では旧End横取り前提のfixtureが多数失敗し、通知送信へ移行中。途中ログも保存し、完了扱いにしない。
+- クラウド実装担当が利用上限で中断したため、ローカル担当へ未commit差分を引継いだ。親strict fixtureと既存本文・世代・タイミングの検査は弱めない。実workerのfresh store隔離検証は別担当で進行中。
+- 作業・証跡領域は `/tmp/opencode/atok-window-actions-parent-20261030-01/`。手動受入は `docs/window-actions-desktop-test.md`。再割当キーでの実LE対照、実GUIのnative Wayland／XWayland別受入は未実施。新変換・別session・再起動を越えたlast-used永続化は追加しない。commit・push・実機導入は未実施。
+- **検証の中断**: 現workerの隔離実LE検証担当は `Unsupported package for hologram/Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp` で起動に失敗した。AGENTSに従い親・coderで代行しない。現worker実LE検証の成功証跡はなく、従来trace workerによる通知調査とは区別する。実装担当はsynthetic回帰修正のみ継続する。
+- **実装も停止**: 引継ぎ先local-coder0も `Unsupported package for clara0/qwen3.8:27b-uncensored-262k` で起動失敗／出力なしとなった。クラウドは利用上限、ローカルは起動不可のため、親が実装を代行せず未commit差分を保持して停止した。前項の「継続する」はこの時点で終了。新規14件のDebug／sanitizer成功は全回帰完了を意味しない。残件は既存fixture移行、連打時の重複取得・hidden spanのheartbeat保持、不正homonym制御通知の非fatal化、選択辞典preferenceの寿命・identity整合、sequence hi/lo読順の確定。再開には実装担当モデルの起動復旧が必要。
+- **環境再起動後の再依頼**: 利用者が設定をcoder／disassemblerへ簡素化したとして再開を指示。旧sessionを継続せず新規coder `ses_e75534bd9ffeRaUlmMwzPX7Uyt`、disassembler `ses_e7552e3c8ffee8AW2zoLUox1WB` へ依頼した。disassemblerは再び同じhologramモデルのUnsupported packageで起動失敗し、実LE検証は中断。親では代行しない。coderは別途結果待ち。
+- coderは起動・修正を実施できた。既存detail/save fixtureの通知化、不正881通知および識別可能な短い制御通知の非fatal化、sequence hi/loの読順明示、未使用End release member削除を受領し、全回帰確認を継続している。親の最新adapter 5 fixtureはC32／ASan/UBSanとも全成功（`test_*-{c32,sanitize}-03.log`）。これは最新のinit origin・owned選択情報・不正881通知のassertionを含む。停止記録は経緯として保持し、現在はsynthetic回帰のみ再開中。
+- サーバー再起動で親Debug／sanitizer shellがcancelとなり、利用者指示で再実行した。`sanitize-full-05.log`は既知4件除外の **174/189 PASS、15 FAIL**。save fixture7件、audio dictionaries/span、即時表示の重複取得、hidden dictionaries/spanのheartbeat保持、cursor診断2件、stale navigationが残り、coder `ses_e7546093dffeHgyCbNzMjmALXV` に修復を再依頼。Qt関連は `viewer-04.log`で11/11 PASS。現worker実LE検証は新規disassembler `ses_e754a44cdffe9Xa5ZqLUZqny6V` へ再依頼し結果待ち。完成・全回帰成功とは扱わない。
+- **実LE再試行は限定成功**: `investigation/atok-window-actions-implementation-probe-20261030-03/FINDINGS.md`。現WIP C32 worker `81f2c08e…`でSHOW/PAGE/HIDE、KEY origin 1／内部取得origin 2、単調sequence、STATEバッチ空を隔離fresh storeで確認。KEY SHOWの選択辞典IDは全run空で、非空IDは内部scanでのみ確認。多辞典選択・再割当キー・実GUIは未確認。親Debugは177/193成功・16失敗で修復中。過去baseline4件は今回成功したため、全193件成功を次の回帰目標とする。
+- **coder修復完了**: `/tmp/opencode/atok-window-actions-fix-20261030-01/ctest-debug-full-02.log` と `ctest-sanitize-full-01.log` はそれぞれ193/193 PASS。保存fixtureのschema整合、通知KEY後の重複取得抑止、scope別hide判定、非同期KEY配送待ちを修正。timeout延長で回避せず、worker／adapterは実LE検証時から不変（親hash照合済み）。親の最新buildで全Debug／全sanitizer／Qtを独立再実行中。Pythonは `python-unit-06.log`で250件成功・2 skip（外部full sourceと書込みを要するpropertyaux build fixtureは除外）。停止・途中失敗の記録は経緯として残す。
+
+## 2026-10-30 同音語用例・電子辞典の表示キー追従（調査のみ）
+
+- HEAD `6573c06` で利用者よりATOK側のキー設定に窓表示が追従可能か調査依頼。現行FEは修飾なしEndを固定判定して明示取得／ローカルタブ切替を行うため追従しない。同梱X3 Linux manualで、表示・表示切替とクローズをスタイル／入力状態別に再割当可能と確認した。
+- 有力案は公開GetKeyValueによる割当読取り→FEのキー照合。既存AUX経路を利用できる見込みだが、対象機能ID・状態スロット・修飾／タグ・サブテーブルの対応は動的対照が未実施で、実装契約は未確定。LE通知だけでの追従も巡回・解除が未確定。推定IDの集合や下位byteだけの照合を実装しない。
+- 成果は管理外 `investigation/atok-detail-key-assignment-20261030-01/FINDINGS.md` と `investigation/atok-detail-key-identifiers-20261030-01/FINDINGS.md`。報告内の一部ID断定は親で確定表として採用せず、`docs/evidence/REPORT.md` 末尾に根拠と留保を追記した。次は隔離fresh storeの純正再割当の前後readback差分＋新旧キー発火対照が必要。実装・実GUI操作・設定変更・commit・pushは行っていない。以前停止したHenkan割当・終了クラッシュ調査は再開していない。
+- **追加調査で通知方式を再評価**: 管理外 `investigation/atok-detail-window-actions-20261030-01/FINDINGS.md`。工場既定キーの隔離実LE試験でSHOW=`0x8c100001`、PAGE=`0x8c100005`、HIDE=`0x8c100002`を確認し、前段の「Shift+End無通知」を訂正。キー判定をATOKに任せる通知方式が有力で、割当読取り必須とはしない。再割当キーでの通知対照は未実施。PAGEは純正ではページ送りであり、統合タブ順送りとの対応はFE側方針として要設計。
+- metadataに選択辞典indexがあるが、次の変換／別session／再起動でのlast-used保持は未検証。内部取得も同じ通知を生むため原因transaction・世代の照合が必須。q19の失敗経路で選択を復元しない可能性も静的指摘され、ユーザーの最後の辞典と内部走査末尾を混同しない。詳細・訂正はREPORT末尾。調査のみでproduction／testsは変更していない。
+
 ## 2026-10-30 入力文字種とFcitxキーマップの連動（Docker検証済み）
 
 - 開始HEADは `efaf039`、branch `fix/spec-alignment`。利用者より同commitの変換キー抑止は「想定通り」と実機報告があった。続く依頼は「全角英数／半角英数ならFcitxから英字キーを送る」ことで、ATOKをOFFにする機能ではない。変換キー割当調査は停止を維持する。

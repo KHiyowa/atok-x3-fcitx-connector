@@ -918,6 +918,16 @@ static void dictionary_identity_clear(int slot)
     dictionary_identity_hash[slot]=0;
     dictionary_identity_published[slot]=0;
 }
+/* A key/lookup invalidates the content authorization for the old candidate,
+ * but the already-observed settings-slot ordering remains useful solely to
+ * translate a captured private path into its public electronic:N identity.
+ * Query19 repopulates publication bits before those IDs can authorize links. */
+static void dictionary_identity_unpublish(int slot)
+{
+    if(slot<0||slot>=HOST_SESSIONS) return;
+    dictionary_identity_hash[slot]=0;
+    dictionary_identity_published[slot]=0;
+}
 static void dictionary_identity_capture(int slot,const atok_text *paths,int count,uint64_t hash,
                                         uint32_t published)
 {
@@ -1924,10 +1934,15 @@ static void output(void *user,atok_output_kind kind,const void *data)
 static void snapshot(host_session *s)
 {
     atok_adapter *a=&s->ui;
-    size_t required=40+6*a->preedit.length;
+    size_t action_count=atok_adapter_window_action_count(a);
+    size_t required=52+6*a->preedit.length;
     for (int i=0;i<a->page_count;++i)
         required+=8+2*(a->candidates[i].length+atok_adapter_comment(a,i)->length);
     required+=8+4*a->page_count; /* schema 2 per-candidate detail flags */
+    /* A stable public id is at most "electronic:9" (12 UTF-16 units),
+       irrespective of the private path captured by the adapter. Reserve the
+       maximum encoded action before constructing the actual safe id. */
+    required+=48*action_count;
     if (required>WIRE_MAX-16) { fputs("snapshot output exceeds wire limit\n",stderr); _Exit(9); }
     unsigned char *buffer=malloc(WIRE_MAX-16);
     if (!buffer) _Exit(9);
@@ -1947,15 +1962,34 @@ static void snapshot(host_session *s)
      * candidate.  bit0 is the per-candidate HomonymID != 0 bit; all other
      * bits are reserved zero.  Candidate text and ordinary comments above are
      * transported unchanged. */
-    wire_put(buffer+n,2); n+=4;
+    wire_put(buffer+n,3); n+=4;
     wire_put(buffer+n,(uint32_t)a->page_count); n+=4;
     for (int i=0;i<a->page_count;++i) {
         uint32_t flags=(uint32_t)atok_adapter_has_homonym(a,i);
         if(s->availability_valid[i]&&s->availability_value[i]) flags|=2u;
         wire_put(buffer+n,flags); n+=4;
     }
+    wire_put(buffer+n,(uint32_t)action_count); n+=4;
+    for(size_t i=0;i<action_count;++i) {
+        const atok_window_action *action=atok_adapter_window_action_at(a,i);
+        wire_put(buffer+n,(uint32_t)(action->sequence>>32));n+=4;
+        wire_put(buffer+n,(uint32_t)action->sequence);n+=4;
+        wire_put(buffer+n,action->family);n+=4;wire_put(buffer+n,action->kind);n+=4;
+        wire_put(buffer+n,action->origin);n+=4;
+        int slot=dictionary_identity_slot(s),index=action->selected_dictionary_id.length
+            ? dictionary_identity_index(slot,&action->selected_dictionary_id) : -1;
+        char stable[32]; size_t idlen=0;
+        if(index>=0) {
+            int z=snprintf(stable,sizeof(stable),"electronic:%d",index);
+            if(z>0 && (size_t)z<sizeof(stable)) idlen=(size_t)z;
+        }
+        wire_put(buffer+n,(uint32_t)idlen);n+=4;
+        for(size_t j=0;j<idlen;++j){buffer[n++]=0;buffer[n++]=(unsigned char)stable[j];}
+    }
     send_message(W_SNAPSHOT,s->id,buffer,(uint32_t)n);
     free(buffer);
+    /* Action batches are single-request notifications, not heartbeat state. */
+    atok_adapter_window_actions_begin(a,3);
 }
 static void error(uint32_t session,uint32_t code)
 {
@@ -2448,6 +2482,8 @@ static int dispatch(const wire_message *m)
     uint32_t n=m->length;
     const unsigned char *p=m->data;
     diag_type=m->type; diag_session=m->session;
+    if(s) atok_adapter_window_actions_begin(&s->ui,m->type==W_KEY?1u:
+        (m->type==W_FOCUS||m->type==W_DESTROY?3u:2u));
     diag("dispatch",m->length);
     if (!m->request) err=E_REQUEST;
     else if (m->type==W_STOP) {
@@ -2505,7 +2541,7 @@ static int dispatch(const wire_message *m)
         else {
             invalidate_hidden_detail_ensure(s);
             atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
-            dictionary_identity_clear(dictionary_identity_slot(s));
+            dictionary_identity_unpublish(dictionary_identity_slot(s));
             if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
         }
         break;
@@ -2515,7 +2551,7 @@ static int dispatch(const wire_message *m)
         else {
             invalidate_hidden_detail_ensure(s);
             atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
-            dictionary_identity_clear(dictionary_identity_slot(s));
+            dictionary_identity_unpublish(dictionary_identity_slot(s));
             if (host_lookup(m->session,wire_u32(p),wire_u32(p+4))<0) err=E_STATE;
         }
         break;

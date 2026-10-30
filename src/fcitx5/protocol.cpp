@@ -174,13 +174,34 @@ Reply decode(const Bytes &frame) {
         // candidate and only defined bits (currently bit0).
         if (in.pos<frame.size()) {
             auto trail=in.word();
-            if (trail!=2) throw std::runtime_error("unsupported snapshot schema");
+            if (trail!=2 && trail!=3) throw std::runtime_error("unsupported snapshot schema");
             auto flagCount=in.word();
             if (flagCount!=count) throw std::runtime_error("invalid detail flag count");
             for (uint32_t i=0;i<flagCount;++i) {
                 auto flags=in.word();
                 if (flags&~3u) throw std::runtime_error("unknown detail flag bits");
                 s.detailFlags.push_back(flags);
+            }
+            if(trail==3) {
+                const auto actions=in.word(); if(actions>32)throw std::runtime_error("too many window actions");
+                uint64_t previous=0;
+                for(uint32_t i=0;i<actions;++i) {
+                    SnapshotData::WindowAction a;
+                    // Read hi/lo in explicit statements so the wire order does
+                    // not depend on unspecified operand evaluation order.
+                    const auto sequenceHi=in.word();
+                    const auto sequenceLo=in.word();
+                    a.sequence=(uint64_t(sequenceHi)<<32)|sequenceLo;
+                    a.family=in.word();a.kind=in.word();a.origin=in.word();
+                    a.selectedDictionaryId=in.text().utf8;
+                    if(!a.sequence||a.sequence<=previous||a.family<1||a.family>2||a.kind<1||a.kind>3||a.origin<1||a.origin>3)
+                        throw std::runtime_error("invalid window action");
+                    if(!a.selectedDictionaryId.empty() &&
+                       (a.selectedDictionaryId.size()!=12 || a.selectedDictionaryId.compare(0,11,"electronic:") ||
+                        a.selectedDictionaryId[11]<'0' || a.selectedDictionaryId[11]>'9'))
+                        throw std::runtime_error("invalid selected dictionary id");
+                    previous=a.sequence;s.windowActions.push_back(std::move(a));
+                }
             }
         }
         break;

@@ -223,7 +223,11 @@ private:
     bool detailDisplayed_=false;
     SnapshotData detailDisplaySnapshot_;
     bool detailDisplaySnapshotValid_=false;
-    bool endCycleReleasePending_=false;
+    uint64_t lastWindowActionSequence_=0;
+    SnapshotData keyActionSnapshot_;
+    bool keyActionSnapshotPending_=false;
+    bool explainKeyClosePending_=false;
+    std::string preferredElectronicDictionary_;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
     bool detailDisplayCurrentSpan_=false, detailCurrentSpanPending_=false;

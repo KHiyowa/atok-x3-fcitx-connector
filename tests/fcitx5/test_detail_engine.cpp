@@ -33,6 +33,8 @@ static void syntheticResources(Bytes &out,bool image,bool large=false)
     if(audioFixture&&!image) { put(out,3);put(out,17);put(out,17);asciiText(out,"");put(out,0); }
 }
 static bool hiddenEndFixture=false;
+static uint32_t windowActionSequence=0;
+static bool duplicateOpeningShowFixture=false;
 static bool hiddenSpanFixture=false;
 static int hiddenSpanFailure=0;
 static std::string hiddenIdentityMutation;
@@ -68,12 +70,15 @@ static void mutateHiddenIdentity(Bytes &state)
     else if(hiddenIdentityMutation=="preedit") { check(state.size()>37,"preedit bounds");state[37]='b'; }
     else if(hiddenIdentityMutation=="feedback") set(48,2);
 }
-static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
+static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0,uint32_t windowActionKind=0)
 {
     if(hiddenSpanFixture && shown) {
         // Native first-Space conversion: no lookup page has ever been sent.
         auto b=integers({1,0,0,0,0,0,0,1});
         asciiText(b,"a");put(b,1);put(b,1);
+        put(b,3);put(b,0);const unsigned actionCount=windowActionKind?
+            (duplicateOpeningShowFixture&&windowActionKind==1?2u:1u):0u;put(b,actionCount);
+        for(unsigned i=0;i<actionCount;++i) { put(b,0);put(b,++windowActionSequence);put(b,2);put(b,windowActionKind);put(b,1);asciiText(b,"electronic:1"); }
         return b;
     }
     auto b = integers({1, shown && !hiddenEndFixture ? 1u : 0u, shown ? 1u : 0u,
@@ -84,7 +89,11 @@ static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0)
     put(b, shown ? 1 : 0);
     if (shown) put(b, 0);
     if (shown) asciiText(b, "ordinary-short-comment");
-    if(shown && availabilityFlags && !hiddenEndFixture) { put(b,2); put(b,1); put(b,availabilityFlags); }
+    put(b,3);put(b,shown?1:0);
+    if(shown)put(b,shown && availabilityFlags && !hiddenEndFixture?availabilityFlags:0);
+    const unsigned actionCount=windowActionKind?
+        (duplicateOpeningShowFixture&&windowActionKind==1?2u:1u):0u;put(b,actionCount);
+    for(unsigned i=0;i<actionCount;++i) { put(b,0);put(b,++windowActionSequence);put(b,2);put(b,windowActionKind);put(b,1);asciiText(b,"electronic:1"); }
     return b;
 }
 static int helperCapture()
@@ -140,6 +149,7 @@ int main(int argc, char **argv)
 {
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
+    windowActionSequence=0;
     const bool explainFixture=mode=="--explain" || mode=="--explain-stale" || mode=="--explain-dictionaries";
     const bool explainUnsupported=mode=="--explain-unsupported";
     const bool explainStale=mode=="--explain-stale";
@@ -184,6 +194,7 @@ int main(int argc, char **argv)
     const bool navigationMode = navigationStale || mode=="--navigation" || mode=="--audio-navigation";
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
+    duplicateOpeningShowFixture=endImmediate;
     const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || mode=="--explain-dictionaries" || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
         std::string(argv[1])=="--end-hidden-dictionaries"));
     try {
@@ -197,6 +208,7 @@ int main(int argc, char **argv)
         Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
+            bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
             uint32_t disabledCachedFlags=3;
@@ -209,10 +221,12 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                uint32_t windowActionKind=0;
                 if(hiddenSpanFixture && shown)
                     check(type!=EnsureDetail && type!=GetDetail && type!=QueryDictionaries,
                         "page-less span must not manufacture a candidate ordinal");
                 if(type==22) {
+                    dictionariesLoaded=true;
                     check(hiddenSpanFixture && shown,"current-span request only after explicit hidden End");
                     check(q.size()==24 && u32(q.data()+20)==1,
                         "current-span request is schema only, no arbitrary AUX or search word");
@@ -312,9 +326,16 @@ int main(int argc, char **argv)
                 if (type == Key) {
                     ++inputCount;
                     auto code = u32(q.data()+20);
-                    if(hiddenEndFixture && shown)check(code!=0x23 && code!=0xff57,
-                        "hidden conversion End must use ensure, never also forward to LE");
-                    if((dictionaryMode||disabledMode) && (code==0x23 || code==0xff57)) {
+                    /* The synthetic LE owns the key meaning and emits the
+                     * corresponding window action in this KEY transaction.
+                     * End is only the fixture's chosen trigger; the FE must
+                     * forward it unchanged and react to the notification. */
+                    if(shown && (code==0xff57u || code==0x23u) && !dictionariesLoaded)
+                        windowActionKind=1;
+                    else if(shown && (code==0xff57u || code==0x23u) && dictionaryMode && dictionariesLoaded)
+                        windowActionKind=2;
+                    if((dictionaryMode && dictionariesLoaded && (code==0x23 || code==0xff57)) ||
+                       (disabledMode && (code==0x23 || code==0xff57))) {
                         char mark='E';
                         ssize_t written;
                         do { written=write(endWrite,&mark,1); } while(written<0 && errno==EINTR);
@@ -353,6 +374,7 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type == 19) {
+                    dictionariesLoaded=true;
                     if(audioFixture) {
                         syntheticAudio(fd,q,"electronic:0");
                     }
@@ -427,10 +449,13 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,ExplainReply,explanation));
                 }
                 if (type != Destroy && !(multisessionOnly && type==State)) {
-                    auto state=selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags);
+                    auto state=selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags,windowActionKind);
                     if(type==QueryExplain && explainStale && state.size()>37) state[37]='b';
                     if(type==State && detailCount && !hiddenIdentityMutation.empty()) mutateHiddenIdentity(state);
                     writeBytes(fd, response(q, Snapshot, state));
+                    if(type==Key && windowActionKind)
+                        writeBytes(fd,responseSession(q,Snapshot,99,
+                            selectedDetailState(shown,cachedAvailabilityFlags,3)));
                 }
                 if (multisessionAfter && type==State)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
@@ -504,6 +529,10 @@ int main(int argc, char **argv)
             bool disabledEndSent=false;
             bool disabledEndObserved=false;
             bool openingEndRepeated=false;
+            bool openingTabVerified=false;
+            bool activeCycleKeysSent=false;
+            unsigned activeCycleKeysDelivered=0;
+            uint64_t activeCycleReady=0;
             uint64_t hiddenDisplayReady=0;
             bool cursorRectMoved=false;
             bool cursorScaleChanged=false;
@@ -542,14 +571,11 @@ int main(int argc, char **argv)
                         engine.keyEvent(entry,key);check(key.accepted(),"release while detail pending");
                         injected=true;
                     }
-                    // Exercise the repeat while the delayed consult is pending,
-                    // not after DONE when End correctly means next tab.
+                    // The strict notification fixture covers duplicate show
+                    // events without injecting a second KEY that would change
+                    // the LE input generation and correctly stale the fetch.
                     if(endImmediate && injected && !openingEndRepeated &&
                        now-ready>(atokManual?1800000u:200000u)) {
-                        fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
-                        engine.keyEvent(entry,end);check(end.accepted(),"End during ensure consumed");
-                        fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,323);
-                        engine.keyEvent(entry,release);check(release.accepted(),"repeated opening End release consumed");
                         openingEndRepeated=true;
                     }
                     if (!engine.busy()) {
@@ -597,11 +623,9 @@ int main(int argc, char **argv)
                               if(atokManual && !injected)check(bytes.find("detail-only")==std::string::npos,"manual mode must not display automatically after selection delay");
                                if(endImmediate && !injected && now-ready>(atokManual?1700000u:100000u) &&
                                   (hiddenEndFixture || ic.inputPanel().candidateList())) {
-                                 check(bytes.find("detail-only")==std::string::npos,"End exercised before automatic display");
-                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
-                                 engine.keyEvent(entry,end);check(end.accepted(),"End requests initial detail immediately");
-                                 fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
-                                 engine.keyEvent(entry,release);check(release.accepted(),"initial End release consumed");
+                                  check(bytes.find("detail-only")==std::string::npos,"End exercised before automatic display");
+                                  fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                  engine.keyEvent(entry,end);check(end.accepted(),"ATOK notification requests initial detail immediately");
                                  injected=true;
                              }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
@@ -664,7 +688,7 @@ int main(int argc, char **argv)
                                            event->setTime(now+10000);event->setOneShot();return true;
                                        }
                                    } else {
-                                   check(bytes.find("\"action\":\"hide\"",body)==std::string::npos,
+                                   check(bytes.find("\"action\":\"hide\",\"scope\":\"detail\"",body)==std::string::npos,
                                        "unchanged hidden End detail must survive ordinary heartbeat snapshots");
                                   // Cover at least one complete two-second STATE interval after
                                   // opening, rather than committing before the first heartbeat.
@@ -713,7 +737,10 @@ int main(int argc, char **argv)
                                  if(disabledMode)check(disabledEndObserved,"disabled mode End pass-through exercised");
                                 if(endImmediate) {
                                     check(openingEndRepeated,"exercise End during delayed ensure");
-                                    check(bytes.find("\"action\":\"next\"")==std::string::npos,"opening End must not skip first tab");
+                                    if(!openingTabVerified) {
+                                        check(bytes.find("\"action\":\"next\"")==std::string::npos,"opening End must not skip first tab");
+                                        openingTabVerified=true;
+                                    }
                                 }
                                  check(ic.commits.empty() && (disabledMode ?
                                      ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
@@ -732,22 +759,27 @@ int main(int argc, char **argv)
                                      stage=3;ready=now;
                                      event->setTime(now+10000);event->setOneShot();return true;
                                   }
-                                  if(dictionaryMode) {
-                                      for(int cycle=0;cycle<3;++cycle) {
-                                          fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
-                                          engine.keyEvent(entry,end);check(end.accepted(),"active End cycles dictionary tab");
-                                          fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_End),true,322);
-                                          engine.keyEvent(entry,release);check(release.accepted(),"active End release consumed");
-                                      }
-                                        const auto &frames=readCapture();
-                                       for(int wait=0;wait<20 && frames.find("\"action\":\"next\"")==std::string::npos;++wait) {
-                                            usleep(5000);readCapture();
+                                   if(dictionaryMode) {
+                                       if(!activeCycleKeysSent) {
+                                           for(int cycle=0;cycle<3;++cycle) {
+                                               fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                                               engine.keyEvent(entry,end);check(end.accepted(),"active tab KEY reaches ATOK");
+                                           }
+                                           activeCycleKeysSent=true;activeCycleReady=now;
+                                           event->setTime(now+10000);event->setOneShot();return true;
                                        }
-                                        check(frames.find("\"action\":\"next\"")!=std::string::npos,
-                                          "active End sends next to displayed helper");
-                                       char unexpectedEnd;
-                                       check(read(endPipe[0],&unexpectedEnd,1)<0 && (errno==EAGAIN || errno==EWOULDBLOCK),
-                                           "active End is not sent to LE");
+                                       char deliveredKeys[8];
+                                       const auto delivered=read(endPipe[0],deliveredKeys,sizeof(deliveredKeys));
+                                       if(delivered>0)activeCycleKeysDelivered+=static_cast<unsigned>(delivered);
+                                       // Replies are serialized; observe all three accepted
+                                       // keys without assuming one event-loop turn drains them.
+                                       if(activeCycleKeysDelivered<3 && now-activeCycleReady<2500000u) {
+                                           event->setTime(now+10000);event->setOneShot();return true;
+                                       }
+                                       const auto &frames=readCapture();
+                                       check(frames.find("\"action\":\"next\"")!=std::string::npos,
+                                           "active user-key notifications advance the displayed helper");
+                                       check(activeCycleKeysDelivered==3,"each tab KEY reaches ATOK unchanged");
                                   }
                                   fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                                  engine.keyEvent(entry,enter); check(enter.accepted(),"input survives helper/unsupported worker");

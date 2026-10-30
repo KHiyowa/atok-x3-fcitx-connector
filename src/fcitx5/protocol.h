@@ -36,6 +36,8 @@ struct SnapshotData {
     // per-candidate homonym/detail ID present; bit1 = electronic dictionary
     // data available; other bits reserved zero.
     std::vector<uint32_t> detailFlags;
+    struct WindowAction { uint64_t sequence=0; uint32_t family=0,kind=0,origin=0; std::string selectedDictionaryId; };
+    std::vector<WindowAction> windowActions;
 };
 struct HomonymEntry { Text title, body; };
 struct DetailData { uint32_t kind=0, ordinal=0; Text title, dictionaryId, body; std::vector<HomonymEntry> homonyms; };

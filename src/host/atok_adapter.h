@@ -11,6 +11,12 @@ typedef uint32_t CARD32BIT;
  * Cached text is owned; emitted commit/key data is borrowed during callback.
  */
 typedef struct { UTFCHAR *data; size_t length; } atok_text;
+typedef struct {
+    uint64_t sequence;
+    uint32_t family, kind, origin;
+    atok_text selected_dictionary_id;
+} atok_window_action;
+#define ATOK_WINDOW_ACTION_MAX 32
 /* Connector safety bounds for the proofreading explanation cache. They are
  * local capacity limits, not product maxima. */
 #define ATOK_EXPLAIN_MAX 16
@@ -69,6 +75,11 @@ typedef struct {
     int caret;
     atok_output_fn output;
     void *user;
+    atok_window_action window_actions[ATOK_WINDOW_ACTION_MAX];
+    size_t window_action_count;
+    unsigned window_action_origin;
+    uint64_t window_action_sequence;
+    int window_action_overflow;
 } atok_adapter;
 typedef struct {
     int values[6];
@@ -89,6 +100,9 @@ void atok_adapter_clear_explain(atok_adapter *);
  * Operand must already be a valid in-process ABI object, NOT untrusted bytes.
  */
 int atok_adapter_instruction(atok_adapter *, unsigned opcode, const void *operand);
+void atok_adapter_window_actions_begin(atok_adapter *, unsigned origin);
+size_t atok_adapter_window_action_count(const atok_adapter *);
+const atok_window_action *atok_adapter_window_action_at(const atok_adapter *, size_t index);
 /* Visible same-word homonym explanation, otherwise the page's comment. */
 const atok_text *atok_adapter_comment(const atok_adapter *, int candidate_index);
 /* Whether the current page slot has a homonym/detail ID. The LE ID is opaque,

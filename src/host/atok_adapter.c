@@ -376,8 +376,19 @@ static int electronic_body(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
 }
 void atok_adapter_init(atok_adapter *a, atok_output_fn output, void *user)
 {
-    *a = (atok_adapter){.output = output, .user = user};
+    *a = (atok_adapter){.output = output, .user = user, .window_action_origin=3};
 }
+void atok_adapter_window_actions_begin(atok_adapter *a, unsigned origin)
+{
+    if (!a) return;
+    for (size_t i=0;i<a->window_action_count;++i) clear(&a->window_actions[i].selected_dictionary_id);
+    a->window_action_count=0; a->window_action_overflow=0;
+    a->window_action_origin=origin>=1 && origin<=3 ? origin : 3;
+}
+size_t atok_adapter_window_action_count(const atok_adapter *a)
+{ return a && !a->window_action_overflow ? a->window_action_count : 0; }
+const atok_window_action *atok_adapter_window_action_at(const atok_adapter *a,size_t index)
+{ return a && !a->window_action_overflow && index<a->window_action_count ? &a->window_actions[index] : NULL; }
 void atok_adapter_destroy(atok_adapter *a)
 {
     clear(&a->preedit);
@@ -387,6 +398,7 @@ void atok_adapter_destroy(atok_adapter *a)
     clear_homonyms(a);
     clear_availability(a);
     clear_electronic(a);
+    atok_adapter_window_actions_begin(a,3);
     for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
     *a = (atok_adapter){0};
 }
@@ -446,9 +458,58 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
 {
     if (!d || !d->aux_name) return -1;
     if (strcmp(d->aux_name, "jp.co.justsystem.atokx3.BasicAux")) return 0;
-    if (d->count_integer_values < 4 || !d->integer_values) return -1;
+    if (!d->integer_values || d->count_integer_values < 3) return -1;
     const int *v = d->integer_values;
     unsigned command = (unsigned)v[2];
+    if (d->count_integer_values < 4) {
+        if (command==0x8c100001u || command==0x8c100005u || command==0x8c100002u ||
+            command==0x88100001u || command==0x88100002u) {
+            for(size_t i=0;i<a->window_action_count;++i)clear(&a->window_actions[i].selected_dictionary_id);
+            a->window_action_count=0; a->window_action_overflow=1;
+            return 0; /* A recognizable truncated window control is optional. */
+        }
+        return -1;
+    }
+    if (command==0x8c100001u || command==0x8c100005u || command==0x8c100002u ||
+        command==0x88100001u || command==0x88100002u) {
+        unsigned family=(command&0xffff0000u)==0x88100000u?1u:2u;
+        unsigned kind=(command==0x8c100001u||command==0x88100001u)?1u:
+                      (command==0x8c100005u?2u:3u);
+        int valid=(v[0]==(int)d->count_integer_values && v[1]==(int)d->count_string_values &&
+            v[0]==4 && v[1]==0 && d->count_integer_values==4 && d->count_string_values==0 && v[3]==0);
+        if (!valid) {
+            for(size_t j=0;j<a->window_action_count;++j)clear(&a->window_actions[j].selected_dictionary_id);
+            a->window_action_count=0; a->window_action_overflow=1;
+            return 0; /* Optional malformed controls are always nonfatal. */
+        } else if (a->window_action_count>=ATOK_WINDOW_ACTION_MAX) {
+            a->window_action_overflow=1;
+            for(size_t i=0;i<a->window_action_count;++i)clear(&a->window_actions[i].selected_dictionary_id);
+            a->window_action_count=0;
+        } else if(valid) {
+        uint64_t seq=++a->window_action_sequence; if(!seq)seq=++a->window_action_sequence;
+        atok_window_action action={seq,family,kind,a->window_action_origin,{0}};
+        /* Capture the path at the notification boundary. LE metadata can be
+         * replaced by an internal dictionary scan before the FE consumes the
+         * batch, so retaining only electronic_selected would race. The path
+         * remains process-local and is translated by the worker to a stable ID. */
+        if(family==2 && kind==1 && a->electronic_selected>=0 &&
+           a->electronic_selected<a->electronic_count && a->electronic_paths[a->electronic_selected].length) {
+            const atok_text *path=&a->electronic_paths[a->electronic_selected];
+            action.selected_dictionary_id.data=calloc(path->length+1,sizeof(UTFCHAR));
+            if(!action.selected_dictionary_id.data) {
+                for(size_t j=0;j<a->window_action_count;++j)clear(&a->window_actions[j].selected_dictionary_id);
+                a->window_action_overflow=1; a->window_action_count=0; return 1;
+            }
+            memcpy(action.selected_dictionary_id.data,path->data,path->length*sizeof(UTFCHAR));
+            action.selected_dictionary_id.length=path->length;
+        }
+        a->window_actions[a->window_action_count++]=action;
+        }
+        /* Electronic control notifications are new; legacy hide already
+         * clears its body/metadata below, while homonym commands must fall
+         * through to retain their existing cache and visibility semantics. */
+        if(family==2 && command!=0x8c100002u) return 1;
+    }
     if (command>=0x88100001u && command<=0x88100003u) {
         if (v[0]!=d->count_integer_values || v[1]!=d->count_string_values) return -1;
         if (command==0x88100003u) return homonyms(a,d);
