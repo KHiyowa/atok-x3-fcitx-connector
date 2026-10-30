@@ -1,5 +1,25 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-10-31 ビューアサイズ変更・候補番号ドット
+
+- 利用者は候補番号の空白を実GUIで確認し、純正のような `1. ` 表示を依頼。重点テスト2/2 PASS（`/tmp/opencode/atok-candidate-spacing-fix-20261031-01/dot-green.log`）、commit `c4b440e`。
+- 利用者の希望により統合ビューア初期サイズを280×420から400×440に変更、最小180×220は維持。Qtの初期・再表示・長文・多数タブ検査を更新し、親独立Docker Qt有効Debug全CTest **213/213 PASS**（`/tmp/opencode/atok-window-size-20261031-01/final-ctest.log`）。担当環境のviewer安全検査失敗は独立再実行では発生せず。`18de27a`を番号ドットの後にcommitし、利用者から「確認できた」と報告。具体的な入力経路は未報告。
+
+## 2026-10-31 純正同音語用例窓のサイズ
+
+- 利用者依頼により管理外 `investigation/atok-native-homonym-window-size-20261031-01/FINDINGS.md` で純正BasicAuxを調査。静的解析上、同音語kind 0の初期client幅は400px、初期／fallback高さ440px、最小200×100px。高さは実行時に調整され画面高の2/3が上限。本文viewportの固定ピクセル値は確認されていない。
+- 古い同梱help画像では窓外形400×266、本文viewport約372×238だが、版・環境不明で現行GUI実測ではない。現行Linux GUIは隔離実測未実施（既存専用イメージ不在）。connectorの560→280×420は独自UI設定で純正値ではない。kind 0でボタン行を隠すとの過去推定は誤りで、該当条件は解説kind 1。
+
+## 2026-10-31 候補番号と候補の間隔
+
+- 利用者から番号と候補の間隔を広げたいとの依頼。管理外 `investigation/atok-candidate-spacing-20261031-01/FINDINGS.md` の調査に基づき、通常候補の表示用custom labelの末尾へ半角空白を1つ追加。基のlabel、候補text・comment・ordinalおよび予測候補は変更しない。合成テストで表示labelと候補文字列の分離を確認、既存クリック・候補ページ回帰を維持。
+- 親独立Docker Debug／ASan・UBSan全CTestは各 **198/198 PASS**（`/tmp/opencode/atok-remaining-fix-20261031-01/{spacing-debug.log,spacing-sanitize.log}`）。空白は `ffcc517` にcommit後、利用者が実GUIで確認。ドット追加 `c4b440e` もその後「確認できた」と報告。具体的なUI・入力経路は未報告。
+
+## 2026-10-31 Escの標準動作
+
+- 利用者から変換中Escで未確定文字列全体が消えるとの質問。管理外 `investigation/atok-escape-semantics-20261031-01/FINDINGS.md` の隔離factory fresh store実LE対照では、入力中・変換中・候補表示中いずれもEscで未確定全体が空になりCOMMITなし。生LE callbackもpreeditを空にする。純正Linux標準キー表はEscを全文字削除、Backspaceを変換取消、Insertを全変換取消と記載し、実LEで後二者は読みへ戻った。既に確定した文節は残る。
+- addonはEscをKEYとして配送し、独自の取消処理はしない。Windows側の利用者設定、LinuxのMS-IMEスタイルやキー再割当、実GUI入力経路は未確認。調査のみで実装・利用者設定は変更していない。
+
 ## 2026-10-31 残りキー配送の修正と検証
 
 - 利用者が↑のATOK透過と、Insert／KP_Insert／KP_Enter、F2〜F5／F11、Ctrl+F11／F12の追加を選択。テンキー数字・無修飾F1／F12・未確認修飾は対象外。配送値とfactory fresh storeの実LE対照は管理外 `investigation/atok-remaining-key-semantics-20261030-01/FINDINGS.md`。↑は標準設定の観測範囲で従来LOOKUPとKEYが一致したが、再割当は未検証。

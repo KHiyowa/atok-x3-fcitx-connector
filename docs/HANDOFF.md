@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-31 ビューア初期サイズ変更
+
+- 利用者の希望で統合ビューアの初期サイズを280×420から400×440に変更。最小180×220は維持。親独立Docker Qt有効Debug全CTest **213/213 PASS**（`/tmp/opencode/atok-window-size-20261031-01/final-ctest.log`）。commit `18de27a`導入後、利用者が「確認できた」と報告。詳細な入力経路は未報告。
+- 利用者は候補番号の半角スペースを実GUIで確認済み。追加依頼により番号を `1. ` 形式にし、重点テスト2/2成功、commit `c4b440e`。
+
+## 2026-10-31 純正同音語用例窓のサイズ調査
+
+- 管理外 `investigation/atok-native-homonym-window-size-20261031-01/FINDINGS.md`。純正kind 0の静的解析では初期client幅400px・初期／fallback高さ440px・最小200×100px、高さは本文等に応じて可変で画面高の2/3が上限。本文viewportの固定サイズは未確定。古い同梱help画像の外形400×266・本文372×238は環境／版不明の参考値で、現行Linux版の実測ではない。純正GUIの隔離実測は環境不足で未実施。connectorの280×420は独自設定。
+
+## 2026-10-31 候補番号の間隔（実GUI未確認）
+
+- 通常候補の表示用番号ラベル末尾に半角空白1つを追加。候補文字列・コメント・選択番号を変更せず、予測候補のラベルは変更しない。Fcitx classicui等では描画上の間隔になるが、Plasma kimpanelや利用者の実GUIでの見え方は未確認。調査 `investigation/atok-candidate-spacing-20261031-01/FINDINGS.md`。
+- RED `/tmp/opencode/atok-candidate-spacing-fix-20261031-01/red.log`、親独立Docker Debug／ASan・UBSan各 **198/198 PASS**（`/tmp/opencode/atok-remaining-fix-20261031-01/{spacing-debug.log,spacing-sanitize.log}`）。半角空白は利用者が実GUIで確認、`ffcc517`にcommit済み。その後 `c4b440e` でドットを追加し利用者が「確認できた」と報告。
+
+## 2026-10-31 Escの標準動作調査
+
+- 利用者の変換中Escで全文字が消えるとの質問について、管理外 `investigation/atok-escape-semantics-20261031-01/FINDINGS.md`。Linux X3標準スタイルの隔離実LEではEscは全文字削除、Backspaceは変換取消、Insertは全変換取消で読みへ戻る。純正helpとも一致。利用者の設定・実GUI・MS-IMEスタイルへの切替結果は未確認。実装や設定の変更なし。
+
 ## 2026-10-31 残りキーのATOK配送（実GUI未確認）
 
 - 利用者の承認により、候補一覧表示中の↑をLOOKUP 5ではなくATOKへKEY配送。無修飾Insert／KP_Insert・KP_Enter・F2〜F5・F11とCtrl+F11／F12を追加。CapsLock／NumLock／Repeatは許容し、他の未確認修飾は対象外。テンキー数字、無修飾F1／F12は変更しない。
