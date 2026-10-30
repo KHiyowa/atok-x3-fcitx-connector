@@ -1666,6 +1666,14 @@ void candidateTest() {
                         list=ic.inputPanel().candidateList();
                         check(list && list->size()==9 && list->cursorIndex()==1 && list->label(0).toString()=="1",
                               "candidate rendering / label / cursor");
+                        for (int i=0;i<list->size();++i) {
+                            check(list->candidate(i).hasCustomLabel() &&
+                                  list->candidate(i).customLabel().toString()==std::to_string(i+1)+" ",
+                                  "candidate display label includes separation");
+                        }
+                        check(list->candidate(0).text().toString()=="a" &&
+                              list->candidate(0).textWithComment().toString()=="a note😀",
+                              "candidate text and comment stay unchanged by label spacing");
                         check(list->candidate(0).comment().toString()=="note😀","candidate comment Unicode rendering");
                         check(list->candidate(1).text().toString()=="b" &&
                               list->candidate(1).comment().toString()=="note😀 ▶＞",

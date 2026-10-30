@@ -340,10 +340,12 @@ bool parseDetailSettingsReply(const Bytes &b,int &mode) {
 using LookupCallback = std::function<void(uint32_t, uint32_t)>;
 class LookupWord : public fcitx::CandidateWord {
 public:
-    LookupWord(const std::string &text, const std::string &comment, uint32_t ordinal, LookupCallback callback,
+    LookupWord(const std::string &text, const std::string &comment, const std::string &customLabel,
+               uint32_t ordinal, LookupCallback callback,
                fcitx::TrackableObjectReference<fcitx::InputContext> context)
         : CandidateWord(fcitx::Text(text)), ordinal_(ordinal), callback_(std::move(callback)), context_(context) {
         if (!comment.empty()) setComment(fcitx::Text(comment));
+        if (!customLabel.empty()) setCustomLabel(fcitx::Text(customLabel));
     }
     void select(fcitx::InputContext *ic) const override {
         if (ic && context_.get()==ic) callback_(1, ordinal_);
@@ -374,7 +376,8 @@ public:
                 if (showHomonym) comment += "▶";
                 if (showDictionary) comment += "＞";
             }
-            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,
+            const std::string customLabel = prediction ? std::string{} : std::to_string(i+1) + " ";
+            words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,customLabel,
                 state.pageStart+i+1, callback_, context));
         }
     }
