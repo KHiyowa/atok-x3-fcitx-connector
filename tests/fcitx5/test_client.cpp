@@ -2069,15 +2069,12 @@ void realTest(const char *socket) {
                          }
                      }
                      std::cout << "REAL nonempty candidate comments=" << comments << '\n';
-                     candidateCursor=list->cursorIndex(); key(FcitxKey_Down); stage=70;
-                 } else if (stage==70) {
-                     auto list=ic->inputPanel().candidateList();
-                     check(list && list->cursorIndex()!=candidateCursor,"Down must move the LE candidate cursor");
-                     key(FcitxKey_Up); stage=71;
+                     candidateCursor=list->cursorIndex(); key(FcitxKey_Up); stage=71;
                  } else if (stage==71) {
                      auto list=ic->inputPanel().candidateList();
-                     check(list && list->cursorIndex()==candidateCursor,"Up must restore the LE candidate cursor");
-                     std::cout << "PASS real Down / Up candidate cursor and PageDown / PageUp mapping\n";
+                     check(list && list->cursorIndex()!=candidateCursor,
+                           "Up must move the LE candidate cursor from the current selection");
+                     std::cout << "PASS real Up candidate navigation and PageDown / PageUp mapping; Down is ATOK input\n";
                      key(FcitxKey_Page_Down); stage=8;
                  } else if (stage==8) {
                      auto list=ic->inputPanel().candidateList();

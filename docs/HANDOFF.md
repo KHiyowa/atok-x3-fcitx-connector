@@ -1,7 +1,17 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-10-30 変換中の下キー部分確定（実GUI未確認）
+
+- **部分確定修正**: 利用者の承認を受け、候補一覧の有無にかかわらず無修飾↓をATOKへKEYとして渡す。↑・PageUp／PageDown・候補クリックは従来経路を維持し、Shift+↓もKEY配送を維持。親の合成fixtureは候補表示中／非表示の↓と表示中Shift+↓の配送を確認。親独立Docker Debug／ASan・UBSanは各 **197/197 PASS**（`/tmp/opencode/atok-down-fix-20261030-01/{parent-debug-02.log,parent-sanitize-02.log}`）。実GUIは未確認。利用者の指示で本変更をcommitする。push・導入は未実施。以下の「実装なし」は調査時点の履歴。
+- 利用者より↓／Shift+↓が候補操作に取られLEへ届かない疑い。管理外 `investigation/atok-down-key-routing-20261030-01/FINDINGS.md` の限定調査では、候補一覧表示中の無修飾↓はaddonがLOOKUP 4へ変換するためKEYは届かない。Shift+↓は合成FEでKEY配送、隔離実LEでは1音確定。純正help上は↓が部分確定、Shift+↓が1音確定で別機能。実GUIの入力経路／スタイル／設定とShift+↓の結果は未確認。修正は行っていない。
+- 利用者から実環境のShift+↓は1音確定し、↓／Shift+↓の割当は標準のままと補足あり。前項のShift+↓実GUI未確認は訂正。アプリ・入力経路は未報告。
+- 追加実GUI確認で、候補一覧表示中は↓で部分確定しない一方、一覧なしでは部分確定し、Shift+↓は一覧の有無にかかわらず効くと報告。addonの表示中↓→LOOKUP変換と整合。修正は未着手。
+- 利用者は続けて「たいしょう」Space1回・候補窓なしの同音語用例取得が通知方式で可能か調査依頼。disassembler `ses_e749c710bffexoBLdqUul4Acx2` が別途調査中。通知の存在だけを本文取得可能性の証拠としない。
+- **調査結果**: `investigation/atok-taishou-hidden-homonym-20261030-01/FINDINGS.md`。工場fresh storeの「たいしょう」→Space1回では候補総数・ordinal・page_countが0。Endで電子辞典SHOWは発生するが同音語SHOW／本文通知は観測されず、既存GET_DETAILは空、ENSUREはE_STATE。Space2回で候補一覧を開くと同音語本文を取得できた。今回の条件では通知方式だけで同音語本文を取得できない。純正表示設定など別条件や非公開経路は未検証で、全経路の不存在と断定しない。ordinal捏造・安全検査撤去はしない。実装なし。
+
 ## 2026-10-30 新候補での自動辞典表示予約
 
+- **利用者確認**: commit `7c4fef4`の修正について、2候補目で同音語用例ウィンドウが表示されない問題の解消報告を受領。実行アプリ・native Wayland／XWaylandの別・明示クローズの確認結果は未報告で、他の条件へ拡張しない。
 - 利用者報告: 広辞苑ありで「きょうと」を入力し素早くSpaceを2回、候補一覧の「教徒」で待ち続けても初回は辞典が出ない。別候補へ進んで戻すと表示され、辞典マークは出る。HEAD `ee61948`で調査開始。
 - 隔離実LEの同じ候補遷移では、新候補のsnapshotとHIDEが同じKEY応答に含まれる。従来FEはHIDE時にsnapshotを破棄し、その後の自動表示予約まで失っていた。修正では新候補の認証snapshotを保持して予約を継続し、同一候補の明示HIDEは従来どおり閉じたままにする。利用者環境での実原因・修正効果は実GUI未確認。空の辞典結果に対する無条件retryは追加していない。
 - 新規FE 3件は、新候補とHIDEの同時到着、自動表示済みの同一候補HIDE、表示待ち中の同一候補HIDEを検査。親独立Docker Debug **196/196 PASS**、ASan/UBSan **196/196 PASS**、Qt関連 **11/11 PASS**。ログ `/tmp/opencode/atok-auto-hide-20261030-01/{red-02.log,parent-debug.log,parent-sanitize.log,parent-viewer.log}`。調査は管理外 `investigation/atok-detail-hide-reservation-20261030-02/FINDINGS.md`。

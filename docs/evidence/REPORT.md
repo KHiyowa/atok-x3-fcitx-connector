@@ -7665,3 +7665,20 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 親がautomatic設定・新visible候補と同時HIDEのsynthetic FE fixtureを追加し、`/tmp/opencode/atok-auto-hide-20261030-01/red-02.log`で8秒以内にdisplayが出ずREDを確認。最初の`red.log`はhelper配置scratchの権限不備による無効な試行として保持。coderへ同一候補での明示closeや世代検査を維持した修正を依頼。空q19を無条件再試行する仕様は追加しない。
 - coderは新候補のHIDE後に認証済みsnapshotを維持する修正を実施し、Debug **194/194 PASS**（`/tmp/opencode/atok-auto-hide-20261030-01/green-debug-final2.log`）。新fixtureは8秒の観察を維持し、mockが5秒で先に終了していた緊急alarmのみ12秒へ修正。自動設定下の同一候補HIDEで再表示しないことを追加検証中。親独立回帰・実GUI受入は未完了。
 - coderは自動表示済み／待機中それぞれで同一候補のHIDE後に2.2秒以上再表示しないfixtureを追加（`identity-close.log`対象6件成功）。親独立Docker回帰はDebug **196/196 PASS**（`parent-debug.log`）、ASan/UBSan **196/196 PASS**（`parent-sanitize.log`）、Qt関連 **11/11 PASS**（`parent-viewer.log`）。ログは `/tmp/opencode/atok-auto-hide-20261030-01/`。実GUIで今回の症状が解消したか、再割当クローズを含む操作の実機結果は未確認。commit・実機導入は行っていない。
+- **利用者による実GUI確認**: commit `7c4fef4`について、「2候補目で同音語用例ウィンドウ表示されない問題の解消確認」と報告を受領。アプリ、native Wayland／XWaylandの別、明示クローズ時の確認結果は未報告。報告された条件を超える受入成功とは扱わない。
+
+### 2026-10-30 変換中の下キー経路（調査のみ）
+
+- 利用者は変換中の↓／Shift+↓が候補操作に取られLEへ届かない可能性を報告。管理外 `investigation/atok-down-key-routing-20261030-01/FINDINGS.md` の既存経路調査・合成FE fixture・隔離fresh store実LE対照では、**候補一覧表示中の修飾なし↓はaddonがLOOKUP 4へ変換しKEYとして送らない**。原因をFcitx coreによる横取りと断定しない。非表示時の↓とShift+↓は合成FEでKEYとして配送された。
+- 純正helpでは↓／Ctrl+Nが部分確定、Shift+↓が1音確定。隔離LEで非表示・表示候補の両状態においてKEY ↓の部分確定とShift+↓の1音確定を観測。LOOKUP 4/5では候補移動となりCOMMITはなかった。実GUIの利用者環境でShift+↓がどう扱われたか、native Wayland／XWayland・スタイル・実キー割当は未確認。busy中の無反応や再割当の挙動も仮説／未検証。設定変更・実装は行っていない。
+- 利用者から、実環境のShift+↓は1音確定すること、↓／Shift+↓のキー割当は標準のままであることを確認。前段のShift+↓実GUI未確認を訂正する。アプリ・入力経路は未報告。
+- 利用者の追加確認: 候補一覧が表示されているときは↓で部分確定せず、Shift+↓は一覧の表示／非表示の両方で効く。候補一覧のない状態では↓の部分確定も効いている。観測はaddonの候補表示中だけ無修飾↓をLOOKUPへ変換する経路と整合するが、実環境の対象アプリ・入力経路は未報告。
+- 利用者が↓の部分確定修正を承認。親が候補一覧表示中の↓／Shift+↓、非表示時の↓をKEYとして配送するsynthetic FE fixture `tests/fcitx5/test_down_routing.cpp` を追加。現HEADは表示中↓をLOOKUPにするため、`/tmp/opencode/atok-down-fix-20261030-01/red.log` で期待したREDを確認。↑・ページ操作・候補クリックやShift+↓は維持する方針でcoderへ委譲。現段階で実装修正・実GUI確認は未完了。
+- coderが無修飾↓だけのKEY透過を実装。初回の新fixtureは途中のSTATEや解説照会を想定しておらず、修正後も偽失敗したため、親がそれらに正規の応答を返すようfixtureを修正（↓のKEY配送・修飾の検査は維持）。`/tmp/opencode/atok-down-fix-20261030-01/green-03.log` で新fixture成功。coderの初回全回帰はdetail helper安全検査で多数失敗し、scratch権限の影響が疑われるため安全検査を緩めず再実行を依頼。最終全回帰・実GUIは未完了。
+- coderがscratchをmode 700にして再実行し、Debug **197/197 PASS**（`/tmp/opencode/atok-down-key-coder-20261030-01/debug-ctest-02.log`）。旧real LE用試験の「↓は候補移動」を除き、↑の候補移動およびページ移動・候補クリックの検査は保持。real LE用の↑検査は今回のCTestで実行されていない。親独立全Debug／ASan/UBSanを再実行中。実GUI・再割当は未確認。
+- 親独立Docker Debug／ASan・UBSan全回帰とも **197/197 PASS**（`/tmp/opencode/atok-down-fix-20261030-01/{parent-debug-02.log,parent-sanitize-02.log}`）。初回はtmpfs容量不足でASanビルドが停止し、Debugログも途中で切れたため、過去の不要な自分の一時buildだけを削除して再実行した。証跡ログは保持。隔離実LEでのKEY機能調査は修正前workerの直接観測であり、修正後addonを経由した実GUI成功とはしない。commit・実機導入は未実施。
+
+### 2026-10-30 「たいしょう」候補窓なし同音語用例（調査のみ）
+
+- 通知方式ならSpace1回・候補窓なしで取得できないかとの利用者質問に対し、管理外 `investigation/atok-taishou-hidden-homonym-20261030-01/FINDINGS.md` で現worker `81f2c08e…` と隔離fresh store実LEを対照。Space1回のsnapshotはtotal／ordinal／page_countが0、Endは電子辞典familyのSHOWを出したが同音語SHOW／本文は観測されず、GET_DETAILは空、ENSUREはE_STATE。自動待機相当のSTATEも通知なし。
+- positive controlではSpace2回で候補一覧を開くと同音語SHOWと本文を取得。今回の工場store条件では通知方式単独でpage0の同音語本文を得る口は確認できなかった。通知schema3は操作情報であり本文を運ばない。純正表示設定・非公開経路など未検証のため全経路の不存在とは断定しない。ordinal捏造・安全検査撤去・設定変更はしていない。先に内部span照会を行ったrunでは後続EndがSHOWでなくPAGEとなる副作用も観測した。

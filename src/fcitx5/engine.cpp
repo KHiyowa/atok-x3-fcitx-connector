@@ -2093,14 +2093,14 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         if (predictionInputGeneration_!=dictionaryAvailabilityInputGeneration_)
             predictionLookupPending_=true;
     }
+    if (!event.isRelease() && candidatesVisible_ && raw.sym()==FcitxKey_Up &&
+        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat))) {
+        lookup(candidateGeneration_,5,0);
+        event.filterAndAccept(); return;
+    }
     if (!event.isRelease() && candidatesVisible_ &&
         !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat)) &&
-        (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down ||
-         raw.sym()==FcitxKey_Up || raw.sym()==FcitxKey_Down)) {
-        if (raw.sym()==FcitxKey_Up || raw.sym()==FcitxKey_Down) {
-            lookup(candidateGeneration_,raw.sym()==FcitxKey_Down ? 4 : 5,0);
-            event.filterAndAccept(); return;
-        }
+        (raw.sym()==FcitxKey_Page_Up || raw.sym()==FcitxKey_Page_Down)) {
         auto list=event.inputContext()->inputPanel().candidateList();
         if (list && list->toPageable()) {
             if (raw.sym()==FcitxKey_Page_Up) list->toPageable()->prev();
