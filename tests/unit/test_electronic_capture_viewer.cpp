@@ -37,7 +37,7 @@ int main(int argc,char **argv)
             }
             assert(station&&kanji);
             tabs->setCurrentIndex(0);
-            assert(viewer.width()==280&&viewer.height()==420);
+            assert(viewer.width()==400&&viewer.height()==440);
         } else if(action=="next") {
             ++cycles;
         } else if(action=="hide") {

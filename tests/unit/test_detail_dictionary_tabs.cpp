@@ -34,7 +34,7 @@ int main(int argc,char **argv)
     assert(titleLabels.size()==2);
     assert(titleLabels[1]->text()==entries[10].toObject()["name"].toString());
     assert(tabs->focusPolicy()==Qt::NoFocus && !tabs->usesScrollButtons());
-    assert(viewer.width()==280 && viewer.height()==420);
+    assert(viewer.width()==400 && viewer.height()==440);
     for(int width:{280,180}) {
         viewer.resize(width,420);
         app.processEvents();
@@ -239,7 +239,7 @@ int main(int argc,char **argv)
     assert(internal.message(navigationResult));
     assert(internalBrowser->toPlainText().contains(QStringLiteral("Resolved variant")));
     assert(internal.windowTitle()==QStringLiteral("Resolved dictionary"));
-    assert(internal.width()==280&&internal.height()==420&&!internalBrowser->hasFocus());
+    assert(internal.width()==400&&internal.height()==440&&!internalBrowser->hasFocus());
     assert(QMetaObject::invokeMethod(internalBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,internalHandle)));
     assert(navigations.size()==1); // old record's handle cannot trigger a new traversal
     internalCursor=internalBrowser->document()->find(QStringLiteral("Next reference"));

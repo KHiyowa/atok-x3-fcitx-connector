@@ -533,7 +533,7 @@ public:
         if (!externalOpener_) externalOpener_=[](const QUrl &url) { return QDesktopServices::openUrl(url); };
         traceEnabled_=atok::diagnosticTraceFlags(std::getenv("ATOK_FCITX_TRACE_DETAIL"),nullptr).detail;
         setWindowTitle(QStringLiteral("ATOK 同音語用例"));
-        resize(280,420);
+        resize(400,440);
         setMinimumSize(180,220);
         setWindowFlag(Qt::Tool,true);
         setWindowFlag(Qt::WindowDoesNotAcceptFocus,true);
