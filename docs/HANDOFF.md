@@ -1,5 +1,10 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-01 解説と用例・辞典の通知別切替（実GUI未確認）
+
+- 利用者の希望により単一ビューアを維持し、ATOK通知を基準に解説と用例・辞典のタブを選択。辞典のPAGEは用例・辞典だけを巡回し、解説を含めない。キー名を固定判定せず、通知がなければ切り替えない。既に同音語がliveのときHome後のEndに再表示通知がない場合は用例へ戻らない制約を利用者に説明済み。`investigation/atok-unified-detail-switch-20261031-01/FINDINGS.md`。
+- 親独立Docker Qt有効Debug **218/218 PASS**、ASan/UBSan **202/202 PASS**（`/tmp/opencode/atok-detail-separate-20261031-01/{final2-ctest.log,sanitize-ctest.log}`）。途中の辞典検索オフ時に選択要求へ不要なIDを含める問題を修正後に再検証。addonとviewerの同時更新が必要。PageDown等でATOKが解説通知を再送すると解説が選択され得る。実GUI・再割当は未確認。利用者の指示でcommitする。push・導入は未実施。
+
 ## 2026-10-31 ビューア初期サイズ変更
 
 - 利用者の希望で統合ビューアの初期サイズを280×420から400×440に変更。最小180×220は維持。親独立Docker Qt有効Debug全CTest **213/213 PASS**（`/tmp/opencode/atok-window-size-20261031-01/final-ctest.log`）。commit `18de27a`導入後、利用者が「確認できた」と報告。詳細な入力経路は未報告。

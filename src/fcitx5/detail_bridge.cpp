@@ -826,6 +826,30 @@ struct DetailBridge::Impl {
             ",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":"+id+(currentSpan?",\"targetKind\":\"span\"":"")+"}}");
         if (!framed.empty()) send(std::move(framed));
     }
+    void selectExplain(uint32_t session,uint64_t cg,uint64_t gen) {
+        auto framed=frame("{\"version\":1,\"action\":\"select\",\"scope\":\"explain\",\"identity\":{\"session\":"+std::to_string(session)+
+            ",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+std::to_string(gen)+
+            ",\"ordinal\":0,\"dictionaryId\":\"explain\",\"targetKind\":\"explain\"}}");
+        if (!framed.empty()) send(std::move(framed));
+    }
+    void selectDetail(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,
+                      const std::string &dictionaryId,bool currentSpan,uint32_t family,
+                      const std::string &targetDictionaryId) {
+        auto id=jsonString(dictionaryId); if(id.empty()) return;
+        std::string json="{\"version\":1,\"action\":\"select\",\"scope\":\"detail\",\"identity\":{\"session\":"+
+            std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
+            ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
+            ",\"dictionaryId\":"+id+(currentSpan?",\"targetKind\":\"span\"":"")+"}";
+        if(family>=1 && family<=2) json+=",\"family\":"+std::to_string(family);
+        if(!targetDictionaryId.empty()) {
+            auto target=jsonString(targetDictionaryId);
+            if(target.empty()) return;
+            json+=",\"targetDictionaryId\":"+target;
+        }
+        json+="}";
+        auto framed=frame(json);
+        if (!framed.empty()) send(std::move(framed));
+    }
     void explainDisplay(uint32_t session,uint64_t cg,uint64_t gen,const std::string &heading,
                         const std::vector<ExplainLine> &lines) {
         if(fd<0) return;
@@ -895,5 +919,7 @@ void DetailBridge::explainDisplay(uint32_t s,uint64_t c,uint64_t g,const std::st
 void DetailBridge::explainHide(uint32_t s,uint64_t c,uint64_t g) { impl_->explainHide(s,c,g); }
 void DetailBridge::stopAudio(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &id,bool span) { impl_->stopAudio(s,c,g,o,id,span); }
 void DetailBridge::next(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d,bool span) { impl_->next(s,c,g,o,d,span); }
+void DetailBridge::selectExplain(uint32_t s,uint64_t c,uint64_t g) { impl_->selectExplain(s,c,g); }
+void DetailBridge::selectDetail(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &d,bool span,uint32_t family,const std::string &target) { impl_->selectDetail(s,c,g,o,d,span,family,target); }
 void DetailBridge::disable() { impl_->disable("requested"); }
 }

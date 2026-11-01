@@ -1,5 +1,10 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-01 解説と用例・辞典の通知別切替
+
+- 純正実ATOKの隔離調査 `investigation/atok-unified-detail-switch-20261031-01/FINDINGS.md` では同音語live中に解説を挟んだ後のEndに同音語SHOW/PAGEが出ない例があり、キーを推測せず通知に従う場合は用例へ戻らない。利用者の承認で単一viewerのまま通知によるscope選択とdetail内PAGE巡回を実装。再割当や実GUIは未確認。PageDown等による解説通知再送でも選択され得る。
+- 親独立Qt有効Debug全CTest **218/218 PASS**、ASan/UBSan **202/202 PASS**（`/tmp/opencode/atok-detail-separate-20261031-01/{final2-ctest.log,sanitize-ctest.log}`）。初回全回帰では辞典検索オフ時に選択要求へ不要な辞典IDを送る問題を検出し修正。addon／viewer同時更新が必要。実機受入・commit・導入は未実施。
+
 ## 2026-10-31 ビューアサイズ変更・候補番号ドット
 
 - 利用者は候補番号の空白を実GUIで確認し、純正のような `1. ` 表示を依頼。重点テスト2/2 PASS（`/tmp/opencode/atok-candidate-spacing-fix-20261031-01/dot-green.log`）、commit `c4b440e`。

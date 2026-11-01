@@ -56,13 +56,18 @@ void test(const std::string &mode,const char *self) {
     const bool disabled=mode=="disabled";
     const bool badDone=mode=="failed-done";
     const bool shared=mode=="shared-explain";
+    const bool reselectShow=mode=="reselect-show";
+    const bool silentEnd=mode=="silent-end";
+    const bool internalShow=mode=="internal-show";
+    const bool staleShow=mode=="stale-show";
+    const bool selectionMode=reselectShow||silentEnd||internalShow||staleShow;
     const bool autoHide=mode=="auto-hide-new-candidate";
     const bool autoCloseDisplayed=mode=="auto-close-same-displayed";
     const bool autoClosePending=mode=="auto-close-same-pending";
     const bool autoClose=autoCloseDisplayed||autoClosePending;
     const bool autoDelay=autoHide||autoClose;
     const bool openOnly=mode=="open-end" || mode=="open-shift-end" || mode=="open-letter" || mode=="open-ctrl-end";
-    check(noAction||internalOnly||stale||duplicate||unsupported||closeTest||disabled||badDone||openOnly||shared||autoHide||autoClose||mode=="cycle",
+    check(noAction||internalOnly||stale||duplicate||unsupported||closeTest||disabled||badDone||openOnly||shared||selectionMode||autoHide||autoClose||mode=="cycle",
           "unknown window action scenario");
     int ready[2]={-1,-1},resume[2]={-1,-1};
     if (stale) check(pipe2(ready,O_CLOEXEC|O_NONBLOCK)==0 && pipe2(resume,O_CLOEXEC)==0,"stale action handshake");
@@ -105,7 +110,13 @@ void test(const std::string &mode,const char *self) {
                           "display key must reach ATOK unchanged, not be intercepted as fixed End");
                     if(autoHide) actions={{1,3,1,""}};
                     else if (!autoClose && !noAction && !unsupported) actions={{1,1,internalOnly?2u:1u,"electronic:1"}};
-                } else if (keyCount==3) actions={{5,(closeTest||autoClose)?3u:2u,1,""}};
+                } else if (keyCount==3) {
+                    if(reselectShow) actions={{5,1,1,"electronic:1"}};
+                    else if(silentEnd) actions={};
+                    else if(internalShow) actions={{5,1,2,"electronic:1"}};
+                    else if(staleShow) actions={{1,1,1,"electronic:1"}};
+                    else actions={{5,(closeTest||autoClose)?3u:2u,1,""}};
+                }
                 if (stale && keyCount==2) {
                     char c='x'; check(write(ready[1],&c,1)==1,"notify pending user action");
                     check(read(resume[0],&c,1)==1,"release action after focus cancellation");
@@ -167,7 +178,7 @@ void test(const std::string &mode,const char *self) {
         auto key=[&](fcitx::KeySym sym,fcitx::KeyStates mods=fcitx::KeyStates()) {
             fcitx::KeyEvent e(&ic,fcitx::Key(sym,mods));engine.keyEvent(entry,e);check(e.accepted(),"notification key accepted");
         };
-        unsigned stage=0;uint64_t settled=0;bool cancelled=false;
+        unsigned stage=0;uint64_t settled=0;bool cancelled=false;unsigned baseSelects=0;
         auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
             [&](fcitx::EventSourceTime *timer,uint64_t now) {
                 if(stale&&!cancelled&&stage==2) {
@@ -224,10 +235,40 @@ void test(const std::string &mode,const char *self) {
                                         frame.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos;
                                 }),"initial tab must honor the user notification's selected dictionary, not the internal scan's last slot");
                                 if(openOnly||autoHide){instance.eventLoop().exit();return true;}
+                                if(selectionMode) {
+                                    if(countAction(frames,"select")==0) {
+                                        if(!settled) settled=now;
+                                        check(now-settled<3000000,"initial SHOW must select its detail tab");
+                                        timer->setNextInterval(5000);timer->setOneShot();return true;
+                                    }
+                                    baseSelects=countAction(frames,"select");
+                                }
                                 key(FcitxKey_End);stage=3;settled=now;
                             } else if(closeTest) {
                                 if(countAction(frames,"hide")>0){instance.eventLoop().exit();return true;}
+                            } else if(selectionMode) {
+                                const auto selects=countAction(frames,"select");
+                                check(displays>=1 && countAction(frames,"next")==0,
+                                      "notification select must not replace or traverse the detail snapshot");
+                                if(reselectShow) {
+                                    if(selects>=baseSelects+1){instance.eventLoop().exit();return true;}
+                                    check(now-settled<2000000,"live SHOW must re-select the same detail tab");
+                                } else {
+                                    check(selects==baseSelects && countAction(frames,"next")==0,
+                                          "silent, internal, stale or hidden notifications must not switch tabs");
+                                    if(now-settled>250000){instance.eventLoop().exit();return true;}
+                                }
                             } else if(countAction(frames,"next")>0) {
+                                if(shared) {
+                                    auto explainFrames=frames;
+                                    explainFrames.erase(std::remove_if(explainFrames.begin(),explainFrames.end(),[](const auto &frame) {
+                                        return frame.find("\"scope\":\"explain\"")==std::string::npos;
+                                    }),explainFrames.end());
+                                    if(countAction(explainFrames,"select")==0) {
+                                        check(now-settled<2000000,"explanation display must select its own tab");
+                                        timer->setNextInterval(5000);timer->setOneShot();return true;
+                                    }
+                                }
                                 check(countAction(frames,"next")==1,"one action sequence advances exactly once");
                                 check(std::any_of(frames.begin(),frames.end(),[](const auto &frame) {
                                     return frame.find("\"action\":\"next\"")!=std::string::npos &&

@@ -935,7 +935,42 @@ void Engine::clearPanel() {
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 }
+void Engine::clearDetailSelection() {
+    detailSelectionPending_=false;
+    detailSelectionFamily_=0;
+    detailSelectionDictionaryId_.clear();
+    detailSelectionSnapshot_=SnapshotData{};
+    detailSelectionSnapshotValid_=false;
+}
+void Engine::requestDetailSelection(uint32_t family,const std::string &targetDictionaryId,
+                                    const SnapshotData &expectedSnapshot) {
+    detailSelectionPending_=true;
+    detailSelectionFamily_=(family==1 || family==2) ? family : 0;
+    detailSelectionDictionaryId_=targetDictionaryId;
+    detailSelectionSnapshot_=expectedSnapshot;
+    detailSelectionSnapshotValid_=true;
+}
+void Engine::applyDetailSelection() {
+    if(!detailSelectionPending_) return;
+    if(!detailDisplayed_ || !detailBridge_ || !detailBridge_->enabled()) return;
+    if(!detailSelectionSnapshotValid_ || !detailDisplaySnapshotValid_ ||
+       !sameSnapshotIdentity(detailDisplaySnapshot_,detailSelectionSnapshot_)) {
+        // A display for another candidate/snapshot is not the one the user
+        // asked to select; never apply a stale notification later.
+        clearDetailSelection();
+        return;
+    }
+    const auto selected=std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),
+                                  detailSelectionDictionaryId_);
+    const auto targetDictionaryId=selected!=detailDisplayDictionaryIds_.end()
+        ? detailSelectionDictionaryId_ : std::string{};
+    detailBridge_->selectDetail(session_,detailContextGeneration_,detailDisplayGeneration_,
+        detailDisplayOrdinal_,detailDisplayDictionary_,detailDisplayCurrentSpan_,
+        detailSelectionFamily_,targetDictionaryId);
+    clearDetailSelection();
+}
 void Engine::clearDetailFetch() {
+    clearDetailSelection();
     detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
     detailExpectedPageKey_.clear(); detailExpectedPreedit_.clear();
     pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
@@ -1679,6 +1714,9 @@ void Engine::explainReply(const Request &q,const Reply &r) {
             if(line.type==2) { heading=line.text.utf8; break; }
         detailBridge_->explainDisplay(session_,detailContextGeneration_,generation,heading,pendingExplain_.lines);
         explainDisplayed_=true;
+        // The 0x87 notification selects the explanation tab; this does not
+        // replace or advance any detail snapshot.
+        detailBridge_->selectExplain(session_,detailContextGeneration_,generation);
         syncDetailAnchor();
         explainAppliedRevision_=pendingExplain_.revision;
         explainAppliedSession_=session_;
@@ -2316,6 +2354,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                 lastCursorSample_.clear(); cursorSamples_=0;
                 traceCursor("display",context_.get());
                 detailDisplayOrdinal_=0; detailDisplayDictionary_=displayDictionary;
+                retainDisplayedDictionaries(pendingDictionaries_.entries,false);
+                applyDetailSelection();
                 preferredElectronicDictionary_.clear();
                 clearDetailFetch();
                 latestSnapshot_=authenticatedSpan; latestSnapshotValid_=true;
@@ -2602,6 +2642,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                         detailDisplayDictionary_="homonym";
                         preferredElectronicDictionary_.clear();
                         retainDisplayedDictionaries({},true);
+                        applyDetailSelection();
                     }
                     // Keep request identity until the optional dictionary transaction
                     // finishes; stale checks continue to use this ticket.
@@ -2680,6 +2721,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             preferredElectronicDictionary_.clear();
             syncDetailAnchor();
             detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
+            applyDetailSelection();
             lastCursorSample_.clear(); cursorSamples_=0;
             traceCursor("display",context_.get());
             traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
@@ -3046,11 +3088,28 @@ void Engine::reply(const Request &q, const Reply &r) {
                             detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_,detailDisplayCurrentSpan_);
                         continue;
                     }
-                    if(action.kind==1 && !detailDisplayed_ && detailBridge_ && detailBridge_->enabled() &&
-                       (coherentDetailCandidate(keyActionSnapshot_,true) ||
-                        (!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)))) {
+                    if(action.kind==1) {
+                        // A live snapshot already shown by this producer: the
+                        // SHOW notification selects its tab instead of being
+                        // discarded or re-fetched.
+                        if(detailDisplayed_ && detailBridge_ && detailBridge_->enabled() &&
+                           detailDisplaySnapshotValid_ &&
+                           sameSnapshotIdentity(detailDisplaySnapshot_,keyActionSnapshot_)) {
+                            const auto selected=std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),
+                                                          action.selectedDictionaryId);
+                            const auto targetDictionaryId=selected!=detailDisplayDictionaryIds_.end()
+                                ? action.selectedDictionaryId : std::string{};
+                            detailBridge_->selectDetail(session_,detailContextGeneration_,
+                                detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_,
+                                detailDisplayCurrentSpan_,action.family,targetDictionaryId);
+                            continue;
+                        }
+                        if(detailDisplayed_ || !detailBridge_ || !detailBridge_->enabled() ||
+                           !(coherentDetailCandidate(keyActionSnapshot_,true) ||
+                             (!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)))) continue;
                         if(showRequested) {
                             if(!action.selectedDictionaryId.empty()) preferredElectronicDictionary_=action.selectedDictionaryId;
+                            requestDetailSelection(action.family,action.selectedDictionaryId,keyActionSnapshot_);
                             continue;
                         }
                         showRequested=true;
@@ -3071,6 +3130,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                             if(!detailQueryPending_) scheduleDetailRetry();
                             if(detailQueryTimer_) { detailQueryTimer_->setTime(fcitx::now(CLOCK_MONOTONIC)); detailQueryTimer_->setOneShot(); }
                         }
+                        if(detailCurrentSpanPending_ || detailQueryPending_)
+                            requestDetailSelection(action.family,action.selectedDictionaryId,keyActionSnapshot_);
                     }
                 }
             }

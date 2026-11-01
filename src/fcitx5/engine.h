@@ -98,6 +98,13 @@ private:
     // already displayed body belongs to a separate lifetime and survives
     // candidate movement; hideDetail() is reserved for real close boundaries.
     void clearDetailFetch();
+    // A user SHOW notification selects rather than replaces an existing detail
+    // snapshot. The request survives the asynchronous first display and is
+    // dropped by any fetch/close invalidation boundary.
+    void requestDetailSelection(uint32_t family, const std::string &targetDictionaryId,
+                                const SnapshotData &expectedSnapshot);
+    void applyDetailSelection();
+    void clearDetailSelection();
     void hideDetail(DetailReason);
     void syncDetailAnchor();
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
@@ -232,6 +239,11 @@ private:
     bool keyActionSnapshotPending_=false;
     bool explainKeyClosePending_=false;
     std::string preferredElectronicDictionary_;
+    bool detailSelectionPending_=false;
+    uint32_t detailSelectionFamily_=0;
+    std::string detailSelectionDictionaryId_;
+    SnapshotData detailSelectionSnapshot_;
+    bool detailSelectionSnapshotValid_=false;
     uint64_t detailDisplayGeneration_=0;
     uint32_t detailDisplayOrdinal_=0;
     bool detailDisplayCurrentSpan_=false, detailCurrentSpanPending_=false;
