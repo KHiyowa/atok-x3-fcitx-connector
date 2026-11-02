@@ -79,7 +79,10 @@ private:
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
     void clearPrediction(bool updateUI=true);
-    void maybeQueryPrediction(const Request &);
+    // Returns true when the query was enqueued. A false result caused by a
+    // temporary busy/snapshot condition keeps predictionLookupPending_ armed
+    // for the client's idle drain; a permanent ineligibility clears it.
+    bool maybeQueryPrediction(const Request &);
     // Proofreading explanation (0x87 ExplainView) is a separate optional,
     // read-only cache query issued once after a KEY transaction. It is not
     // gated by the homonym-detail setting: the LE's own 0x87 emission decides
@@ -237,6 +240,12 @@ private:
     SnapshotData keyActionPreviousSnapshot_;
     bool keyActionPreviousSnapshotValid_=false;
     bool keyActionSnapshotPending_=false;
+    // A product HIDE closes the detail window, but the same KEY's authenticated
+    // snapshot still owns the independent q23/q25 queries in this transaction.
+    // Keep it aside so the close cannot suppress the correction tooltip or the
+    // explanation query; the detail auto-open path must not consume it.
+    SnapshotData keyActionHideQuerySnapshot_;
+    bool keyActionHideQuerySnapshotValid_=false;
     bool explainKeyClosePending_=false;
     std::string preferredElectronicDictionary_;
     bool detailSelectionPending_=false;
@@ -296,6 +305,7 @@ private:
     bool predictionDisabled_=false;
     uint64_t predictionGeneration_=0, predictionInputGeneration_=0;
     bool predictionLookupPending_=false;
+    uint32_t predictionLookupRetries_=0;
     uint32_t predictionRequestId_=0, predictionRevisionHi_=0, predictionRevisionLo_=0;
     SnapshotData predictionSnapshot_;
     SnapshotData predictionExpectedSnapshot_;
