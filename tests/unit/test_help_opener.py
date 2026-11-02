@@ -3,10 +3,11 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from contextlib import redirect_stderr
+from io import StringIO
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,14 @@ SPEC.loader.exec_module(helper)
 
 
 class HelpOpener(unittest.TestCase):
+    def setUp(self):
+        self.original_public_doc_root = helper.PUBLIC_DOC_ROOT
+        self.original_xdg_open_candidates = helper.XDG_OPEN_CANDIDATES
+
+    def tearDown(self):
+        helper.PUBLIC_DOC_ROOT = self.original_public_doc_root
+        helper.XDG_OPEN_CANDIDATES = self.original_xdg_open_candidates
+
     def make_tree(self, parent, name='help tree'):
         root = parent / name
         root.mkdir(mode=0o755)
@@ -138,10 +147,61 @@ class HelpOpener(unittest.TestCase):
             spawn.assert_not_called()
 
     def test_cli_refuses_a_missing_page_without_running_xdg_open(self):
-        result = subprocess.run([sys.executable, str(ROOT / 'tools/package/help_opener.py')],
-                                text=True, capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('atokx3-help-opener:', result.stderr)
+        with tempfile.TemporaryDirectory(prefix='help-opener-cli-missing-') as temporary:
+            parent = Path(temporary)
+            helper.PUBLIC_DOC_ROOT = parent / 'absent-docs'
+            marker = parent / 'xdg-open-ran'
+            dispatcher = parent / 'xdg-open'
+            dispatcher.write_text(f'#!/bin/sh\ntouch "{marker}"\n', encoding='utf-8')
+            dispatcher.chmod(0o755)
+            helper.XDG_OPEN_CANDIDATES = (str(dispatcher),)
+            spawn = Mock()
+            original_open_help = helper.open_help
+
+            # Run the CLI entry point in-process, injecting a harmless spawn
+            # function into its real help-opening path. Never execute a child.
+            with patch.object(helper, 'open_help',
+                              side_effect=lambda: original_open_help(spawn=spawn)):
+                stderr = StringIO()
+                with redirect_stderr(stderr):
+                    result = helper.main([])
+
+            self.assertEqual(result, 1)
+            self.assertIn('atokx3-help-opener:', stderr.getvalue())
+            spawn.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_installed_help_cli_uses_only_the_fake_dispatcher(self):
+        with tempfile.TemporaryDirectory(prefix='help-opener-cli-installed-') as temporary:
+            parent = Path(temporary)
+            _root, entry = self.make_tree(parent)
+            marker = parent / 'xdg-open-ran'
+            dispatcher = parent / 'xdg-open'
+            dispatcher.write_text(f'#!/bin/sh\ntouch "{marker}"\n', encoding='utf-8')
+            dispatcher.chmod(0o755)
+            helper.XDG_OPEN_CANDIDATES = (str(dispatcher),)
+            calls = []
+
+            def spawn(argv, **kwargs):
+                calls.append((argv, kwargs))
+                return Mock()
+
+            original_open_help = helper.open_help
+            with patch.object(helper, 'open_help',
+                              side_effect=lambda: original_open_help(spawn=spawn)):
+                stderr = StringIO()
+                with redirect_stderr(stderr):
+                    result = helper.main([])
+
+            self.assertEqual(result, 0)
+            self.assertEqual(stderr.getvalue(), '')
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0], [str(dispatcher), entry.as_uri()])
+            self.assertFalse(marker.exists())
+
+    def test_cli_refusal_test_does_not_spawn_a_real_process(self):
+        with patch.object(subprocess, 'run', side_effect=AssertionError('real subprocess forbidden')):
+            self.test_cli_refuses_a_missing_page_without_running_xdg_open()
 
 
 if __name__ == '__main__':
