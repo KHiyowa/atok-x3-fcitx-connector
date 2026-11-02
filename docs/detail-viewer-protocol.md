@@ -29,11 +29,21 @@ SHOW acquires the current content. If the worker supplies a safely mapped
 `electronic:N` preference present in the returned entries, the addon uses it in
 the display identity so the existing viewer selects that dictionary initially.
 Subsequent `next` messages retain that same display identity. PAGE sends one local
-`next`, cycling through the unified homonym, dictionary, and explanation tabs,
-including wraparound; it does not cause another LE page request. HIDE clears
+`next`, cycling only through homonym and dictionary tabs with wraparound; the
+explanation tab is excluded. It does not cause another LE page request. HIDE clears
 `scope:"detail"`, preserving independently displayed explanation content.
 Explanation acquisition itself remains driven by its existing notifications.
 No cross-conversion/session/restart last-used persistence is added.
+
+The bridge sends a scoped `select` control with the current display identity to
+select the explanation tab or a homonym/dictionary tab on notification. A
+mismatched identity or unavailable target is a no-op; selection does not create
+content or alter the display identity. Dictionary SHOW without an available ID
+keeps the selected dictionary if possible, otherwise selects the first available
+dictionary. The addon and helper must be updated together: older helpers do not
+support `select`. A key press alone does not trigger selection when ATOK sends no
+relevant notification; in particular an already-live homonym may not emit a new
+SHOW on End after displaying an explanation.
 
 ## Audio transfer and explicit playback (2026-10-24 implementation)
 

@@ -1,5 +1,15 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-02 校正・省入力問い合わせ遅延
+
+- 利用者は同一ビルドを確認し、「おめにかかっていただく」変換後Endでツールチップと解説が出たと報告。隔離調査 `investigation/atok-correction-display-delay-20261102-01/FINDINGS.md` では実LEのSpace直後に校正tipがあり、Homeで解説通知が出た。合成FE比較で `ee61948`以降、特定のbusy／HIDE条件でq23／q25問い合わせが後続キーまで進まないケースを確認。実LE+FEで校正表示そのものは未再現。Endで実GUIに見えたものが解説ペインか注記かは未確定。
+- Home時のHIDEが解説問い合わせを妨げるREDを追加し、認証済みsnapshot保持と有限のdrain再試行を実装。focus取消・stale・無効snapshot・再問い合わせ防止も回帰。親独立Docker Qt有効Debug **224/224 PASS**、ASan/UBSan **208/208 PASS**（`/tmp/opencode/atok-detail-separate-20261031-01/{delay-red.log,correction-ctest.log,correction-sanitize.log}`）。実GUI・commit・導入は未実施。
+
+## 2026-11-01 解説と用例・辞典の通知別切替
+
+- 純正実ATOKの隔離調査 `investigation/atok-unified-detail-switch-20261031-01/FINDINGS.md` では同音語live中に解説を挟んだ後のEndに同音語SHOW/PAGEが出ない例があり、キーを推測せず通知に従う場合は用例へ戻らない。利用者の承認で単一viewerのまま通知によるscope選択とdetail内PAGE巡回を実装。再割当や実GUIは未確認。PageDown等による解説通知再送でも選択され得る。
+- 親独立Qt有効Debug全CTest **218/218 PASS**、ASan/UBSan **202/202 PASS**（`/tmp/opencode/atok-detail-separate-20261031-01/{final2-ctest.log,sanitize-ctest.log}`）。初回全回帰では辞典検索オフ時に選択要求へ不要な辞典IDを送る問題を検出し修正。addon／viewer同時更新が必要。実機受入・commit・導入は未実施。
+
 ## 2026-10-31 ビューアサイズ変更・候補番号ドット
 
 - 利用者は候補番号の空白を実GUIで確認し、純正のような `1. ` 表示を依頼。重点テスト2/2 PASS（`/tmp/opencode/atok-candidate-spacing-fix-20261031-01/dot-green.log`）、commit `c4b440e`。

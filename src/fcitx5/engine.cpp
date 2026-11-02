@@ -82,6 +82,10 @@ bool ipcDiagnostic() {
 // Accuracy 1 us keeps the deadline exact; the unit fixtures measure the same
 // native cadence instead of a shorter test-only delay.
 constexpr uint64_t kNativeSelectionDelayUsec=1500000;
+// A skipped prediction lookup is re-evaluated only at idle drain boundaries,
+// never by a self-perpetuating timer. The bound stops a permanently unusable
+// snapshot from keeping the one-shot reservation alive forever.
+constexpr uint32_t kPredictionDrainRetryLimit=16;
 // Canonical exported electronic-dictionary identity: "electronic:" followed by
 // one decimal slot digit (the worker currently assigns 0..9 from the
 // dictionary path, never from a slot index).
@@ -935,7 +939,42 @@ void Engine::clearPanel() {
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 }
+void Engine::clearDetailSelection() {
+    detailSelectionPending_=false;
+    detailSelectionFamily_=0;
+    detailSelectionDictionaryId_.clear();
+    detailSelectionSnapshot_=SnapshotData{};
+    detailSelectionSnapshotValid_=false;
+}
+void Engine::requestDetailSelection(uint32_t family,const std::string &targetDictionaryId,
+                                    const SnapshotData &expectedSnapshot) {
+    detailSelectionPending_=true;
+    detailSelectionFamily_=(family==1 || family==2) ? family : 0;
+    detailSelectionDictionaryId_=targetDictionaryId;
+    detailSelectionSnapshot_=expectedSnapshot;
+    detailSelectionSnapshotValid_=true;
+}
+void Engine::applyDetailSelection() {
+    if(!detailSelectionPending_) return;
+    if(!detailDisplayed_ || !detailBridge_ || !detailBridge_->enabled()) return;
+    if(!detailSelectionSnapshotValid_ || !detailDisplaySnapshotValid_ ||
+       !sameSnapshotIdentity(detailDisplaySnapshot_,detailSelectionSnapshot_)) {
+        // A display for another candidate/snapshot is not the one the user
+        // asked to select; never apply a stale notification later.
+        clearDetailSelection();
+        return;
+    }
+    const auto selected=std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),
+                                  detailSelectionDictionaryId_);
+    const auto targetDictionaryId=selected!=detailDisplayDictionaryIds_.end()
+        ? detailSelectionDictionaryId_ : std::string{};
+    detailBridge_->selectDetail(session_,detailContextGeneration_,detailDisplayGeneration_,
+        detailDisplayOrdinal_,detailDisplayDictionary_,detailDisplayCurrentSpan_,
+        detailSelectionFamily_,targetDictionaryId);
+    clearDetailSelection();
+}
 void Engine::clearDetailFetch() {
+    clearDetailSelection();
     detailTicket_=0; detailExpectedOrdinal_=0; detailReplySeen_=false; pendingDetail_=DetailData{};
     detailExpectedPageKey_.clear(); detailExpectedPreedit_.clear();
     pendingDictionaries_=DictionariesData{}; dictionaryReplySeen_=false; dictionaryQueryActive_=false;
@@ -1528,26 +1567,49 @@ void Engine::clearPrediction(bool updateUI) {
     predictionSnapshot_=SnapshotData{};
     predictionExpectedSnapshot_=SnapshotData{}; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0; predictionPoisoned_=false;
     predictionLookupPending_=false; // Any pending one-shot belonged to this state.
+    predictionLookupRetries_=0;
     if (updateUI) if (auto *ic=context_.get(); ic && !candidatesVisible_) {
         ic->inputPanel().setCandidateList(nullptr);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 }
-void Engine::maybeQueryPrediction(const Request &q) {
+bool Engine::maybeQueryPrediction(const Request &q) {
+    // A boundary that invalidates the press itself consumes the one-shot
+    // reservation. These are not conditions the idle drain can repair.
     if (q.type!=Key || q.epoch!=epoch_ || q.session!=session_ || !active_ || failed_ || resetChecking_ ||
-        predictionDisabled_ || candidatesVisible_ || !latestSnapshotValid_ || !context_.get() ||
-        !context_.get()->hasFocus() || client_.busy()) return;
+        predictionDisabled_ || candidatesVisible_ || predictionVisible_) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+        return false;
+    }
+    auto *ic=context_.get();
+    if (!ic || !ic->hasFocus()) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+        return false;
+    }
+    // A queued release/passthrough (or a still-running transaction) is a
+    // temporary condition: leave the reservation armed for the drain hook
+    // instead of losing the tooltip until the next physical key. An invalid
+    // snapshot is also kept for the same reason; the drain hook bounds the
+    // number of idle boundaries it may span.
+    if (client_.busy() || !latestSnapshotValid_) return false;
     const auto &s=latestSnapshot_;
-    if (!s.focused || s.visible || s.candidates.size() || s.preedit.utf8.empty() || s.feedback.empty()) return;
+    if (!s.focused || s.visible || s.candidates.size() || s.preedit.utf8.empty() || s.feedback.empty()) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+        return false;
+    }
     const bool ordinaryPrediction=std::all_of(s.feedback.begin(),s.feedback.end(),[](uint32_t f){ return f==2; });
     const bool correction=measuredCorrectionFeedback(s.feedback);
-    if (!ordinaryPrediction && !correction) return;
+    if (!ordinaryPrediction && !correction) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+        return false;
+    }
     predictionInputGeneration_=dictionaryAvailabilityInputGeneration_;
     predictionSnapshot_=SnapshotData{}; predictionExpectedSnapshot_=s; predictionReplySeen_=predictionSnapshotSeen_=false;
     predictionPoisoned_=false; predictionCandidates_.clear(); predictionCursor_=predictionKind_=0;
-    predictionLookupPending_=false;
+    predictionLookupPending_=false; predictionLookupRetries_=0;
     Request query{QueryPrediction,session_,integers({2}),epoch_};
-    if (!client_.enqueue(std::move(query))) clearPrediction();
+    if (!client_.enqueue(std::move(query))) { clearPrediction(); return false; }
+    return true;
 }
 void Engine::retryPredictionLookup() {
     if (!predictionLookupPending_) return;
@@ -1555,9 +1617,27 @@ void Engine::retryPredictionLookup() {
     // request). A Key still in flight owns the first evaluation at its own
     // Done, and an already displayed prediction is not re-queried (this is a
     // retry of the skipped lookup, never a visible-0 retry of the old state).
-    if (client_.currentRequestType()!=Key && !predictionVisible_)
-        maybeQueryPrediction(Request{Key,session_,{},epoch_});
-    predictionLookupPending_=false;
+    if (client_.currentRequestType()==Key) return;
+    if (predictionVisible_) { predictionLookupPending_=false; predictionLookupRetries_=0; return; }
+    if (!client_.alive() || predictionDisabled_ || candidatesVisible_ ||
+        !context_.get() || !context_.get()->hasFocus()) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+        return;
+    }
+    // A still-busy client or a snapshot that is momentarily invalid is retried
+    // at the next drain boundary, not on a timer and not indefinitely. Each
+    // boundary is one opportunity; a genuine state change (press/reset/focus)
+    // re-arms a fresh reservation.
+    if (client_.busy() || !latestSnapshotValid_) {
+        if (++predictionLookupRetries_>=kPredictionDrainRetryLimit) {
+            predictionLookupPending_=false; predictionLookupRetries_=0;
+        }
+        return;
+    }
+    maybeQueryPrediction(Request{Key,session_,{},epoch_});
+    if (predictionLookupPending_ && ++predictionLookupRetries_>=kPredictionDrainRetryLimit) {
+        predictionLookupPending_=false; predictionLookupRetries_=0;
+    }
 }
 void Engine::traceExplain(const char *event,const char *reason,uint64_t revision,
                           size_t lines,int visible) {
@@ -1679,6 +1759,9 @@ void Engine::explainReply(const Request &q,const Reply &r) {
             if(line.type==2) { heading=line.text.utf8; break; }
         detailBridge_->explainDisplay(session_,detailContextGeneration_,generation,heading,pendingExplain_.lines);
         explainDisplayed_=true;
+        // The 0x87 notification selects the explanation tab; this does not
+        // replace or advance any detail snapshot.
+        detailBridge_->selectExplain(session_,detailContextGeneration_,generation);
         syncDetailAnchor();
         explainAppliedRevision_=pendingExplain_.revision;
         explainAppliedSession_=session_;
@@ -1928,7 +2011,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     const bool needsCancel=compositionActive_ &&
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     const auto deactivatedFromEpoch=epoch_;
-    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
+    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
     conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
@@ -1956,7 +2039,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
     nativeForwardedCodes_.clear();
-    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
+    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
@@ -1977,7 +2060,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
+    keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; preferredElectronicDictionary_.clear(); explainKeyClosePending_=false;
     clearPrediction(false); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailContextGeneration_;
     ++detailSettingsGeneration_; if (!detailSettingsGeneration_) ++detailSettingsGeneration_;
     detailMode_=DetailMode::Unknown; detailSettingsPending_=false; detailSettingsAttempted_=false;
@@ -2074,6 +2157,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         // cannot resurrect the pane.
         explainQueryPending_=false;
         if (explainDisplayed_) explainKeyClosePending_=true;
+        keyActionHideQuerySnapshotValid_=false;
         preferredElectronicDictionary_.clear();
         clearPrediction();
         stopDetailAudio();
@@ -2316,6 +2400,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                 lastCursorSample_.clear(); cursorSamples_=0;
                 traceCursor("display",context_.get());
                 detailDisplayOrdinal_=0; detailDisplayDictionary_=displayDictionary;
+                retainDisplayedDictionaries(pendingDictionaries_.entries,false);
+                applyDetailSelection();
                 preferredElectronicDictionary_.clear();
                 clearDetailFetch();
                 latestSnapshot_=authenticatedSpan; latestSnapshotValid_=true;
@@ -2602,6 +2688,7 @@ void Engine::reply(const Request &q, const Reply &r) {
                         detailDisplayDictionary_="homonym";
                         preferredElectronicDictionary_.clear();
                         retainDisplayedDictionaries({},true);
+                        applyDetailSelection();
                     }
                     // Keep request identity until the optional dictionary transaction
                     // finishes; stale checks continue to use this ticket.
@@ -2680,6 +2767,7 @@ void Engine::reply(const Request &q, const Reply &r) {
             preferredElectronicDictionary_.clear();
             syncDetailAnchor();
             detailDisplaySnapshot_=latestSnapshot_; detailDisplaySnapshotValid_=true;
+            applyDetailSelection();
             lastCursorSample_.clear(); cursorSamples_=0;
             traceCursor("display",context_.get());
             traceDetail("display",DetailReason::Displayable,pendingDetail_.kind,detailRequestId_,
@@ -2871,7 +2959,7 @@ void Engine::reply(const Request &q, const Reply &r) {
         characterTypeReplyBytes_=r.opaqueBytes; characterTypeReplySeen_=true; return;
     }
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
-    if (r.type==Done && r.code) { if(q.type==Key){keyActionSnapshotPending_=false;keyActionSnapshot_.windowActions.clear();} client_.abort("worker rejected request"); return; }
+    if (r.type==Done && r.code) { if(q.type==Key){keyActionSnapshotPending_=false;keyActionSnapshot_.windowActions.clear();keyActionHideQuerySnapshotValid_=false;} client_.abort("worker rejected request"); return; }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     if (r.type==Snapshot && q.type!=QueryExplain && explainDisplayed_ &&
         (!r.state.focused || !sameSnapshotIdentity(explainExpectedSnapshot_,r.state))) {
@@ -3019,6 +3107,11 @@ void Engine::reply(const Request &q, const Reply &r) {
                     lastWindowActionSequence_=action.sequence;
                     if(detailMode_!=DetailMode::Manual && detailMode_!=DetailMode::Automatic) continue;
                     if(action.kind==3) {
+                        // A product HIDE is a detail-window close. It must not
+                        // keep the independent explanation feature disabled by
+                        // an earlier optional-query failure: the same KEY still
+                        // owns one fresh q25 attempt.
+                        explainDisabled_=false;
                         // A product HIDE can accompany the first visible
                         // snapshot for a newly selected candidate.  That closes
                         // the old window, but must not discard the authenticated
@@ -3035,10 +3128,18 @@ void Engine::reply(const Request &q, const Reply &r) {
                         hideDetail(DetailReason::SnapshotHidden);
                         if(newCandidate) {
                             latestSnapshot_=authenticated; latestSnapshotValid_=true;
+                        } else {
+                            // The HIDE closes the viewer. The same KEY's snapshot
+                            // remains the authority for the independent q23/q25
+                            // queries, evaluated after detail handling so this
+                            // close cannot auto-reopen the window.
+                            keyActionHideQuerySnapshot_=authenticated;
+                            keyActionHideQuerySnapshotValid_=true;
                         }
                         continue;
                     }
                     if(action.kind==2) {
+                        keyActionHideQuerySnapshotValid_=false;
                         traceDetail("window_next_gate",DetailReason::KeyPress,detailDisplayed_?1:0,
                                     detailDisplaySnapshotValid_?1u:0u,detailDisplayOrdinal_,action.sequence,detailTicket_);
                         if(detailDisplayed_ && detailBridge_ && detailDisplaySnapshotValid_ &&
@@ -3046,11 +3147,29 @@ void Engine::reply(const Request &q, const Reply &r) {
                             detailBridge_->next(session_,detailContextGeneration_,detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_,detailDisplayCurrentSpan_);
                         continue;
                     }
-                    if(action.kind==1 && !detailDisplayed_ && detailBridge_ && detailBridge_->enabled() &&
-                       (coherentDetailCandidate(keyActionSnapshot_,true) ||
-                        (!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)))) {
+                    if(action.kind==1) {
+                        keyActionHideQuerySnapshotValid_=false;
+                        // A live snapshot already shown by this producer: the
+                        // SHOW notification selects its tab instead of being
+                        // discarded or re-fetched.
+                        if(detailDisplayed_ && detailBridge_ && detailBridge_->enabled() &&
+                           detailDisplaySnapshotValid_ &&
+                           sameSnapshotIdentity(detailDisplaySnapshot_,keyActionSnapshot_)) {
+                            const auto selected=std::find(detailDisplayDictionaryIds_.begin(),detailDisplayDictionaryIds_.end(),
+                                                          action.selectedDictionaryId);
+                            const auto targetDictionaryId=selected!=detailDisplayDictionaryIds_.end()
+                                ? action.selectedDictionaryId : std::string{};
+                            detailBridge_->selectDetail(session_,detailContextGeneration_,
+                                detailDisplayGeneration_,detailDisplayOrdinal_,detailDisplayDictionary_,
+                                detailDisplayCurrentSpan_,action.family,targetDictionaryId);
+                            continue;
+                        }
+                        if(detailDisplayed_ || !detailBridge_ || !detailBridge_->enabled() ||
+                           !(coherentDetailCandidate(keyActionSnapshot_,true) ||
+                             (!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)))) continue;
                         if(showRequested) {
                             if(!action.selectedDictionaryId.empty()) preferredElectronicDictionary_=action.selectedDictionaryId;
+                            requestDetailSelection(action.family,action.selectedDictionaryId,keyActionSnapshot_);
                             continue;
                         }
                         showRequested=true;
@@ -3071,6 +3190,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                             if(!detailQueryPending_) scheduleDetailRetry();
                             if(detailQueryTimer_) { detailQueryTimer_->setTime(fcitx::now(CLOCK_MONOTONIC)); detailQueryTimer_->setOneShot(); }
                         }
+                        if(detailCurrentSpanPending_ || detailQueryPending_)
+                            requestDetailSelection(action.family,action.selectedDictionaryId,keyActionSnapshot_);
                     }
                 }
             }
@@ -3139,6 +3260,19 @@ void Engine::reply(const Request &q, const Reply &r) {
         }
         if (q.inputModeQuery || q.characterTypeQuery) drainDeferredKeysIfReady();
         maybeQueryDetail(q);
+        // A HIDE notification belongs to the detail window only. Restore the
+        // authenticated snapshot after detail handling, before the optional
+        // correction/explanation queries, so Home/q23 tooltips are not
+        // suppressed by the close. Same-identity HIDE never reaches the
+        // detail auto-open path above.
+        if (keyActionHideQuerySnapshotValid_) {
+            keyActionHideQuerySnapshotValid_=false;
+            if (q.epoch==epoch_ && q.session==session_ && active_ && !resetChecking_ &&
+                ic && ic->hasFocus() && keyActionHideQuerySnapshot_.focused) {
+                latestSnapshot_=keyActionHideQuerySnapshot_;
+                latestSnapshotValid_=true;
+            }
+        }
         maybeQueryPrediction(q);
         maybeQueryExplain(q);
         if (!detailSettingsAttempted_ && !detailSettingsPending_ && !compositionActive_)

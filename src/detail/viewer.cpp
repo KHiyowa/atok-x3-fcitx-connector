@@ -563,7 +563,9 @@ public:
             openRenderedLink(url);
         });
         connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
-            if(pendingNavigation_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
+            // A notification-driven selection must not abandon an in-flight
+            // traversal or stop its audio; only a real user tab change does.
+            if(pendingNavigation_ && !selectingTab_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
                 setTabContent(static_cast<std::size_t>(index));
                 if(index<fullTitles_.size()) {
@@ -725,8 +727,56 @@ public:
         if(action=="next") {
             if(targetKind==QStringLiteral("explain")) return true;
             if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
-               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0)
-                tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
+               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0) {
+                const bool scopedGroups=!detailTabs_.ids.empty() || !explainTabs_.ids.empty();
+                if(scopedGroups) {
+                    // PAGE belongs to the detail producer; never wrap into the
+                    // independent explanation tab.
+                    if(detailTabs_.ids.empty()) return true;
+                    const int count=static_cast<int>(detailTabs_.ids.size());
+                    const int current=tabs_->currentIndex();
+                    tabs_->setCurrentIndex(current>=0 && current<count ? (current+1)%count : 0);
+                } else {
+                    tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
+                }
+            }
+            return true;
+        }
+        if(action=="select") {
+            if(!o.value("scope").isString()) return reject();
+            const auto scope=o.value("scope").toString();
+            if(scope!="detail" && scope!="explain") return reject();
+            int family=0;
+            if(o.contains("family")) {
+                const auto value=o.value("family");
+                if(!value.isDouble() || (value.toDouble()!=1.0 && value.toDouble()!=2.0)) return reject();
+                family=static_cast<int>(value.toDouble());
+            }
+            QString targetDictionaryId;
+            if(o.contains("targetDictionaryId") &&
+               !boundedString(o.value("targetDictionaryId"),256,256,targetDictionaryId)) return reject();
+            if(scope=="explain") {
+                if(family || !targetDictionaryId.isEmpty()) return reject();
+                if(identityDictionary!=QStringLiteral("explain") || targetKind!=QStringLiteral("explain") || ordinal!=0) return reject();
+                if(explainTabs_.ids.empty()) return true;
+                if(contextGeneration_<0 || context<contextGeneration_ || session!=contextSession_ ||
+                   context!=contextGeneration_ || generation!=explainGeneration_ || generation<=explainTombstone_) return true;
+                const auto found=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
+                if(found==ids_.end()) return true;
+                selectTabWithoutTraversalCancel(static_cast<int>(found-ids_.begin()));
+                return true;
+            }
+            if(identityDictionary==QStringLiteral("explain") || targetKind==QStringLiteral("explain")) return reject();
+            if(detailTabs_.ids.empty()) return true;
+            // A select belongs to exactly the detail snapshot that is still
+            // displayed. A stale generation/ordinal/identity is a safe no-op.
+            if(contextGeneration_<0 || context<contextGeneration_ || session!=displaySession_ ||
+               context!=displayContext_ || generation!=displayGeneration_ || ordinal!=displayOrdinal_ ||
+               generation<=detailTombstone_ || identityDictionary!=displayDictionary_ ||
+               targetKind!=displayTargetKind_) return true;
+            const auto index=detailSelectIndex(family,targetDictionaryId);
+            if(index<0) return true;
+            selectTabWithoutTraversalCancel(index);
             return true;
         }
         if(action=="navigation") return navigationResult(o);
@@ -1077,6 +1127,33 @@ private:
             const auto remaining=firstShowGate_.remaining(static_cast<std::uint64_t>(firstShowClock_.elapsed()));
             firstShowTimer_->start(static_cast<int>(std::max<std::uint64_t>(1,remaining)));
         }
+    }
+    void selectTabWithoutTraversalCancel(int index) {
+        if(index<0 || index>=tabs_->count()) return;
+        selectingTab_=true;
+        tabs_->setCurrentIndex(index);
+        selectingTab_=false;
+    }
+    // Resolve a producer notification to one detail tab. An unknown electronic
+    // id keeps a non-homonym selection, otherwise the first dictionary wins;
+    // an empty detail group is a safe no-op for the caller.
+    int detailSelectIndex(int family,const QString &targetDictionaryId) const {
+        const auto &ids=detailTabs_.ids;
+        if(ids.empty()) return -1;
+        auto find=[&](const QString &id) {
+            const auto found=std::find(ids.begin(),ids.end(),id);
+            return found==ids.end() ? -1 : static_cast<int>(found-ids.begin());
+        };
+        if(family==1) return find(QStringLiteral("homonym"));
+        if(!targetDictionaryId.isEmpty()) {
+            const auto found=find(targetDictionaryId);
+            if(found>=0) return found;
+        }
+        const int current=tabs_->currentIndex();
+        if(current>=0 && current<static_cast<int>(ids.size()) && ids[static_cast<std::size_t>(current)]!=QStringLiteral("homonym"))
+            return current;
+        for(std::size_t i=0;i<ids.size();++i) if(ids[i]!=QStringLiteral("homonym")) return static_cast<int>(i);
+        return ids.empty() ? -1 : 0;
     }
     void setTabContent(std::size_t index) {
         if(index>=contents_.size() || index>=images_.size()) return;
@@ -1684,6 +1761,9 @@ private:
     std::vector<std::uint64_t> tabRevisions_;
     std::uint64_t navigationSerial_=0;
     bool pendingNavigation_=false;
+    // Set while a notification-driven tab select is applied, so the
+    // currentChanged handler does not treat it as a user navigation boundary.
+    bool selectingTab_=false;
     QString displayToken_,navToken_,navRequestToken_,navWord_,navDictionary_;
     double navSession_=0,navContext_=0,navGeneration_=0,navOrdinal_=0;
     QLabel *miss_=nullptr;

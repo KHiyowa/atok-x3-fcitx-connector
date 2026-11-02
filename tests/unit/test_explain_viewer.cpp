@@ -42,9 +42,21 @@ int main(int argc,char **argv) {
         assert(notifiedTabs->currentIndex()==1); // LE-selected dictionary, not first tab.
         assert(notified.message(display(1,lines)) && notifiedTabs->count()==3);
         auto next=QJsonObject{{"version",1},{"action","next"},{"identity",identity}};
-        assert(notified.message(next) && notifiedTabs->currentIndex()==2); // explanation participates
-        assert(notified.message(next) && notifiedTabs->currentIndex()==0); // wrap to homonyms
+        assert(notified.message(next) && notifiedTabs->currentIndex()==0); // wrap within detail
         assert(notified.message(next) && notifiedTabs->currentIndex()==1);
+        assert(notified.message(next) && notifiedTabs->currentIndex()==0);
+        auto selectExplain=QJsonObject{{"version",1},{"action","select"},{"scope","explain"},
+                                       {"identity",display(1,lines)["identity"]}};
+        assert(notified.message(selectExplain) && notifiedTabs->currentIndex()==2);
+        auto selectHomonym=QJsonObject{{"version",1},{"action","select"},{"scope","detail"},
+                                       {"identity",identity},{"family",1}};
+        assert(notified.message(selectHomonym) && notifiedTabs->currentIndex()==0);
+        auto selectElectronic=QJsonObject{{"version",1},{"action","select"},{"scope","detail"},
+                                          {"identity",identity},{"family",2},{"targetDictionaryId","electronic:0"}};
+        assert(notified.message(selectElectronic) && notifiedTabs->currentIndex()==1);
+        auto staleSelect=selectHomonym;
+        auto staleIdentity=identity; staleIdentity["compositionGeneration"]=2; staleSelect["identity"]=staleIdentity;
+        assert(notified.message(staleSelect) && notifiedTabs->currentIndex()==1);
         identity["ordinal"]=0;
         assert(notified.message(QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},{"identity",identity}}));
         assert(notifiedTabs->count()==1 && notified.isVisible()); // unrelated explanation remains

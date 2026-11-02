@@ -79,6 +79,14 @@ public:
                    uint32_t ordinal, const std::string &dictionaryId, bool currentSpan=false);
     void next(uint32_t session, uint64_t contextGeneration, uint64_t compositionGeneration,
               uint32_t ordinal, const std::string &dictionaryId="homonym", bool currentSpan=false);
+    // Notification-driven tab selection. Both frames are control messages:
+    // they never advance the snapshot identity and never stop audio.
+    void selectExplain(uint32_t session, uint64_t contextGeneration,
+                       uint64_t compositionGeneration);
+    void selectDetail(uint32_t session, uint64_t contextGeneration,
+                      uint64_t compositionGeneration, uint32_t ordinal,
+                      const std::string &dictionaryId, bool currentSpan,
+                      uint32_t family, const std::string &targetDictionaryId);
     void disable();
 private:
     struct Impl;
