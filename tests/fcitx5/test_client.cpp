@@ -30,6 +30,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef ATOK_DEFAULT_HELP_OPENER
+#define ATOK_DEFAULT_HELP_OPENER "/tmp/opencode/atokx3-help-opener"
+#endif
+
 using namespace atok;
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 bool allowPredictionRequests=false;
@@ -3111,6 +3115,131 @@ void installedDicutMenuActivationTest() {
     std::filesystem::remove_all(base);
     std::cout << "PASS installed dictionary action launches the standalone launcher with --tool dicut\n";
 }
+// The installed menu must append Help directly after the dictionary tool in
+// both status-area attachment paths.  Its fixed opener is the only process
+// started; the settings/dictionary launchers must remain untouched.
+void installedHelpMenuActivationTest() {
+    char scratch[]="/tmp/opencode/atok-installed-help-XXXXXX";
+    check(mkdir("/tmp/opencode",0700)==0 || errno==EEXIST,"help test temp root");
+    check(mkdtemp(scratch),"installed help scratch");
+    const std::string base=scratch, runtime=base+"/runtime", data=base+"/data";
+    check(mkdir(runtime.c_str(),0700)==0 && mkdir(data.c_str(),0700)==0,"installed help private dirs");
+    const std::string launcher=base+"/atokx3-tool.py";
+    const std::string guiCapture=base+"/gui-argv.txt";
+    const std::string helpCapture=base+"/help-argv.txt";
+    const std::string helpEnvironment=base+"/help-env.txt";
+    const std::string worker=base+"/worker", le=base+"/le";
+    const std::string helper=ATOK_DEFAULT_HELP_OPENER;
+    { std::ofstream file(launcher); file << "import sys\nopen('" << guiCapture
+        << "','w').write('\\n'.join(sys.argv[1:])+'\\n')\n"; }
+    { std::ofstream file(worker); file << "#!/bin/sh\nexec /usr/bin/python3 \"" << ATOK_TEST_NATIVE_MOCK << "\" \"$@\"\n"; }
+    { std::ofstream file(le); file << "synthetic LE placeholder"; }
+    { std::ofstream file(helper); file << "#!/bin/sh\nif [ \"$#\" -gt 0 ]; then printf '%s\\n' \"$@\" > '" << helpCapture
+        << "'; else : > '" << helpCapture << "'; fi\n"
+        << "printf '%s\\n' \"${DISPLAY-}\" \"${XDG_RUNTIME_DIR-}\" \"${LD_PRELOAD-}\" > '" << helpEnvironment << "'\n"; }
+    check(chmod(launcher.c_str(),0700)==0,"installed help launcher mode");
+    check(chmod(worker.c_str(),0700)==0,"installed help worker mode");
+    check(chmod(helper.c_str(),0700)==0,"installed help opener mode");
+    for (const char *key : {"ATOK_FCITX_ALLOW_ISOLATED","ATOK_FCITX_SOCKET","ATOK_AUX_SOCKET",
+                            "ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_PYTHON",
+                            "ATOK_DICUT_LAUNCHER","ATOK_DICUT_SESSION","ATOK_DICUT_PYTHON",
+                            "ATOK_DICUT_ALLOW_INITIAL_VIEW"}) unsetenv(key);
+    setenv("XDG_RUNTIME_DIR",runtime.c_str(),1);
+    setenv("XDG_DATA_HOME",data.c_str(),1);
+    setenv("ATOKX3_NATIVE_WORKER",worker.c_str(),1);
+    setenv("ATOKX3_LE_MODULE",le.c_str(),1);
+    setenv("ATOKX3_GUI_LAUNCHER",launcher.c_str(),1);
+    setenv("ATOK_FCITX_ENABLE_NATIVE","1",1);
+    setenv("DISPLAY",":99",1);
+    {
+        char arg0[]="atok-installed-help",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance);
+        auto *help=instance.userInterfaceManager().lookupAction("atokx3-help");
+        check(help,"installed Help action must be registered with a safe opener");
+        check(help->shortText(&ic)=="ATOKヘルプ","stable Help menu label");
+        auto *property=instance.userInterfaceManager().lookupAction("atokx3-propertyaux");
+        auto *dicut=instance.userInterfaceManager().lookupAction("atokx3-dicut");
+        check(property && dicut,"existing installed menu actions must remain registered");
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        int stage=0;
+        auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+1000000,0,
+            [&](fcitx::EventSourceTime *timer,uint64_t) {
+                if (stage==0) {
+                    auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    const auto propertyAt=std::find(actions.begin(),actions.end(),property);
+                    const auto dicutAt=std::find(actions.begin(),actions.end(),dicut);
+                    const auto helpAt=std::find(actions.begin(),actions.end(),help);
+                    if (propertyAt!=actions.end() && dicutAt!=actions.end() && helpAt!=actions.end()) {
+                        check(propertyAt<dicutAt && dicutAt<helpAt,
+                              "Help must follow the dictionary tool in the input status menu");
+                        check(access(helpCapture.c_str(),F_OK)!=0 &&
+                              access(guiCapture.c_str(),F_OK)!=0,
+                              "menu attachment alone must not execute any launcher");
+                        if (!engine.busy()) { help->activate(&ic); stage=1; }
+                    }
+                }
+                if (stage==1 && access(helpCapture.c_str(),F_OK)==0) {
+                    std::ifstream argv(helpCapture); std::string line;
+                    check(!std::getline(argv,line),"Help opener receives no URL or shell string");
+                    check(access(guiCapture.c_str(),F_OK)!=0,
+                          "Help must not execute the settings or dictionary launcher");
+                    std::ifstream environment(helpEnvironment);
+                    std::string display, xdg, preload;
+                    std::getline(environment,display); std::getline(environment,xdg); std::getline(environment,preload);
+                    check(display==":99","Help helper receives the Fcitx session DISPLAY");
+                    check(xdg==runtime,"Help helper receives the Fcitx session XDG_RUNTIME_DIR");
+                    check(preload.empty(),"Help helper environment is not a product bridge environment");
+                    instance.eventLoop().exit(); return false;
+                }
+                timer->setNextInterval(1000000); timer->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),5000000);
+        check(access(helpCapture.c_str(),F_OK)==0,"installed Help action must start the opener");
+    }
+    unsetenv("ATOK_FCITX_ENABLE_NATIVE"); unsetenv("ATOKX3_NATIVE_WORKER");
+    unsetenv("ATOKX3_LE_MODULE"); unsetenv("ATOKX3_GUI_LAUNCHER");
+    unsetenv("DISPLAY"); unsetenv("XAUTHORITY");
+    unlink(helper.c_str());
+    std::filesystem::remove_all(base);
+    std::cout << "PASS installed Help menu follows DicUT, starts only the fixed opener, and keeps existing tools\n";
+}
+
+void installedHelpMenuMissingTest() {
+    char scratch[]="/tmp/opencode/atok-installed-help-missing-XXXXXX";
+    check(mkdtemp(scratch),"installed help missing scratch");
+    const std::string base=scratch, runtime=base+"/runtime", data=base+"/data";
+    check(mkdir(runtime.c_str(),0700)==0 && mkdir(data.c_str(),0700)==0,"installed help missing dirs");
+    const std::string launcher=base+"/atokx3-tool.py";
+    { std::ofstream file(launcher); file << "import sys\nraise SystemExit(0)\n"; }
+    check(chmod(launcher.c_str(),0700)==0,"installed help missing launcher mode");
+    for (const char *key : {"ATOK_FCITX_ALLOW_ISOLATED","ATOK_FCITX_SOCKET","ATOK_AUX_SOCKET",
+                            "ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_PYTHON",
+                            "ATOK_DICUT_LAUNCHER","ATOK_DICUT_SESSION","ATOK_DICUT_PYTHON",
+                            "ATOK_DICUT_ALLOW_INITIAL_VIEW"}) unsetenv(key);
+    setenv("XDG_RUNTIME_DIR",runtime.c_str(),1);
+    setenv("XDG_DATA_HOME",data.c_str(),1);
+    setenv("ATOKX3_GUI_LAUNCHER",launcher.c_str(),1);
+    setenv("ATOK_FCITX_ENABLE_NATIVE","1",1);
+    // The compiled installed path is absent in this fixture, so Help remains
+    // unavailable without offering an environment-controlled executable path.
+    {
+        char arg0[]="atok-installed-help-missing",arg1[]="--disable=all"; char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        Engine engine(&instance);
+        check(!instance.userInterfaceManager().lookupAction("atokx3-help"),
+              "unsafe or missing help opener must not register the Help action");
+        check(instance.userInterfaceManager().lookupAction("atokx3-propertyaux"),
+              "the safe settings entry must remain available without Help");
+    }
+    unsetenv("ATOK_FCITX_ENABLE_NATIVE"); unsetenv("ATOKX3_GUI_LAUNCHER");
+    std::filesystem::remove_all(base);
+    std::cout << "PASS unsafe help opener is omitted without disturbing the settings menu\n";
+}
+
 void nativeStartupTimeoutTest() {
     char scratch[]="/tmp/opencode/native-timeout-XXXXXX";
     check(mkdtemp(scratch),"native timeout scratch");
@@ -3282,6 +3411,8 @@ int main(int argc, char **argv) {
         }
         if (argc==2 && std::string(argv[1])=="--installed-menu") { installedPropertyMenuTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--installed-dicut-menu") { installedDicutMenuActivationTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--installed-help-menu") { installedHelpMenuActivationTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--installed-help-menu-missing") { installedHelpMenuMissingTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--native-startup-timeout") { nativeStartupTimeoutTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--check-kana-file") {
             KanaLayout layout; std::string error;

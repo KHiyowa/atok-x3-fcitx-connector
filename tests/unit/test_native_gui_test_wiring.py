@@ -18,6 +18,20 @@ class NativeGuiTestWiring(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('python3 tests/ipc/check_native_gui.py --worker-binary build/worker/atok-worker', result.stdout)
 
+    def test_installed_help_action_is_covered_by_the_native_regression(self):
+        cmake = (ROOT / 'CMakeLists.txt').read_text()
+        source = (ROOT / 'tests/fcitx5/test_client.cpp').read_text()
+        engine = (ROOT / 'src/fcitx5/engine.cpp').read_text()
+        self.assertIn('fcitx_installed_help_menu', cmake)
+        self.assertIn('fcitx_installed_help_menu_missing', cmake)
+        self.assertIn('installedHelpMenuActivationTest', source)
+        self.assertIn('helpAction_', engine)
+        self.assertGreaterEqual(engine.count('statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get())'), 2)
+        self.assertLess(engine.index('propertyAuxAction_.get()); ic->updateUserInterface'),
+                        engine.index('dicutAction_.get()); ic->updateUserInterface'))
+        self.assertLess(engine.index('dicutAction_.get()); ic->updateUserInterface'),
+                        engine.index('helpAction_.get()); ic->updateUserInterface'))
+
 
 if __name__ == '__main__':
     unittest.main()

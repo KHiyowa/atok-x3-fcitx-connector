@@ -24,6 +24,8 @@ UPDATE_NAMES = ("atokx3core.so", "atokx3de.so")
 MANIFEST = pathlib.Path("var/lib/atokx3-fcitx/manifest.json")
 DETAIL_VIEWER_NAME = "atok-detail-viewer"
 DETAIL_RUNTIME = ("libQt6Widgets.so.6", "libQt6Gui.so.6", "libQt6Core.so.6")
+HELP_OPENER_NAME = "atokx3-help-opener"
+HELP_ENTRY = pathlib.Path("opt/atokx3/doc/help/main.html")
 
 
 def digest(path):
@@ -140,6 +142,41 @@ def validate_detail_stage(stage):
             raise ValueError(f"staged detail viewer must be a regular executable file: {path}")
 
 
+def stage_help_openers(stage):
+    return [path for path in stage.glob(f"usr/lib/**/atokx3/{HELP_OPENER_NAME}")
+            if path.exists() or path.is_symlink()]
+
+
+def validate_help_stage(stage):
+    """Require a complete, non-symlink help payload whenever the opener is staged.
+
+    Older synthetic stages and the fresh-trial path do not carry Help at all;
+    they remain valid.  An installed bundle that includes the opener, however,
+    must also include the fixed product entry page and an executable opener.
+    """
+    openers = stage_help_openers(stage)
+    if len(openers) > 1:
+        raise ValueError("stage contains more than one help opener")
+    if not openers:
+        return
+    opener_info = openers[0].lstat()
+    if not stat.S_ISREG(opener_info.st_mode) or not opener_info.st_mode & 0o111:
+        raise ValueError(f"staged help opener must be a regular executable file: {openers[0]}")
+    entry = stage / HELP_ENTRY
+    if entry.is_symlink() or not entry.is_file() or not stat.S_ISREG(entry.lstat().st_mode):
+        raise ValueError("system install stage with a help opener must contain the product help entry page")
+    help_root = entry.parent
+    for path in (help_root, *help_root.rglob("*")):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(f"system install help tree must not contain symlinks: {path}")
+        if path.is_dir():
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"system install help tree contains an unsafe directory: {path}")
+        elif not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"system install help tree contains a non-regular file: {path}")
+
+
 def _is_x86_64_soname(line, library):
     """Match exactly one ldconfig SONAME entry for the x86-64 ABI."""
     tokens = line.split()
@@ -241,7 +278,10 @@ def assemble(assets_root, destination, propertyaux_bridge=None, with_gtk2=False,
          "--addon", str(addon), "--worker", str(worker),
          "--fcitx-addon-dir", paths["FCITX_ADDON_DIR"],
          "--fcitx-data-dir", paths["FCITX_DATA_DIR"],
-         "--lib-dir", paths["LIBDIR"], "--data-dir", paths["DATADIR"], "--with-gtk2"]
+         "--lib-dir", paths["LIBDIR"], "--data-dir", paths["DATADIR"], "--with-gtk2",
+         # Installed bundles always include the product help tree and opener;
+         # the fresh-trial and older synthetic stages remain unchanged.
+         "--with-help"]
     command += ["--propertyaux-bridge", str(propertyaux_bridge)]
     if detail_viewer is not None:
         command += ["--detail-viewer", str(detail_viewer)]
@@ -309,6 +349,7 @@ def preflight(root, files):
 
 def install(root, stage):
     validate_detail_stage(stage)
+    validate_help_stage(stage)
     files = [(path.relative_to(stage), path) for path in stage.rglob("*")
              if path.is_file() and path.name != "STAGING-MANIFEST.txt"]
     files.sort(key=lambda item: str(item[0]))
@@ -509,6 +550,7 @@ def main():
         if not stage.is_dir():
             raise ValueError("stage must be a real directory")
         validate_detail_stage(stage)
+        validate_help_stage(stage)
         if install_root == pathlib.Path("/"):
             from dependency_preflight import require_runtime
             require_runtime(install_root)
@@ -549,6 +591,7 @@ def main():
         stage, paths = assemble(assets_root, workspace, args.propertyaux_bridge, args.with_gtk2,
                                 detail_viewer=args.detail_viewer, build_dir=args.build_dir)
         validate_detail_stage(stage)
+        validate_help_stage(stage)
         helpers = stage_detail_viewers(stage)
         if install_root == pathlib.Path("/") and helpers:
             require_detail_runtime(install_root)
