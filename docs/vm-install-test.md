@@ -94,11 +94,14 @@ images:
 sh tools/package/build-installer-bundle.sh
 ```
 
-System-bundle assembly automatically stages the external product
-`opt/atokx3/doc/help` tree and installs `atokx3-help-opener` beside the other
-connector tools. The Help menu action opens the fixed `main.html` through the
-user session's `xdg-open`; it does not alter the ATOK Help-browser setting or
-the settings screen's Help button. For a standalone stage invocation, pass
+System-bundle assembly stages the external product help tree only under
+`/usr/share/doc/atokx3`, alongside `atokx3-help-opener`; it does not create or
+modify `/opt/atokx3/doc`.
+The Help menu opens `/usr/share/doc/atokx3/help/main.html` through the user
+session's `xdg-open`; it does not alter the ATOK Help-browser setting or the
+settings screen's Help button. The public location is intended for confined
+browsers such as Firefox snap, but actual VM access still requires verification.
+For a standalone stage invocation, pass
 `--with-help` explicitly to `tools/package/stage_runtime.py`. The product HTML
 and related files must remain in the external read-only assets tree; do not
 copy them into the repository. The stage/install manifests own each copied

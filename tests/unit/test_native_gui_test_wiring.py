@@ -26,6 +26,8 @@ class NativeGuiTestWiring(unittest.TestCase):
         self.assertIn('fcitx_installed_help_menu_missing', cmake)
         self.assertIn('installedHelpMenuActivationTest', source)
         self.assertIn('helpAction_', engine)
+        self.assertIn('ATOK Help menu unavailable: configured opener is missing or unsafe', engine)
+        self.assertIn('ATOK Help menu unavailable: action registration failed', engine)
         self.assertGreaterEqual(engine.count('statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get())'), 2)
         self.assertLess(engine.index('propertyAuxAction_.get()); ic->updateUserInterface'),
                         engine.index('dicutAction_.get()); ic->updateUserInterface'))

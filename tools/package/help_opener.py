@@ -17,7 +17,7 @@ import stat
 import subprocess
 import sys
 
-DEFAULT_HELP_ROOT = pathlib.Path("/opt/atokx3/doc/help")
+PUBLIC_DOC_ROOT = pathlib.Path("/usr/share/doc/atokx3")
 ENTRY_NAME = "main.html"
 # Fixed absolute candidates only; PATH is never searched for the browser
 # dispatcher.  The candidate is still checked as a safe executable.
@@ -49,7 +49,26 @@ def _safe_regular(path: pathlib.Path, what: str, executable: bool = False) -> pa
     return path
 
 
-def _validated_help_page(help_root: pathlib.Path) -> pathlib.Path:
+def _validate_tree(root: pathlib.Path) -> None:
+    def check(path: pathlib.Path) -> None:
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise HelpError("published help tree is unavailable") from exc
+        if stat.S_ISLNK(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
+            raise HelpError(f"published help tree contains an unsafe path: {path}")
+        if stat.S_ISDIR(info.st_mode):
+            for child in path.iterdir():
+                check(child)
+        elif stat.S_ISREG(info.st_mode):
+            if info.st_nlink != 1 or not info.st_mode & 0o444:
+                raise HelpError("published help tree contains an unsafe file")
+        else:
+            raise HelpError("published help tree contains a special file")
+    check(root)
+
+
+def _validated_help_page(help_root: pathlib.Path, entry_relative=pathlib.Path("main.html")) -> pathlib.Path:
     root = pathlib.Path(help_root)
     if not root.is_absolute() or any(part in ("", ".", "..") for part in root.parts):
         raise HelpError("help root must be an absolute normalized path")
@@ -63,14 +82,15 @@ def _validated_help_page(help_root: pathlib.Path) -> pathlib.Path:
         raise HelpError("help root must be a real directory")
     if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
         raise HelpError("help root must be owned and not group/other writable")
-    entry = root / ENTRY_NAME
+    _validate_tree(root)
+    entry = root / entry_relative
     _safe_regular(entry, "help entry page")
     try:
         resolved_root = root.resolve(strict=True)
         resolved_entry = entry.resolve(strict=True)
     except OSError as exc:
         raise HelpError("help entry page cannot be resolved") from exc
-    if resolved_entry.parent != resolved_root:
+    if not resolved_entry.is_relative_to(resolved_root):
         raise HelpError("help entry page escapes the help root")
     if entry.suffix.lower() not in (".html", ".htm"):
         raise HelpError("help entry page must be HTML")
@@ -98,9 +118,9 @@ def build_environment(environment=None) -> dict:
             if not key.startswith(FILTERED_ENV_PREFIX)}
 
 
-def open_help(help_root=DEFAULT_HELP_ROOT, environment=None, spawn=subprocess.Popen) -> int:
-    """Validate the fixed help page and hand its file URL to xdg-open once."""
-    page = _validated_help_page(pathlib.Path(help_root))
+def open_help(environment=None, spawn=subprocess.Popen) -> int:
+    """Validate the fixed public documentation page and open it once."""
+    page = _validated_help_page(PUBLIC_DOC_ROOT, pathlib.Path("help") / ENTRY_NAME)
     opener = _xdg_open()
     url = page.as_uri()
     if not url.startswith("file:"):

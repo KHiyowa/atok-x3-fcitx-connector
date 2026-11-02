@@ -11,6 +11,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/probe"))
 from external_paths import assets
+sys.path.insert(0, str(ROOT / "tools/package"))
+from install_system import cmake_paths
 
 
 def sha(path):
@@ -121,21 +123,32 @@ def main():
         assert sentinel.read_text(encoding="utf-8") == "must remain unchanged\n"
 
         help_target = scratch / "stage-help"
+        paths = cmake_paths(ROOT / "build")
+        help_layout = []
+        for option, key in (("--lib-dir", "LIBDIR"), ("--fcitx-addon-dir", "FCITX_ADDON_DIR"),
+                            ("--fcitx-data-dir", "FCITX_DATA_DIR"), ("--data-dir", "DATADIR")):
+            help_layout.extend((option, paths[key]))
         help_result = subprocess.run([sys.executable, str(ROOT / "tools/package/stage_runtime.py"),
                                       str(external), str(help_target), "--addon", str(addon),
                                       "--worker", str(worker), "--with-gtk2",
-                                      "--propertyaux-bridge", str(bridge), "--with-help"],
+                                      "--propertyaux-bridge", str(bridge), "--with-help", *help_layout],
                                      text=True, capture_output=True)
         assert help_result.returncode == 0, help_result.stdout + help_result.stderr
         help_root = external / "root/opt/atokx3/doc/help"
-        assert sha(help_target / "opt/atokx3/doc/help/main.html") == sha(help_root / "main.html")
-        opener = help_target / "usr/lib/atokx3/atokx3-help-opener"
+        assert not (help_target / "opt/atokx3/doc").exists()
+        for relative in ("help/main.html", "information/license.html"):
+            assert sha(help_target / "usr/share/doc/atokx3" / relative) == sha(external / "root/opt/atokx3/doc" / relative)
+        opener = help_target / paths["LIBDIR"].lstrip("/") / "atokx3/atokx3-help-opener"
         assert opener.is_file() and opener.stat().st_mode & 0o111
         assert opener.read_bytes() == (ROOT / "tools/package/help_opener.py").read_bytes()
         help_manifest = (help_target / "STAGING-MANIFEST.txt").read_text(encoding="utf-8")
-        assert "opt/atokx3/doc/help/main.html" in help_manifest
-        assert "usr/lib/atokx3/atokx3-help-opener" in help_manifest
+        assert "opt/atokx3/doc/" not in help_manifest
+        assert "usr/share/doc/atokx3/help/main.html" in help_manifest
+        assert "usr/share/doc/atokx3/information/license.html" in help_manifest
+        assert str(pathlib.PurePosixPath(paths["LIBDIR"].lstrip("/")) /
+                   "atokx3/atokx3-help-opener") in help_manifest
         assert not any(path.is_symlink() for path in (help_target / "opt/atokx3/doc/help").rglob("*"))
+        assert not any(path.is_symlink() for path in (help_target / "usr/share/doc/atokx3").rglob("*"))
         print("PASS isolated stage layout / core+de allowlist / existing /var/run -> /run symlink sentinel")
         print("PASS refuses existing destination without changing staged or sentinel files")
         print("PASS base package has no /var/run payload; update tar has no /var/run entries or links")

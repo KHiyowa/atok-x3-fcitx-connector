@@ -25,7 +25,7 @@ MANIFEST = pathlib.Path("var/lib/atokx3-fcitx/manifest.json")
 DETAIL_VIEWER_NAME = "atok-detail-viewer"
 DETAIL_RUNTIME = ("libQt6Widgets.so.6", "libQt6Gui.so.6", "libQt6Core.so.6")
 HELP_OPENER_NAME = "atokx3-help-opener"
-HELP_ENTRY = pathlib.Path("opt/atokx3/doc/help/main.html")
+HELP_ENTRY = pathlib.Path("usr/share/doc/atokx3/help/main.html")
 
 
 def digest(path):
@@ -143,7 +143,9 @@ def validate_detail_stage(stage):
 
 
 def stage_help_openers(stage):
-    return [path for path in stage.glob(f"usr/lib/**/atokx3/{HELP_OPENER_NAME}")
+    # LIBDIR is configurable (including /usr/local/lib and /usr/lib64), so
+    # validate every staged opener rather than assuming Debian's /usr/lib.
+    return [path for path in stage.rglob(HELP_OPENER_NAME)
             if path.exists() or path.is_symlink()]
 
 
@@ -159,6 +161,29 @@ def validate_help_stage(stage):
         raise ValueError("stage contains more than one help opener")
     if not openers:
         return
+    # The LE is also named atokx3.so, at usr/lib/iiim/le/atokx3/. Identify
+    # only the Fcitx module by its exact terminal path components; never treat
+    # every same-basename product module as an addon candidate.
+    addon_candidates = [path for path in stage.rglob("atokx3.so")
+                        if path.parts[-2:] == ("fcitx5", "atokx3.so") and
+                        (path.exists() or path.is_symlink())]
+    # Legacy hand-built/synthetic stages without an addon remain useful for
+    # install ownership tests. Production stages always include exactly one.
+    if addon_candidates:
+        if len(addon_candidates) != 1:
+            raise ValueError("system install stage must contain exactly one Fcitx addon with Help")
+        addon = addon_candidates[0]
+        addon_info = addon.lstat()
+        if not stat.S_ISREG(addon_info.st_mode):
+            raise ValueError("staged Fcitx addon must be a regular non-symlink file")
+        expected = "/" + str(openers[0].relative_to(stage))
+        try:
+            embedded = expected.encode("ascii") in addon.read_bytes()
+        except (OSError, UnicodeEncodeError) as error:
+            raise ValueError("cannot verify staged Fcitx addon Help path") from error
+        if not embedded:
+            raise ValueError("staged Fcitx addon Help path does not match staged opener; "
+                             "rebuild addon and stage with the same LIBDIR")
     opener_info = openers[0].lstat()
     if not stat.S_ISREG(opener_info.st_mode) or not opener_info.st_mode & 0o111:
         raise ValueError(f"staged help opener must be a regular executable file: {openers[0]}")
@@ -175,6 +200,22 @@ def validate_help_stage(stage):
                 raise ValueError(f"system install help tree contains an unsafe directory: {path}")
         elif not stat.S_ISREG(info.st_mode):
             raise ValueError(f"system install help tree contains a non-regular file: {path}")
+    public_root = stage / "usr/share/doc/atokx3"
+    if public_root.exists() or public_root.is_symlink():
+        if not public_root.is_dir() or public_root.is_symlink():
+            raise ValueError("published Help documentation root must be a real directory")
+        for path in (public_root, *public_root.rglob("*")):
+            info = path.lstat()
+            if (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022 or
+                    stat.S_ISLNK(info.st_mode)):
+                raise ValueError(f"published Help tree ownership or permissions are unsafe: {path}")
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_mode & 0o444:
+                raise ValueError(f"published Help tree contains an unsafe file: {path}")
+        for required in (public_root / "help/main.html", public_root / "information/license.html"):
+            if not required.is_file() or required.is_symlink():
+                raise ValueError(f"published Help tree is incomplete: {required}")
 
 
 def _is_x86_64_soname(line, library):

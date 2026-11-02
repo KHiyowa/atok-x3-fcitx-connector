@@ -18,10 +18,12 @@ SPEC.loader.exec_module(helper)
 class HelpOpener(unittest.TestCase):
     def make_tree(self, parent, name='help tree'):
         root = parent / name
-        root.mkdir(mode=0o700)
-        entry = root / 'main.html'
+        root.mkdir(mode=0o755)
+        (root / 'help').mkdir(mode=0o755)
+        entry = root / 'help' / 'main.html'
         entry.write_text('<html>synthetic help</html>', encoding='utf-8')
         entry.chmod(0o644)
+        helper.PUBLIC_DOC_ROOT = root
         return root, entry
 
     def make_xdg_open(self, parent):
@@ -53,7 +55,7 @@ class HelpOpener(unittest.TestCase):
             old = helper.XDG_OPEN_CANDIDATES
             helper.XDG_OPEN_CANDIDATES = (str(xdg),)
             try:
-                self.assertEqual(helper.open_help(root, environment, spawn=spawn), 0)
+                self.assertEqual(helper.open_help(environment=environment, spawn=spawn), 0)
             finally:
                 helper.XDG_OPEN_CANDIDATES = old
             self.assertEqual(len(calls), 1)
@@ -75,14 +77,15 @@ class HelpOpener(unittest.TestCase):
     def test_symlinked_entry_is_refused_without_starting_a_process(self):
         with tempfile.TemporaryDirectory(prefix='help-opener-link-') as temporary:
             parent = Path(temporary)
-            root = parent / 'help'
-            root.mkdir(mode=0o700)
+            root = parent / 'published docs'
+            (root / 'help').mkdir(parents=True, mode=0o755)
+            helper.PUBLIC_DOC_ROOT = root
             outside = parent / 'outside.html'
             outside.write_text('<html>outside</html>', encoding='utf-8')
-            (root / 'main.html').symlink_to(outside)
+            (root / 'help' / 'main.html').symlink_to(outside)
             spawn = Mock()
             with self.assertRaises(helper.HelpError):
-                helper.open_help(root, {}, spawn=spawn)
+                helper.open_help(environment={}, spawn=spawn)
             spawn.assert_not_called()
             self.assertEqual(outside.read_text(encoding='utf-8'), '<html>outside</html>')
 
@@ -94,24 +97,26 @@ class HelpOpener(unittest.TestCase):
             missing = parent / 'missing'
             for bad in (missing,):
                 with self.assertRaises(helper.HelpError):
-                    helper.open_help(bad, {}, spawn=spawn)
+                    helper.PUBLIC_DOC_ROOT = bad
+                    helper.open_help(environment={}, spawn=spawn)
             entry.chmod(0o666)
             with self.assertRaises(helper.HelpError):
-                helper.open_help(root, {}, spawn=spawn)
+                helper.open_help(environment={}, spawn=spawn)
             entry.chmod(0o644)
             outside = parent / 'outside.html'
             outside.write_text('<html>outside</html>', encoding='utf-8')
             entry.unlink()
             os.link(outside, entry)
             with self.assertRaises(helper.HelpError):
-                helper.open_help(root, {}, spawn=spawn)
+                helper.open_help(environment={}, spawn=spawn)
             entry.unlink()
             entry.write_text('<html>synthetic help</html>', encoding='utf-8')
             entry.chmod(0o644)
             linked_root = parent / 'linked-help'
             linked_root.symlink_to(root, target_is_directory=True)
+            helper.PUBLIC_DOC_ROOT = linked_root
             with self.assertRaises(helper.HelpError):
-                helper.open_help(linked_root, {}, spawn=spawn)
+                helper.open_help(environment={}, spawn=spawn)
             spawn.assert_not_called()
 
     def test_relative_root_and_missing_xdg_open_fail_closed(self):
@@ -120,12 +125,14 @@ class HelpOpener(unittest.TestCase):
             root, _entry = self.make_tree(parent)
             spawn = Mock()
             with self.assertRaises(helper.HelpError):
-                helper.open_help(Path('relative'), {}, spawn=spawn)
+                helper.PUBLIC_DOC_ROOT = Path('relative')
+                helper.open_help(environment={}, spawn=spawn)
             old = helper.XDG_OPEN_CANDIDATES
             helper.XDG_OPEN_CANDIDATES = (str(parent / 'absent-xdg-open'),)
             try:
                 with self.assertRaises(helper.HelpError):
-                    helper.open_help(root, {}, spawn=spawn)
+                    helper.PUBLIC_DOC_ROOT = root
+                    helper.open_help(environment={}, spawn=spawn)
             finally:
                 helper.XDG_OPEN_CANDIDATES = old
             spawn.assert_not_called()
