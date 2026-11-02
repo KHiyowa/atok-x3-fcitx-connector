@@ -2164,17 +2164,6 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
-    // Ctrl+C is sent to ATOK only while the current input state has a
-    // composition.  If an earlier IPC transaction is outstanding, make the
-    // decision at its drain boundary rather than using the arrival snapshot.
-    const auto capsNumRepeat=fcitx::KeyStates{fcitx::KeyState::CapsLock,fcitx::KeyState::NumLock,
-                                                fcitx::KeyState::Repeat};
-    const auto ctrl=fcitx::KeyStates(fcitx::KeyState::Ctrl);
-    const bool ctrlCopySym=raw.sym()==FcitxKey_c || raw.sym()==FcitxKey_C;
-    if (!event.isRelease() && ctrlCopySym && (raw.states() & ctrl) &&
-        !((raw.states() & ~capsNumRepeat) & ~ctrl) && !compositionActive_ &&
-        (!client_.busy() || replayingConversionTrigger_) && !nativeWayland(event.inputContext()))
-        return; // Preserve the frontend's natural application-shortcut path while idle.
     // ATOK owns key meaning. Window actions arrive in the completed KEY snapshot;
     // never infer display/cycling from a fixed Fcitx key such as End.
     // End is forwarded unchanged, but its frontend cursor metadata is still
@@ -2217,55 +2206,6 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
-    const auto ctrl=fcitx::KeyStates(fcitx::KeyState::Ctrl);
-    const auto tolerated=fcitx::KeyStates{fcitx::KeyState::Ctrl,fcitx::KeyState::CapsLock,
-                                           fcitx::KeyState::NumLock,fcitx::KeyState::Repeat};
-    const auto sym=event.raw.sym();
-    if (!nativeWayland(context_.get()) && !event.release && (sym==FcitxKey_c || sym==FcitxKey_C) &&
-        (event.raw.states() & ctrl) && !(event.raw.states() & ~tolerated)) {
-        auto ref=context_; const auto sid=session_; const auto epoch=event.epoch;
-        const auto token=client_.busy() ? nextPendingKeyToken_++ : 0;
-        if (token) keys_.push_back({event.raw,event.time,{},false,token});
-        auto decide=[this,ref,sid,event,epoch,token]() -> std::optional<Request> {
-            auto placeholder=token ? std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
-                return key.token==token;
-            }) : keys_.end();
-            auto *ic=ref.get();
-            if (!ic || sid!=session_ || epoch!=epoch_ || resetChecking_ || !active_ || !ic->hasFocus()) {
-                if (placeholder!=keys_.end()) keys_.erase(placeholder);
-                return std::nullopt;
-            }
-            if (!compositionActive_) {
-                forwardRawKey(ic,event.raw,false,event.time);
-                if (placeholder!=keys_.end()) keys_.erase(placeholder);
-                return std::nullopt;
-            }
-            auto mapped=kanaMode_ && !alphabetCharacterType_ ? kanaLayout_->map(event.raw) : mapKey(event.raw);
-            if (!mapped) {
-                forwardRawKey(ic,event.raw,false,event.time);
-                if (placeholder!=keys_.end()) keys_.erase(placeholder);
-                return std::nullopt;
-            }
-            ++candidateGeneration_;
-            if (placeholder!=keys_.end()) {
-                placeholder->wire=*mapped;
-                placeholder->token=0;
-            } else keys_.push_back({event.raw,event.time,*mapped,false});
-            return Request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),event.epoch};
-        };
-        if (token) {
-            const bool queued=client_.enqueueDecision(std::move(decide));
-            if (!queued) {
-                auto placeholder=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
-                    return key.token==token;
-                });
-                if (placeholder!=keys_.end()) keys_.erase(placeholder);
-            }
-            return queued;
-        }
-        auto request=decide();
-        return !request || client_.enqueue(std::move(*request));
-    }
     const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
     if (effectiveKana && !layoutConfigValid_) {
         client_.abort("configured kana keymap unavailable"); return true;
