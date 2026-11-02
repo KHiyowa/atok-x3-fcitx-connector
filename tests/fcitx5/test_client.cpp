@@ -980,6 +980,14 @@ void ctrlCopyRoutingTest(const std::string &mode) {
                   "composition or ATOK-owned/modified shortcut must reach ATOK unchanged");
             writeBytes(fd,response(q,Snapshot,state()));
             writeBytes(fd,response(q,Done,integers({0})));
+        } else {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==Key && q.size()==32 && u32(q.data()+20)==uint32_t('C') &&
+                  u32(q.data()+24)==uint32_t(rawSym) && u32(q.data()+28)==2,
+                  "idle Ctrl+C must reach ATOK unchanged before forwarding");
+            writeBytes(fd,response(q,Forward,integers({uint32_t('C'),uint32_t(rawSym),2})));
+            writeBytes(fd,response(q,Snapshot,empty()));
+            writeBytes(fd,response(q,Done,integers({0})));
         }
         if (pending && !cancelled) {
             auto q=readFrame(fd);
@@ -995,7 +1003,7 @@ void ctrlCopyRoutingTest(const std::string &mode) {
                   "focus loss must cancel pending Ctrl+C without a KEY");
             writeBytes(fd,response(q,Done,integers({0})));
         }
-        drainPredictionQueries(fd,"empty Ctrl+C must not be sent to the worker");
+        drainPredictionQueries(fd,"unexpected Ctrl+C prediction query");
     });
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
     setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
@@ -1029,14 +1037,11 @@ void ctrlCopyRoutingTest(const std::string &mode) {
                         }
                         fcitx::Key copy(rawSym,modifiers,54);
                         fcitx::KeyEvent press(&ic,copy,false,321); engine.keyEvent(entry,press);
-                        // An idle fast path may leave the original event to the
-                        // frontend; otherwise the queued path must forward it.
-                        if (!press.accepted()) {
-                            check(!consume && !pending,"composition/pending copy must not bypass ordering");
-                            ic.forwardKey(copy,false,321);
-                        }
+                        if (mode=="idle-atok")
+                            check(press.accepted(),"idle Ctrl+C must be sent to ATOK before forwarding");
+                        check(press.accepted(),"Ctrl+C press must be routed through the engine");
                         fcitx::KeyEvent release(&ic,copy,true,322); engine.keyEvent(entry,release);
-                        if (!release.accepted()) ic.forwardKey(copy,true,322);
+                        check(release.accepted(),"Ctrl+C release must remain a local passthrough");
                         if (pending && !cancelled) {
                             fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,next);
                             check(next.accepted(),"following key accepted behind the pending copy");
@@ -3403,7 +3408,7 @@ int main(int argc, char **argv) {
         if (argc==2 && std::string(argv[1])=="--conversion-keymap") { conversionKeyMappingTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--ctrl-copy-routing") {
             const std::string mode=argv[2];
-            check(mode=="idle" || mode=="composition" || mode=="pending-clear" || mode=="pending-compose" ||
+            check(mode=="idle" || mode=="idle-atok" || mode=="composition" || mode=="pending-clear" || mode=="pending-compose" ||
                   mode=="idle-owned" || mode=="idle-modified" || mode=="mode-deferred" ||
                   mode=="pending-cancel" || mode=="idle-locks",
                   "unknown copy routing test mode");
