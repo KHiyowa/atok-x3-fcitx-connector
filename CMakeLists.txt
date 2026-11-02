@@ -65,7 +65,8 @@ set(ATOK_INSTALLED_DEFINITIONS_BASE
 # The detail viewer is staged next to the worker and launcher.  Test-only
 # targets may substitute a self-capturing executable for the default artifact.
 set(ATOK_INSTALLED_DEFINITIONS ${ATOK_INSTALLED_DEFINITIONS_BASE}
-    ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer")
+    ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
+    ATOK_DEFAULT_HELP_OPENER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atokx3-help-opener")
 add_library(atokx3 MODULE src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp src/fcitx5/native_worker.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/factory.cpp)
 set_target_properties(atokx3 PROPERTIES PREFIX "")
 target_link_libraries(atokx3 PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
@@ -469,7 +470,9 @@ if(BUILD_TESTING)
     target_link_libraries(test_fcitx_ipc PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
     target_compile_options(test_fcitx_ipc PRIVATE -Wall -Wextra -Werror)
     target_compile_definitions(test_fcitx_ipc PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS}
+        ${ATOK_INSTALLED_DEFINITIONS_BASE}
+        ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
+        ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener"
         ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
         ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
         ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
@@ -509,6 +512,10 @@ if(BUILD_TESTING)
     set_tests_properties(fcitx_installed_menu PROPERTIES TIMEOUT 10)
     add_test(NAME fcitx_installed_dicut_menu COMMAND test_fcitx_ipc --installed-dicut-menu)
     set_tests_properties(fcitx_installed_dicut_menu PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_installed_help_menu COMMAND test_fcitx_ipc --installed-help-menu)
+    set_tests_properties(fcitx_installed_help_menu PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_installed_help_menu_missing COMMAND test_fcitx_ipc --installed-help-menu-missing)
+    set_tests_properties(fcitx_installed_help_menu_missing PROPERTIES TIMEOUT 10)
     add_test(NAME fcitx_native_startup_timeout COMMAND test_fcitx_ipc --native-startup-timeout)
     set_tests_properties(fcitx_native_startup_timeout PROPERTIES TIMEOUT 10)
     add_test(NAME fcitx_aux_engine_coexist COMMAND test_fcitx_ipc --aux-coexist)

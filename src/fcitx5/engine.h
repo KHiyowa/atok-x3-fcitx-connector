@@ -142,6 +142,7 @@ private:
                                 uint64_t capturedFocusGeneration=0);
     void openPropertyAux();
     void openDicUT();
+    void openHelp();
     bool startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                          bool allowDicut, bool installed);
     struct DeferredKey {
@@ -172,8 +173,10 @@ private:
     std::unique_ptr<AuxService> auxService_;
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;
+    std::unique_ptr<fcitx::SimpleAction> helpAction_;
     std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
     std::string dicutLauncher_, dicutSession_, dicutPython_, dicutDisplay_, dicutXauthority_;
+    std::string helpOpener_;
     bool installedGui_=false, installedDicut_=false, nativeRequested_=false;
     std::string guiLauncher_, guiPython_, installedSocketPath_;
     bool compositionActive_=false;

@@ -31,6 +31,9 @@
 #ifndef ATOK_DEFAULT_GUI_PYTHON
 #define ATOK_DEFAULT_GUI_PYTHON "/usr/bin/python3"
 #endif
+#ifndef ATOK_DEFAULT_HELP_OPENER
+#define ATOK_DEFAULT_HELP_OPENER "/usr/lib/atokx3/atokx3-help-opener"
+#endif
 // Installed standalone detail viewer.  The explicit ATOK_FCITX_DETAIL_HELPER
 // override stays available for isolated trials; otherwise the addon option
 // enables this installed artifact through the same safety check.
@@ -564,6 +567,24 @@ Engine::Engine(fcitx::Instance *instance)
             dicutAction_->setIcon("accessories-dictionary");
             dicutAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openDicUT(); });
             if (!dicutAction_->registerAction("atokx3-dicut",&instance_->userInterfaceManager())) dicutAction_.reset();
+            // The help page is the connector's own read-only entry into the
+            // installed product doc/help tree.  The opener is a fixed staged
+            // helper; a missing or unsafe helper leaves Help absent and emits
+            // a fixed diagnostic (never the path or filesystem error).
+            const std::string helpOpener=ATOK_DEFAULT_HELP_OPENER;
+            if (safeInstalledFile(helpOpener,true)) {
+                helpOpener_=helpOpener;
+                helpAction_=std::make_unique<fcitx::SimpleAction>();
+                helpAction_->setShortText("ATOKヘルプ");
+                helpAction_->setIcon("help-browser");
+                helpAction_->connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext *) { openHelp(); });
+                if (!helpAction_->registerAction("atokx3-help",&instance_->userInterfaceManager())) {
+                    helpAction_.reset();
+                    FCITX_WARN() << "ATOK Help menu unavailable: action registration failed";
+                }
+            } else {
+                FCITX_WARN() << "ATOK Help menu unavailable: configured opener is missing or unsafe";
+            }
             FCITX_INFO() << "ATOK installed settings GUI endpoint ready: " << socketPath;
         } else if (!error.empty()) {
             FCITX_WARN() << "ATOK installed settings GUI unavailable: " << error;
@@ -873,6 +894,17 @@ void Engine::openDicUT() {
     }
     fcitx::startProcess({dicutPython_,dicutLauncher_,dicutSession_,dicutDisplay_,dicutXauthority_,
                          "--from-menu","--owner-pid",std::to_string(getpid())});
+}
+void Engine::openHelp() {
+    // Help is independent of the input session and the product GUI lock: it
+    // only opens a fixed, already installed HTML page.  The helper performs the
+    // path/URL validation and starts xdg-open in the Fcitx user session.
+    if (!helpAction_ || helpOpener_.empty()) return;
+    if (!safeInstalledFile(helpOpener_,true)) {
+        FCITX_WARN() << "ATOK help opener is unavailable";
+        return;
+    }
+    fcitx::startProcess({helpOpener_});
 }
 Engine::~Engine() {
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
@@ -1956,6 +1988,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                 if (auto *ic=context_.get()) {
                                     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+                                    if (helpAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                 }
                             }
                             return false;
@@ -1999,6 +2032,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     if (workerStarting_) return;
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+    if (helpAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());

@@ -18,6 +18,9 @@ class InstalledGtk2Package(unittest.TestCase):
                 'root/opt/atokx3/lib/server/atokx3core.so': b'base-core',
                 'root/opt/atokx3/lib/server/atokx3de.so': b'base-de',
                 'root/opt/atokx3/share/synthetic': b'data',
+                'root/opt/atokx3/doc/help/main.html': b'<html>synthetic help</html>',
+                'root/opt/atokx3/doc/help/section/topic.html': b'<html>synthetic topic</html>',
+                'root/opt/atokx3/doc/information/license.html': b'<html>synthetic license</html>',
                 'root/etc/opt/atokx3/synthetic': b'config',
                 'root/usr/lib/iiim/le/atokx3/atokx3.so': b'le',
                 'root/opt/atokx3/lib/client/xaux/PropertyAux': b'product-gui',
@@ -35,12 +38,14 @@ class InstalledGtk2Package(unittest.TestCase):
             for name in ('propertyaux-launcher', 'libiiimcf.so.3', 'libiiimp.so.1'):
                 (bridge / name).write_bytes(('synthetic-' + name).encode())
             addon, worker = root / 'addon.so', root / 'worker'
-            addon.write_bytes(b'addon')
+            # Model the helper constant compiled from this synthetic build's
+            # configured LIBDIR; no vendor/production binary is involved.
+            addon.write_bytes(b'addon\0/usr/lib/x86_64-linux-gnu/atokx3/atokx3-help-opener\0')
             worker.write_bytes(b'worker')
             stage = root / 'stage'
             command = [sys.executable, str(ROOT / 'tools/package/stage_runtime.py'),
                        str(external), str(stage), '--addon', str(addon), '--worker', str(worker),
-                       '--with-gtk2', '--propertyaux-bridge', str(bridge),
+                       '--with-gtk2', '--with-help', '--propertyaux-bridge', str(bridge),
                        '--lib-dir', '/usr/lib/x86_64-linux-gnu',
                        '--fcitx-addon-dir', '/usr/lib/x86_64-linux-gnu/fcitx5']
             dry = subprocess.run(command + ['--dry-run'], text=True, capture_output=True)
@@ -62,6 +67,13 @@ class InstalledGtk2Package(unittest.TestCase):
                 self.assertIn(option, help_result.stdout)
             self.assertEqual((stage / 'opt/atokx3/lib/client/xaux/PropertyAux').read_bytes(), b'product-gui')
             self.assertEqual((stage / 'opt/atokx3/lib/client/libsynthetic.so').read_bytes(), b'client-library')
+            for name in ('main.html', 'section/topic.html'):
+                source = external / 'root/opt/atokx3/doc/help' / name
+                target = stage / 'opt/atokx3/doc/help' / name
+                self.assertEqual(target.read_bytes(), source.read_bytes())
+                self.assertIn('opt/atokx3/doc/help/' + name, (stage / 'STAGING-MANIFEST.txt').read_text())
+            self.assertEqual((stage / 'usr/share/doc/atokx3/information/license.html').read_bytes(),
+                             b'<html>synthetic license</html>')
             layout = json.loads((installed / 'installed-gui.json').read_text())
             self.assertEqual(layout['version'], 1)
             self.assertNotIn('tools/settings/qt_settings.py', (stage / 'STAGING-MANIFEST.txt').read_text())

@@ -17,6 +17,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OVERLAY = ("atokx3core.so", "atokx3de.so")
 RUNTIME_DIRS = ("lib/server", "share")
+HELP_SOURCE = ("doc",)
+HELP_ENTRY = "help/main.html"
+HELP_OPENER_SOURCE = ROOT / "tools/package/help_opener.py"
 
 
 def checked_executable_artifact(value, label):
@@ -45,12 +48,33 @@ def digest(path):
     return h.hexdigest()
 
 
+def require_addon_help_path(addon, lib_dir):
+    """Ensure the actual addon has the same fixed opener path as this stage."""
+    expected = (str(pathlib.PurePosixPath(lib_dir) /
+                    "atokx3/atokx3-help-opener")).encode("ascii")
+    if expected not in addon.read_bytes():
+        raise ValueError("Fcitx addon does not embed the configured staged help opener path; "
+                         "rebuild the addon for this LIBDIR before staging Help")
+
+
 def no_symlinks(path):
     if path.is_symlink():
         raise ValueError(f"symlink is not allowed in staged product paths: {path}")
     if path.is_dir():
         for entry in path.iterdir():
             no_symlinks(entry)
+
+
+def validate_doc_tree(path):
+    """Reject unsafe objects in external product documentation before copying."""
+    for item in (path, *path.rglob("*")):
+        info = item.lstat()
+        if stat.S_ISLNK(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
+            raise ValueError(f"product help tree has unsafe ownership or permissions: {item}")
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f"product help tree contains a special or hardlinked file: {item}")
 
 
 def main():
@@ -77,6 +101,8 @@ def main():
                         help="external directory containing the three built PropertyAux bridge files")
     parser.add_argument("--detail-viewer", type=pathlib.Path,
                         help="optional built Qt detail viewer helper installed under LIBDIR/atokx3")
+    parser.add_argument("--with-help", action="store_true",
+                        help="include the external product doc/help tree and the installed help opener")
     parser.add_argument("--dry-run", action="store_true", help="validate sources and print planned stage paths only")
     args = parser.parse_args()
     external = args.external.expanduser().resolve(strict=True)
@@ -149,6 +175,22 @@ def main():
     no_symlinks(le)
     no_symlinks(update_server)
 
+    help_tree = None
+    if args.with_help:
+        help_tree = base_opt.joinpath(*HELP_SOURCE)
+        if help_tree.is_symlink() or not help_tree.is_dir():
+            raise ValueError(f"product help tree is missing or unsafe: {help_tree}")
+        entry = help_tree / HELP_ENTRY
+        license_page = help_tree / "information" / "license.html"
+        if entry.is_symlink() or not entry.is_file() or not stat.S_ISREG(entry.stat().st_mode):
+            raise ValueError(f"product help entry page is missing or unsafe: {entry}")
+        if license_page.is_symlink() or not license_page.is_file() or not stat.S_ISREG(license_page.stat().st_mode):
+            raise ValueError(f"product help information page is missing or unsafe: {license_page}")
+        validate_doc_tree(help_tree)
+        if HELP_OPENER_SOURCE.is_symlink() or not HELP_OPENER_SOURCE.is_file():
+            raise ValueError(f"help opener source is missing or unsafe: {HELP_OPENER_SOURCE}")
+        require_addon_help_path(addon, args.lib_dir)
+
     server = base_opt / "lib/server"
     for name in OVERLAY:
         if not (server / name).is_file() or not (update_server / name).is_file():
@@ -172,6 +214,11 @@ def main():
         if args.with_gtk2:
             print(f"DRY-RUN: copy {client_tree} -> {destination / 'opt/atokx3/lib/client'} (PropertyAux and DicUTAux)")
             print(f"DRY-RUN: install GTK2 PropertyAux/DicUT bridge and standalone launcher under {destination / args.lib_dir.lstrip('/') / 'atokx3'}")
+        if help_tree is not None:
+            count = sum(1 for path in help_tree.rglob("*") if path.is_file())
+            print(f"DRY-RUN: publish {help_tree} -> {destination / 'usr/share/doc/atokx3'} ({count} files)")
+            print(f"DRY-RUN: install {HELP_OPENER_SOURCE} -> "
+                  f"{destination / args.lib_dir.lstrip('/') / 'atokx3/atokx3-help-opener'}")
         print("DRY-RUN: Qt settings broker/client assets are not part of this package")
         print("DRY-RUN: no files written; no host path, package database, or Fcitx configuration accessed")
         return
@@ -235,6 +282,20 @@ def main():
             layout = {"version": 1, "bridge_dir": installed_bridge, "product_root": "/opt/atokx3"}
             (installed_lib / "installed-gui.json").write_text(json.dumps(layout, sort_keys=True) + "\n", encoding="utf-8")
 
+        if help_tree is not None:
+            # Product documentation is published only at the public system doc
+            # path. Never create or modify the legacy /opt documentation tree.
+            public_doc = destination / "usr/share/doc/atokx3"
+            public_doc.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(help_tree, public_doc, symlinks=False)
+            for item in (public_doc, *public_doc.rglob("*")):
+                item.chmod(0o755 if item.is_dir() else 0o644)
+            help_lib = destination / args.lib_dir.lstrip("/") / "atokx3"
+            help_lib.mkdir(parents=True, exist_ok=True)
+            help_opener = help_lib / "atokx3-help-opener"
+            shutil.copy2(HELP_OPENER_SOURCE, help_opener, follow_symlinks=False)
+            help_opener.chmod(0o755)
+
         manifest = []
         for path in sorted(p for p in destination.rglob("*") if p.is_file()):
             relative = path.relative_to(destination)
@@ -249,6 +310,8 @@ def main():
     print("Included: ATOK runtime, Fcitx addon and metadata, worker artifact, kana XKB sample")
     if detail_viewer is not None:
         print("Included: optional Qt detail viewer helper")
+    if help_tree is not None:
+        print("Included: external product help pages and the installed help opener")
     print("Qt settings broker/client are not part of this package")
     print("Excluded: IIIMF packages, host package database, /opt/run, system daemon/config registration, PyQt6 dependency installation")
 
