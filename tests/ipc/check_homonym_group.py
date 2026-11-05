@@ -56,9 +56,9 @@ def main():
         assert (schema, kind, ordinal) == (2, 1, state["ordinal"]), (
             "detail identity mismatch", schema, kind, ordinal, state["ordinal"],
             state["preedit"], state["candidates"])
-        # Connector-local group bound is 16; do not confuse it with the
+        # Connector-local group bound is 20; do not confuse it with the
         # product's candidate-page limit (9).
-        assert not dictionary_id and 2 <= count <= 16
+        assert not dictionary_id and 2 <= count <= 20
         entries = []
         for _ in range(count):
             heading, offset = text(body, offset)

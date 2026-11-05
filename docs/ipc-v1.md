@@ -296,8 +296,8 @@ kind 1が1〜16件の非空entryをLE cache順で返し、現在の候補page外
 表示文字列と異なることがある。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
 応答全体がframe上限内に収まることを送信前に検査する。非空entryのpointer欠落はinvalidとして部分送信しない。
 これはowned同音語cacheの読み取りだけであり、LEの走査・選択、追加I/O、候補変更、comment変更は行わない。
-語数上限16はadapter配列のconnector-local safety capacityで製品仕様の上限ではない。正しい0x88100003 envelopeが
-16件を超える場合は本文群全体を保持せず、workerはschema 2の`kind=2, ordinal=0, empty texts, count=0`で明示的な抑止を返す。
+語数上限20はadapter配列のconnector-local safety capacityで製品仕様の上限ではない。正しい0x88100003 envelopeが
+20件を超える場合（21件以上）は本文群全体を保持せず、workerはschema 2の`kind=2, ordinal=0, empty texts, count=0`で明示的な抑止を返す。
 Fcitxはこの応答で既存の詳細表示を閉じるが、helperや通常入力は停止しない。bridgeも過大な内部groupを切り詰めず、既存表示をhideしてhelperを継続する。
 過大だがmalformedなenvelopeは従来どおり拒否し、
 worker fail-fast安全検査を維持する。電子辞典のlinkおよびunsupported CONTENTSは

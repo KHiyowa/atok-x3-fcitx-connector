@@ -16,6 +16,7 @@ static void expect(const atok_text *s,const char *expected)
 }
 int main(void)
 {
+    assert(ATOK_HOMONYM_MAX==20);
     atok_adapter a;atok_adapter_init(&a,NULL,NULL);
     UTFCHAR first[]={'A'},second[]={'B'},meaning[]={'m'},example[]={'e'},other[]={'x'};
     IMText strings[]={text(first,1),text(meaning,1),text(example,1),
