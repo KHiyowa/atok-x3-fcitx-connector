@@ -60,7 +60,7 @@ SCRATCH_ROOT_BASE = Path('/tmp/opencode')
 sys.path.insert(0, str(PROBE))
 sys.path.insert(0, str(TESTS_PROBE))
 from external_paths import assets  # noqa: E402
-from installed_stage import stage_runtime
+from installed_stage import stage_runtime, install_runtime, uninstall_runtime
 
 # Wire message types shared with src/fcitx5/protocol.h.
 WIRE_CREATE = 1
@@ -764,9 +764,8 @@ def main():
     home = root / 'home/probe'
     home.mkdir(parents=True, mode=0o700)
     home.chmod(0o700)
-    install_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--stage', str(stage), '--apply'])
+    install_log = install_runtime(controller_image, controller, stage, root,
+                                  repository_root=ROOT)
     (output / 'install.log').write_text(install_log, encoding='utf-8')
     summary['isolated_install_completed'] = 'PASS installed' in install_log
     if not summary['isolated_install_completed']:
@@ -2174,9 +2173,8 @@ def _finalize(summary, output, private, root, unrelated, home,
     summary['worker_native_dicut_arg'] = bool(
         (_latest_worker_argv(private) or []) and '--native-dicut' in (_latest_worker_argv(private) or []))
 
-    uninstall_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--uninstall', '--apply'])
+    uninstall_log = uninstall_runtime(controller_image, controller, root,
+                                      repository_root=ROOT)
     (output / 'uninstall.log').write_text(uninstall_log, encoding='utf-8')
     summary['uninstall_completed'] = 'PASS uninstalled' in uninstall_log
     summary['unrelated_files_preserved'] = unrelated.is_file()

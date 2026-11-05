@@ -39,7 +39,7 @@ from installed_container import (
     run_in_controller, parse_install_paths, docker_exec, desktop_env,
     record_container_isolation,
 )
-from installed_stage import stage_runtime
+from installed_stage import stage_runtime, install_runtime, uninstall_runtime
 
 MODE_GET = 0x04200003
 MODE_GET_REPLY = 0x04300003
@@ -392,9 +392,8 @@ def main():
     home = root / 'home/probe'
     home.mkdir(parents=True, mode=0o700)
     os.chmod(home, 0o700)
-    install_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--stage', str(stage), '--apply'])
+    install_log = install_runtime(controller_image, controller, stage, root,
+                                  repository_root=ROOT)
     (output / 'install.log').write_text(install_log, encoding='utf-8')
     summary['isolated_install_completed'] = 'PASS installed' in install_log
     if not summary['isolated_install_completed']:
@@ -820,9 +819,8 @@ def _finalize(summary, output, private, root, stage, unrelated, home,
             pass
     # Uninstall the isolated tree and prove what survived, again inside the
     # controller so no packaging CLI ever touches the host root.
-    uninstall_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--uninstall', '--apply'])
+    uninstall_log = uninstall_runtime(controller_image, controller, root,
+                                      repository_root=ROOT)
     (output / 'uninstall.log').write_text(uninstall_log, encoding='utf-8')
     summary['uninstall_completed'] = 'PASS uninstalled' in uninstall_log
     summary['unrelated_files_preserved'] = unrelated.is_file()

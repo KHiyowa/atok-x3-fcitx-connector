@@ -15,6 +15,7 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
         python3 tests/unit/test_installer_main_port.py
         python3 -m unittest discover -s tests/unit -p "test_installed_common*.py"
         python3 -m unittest discover -s tests/unit -p "test_installed_stage*.py"
+        python3 -m unittest discover -s tests/unit -p "test_installed_install*.py"
         python3 -m unittest discover -s tests/unit -p "test_installed_gtk2*.py"
         python3 -m unittest discover -s tests/unit -p "test_installed_dicut*.py"
         python3 -m unittest discover -s tests/unit -p "test_installed_gui_lock.py"
