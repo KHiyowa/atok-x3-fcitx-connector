@@ -22,3 +22,11 @@
 - **参照**: `docs/evidence/REPORT.md` の「2026-10-24 利用者の実機確認・page0同音語用例の対応開始」。詳細な解析証跡と製品資産はリポジトリ管理外に保持する。
 
 最後に使った辞書の記憶と該当なしメッセージの再現は、この残件に含めない。該当なし時の無表示・crashなしは、今回利用者が受容した現行動作とする。
+
+## DETAIL-002: ASan `detail_engine_audio_navigation` の断続deadline失敗
+
+- **状態**: 未修正の残件（2026-11-05）。Engine reply分離（レビュー項1・6）の変更前ソース／親 `baseline-sanitize` でも再現しており、今回のリファクタ新規回帰ではない。
+- **現象**: ASanで `test_detail_engine --audio-navigation` が `no structured detail delivered to helper before deadline`（`tests/fcitx5/test_detail_engine.cpp:768`）で間欠abort。元fixtureの新規ASan測定は15/20、Debugは複数回成功（失敗はdeadlineメッセージのみでASan/UBSan診断なし）。
+- **経路**: 初期KEYから2.5秒の単一予算に、1.5秒quiet reservation＋初回4MiB音声＋helperの明示navigate＋2回目4MiB音声が直列する。ASanでは4MiB送出が約0.4〜0.5秒/回で予算境界に達する。製品側の非決定要因ではない。
+- **保留事項**: テスト側の段階同期（初回detail確認→navigate解放→worker受信通知→独立deadline）は試作したが、利用者方針によりfixture改修は取り下げ、元のテストへ戻した。IPC自動replayや製品コードへのタイミング対策は行わない。
+- **再開時**: テスト再試行設計として、既存assertionを弱めずに段階ごとのdeadlineと明示的な受信通知を整理する。単純なtimeout延長や任意sleepは行わない。

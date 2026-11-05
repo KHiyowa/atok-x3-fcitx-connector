@@ -207,5 +207,23 @@ int main(int argc,char **argv) {
     auto badLines=lines; auto bad=badLines[1].toObject(); bad["spans"]="1"; badLines[1]=bad;
     assert(!viewer.message(display(6,badLines)));
     assert(!viewer.isVisible());
+    {
+        // The display token is only required to be a non-empty string; the
+        // frame reader already bounds the whole message. Do not impose a
+        // viewer-local byte/unit limit that the previous viewer did not have.
+        Viewer longTokenViewer;
+        auto longToken=display(1,lines);
+        longToken["token"]=QString(2048,QLatin1Char('t'));
+        assert(longTokenViewer.message(longToken));
+    }
+    {
+        // A surrogate pair's two UTF-16 units share one underline flag.
+        Viewer mismatchedPair;
+        QString pairText;
+        pairText.append(QChar(0xD83D));
+        pairText.append(QChar(0xDE00));
+        const QJsonArray pairLines{QJsonObject{{"type",0},{"text",pairText},{"spans","01"}}};
+        assert(!mismatchedPair.message(display(1,pairLines)));
+    }
     return 0;
 }
