@@ -117,7 +117,8 @@ if(ATOK_BUILD_DETAIL_VIEWER)
         # The diagnostic bundle's default-on trace applies to the viewer too.
         list(APPEND ATOK_DETAIL_VIEWER_DEFINITIONS ATOK_FCITX_TRACE_DETAIL_DEFAULT=1)
     endif()
-    set(ATOK_DETAIL_VIEWER_SOURCES src/detail/viewer.cpp src/detail/detail_message.cpp src/detail/detail_model.cpp)
+    set(ATOK_DETAIL_VIEWER_SOURCES src/detail/viewer.cpp src/detail/detail_message.cpp src/detail/detail_model.cpp
+        src/detail/layer_shell_surface.cpp src/detail/layer_shell_surface.h)
     if(ATOK_DETAIL_KWIN_PLACEMENT)
         list(APPEND ATOK_DETAIL_VIEWER_SOURCES src/detail/placement_script.qrc)
         set(CMAKE_AUTORCC ON)
@@ -183,7 +184,7 @@ set(ATOK_DETAIL_TEST_SOURCES src/detail/detail_model.cpp)
 # the widget-independent protocol parser alongside it. Keep this list separate
 # from ATOK_DETAIL_TEST_SOURCES: model-only tests must not pull in Qt widget
 # parser dependencies just because the viewer gained a new translation unit.
-set(ATOK_DETAIL_VIEWER_TEST_SOURCES src/detail/detail_message.cpp)
+set(ATOK_DETAIL_VIEWER_TEST_SOURCES src/detail/detail_message.cpp src/detail/layer_shell_surface.cpp)
 set(ATOK_DETAIL_TEST_COMPILE_OPTIONS -Wall -Wextra -Werror)
 set(ATOK_DETAIL_TEST_COMPILE_OPTIONS_UNDEBUG -Wall -Wextra -Werror -UNDEBUG)
 function(atok_add_detail_test target)
@@ -410,6 +411,9 @@ if(BUILD_TESTING)
             add_test(NAME detail_viewer_layer_shell COMMAND test_detail_viewer_layer_shell)
             set_tests_properties(detail_viewer_layer_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
         endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME detail_surface_contract
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_detail_surface_contract.py)
         if(ATOK_DETAIL_KWIN_PLACEMENT)
             add_executable(test_detail_placement tests/unit/test_detail_placement.cpp)
             target_include_directories(test_detail_placement PRIVATE src/detail)
