@@ -53,8 +53,12 @@ def main():
         selected_body, offset = text(body, offset)
         count = struct.unpack_from("!I", body, offset)[0]
         offset += 4
-        assert (schema, kind, ordinal) == (2, 1, state["ordinal"])
-        assert not dictionary_id and 2 <= count <= 9
+        assert (schema, kind, ordinal) == (2, 1, state["ordinal"]), (
+            "detail identity mismatch", schema, kind, ordinal, state["ordinal"],
+            state["preedit"], state["candidates"])
+        # Connector-local group bound is 16; do not confuse it with the
+        # product's candidate-page limit (9).
+        assert not dictionary_id and 2 <= count <= 16
         entries = []
         for _ in range(count):
             heading, offset = text(body, offset)

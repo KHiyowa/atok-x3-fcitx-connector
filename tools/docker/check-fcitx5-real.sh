@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
-case "$*" in ''|--reset) ;; *) echo 'Usage: check-fcitx5-real.sh [--reset]' >&2; exit 2 ;; esac
+case "${1:-}" in
+    ''|--reset|--homonym-cases) [ "$#" -le 1 ] || { echo 'Usage: check-fcitx5-real.sh [--reset|--homonym-cases|--homonym-group READING CANDIDATE]' >&2; exit 2; } ;;
+    --homonym-group) [ "$#" = 3 ] || { echo 'Usage: check-fcitx5-real.sh --homonym-group READING CANDIDATE' >&2; exit 2; } ;;
+    *) echo 'Usage: check-fcitx5-real.sh [--reset|--homonym-cases|--homonym-group READING CANDIDATE]' >&2; exit 2 ;;
+esac
 : "${ATOK_EXTERNAL_DIR:?Set ATOK_EXTERNAL_DIR; run CLI regression and check-fcitx5.sh first}"
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 external=$(CDPATH= cd -- "$ATOK_EXTERNAL_DIR" && pwd)
@@ -21,6 +25,7 @@ docker run --rm --init --pull=never --network=none --cap-drop=ALL \
     --mount "type=bind,source=/tmp/opencode,target=/tmp/opencode" \
     --env "ATOK_EXTERNAL_DIR=$external" --env "ATOK_RUNTIME_DIR=$runtime" \
     --env "ATOK_TEST_IMAGE=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \
+    --env "ATOK_REAL_WORKER_OUT_DIR=${ATOK_REAL_WORKER_OUT_DIR:-}" \
     --env ATOK_TEST_CONTAINER_LIBS=1 --env PYTHONDONTWRITEBYTECODE=1 \
     --env "ATOK_FCITX_TEST_IMAGE=${ATOK_FCITX_TEST_IMAGE:-atok-x3-fcitx5:resolute}" \
     --workdir "$root" "${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}" \

@@ -37,9 +37,11 @@ iml_inst *iml_execute_iml_wrapper(iml_session_t *le, iml_inst **head)
 {
     host_session *s=by_le(le);
     for (iml_inst *p=*head;p;p=p->next) {
+        const int result_required=(p->opcode & IMM_CB_RESULT_REQUIRED)!=0;
         unsigned op=p->opcode & ~IMM_CB_RESULT_REQUIRED;
         void *operand=&p->operand;
-        if (atok_adapter_instruction(&s->ui,op,operand)<0) {
+        int handled=atok_adapter_instruction(&s->ui,op,operand);
+        if (handled<0 || (result_required && handled==0)) {
             /* Keep crash diagnostics useful without logging candidate text,
              * dictionary names, paths, or any string payload from the LE. */
             if (op==IMM_AUX_DRAW_2 && operand) {

@@ -190,6 +190,7 @@ int main(int argc, char **argv)
     const bool releaseFast = argc > 1 && std::string(argv[1]) == "--release-fast";
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
+    const bool suppressedFixture = argc > 1 && std::string(argv[1]) == "--homonym-suppressed";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationMode = navigationStale || mode=="--navigation" || mode=="--audio-navigation";
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
@@ -205,7 +206,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
@@ -354,6 +355,14 @@ int main(int argc, char **argv)
                         check(write(readyWrite,&signal,1)==1,"signal pending old detail");
                         check(read(gateRead,&signal,1)==1,"wait for superseding input");
                     } else if(releaseTest && inputCount==1) usleep(150000);
+                    if(suppressedFixture && inputCount>=2) {
+                        auto b=integers({2,2,0});
+                        asciiText(b,"");asciiText(b,"");asciiText(b,"");put(b,0);
+                        writeBytes(fd,response(q,DetailReply,b),true);
+                        writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));
+                        continue;
+                    }
                     if (unsupported) {
                         writeBytes(fd, response(q, Error, integers({1})));
                         writeBytes(fd, response(q, Done, integers({1})));
@@ -610,6 +619,30 @@ int main(int argc, char **argv)
                                 engine.keyEvent(entry,release);check(release.accepted(),"queued key release accepted");
                             }
                             stage=1; ready=now;
+                          } else if (suppressedFixture && stage!=2) {
+                              const auto &bytes=readCapture();
+                              if(stage==1) {
+                                  if(bytes.find("detail-only")==std::string::npos) {
+                                      check(now-ready<2500000u,"suppressed fixture did not show the first detail");
+                                      event->setTime(now+10000);event->setOneShot();return true;
+                                  }
+                                  fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                  engine.keyEvent(entry,next);check(next.accepted(),"candidate with suppressed detail accepted");
+                                  stage=3;ready=now;
+                              } else if(stage==3) {
+                                  const auto body=bytes.rfind("detail-only");
+                                  const auto hide=bytes.rfind("\"action\":\"hide\",\"scope\":\"detail\"");
+                                  if(body==std::string::npos||hide==std::string::npos||hide<body) {
+                                      check(now-ready<2500000u,"suppressed reply left the stale detail window open");
+                                      event->setTime(now+10000);event->setOneShot();return true;
+                                  }
+                                  check(bytes.find("\"action\":\"display\"",body)==std::string::npos,
+                                      "suppressed reply must not publish stale detail");
+                                  fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                  engine.keyEvent(entry,enter);check(enter.accepted(),"input survives suppressed detail");
+                                  stage=2;ready=now;
+                              }
+                              event->setTime(now+10000);event->setOneShot();return true;
                           } else if (stage==1) {
                               const auto &bytes=readCapture();
                               if(hiddenSpanFailure && injected && now-ready>2200000u) {

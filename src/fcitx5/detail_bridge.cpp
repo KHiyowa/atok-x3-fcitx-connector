@@ -1,5 +1,6 @@
 #define _GNU_SOURCE 1
 #include "detail_bridge.h"
+#include "../ipc/detail_limits.h"
 #include "trace_flags.h"
 #include <algorithm>
 #include <cctype>
@@ -767,7 +768,14 @@ struct DetailBridge::Impl {
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,
                  const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={},bool currentSpan=false,const std::string &preferredDictionaryId={}) {
-        if(homonyms.size()>9) { traceBridge("frame","homonym_count"); disable("frame_invalid"); return; }
+        if(homonyms.size()>ATOK_HOMONYM_MAX) {
+            traceBridge("frame","homonym_count");
+            /* Do not truncate or disable the optional helper. A newer request
+             * generation suppresses the complete stale detail while preserving
+             * the bridge and ordinary input. */
+            hide(session,cg,gen,currentSpan);
+            return;
+        }
         if(entries.empty() && !includeHomonym) { traceBridge("frame","empty_dictionary_display"); return; }
         const bool preferredFound=!preferredDictionaryId.empty()&&std::any_of(entries.begin(),entries.end(),[&](const auto &e){return e.id.utf8==preferredDictionaryId;});
         const std::string displayId=preferredFound ? preferredDictionaryId :

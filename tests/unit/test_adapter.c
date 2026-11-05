@@ -71,9 +71,16 @@ int main(void)
            a.homonym_notes[0].data[1]=='\n' && a.homonym_notes[0].data[2]=='e');
     assert(atok_adapter_comment(&b,0)->data[0]=='n'); /* Session isolation. */
     hstrings[2].char_length=32769;
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==-1);
+    /* docs/ipc-v1.md: a recognized 0x88100003 with an invalid string shape is
+     * optional. It never fails the callback and it revokes the old example
+     * cache instead of keeping a partially applied one. */
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==0);
     assert(atok_adapter_comment(&a,0)->data[0]=='n'); /* Annotation is never replaced by detail. */
-    assert(a.homonym_notes[0].data[0]=='m'); /* Failed updates are atomic. */
+    assert(!a.homonym_visible&&!a.homonym_count&&!a.homonym_notes[0].data);
+    hstrings[2].char_length=1;meaning[0]='m';
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hd)==1); /* The next valid update restores detail. */
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hshow)==1); /* A revoked cache needs a fresh Show. */
+    assert(a.homonym_notes[0].data[0]=='m');
     /* Page changes do not end the composition or imply new homonym data. */
     UTFCHAR pageword[]={'q'};
     IMText page_strings[19]={{0}};

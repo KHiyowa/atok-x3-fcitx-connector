@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "../ipc/detail_limits.h"
 #include <stdexcept>
 #include <unordered_set>
 #include <set>
@@ -241,14 +242,22 @@ Reply decode(const Bytes &frame) {
     }
     case DetailReply: {
         auto schema=in.word(); auto kind=in.word(); auto ordinal=in.word();
-        if ((schema!=1 && schema!=2) || kind>1 || (kind==0 ? ordinal!=0 : ordinal==0 || ordinal>65535)) throw std::runtime_error("invalid detail header");
+        if ((schema!=1 && schema!=2) || kind>2 ||
+            ((kind==0 || kind==2) ? ordinal!=0 : (ordinal==0 || ordinal>65535)) ||
+            (kind==2 && schema!=2)) throw std::runtime_error("invalid detail header");
         r.detail.kind=kind; r.detail.ordinal=ordinal;
         r.detail.title=in.text(); r.detail.dictionaryId=in.text(); r.detail.body=in.text();
         if (kind==0) {
             if (!r.detail.title.utf8.empty() || !r.detail.dictionaryId.utf8.empty() || !r.detail.body.utf8.empty()) throw std::runtime_error("invalid empty detail");
-        } else if (r.detail.title.utf8.empty() || r.detail.body.utf8.empty() || !r.detail.dictionaryId.utf8.empty()) throw std::runtime_error("invalid homonym detail");
+        } else if (kind==1) {
+            if (r.detail.title.utf8.empty() || r.detail.body.utf8.empty() || !r.detail.dictionaryId.utf8.empty()) throw std::runtime_error("invalid homonym detail");
+        } else {
+            /* Explicit complete suppression: no identity or body may travel. */
+            if (!r.detail.title.utf8.empty() || !r.detail.dictionaryId.utf8.empty() || !r.detail.body.utf8.empty()) throw std::runtime_error("invalid suppressed detail");
+        }
         if(schema==2) {
-            const auto count=in.word(); if(count>9 || (kind==0 ? count!=0 : count==0)) throw std::runtime_error("invalid homonym count");
+            const auto count=in.word();
+            if(count>ATOK_HOMONYM_MAX || (kind==1 ? count==0 : count!=0)) throw std::runtime_error("invalid homonym count");
             bool selected=false;
             for(uint32_t i=0;i<count;++i) { HomonymEntry e; e.title=in.text(); e.body=in.text(); if(e.title.utf8.empty()||e.body.utf8.empty()) throw std::runtime_error("empty homonym entry"); if(e.title.utf8==r.detail.title.utf8 && e.body.utf8==r.detail.body.utf8) selected=true; r.detail.homonyms.push_back(std::move(e)); }
             if(kind==1 && !selected) throw std::runtime_error("selected homonym missing");

@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "../../src/ipc/detail_limits.h"
 #include <cassert>
 #include <stdexcept>
 
@@ -19,6 +20,18 @@ static bool rejects(const Bytes &b)
 {
     try { (void)decode(b); return false; }
     catch (const std::exception &) { return true; }
+}
+// schema 2 homonym group with a selected entry at index 1.
+static Bytes groupOf(uint32_t count)
+{
+    auto b=integers({2,1,3});
+    text(b,{'B'});text(b,{});text(b,{'2'});
+    put(b,count);
+    for(uint32_t i=0;i<count;++i) {
+        if(i==1) { text(b,{'B'});text(b,{'2'}); }
+        else { text(b,{uint16_t('A'+i)});text(b,{uint16_t('a'+i)}); }
+    }
+    return b;
 }
 int main()
 {
@@ -76,7 +89,28 @@ int main()
     assert(rejects(frame(wrongGroup))); // a group must contain the selected entry
     auto noEntries=integers({2,1,3});text(noEntries,{'B'});text(noEntries,{});text(noEntries,{'2'});put(noEntries,0);
     assert(rejects(frame(noEntries)));
-    auto manyEntries=noEntries;manyEntries.back()=10;assert(rejects(frame(manyEntries)));
+    // Ten-entry real notification and the explicit connector bound are valid.
+    auto tenGroup=decode(frame(groupOf(10)));
+    assert(tenGroup.detail.homonyms.size()==10);
+    assert(tenGroup.detail.homonyms[0].title.utf8=="A"&&tenGroup.detail.homonyms[9].body.utf8=="j");
+    auto maxGroup=decode(frame(groupOf(ATOK_HOMONYM_MAX)));
+    assert(maxGroup.detail.homonyms.size()==ATOK_HOMONYM_MAX);
+    assert(rejects(frame(groupOf(ATOK_HOMONYM_MAX+1))));
+    // kind=2 is the explicit "current detail suppressed, clear it" reply. It
+    // is schema 2 only and carries no stale title/body/entries.
+    auto suppressed=integers({2,2,0});text(suppressed,{});text(suppressed,{});text(suppressed,{});put(suppressed,0);
+    auto suppressedReply=decode(frame(suppressed));
+    assert(suppressedReply.detail.kind==2&&suppressedReply.detail.ordinal==0);
+    assert(suppressedReply.detail.title.utf8.empty()&&suppressedReply.detail.body.utf8.empty());
+    assert(suppressedReply.detail.homonyms.empty());
+    auto badSuppressed=suppressed;badSuppressed[3]=1;assert(rejects(frame(badSuppressed))); // schema 1
+    badSuppressed=suppressed;badSuppressed[11]=1;assert(rejects(frame(badSuppressed))); // ordinal
+    badSuppressed=integers({2,2,0});text(badSuppressed,{'X'});text(badSuppressed,{});text(badSuppressed,{});put(badSuppressed,0);
+    assert(rejects(frame(badSuppressed))); // stale title
+    badSuppressed=integers({2,2,0});text(badSuppressed,{});text(badSuppressed,{});text(badSuppressed,{});put(badSuppressed,1);
+    text(badSuppressed,{'A'});text(badSuppressed,{'B'});
+    assert(rejects(frame(badSuppressed))); // suppressed reply cannot carry entries
+    auto manyEntries=groupOf(ATOK_HOMONYM_MAX+1);assert(rejects(frame(manyEntries)));
     auto emptyEntry=integers({2,1,3});text(emptyEntry,{'B'});text(emptyEntry,{});text(emptyEntry,{'2'});
     put(emptyEntry,1);text(emptyEntry,{'B'});text(emptyEntry,{});assert(rejects(frame(emptyEntry)));
     auto wrongBody=integers({2,1,3});text(wrongBody,{'B'});text(wrongBody,{});text(wrongBody,{'2'});

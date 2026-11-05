@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "../ipc/detail_limits.h"
 typedef uint32_t CARD32BIT;
 #include "iml/SunIM.h"
 
@@ -33,8 +34,13 @@ typedef struct {
      * Opaque IDs are reduced to a boolean; 0 means no example entry. */
     int homonym_available[9];
     int homonym_visible, homonym_count;
+    /* A structurally valid 0x88100003 group exceeded ATOK_HOMONYM_MAX and was
+     * suppressed whole. The ordinal is the adapter ordinal current when the
+     * notification arrived; a later valid group or ordinary cache clear
+     * revokes the marker. */
+    int homonym_suppressed, homonym_suppressed_ordinal;
     uint64_t homonym_revision;
-    atok_text homonym_words[9], homonym_notes[9];
+    atok_text homonym_words[ATOK_HOMONYM_MAX], homonym_notes[ATOK_HOMONYM_MAX];
     atok_text preedit;
     /* Abbreviation prediction (byway) window type 0, single candidate only.
      * prediction_visible is false until a 0x8a100001 Show(type=0) arrives after

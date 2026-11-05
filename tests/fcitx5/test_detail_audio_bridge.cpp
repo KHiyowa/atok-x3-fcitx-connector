@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../../src/ipc/detail_limits.h"
 #define private public
 #include "detail_bridge.h"
 #undef private
@@ -43,5 +44,36 @@ int main() {
     // The old source tab still contains audio under the new display identity.
     bridge.impl_->stopAudio(1,1,1,1,"electronic:1");
     assert(drain(sockets[1]).find("stop-audio")!=std::string::npos);
+    // A ten-entry group, and the whole explicit connector bound, reach the
+    // helper as one homonym tab with one section per LE entry.
+    std::vector<atok::HomonymEntry> homonyms;
+    for(int i=0;i<ATOK_HOMONYM_MAX;++i) {
+        atok::HomonymEntry entry;
+        entry.title.utf8="heading-"+std::to_string(i);
+        entry.body.utf8="body-"+std::to_string(i);
+        homonyms.push_back(entry);
+    }
+    bridge.impl_->display(1,1,1,1,"word","selected",{},true,homonyms);
+    const auto grouped=drain(sockets[1]);
+    size_t headings=0,at=0;
+    while((at=grouped.find("\"heading\":\"heading-",at))!=std::string::npos) { ++headings;at+=10; }
+    assert(headings==ATOK_HOMONYM_MAX);
+    // A structurally over-limit group is rejected whole: nothing reaches the
+    // helper and the bridge closes instead of publishing a partial group.
+    int overSockets[2];
+    assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,overSockets)==0);
+    {
+        fcitx::EventLoop overLoop;atok::DetailBridge over(overLoop);
+        over.impl_->fd=overSockets[0];
+        over.impl_->display(1,1,1,1,"word","previous",{},true);
+        assert(drain(overSockets[1]).find("\"action\":\"display\"")!=std::string::npos);
+        homonyms.push_back(homonyms.front());
+        over.impl_->display(1,1,2,1,"word","selected",{},true,homonyms);
+        assert(over.enabled());
+        const auto suppressedFrames=drain(overSockets[1]);
+        assert(suppressedFrames.find("\"action\":\"hide\"")!=std::string::npos);
+        assert(suppressedFrames.find("\"action\":\"display\"")==std::string::npos);
+    }
+    close(overSockets[1]);
     close(sockets[1]);
 }

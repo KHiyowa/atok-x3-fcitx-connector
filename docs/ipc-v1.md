@@ -253,6 +253,7 @@ hostの保持語数は現在のlocal配列容量9であり、製品側の上限�
 本来のpage候補注釈は用例の表示状態・別窓の有効無効に関係なく保持し、空注釈を用例で補完しない。
 ページ移動中は用例cacheを保持し、GET_DETAILで選択候補との完全一致を検査する。
 明示hide、commit、preedit完了、focus離脱、session破棄で用例cacheを破棄する。
+識別済みの `0x88100003` 通知でenvelope／文字列shape／上限が不正な場合は、部分適用せず旧用例cacheを失効し、通知をoptional/unrelatedとして扱う（通常入力は継続）。この例外はcallback自体の破損や他の必須入力通知には適用せず、未知の命令・session等のfail-fast検査も維持する。`ATOK_HOMONYM_DIAG=1` の場合だけ、本文・候補語・入力を含まない固定reasonの診断をstderrへ出す。
 現形式の「taishou」で実証した対応で、任意辞典popup／全AUXの互換ではない。
 合計SNAPSHOTがframe上限を超える場合はworkerをfail-closedし、bufferへ書き込まない。
 
@@ -284,11 +285,15 @@ hideで破棄された古いcacheだけを根拠に表示しない。preedit非�
 2026-10-21追加（2026-10-22検証）: GET_DETAILのpayload schema 2に対し、DETAIL_REPLY schema 2を返す。
 形式は `schema:u32(2), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text, group_count:u32, (entry_title:text, entry_body:text)*`。
 schema 1の要求と応答は従来の選択1件だけの形式を厳密に保持する。schema 2ではkind 0が空のbase fieldsとcount 0、
-kind 1が1〜9件の非空entryをLE cache順で返し、現在の候補page外のentryも含む。選択候補のtitle/bodyは
+kind 1が1〜16件の非空entryをLE cache順で返し、現在の候補page外のentryも含む。選択候補のtitle/bodyは
 そのgroup内に必ず存在する。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
 応答全体がframe上限内に収まることを送信前に検査する。非空entryのpointer欠落はinvalidとして部分送信しない。
 これはowned同音語cacheの読み取りだけであり、LEの走査・選択、追加I/O、候補変更、comment変更は行わない。
-語数上限9はadapter配列のlocal capacityで製品仕様の上限ではない。電子辞典のlinkおよびunsupported CONTENTSは
+語数上限16はadapter配列のconnector-local safety capacityで製品仕様の上限ではない。正しい0x88100003 envelopeが
+16件を超える場合は本文群全体を保持せず、workerはschema 2の`kind=2, ordinal=0, empty texts, count=0`で明示的な抑止を返す。
+Fcitxはこの応答で既存の詳細表示を閉じるが、helperや通常入力は停止しない。bridgeも過大な内部groupを切り詰めず、既存表示をhideしてhelperを継続する。
+過大だがmalformedなenvelopeは従来どおり拒否し、
+worker fail-fast安全検査を維持する。電子辞典のlinkおよびunsupported CONTENTSは
 今回変更せず、明示的に据え置く。
 
 ENSURE_DETAIL (18) は状態操作であり、GET_DETAIL (17) のcache読取とは別で、readonly要求ではない。

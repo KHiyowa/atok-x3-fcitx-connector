@@ -1760,7 +1760,7 @@ static int detail_reply(host_session *s)
         a->page_start<=a->total && a->page_count<=a->total-a->page_start &&
         a->page_ordinal>0 && a->page_ordinal<=a->page_count &&
         a->ordinal==a->page_start+a->page_ordinal &&
-        a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=9) {
+        a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=ATOK_HOMONYM_MAX) {
         const atok_text *candidate=&a->candidates[a->page_ordinal-1];
         if (candidate->data && candidate->length) for (int i=0;i<a->homonym_count;i++)
             if (a->homonym_words[i].data && a->homonym_words[i].length==candidate->length &&
@@ -1797,13 +1797,31 @@ static int detail_group_reply(host_session *s)
     uint32_t kind=0, ordinal=0, count=0;
     const int hidden_current=!a->visible && hidden_detail_ensure_current(s,(uint32_t)a->ordinal) &&
         s->hidden_detail_homonym_fresh && a->homonym_revision!=s->hidden_detail_ensure_homonym_revision;
-
-    if (a->focused && ((a->visible && a->homonym_visible) || hidden_current) &&
+    const int state_current=a->focused &&
         a->total>0 && a->total<=65535 &&
         a->page_count>0 && a->page_count<=9 && a->page_start>=0 && a->page_start<=a->total &&
         a->page_count<=a->total-a->page_start && a->page_ordinal>0 &&
         a->page_ordinal<=a->page_count && a->ordinal==a->page_start+a->page_ordinal &&
-        a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=9) {
+        a->ordinal>0 && a->ordinal<=65535;
+
+    /* A valid over-limit group revokes the old cache at the adapter. Reply
+     * explicitly so the engine closes a previously displayed detail instead of
+     * retaining it as if this candidate simply had no body. This check must
+     * precede homonym_visible because over-limit also clears visibility. */
+    if (state_current && a->homonym_suppressed && a->homonym_suppressed_ordinal==a->ordinal) {
+        wire_put(payload+n,2); n+=4;
+        wire_put(payload+n,2); n+=4;
+        wire_put(payload+n,0); n+=4;
+        n+=put_text(payload+n,NULL,0);
+        n+=put_text(payload+n,NULL,0);
+        n+=put_text(payload+n,NULL,0);
+        wire_put(payload+n,0); n+=4;
+        send_message(W_DETAIL_REPLY,s->id,payload,(uint32_t)n);
+        return 0;
+    }
+
+    if (state_current && ((a->visible && a->homonym_visible) || hidden_current) &&
+        a->homonym_count>0 && a->homonym_count<=ATOK_HOMONYM_MAX) {
         candidate=&a->candidates[a->page_ordinal-1];
         if (!candidate->data && candidate->length) return -1;
         if (candidate->data && candidate->length) {

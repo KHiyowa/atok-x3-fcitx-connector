@@ -74,5 +74,42 @@ int main(void)
     }
     captured_size=0;assert(detail_group_reply(&s)<0&&captured_size==0);
     free(huge); // an over-limit aggregate must not write/send a partial frame
+    /* Ten entries, and every entry up to the explicit connector bound, are
+       exported whole in LE order. */
+    UTFCHAR chosen[]={'S'},member[]={'W'},entry_note[]={'N'};
+    a->focused=1;a->visible=1;a->homonym_visible=1;
+    a->total=1;a->ordinal=1;a->page_count=1;a->page_start=0;a->page_ordinal=1;
+    a->candidates[0]=(atok_text){chosen,1};
+    for(int count=10;count<=ATOK_HOMONYM_MAX;count=ATOK_HOMONYM_MAX) {
+        a->homonym_count=count;a->homonym_suppressed=0;
+        for(int i=0;i<count;++i) {
+            a->homonym_words[i]=i==0?(atok_text){chosen,1}:(atok_text){member,1};
+            a->homonym_notes[i]=(atok_text){entry_note,1};
+        }
+        captured_size=0;assert(detail_group_reply(&s)==0);
+        assert(wire_u32(captured)==2&&wire_u32(captured+4)==1&&wire_u32(captured+8)==1);
+        size_t grouped_offset=12;
+        expect_text(&grouped_offset,"S");expect_text(&grouped_offset,"");expect_text(&grouped_offset,"N");
+        assert(wire_u32(captured+grouped_offset)==(uint32_t)count);grouped_offset+=4;
+        for(int i=0;i<count;++i) {
+            expect_text(&grouped_offset,i==0?"S":"W");expect_text(&grouped_offset,"N");
+        }
+        assert(grouped_offset==captured_size);
+        if(count==ATOK_HOMONYM_MAX)break;
+    }
+    /* An over-limit group leaves no exportable body. The worker answers with
+       an explicit suppressed reply instead of a stale kind=1 selection. */
+    a->homonym_count=0;a->homonym_suppressed=1;a->homonym_suppressed_ordinal=a->ordinal;
+    captured_size=0;assert(detail_group_reply(&s)==0);
+    assert(wire_u32(captured)==2&&wire_u32(captured+4)==2&&wire_u32(captured+8)==0);
+    size_t suppressed_offset=12;
+    expect_text(&suppressed_offset,"");expect_text(&suppressed_offset,"");
+    expect_text(&suppressed_offset,"");assert(wire_u32(captured+suppressed_offset)==0);
+    suppressed_offset+=4;assert(suppressed_offset==captured_size&&captured_size==28);
+    /* Suppression is bound to the ordinal at notification time; it must not
+       clear or suppress a later candidate merely because the marker survived. */
+    a->homonym_suppressed_ordinal=0;
+    captured_size=0;assert(detail_group_reply(&s)==0);
+    assert(wire_u32(captured)==2&&wire_u32(captured+4)==0&&wire_u32(captured+8)==0);
     return 0;
 }

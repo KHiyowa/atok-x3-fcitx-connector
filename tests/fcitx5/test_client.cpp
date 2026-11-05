@@ -2030,6 +2030,86 @@ void realResetTest(const char *socket) {
         });
     run(instance.eventLoop());
 }
+void realHomonymCasesTest(const char *socket) {
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
+    char arg0[]="atok-homonym-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
+    optind=0;
+    fcitx::Instance instance(2,args); instance.initialize(); Engine engine(&instance);
+    auto ic=std::make_unique<TestContext>(instance.inputContextManager()); ic->focusIn();
+    fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+    fcitx::InputContextEvent activation(ic.get(),fcitx::EventType::InputContextFocusIn); engine.activate(entry,activation);
+    auto key=[&](fcitx::KeySym sym,fcitx::KeyStates modifiers=fcitx::KeyStates()) {
+        fcitx::KeyEvent event(ic.get(),fcitx::Key(sym,modifiers)); engine.keyEvent(entry,event);
+        check(event.filtered()&&event.accepted(),"real worker unavailable / key not accepted");
+    };
+    auto convert=[&](const std::string &word) {
+        for(unsigned char c:word) key(static_cast<fcitx::KeySym>(c));
+        key(FcitxKey_space);key(FcitxKey_space);
+    };
+    const std::vector<std::pair<std::string,std::string>> cases={{"toru","執"},{"ijou","以上"}};
+    size_t caseIndex=0;unsigned stage=0,moves=0,pages=0;
+    convert(cases[caseIndex].first);
+    auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+10000,1,
+        [&](fcitx::EventSourceTime *event,uint64_t) {
+            if(!engine.busy()) {
+                if(stage==0) {
+                    auto list=ic->inputPanel().candidateList();
+                    check(list&&list->size()>0,"real homonym candidate list missing");
+                    const auto reading=ic->inputPanel().clientPreedit().toString();
+                    std::cout << "REAL homonym reading=" << cases[caseIndex].first << " preedit=" << reading
+                              << " target=" << cases[caseIndex].second << '\n';
+                    bool targetOnPage=false;
+                    for(int i=0;i<list->size();++i) {
+                        const auto candidate=list->candidate(i).text().toString();
+                        std::cout << "REAL homonym candidate=" << candidate << '\n';
+                        targetOnPage|=candidate==cases[caseIndex].second;
+                    }
+                    const int cursor=list->cursorIndex();
+                    check(cursor>=0&&cursor<list->size(),"real homonym candidate cursor invalid");
+                    if(list->candidate(cursor).text().toString()==cases[caseIndex].second) {
+                        std::cout << "REAL homonym selected=" << cases[caseIndex].second
+                                  << " moves=" << moves << " page=" << pages << '\n';
+                        key(FcitxKey_End);stage=1;
+                    } else if(targetOnPage) {
+                        check(++moves<=64,"target candidate movement bound exceeded");
+                        key(FcitxKey_Down);
+                    } else {
+                        check(list->toPageable()&&list->toPageable()->hasNext()&&++pages<=16,
+                              "target homonym candidate not found on available pages");
+                        list->toPageable()->next();moves=0;
+                    }
+                } else if(stage==1) {
+                    /* End asks the LE to update its current homonym group.
+                     * Follow immediately with ordinary input/cancellation;
+                     * a worker fatal path must make key() fail or the process
+                     * exit nonzero. The separate metadata-only worker log
+                     * records the exact accepted group count. */
+                    key(FcitxKey_Escape);stage=2;
+                } else if(stage==2) {
+                    check(ic->inputPanel().clientPreedit().empty(),"Escape after homonym notification did not cancel");
+                    if(++caseIndex<cases.size()) {
+                        moves=pages=0;convert(cases[caseIndex].first);stage=0;
+                    } else {
+                        key(static_cast<fcitx::KeySym>('a'));stage=3;
+                    }
+                } else if(stage==3) {
+                    check(!ic->inputPanel().clientPreedit().empty(),"ordinary input failed after homonym notifications");
+                    key(FcitxKey_Escape);stage=4;
+                } else if(stage==4) {
+                    check(ic->inputPanel().clientPreedit().empty(),"final Escape did not clear ordinary input");
+                    ic.reset();stage=5;
+                } else if(stage==5) {
+                    instance.eventLoop().exit();return true;
+                }
+            }
+            event->setTime(fcitx::now(CLOCK_MONOTONIC)+10000);event->setOneShot();return true;
+        });
+    auto guard=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+25000000,1,
+        [](fcitx::EventSourceTime *,uint64_t)->bool { throw std::runtime_error("real homonym test hung"); });
+    check(instance.eventLoop().exec(),"real homonym event loop failed");
+    check(stage==5,"real homonym case sequence incomplete");
+    std::cout << "PASS isolated real homonym candidate movement and post-notification ordinary input\n";
+}
 void realTest(const char *socket) {
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",socket,1);
     char arg0[]="atok-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
@@ -3436,6 +3516,7 @@ int main(int argc, char **argv) {
             std::cout << "PASS custom kana file compiled read-only\n"; return 0;
         }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
+        if (argc==3 && std::string(argv[1])=="--real-homonym-cases") { realHomonymCasesTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-kana-save") { realKanaSaveTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-kana-save-inactive") { realKanaSaveTest(argv[2],true); return 0; }

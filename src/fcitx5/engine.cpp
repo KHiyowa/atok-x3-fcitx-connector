@@ -430,6 +430,7 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::ReplyReceived: return "reply_received";
     case DetailReason::Displayable: return "displayable";
     case DetailReason::KindEmpty: return "kind_empty";
+    case DetailReason::HomonymSuppressed: return "homonym_suppressed";
     case DetailReason::InvalidOrdinal: return "invalid_ordinal";
     case DetailReason::SnapshotNotCurrent: return "snapshot_not_current";
     case DetailReason::NoReply: return "no_reply";
@@ -2629,6 +2630,15 @@ void Engine::reply(const Request &q, const Reply &r) {
         }
         if (r.type==DetailReply) {
             if (detailReplySeen_ || r.request==0) { failDetailClosed(DetailReason::DuplicateReply); return; }
+            if (r.detail.kind==2) {
+                /* The worker explicitly revoked a structurally valid group
+                 * above the shared local bound. This is not a protocol or
+                 * worker failure: close the old body and keep normal input and
+                 * the helper available. Clearing the ticket makes the
+                 * transaction's following DONE stale and harmless. */
+                hideDetail(DetailReason::HomonymSuppressed);
+                return;
+            }
             detailRequestId_=r.request; pendingDetail_=r.detail; detailReplySeen_=true;
             traceDetail("detail_reply",DetailReason::ReplyReceived,replyKind,replyRequest,replyOrdinal,
                         q.auxTag,detailTicket_);

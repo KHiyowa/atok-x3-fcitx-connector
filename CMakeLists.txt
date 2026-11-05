@@ -699,6 +699,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_release COMMAND test_detail_engine --release)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
     add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
+    add_test(NAME detail_engine_homonym_suppressed COMMAND test_detail_engine --homonym-suppressed)
     set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_unsupported detail_engine_crash detail_engine_stale
         detail_engine_configured detail_engine_atok_manual detail_engine_atok_disabled
         detail_engine_settings_missing detail_engine_settings_reordered detail_engine_settings_invalid
@@ -706,7 +707,7 @@ if(BUILD_TESTING)
         detail_engine_settings_no_reply
         detail_engine_settings_wrong_key detail_engine_settings_wrong_section
         detail_engine_settings_multisession_after detail_engine_settings_multisession_only
-        detail_engine_release detail_engine_release_fast detail_engine_lifetime PROPERTIES TIMEOUT 15)
+        detail_engine_release detail_engine_release_fast detail_engine_lifetime detail_engine_homonym_suppressed PROPERTIES TIMEOUT 15)
     add_executable(test_electronic_real_engine tests/fcitx5/test_electronic_real_engine.cpp
         src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp
         src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)

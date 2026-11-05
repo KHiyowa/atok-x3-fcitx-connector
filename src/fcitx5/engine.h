@@ -54,7 +54,7 @@ private:
         SnapshotHidden, SnapshotUnfocused, Commit, Reset, Deactivate, Destroy, ContextChange,
         WorkerFailure,
         FetchInvalidated, QueryIssued, QueryQueueFailed, ReplyReceived,
-        Displayable, KindEmpty, InvalidOrdinal, SnapshotNotCurrent, NoReply,
+        Displayable, KindEmpty, HomonymSuppressed, InvalidOrdinal, SnapshotNotCurrent, NoReply,
         StaleTicket, StaleEpoch,
         DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply,
         EnsureIssued, EnsureComplete, HiddenHeartbeat

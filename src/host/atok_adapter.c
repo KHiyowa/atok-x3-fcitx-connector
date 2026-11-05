@@ -70,8 +70,9 @@ static void diagnose_electronic_metadata(const atok_text *names,const atok_text 
 }
 static void clear_homonyms(atok_adapter *a)
 {
-    for (int i=0;i<9;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
+    for (int i=0;i<ATOK_HOMONYM_MAX;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
     a->homonym_count=0; a->homonym_visible=0;
+    a->homonym_suppressed=0; a->homonym_suppressed_ordinal=0;
     if (!++a->homonym_revision) ++a->homonym_revision;
 }
 static void clear_availability(atok_adapter *a)
@@ -258,26 +259,76 @@ int atok_adapter_has_homonym(const atok_adapter *a, int index)
     if (!a || index<0 || index>=a->page_count || index>=9) return 0;
     return a->homonym_available[index]!=0;
 }
+static int valid_homonym_string(const IMText *in)
+{
+    return in && in->encoding==UTF16_CODESET && in->char_length<=MAX_TEXT &&
+        (in->char_length==0 || in->text.utf_chars);
+}
+static int homonym_diag_enabled(void)
+{
+    const char *value=getenv("ATOK_HOMONYM_DIAG");
+    return value && !strcmp(value,"1");
+}
+static int reject_homonym_notification(atok_adapter *a,const char *reason)
+{
+    /* Homonym detail is an optional cache, not input-state control. A malformed
+       recognized update revokes the old cache atomically but must not turn a
+       recoverable detail problem into a fatal LE callback. */
+    clear_homonyms(a);
+    if (homonym_diag_enabled())
+        fprintf(stderr,"LE adapter: homonym outcome=rejected reason=%s\n",reason);
+    return 0;
+}
 static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
 {
-    if (!d || !d->integer_values || d->count_integer_values < 5) return -1;
+    if (!d || !d->integer_values || d->count_integer_values < 5)
+        return reject_homonym_notification(a,"layout");
     const int *v=d->integer_values;
-    /* The product has no known fixed word-count maximum. The adapter's
-       existing owned cache has nine slots, so this is a local capacity. */
-    if (v[4] < 0 || v[4] > 9) return -1;
+    /* ATOK_HOMONYM_MAX is an explicit connector capacity, not a product
+     * maximum. The observed real notification contains ten entries. */
+    if (v[4] < 0) return reject_homonym_notification(a,"count");
     size_t count=(size_t)v[4];
     if (count > (SIZE_MAX-5)/2 || (size_t)d->count_integer_values != 5+2*count ||
         v[0] != d->count_integer_values || v[1] < 0 ||
-        (count && !d->string_values)) return -1;
+        (count && !d->string_values)) return reject_homonym_notification(a,"envelope");
     size_t declared_strings=(size_t)v[1];
     size_t string_count=0;
     for (size_t i=0;i<count;++i) {
         if (v[5+i] < 0 || string_count>=declared_strings ||
-            (size_t)v[5+i] >= declared_strings-string_count) return -1;
+            (size_t)v[5+i] >= declared_strings-string_count)
+            return reject_homonym_notification(a,"string-count");
         string_count += 1+(size_t)v[5+i];
     }
-    if (string_count != declared_strings) return -1;
-    atok_text words[9]={{0}}, notes[9]={{0}};
+    if (string_count != declared_strings) return reject_homonym_notification(a,"string-count");
+    if (count > ATOK_HOMONYM_MAX) {
+        /* Validate an oversized but structurally valid group completely before
+         * suppressing it whole. Malformed envelopes stay atomic (-1); a valid
+         * over-limit notification is handled non-fatally and revokes stale
+         * detail instead of killing the worker. */
+        size_t offset=0;
+        for (size_t i=0;i<count;++i) {
+            if (!valid_homonym_string(&d->string_values[offset++]))
+                return reject_homonym_notification(a,"text");
+            size_t lines=(size_t)v[5+i];
+            size_t total=0,nonempty=0;
+            for (size_t j=0;j<lines;++j) {
+                const IMText *line=&d->string_values[offset++];
+                if (!valid_homonym_string(line) || line->char_length>MAX_TEXT-total)
+                    return reject_homonym_notification(a,"text");
+                total+=line->char_length;
+                if (line->char_length) ++nonempty;
+            }
+            if (total+(nonempty ? nonempty-1 : 0)>MAX_TEXT)
+                return reject_homonym_notification(a,"text-limit");
+        }
+        if (homonym_diag_enabled())
+            fprintf(stderr,"LE adapter: homonym entries=%zu outcome=suppressed\n",count);
+        clear_homonyms(a);
+        a->homonym_suppressed=1;
+        a->homonym_suppressed_ordinal=a->ordinal;
+        return 1;
+    }
+    atok_text words[ATOK_HOMONYM_MAX]={{0}}, notes[ATOK_HOMONYM_MAX]={{0}};
     size_t offset=0;
     for (int i=0;i<v[4];++i) {
         size_t lines=(size_t)v[5+i];
@@ -307,15 +358,18 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
             }
         } else ok=-1;
         if (ok<0) {
-            for (int j=0;j<9;++j) { clear(&words[j]); clear(&notes[j]); }
-            return -1;
+            for (int j=0;j<ATOK_HOMONYM_MAX;++j) { clear(&words[j]); clear(&notes[j]); }
+            return reject_homonym_notification(a,"text");
         }
     }
     int visible=a->homonym_visible;
     clear_homonyms(a);
-    for (int i=0;i<9;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; }
+    for (int i=0;i<ATOK_HOMONYM_MAX;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; }
     a->homonym_count=v[4]; a->homonym_visible=visible;
+    /* clear_homonyms() cleared a previous suppression marker. */
     if (!++a->homonym_revision) ++a->homonym_revision;
+    if (homonym_diag_enabled())
+        fprintf(stderr,"LE adapter: homonym entries=%zu outcome=retained\n",count);
     return 1;
 }
 static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
@@ -468,6 +522,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
             a->window_action_count=0; a->window_action_overflow=1;
             return 0; /* A recognizable truncated window control is optional. */
         }
+        if (command==0x88100003u) return homonyms(a,d);
         return -1;
     }
     if (command==0x8c100001u || command==0x8c100005u || command==0x8c100002u ||
@@ -511,8 +566,10 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         if(family==2 && command!=0x8c100002u) return 1;
     }
     if (command>=0x88100001u && command<=0x88100003u) {
-        if (v[0]!=d->count_integer_values || v[1]!=d->count_string_values) return -1;
+        /* A malformed optional SetData envelope is still a recognized
+           homonym update: revoke stale detail and continue ordinary input. */
         if (command==0x88100003u) return homonyms(a,d);
+        if (v[0]!=d->count_integer_values || v[1]!=d->count_string_values) return -1;
         if (v[0]!=4 || v[1]!=0) return -1;
         a->homonym_visible=command==0x88100001u;
         if (!a->homonym_visible) clear_homonyms(a);

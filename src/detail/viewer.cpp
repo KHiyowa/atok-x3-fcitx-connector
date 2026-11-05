@@ -1,4 +1,5 @@
 #include "detail_model.h"
+#include "../ipc/detail_limits.h"
 #include "audio_player.h"
 #include "first_show_gate.h"
 #include "../fcitx5/trace_flags.h"
@@ -860,7 +861,7 @@ public:
                 if (d.contains("sections")) {
                     if (id!="homonym" || entryFormat!="plain" || !d.value("sections").isArray()) return reject();
                     const auto sections=d.value("sections").toArray();
-                    if (sections.isEmpty() || sections.size()>9) return reject();
+                    if (sections.isEmpty() || sections.size()>ATOK_HOMONYM_MAX) return reject();
                     std::size_t aggregateBytes=0;
                     html.reserve(static_cast<std::size_t>(body.size())*3+128);
                     bool first=true;

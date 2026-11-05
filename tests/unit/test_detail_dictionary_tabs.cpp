@@ -3,6 +3,7 @@
 #define main detail_viewer_program_main
 #include "../../src/detail/viewer.cpp"
 #undef main
+#include "../../src/ipc/detail_limits.h"
 #include <QTabBar>
 #include <QTextBrowser>
 #include <QMouseEvent>
@@ -107,6 +108,20 @@ int main(int argc,char **argv)
     assert(viewer.message(groupedNext)&&tabs->currentIndex()==1);
     for(int i=0;i<10;++i)assert(viewer.message(groupedNext));
     assert(tabs->currentIndex()==0&&browser->toPlainText()==plain);
+    // The complete group up to the explicit connector bound is rendered.
+    QJsonArray maxSections;
+    for(int i=0;i<ATOK_HOMONYM_MAX;++i)
+        maxSections.append(QJsonObject{{"heading",QString("Group section %1").arg(i+1)},
+            {"body",QString("Group body %1").arg(i+1)}});
+    auto maxGroup=grouped;auto maxEntries=groupedEntries;auto maxHomonym=maxEntries[0].toObject();
+    maxHomonym["sections"]=maxSections;maxEntries[0]=maxHomonym;maxGroup["dictionaries"]=maxEntries;
+    maxGroup["identity"]=QJsonObject{{"session",1},{"contextGeneration",1},
+        {"compositionGeneration",4},{"ordinal",1},{"dictionaryId","homonym"}};
+    maxGroup["token"]="max-sections";
+    Viewer maxViewer;assert(maxViewer.message(maxGroup));
+    auto *maxBrowser=maxViewer.findChild<QTextBrowser*>();assert(maxBrowser);
+    assert(maxBrowser->toPlainText().contains(QString("Group section %1").arg(ATOK_HOMONYM_MAX)));
+    assert(maxBrowser->toPlainText().contains(QString("Group body %1").arg(ATOK_HOMONYM_MAX)));
     auto rejectsSections=[&](const QJsonValue &sections,const QString &format="plain",const QString &id="homonym") {
         auto bad=grouped;auto list=groupedEntries;auto entry=list[0].toObject();
         entry["sections"]=sections;entry["format"]=format;entry["id"]=id;list[0]=entry;
@@ -124,7 +139,7 @@ int main(int argc,char **argv)
     rejectsSections(QJsonArray{QJsonObject{{"heading",QString(1025,'H')},{"body","text"}}});
     rejectsSections(QJsonArray{QJsonObject{{"heading","word"},{"body",QString(32769,'B')}}});
     QJsonArray tooMany,tooLarge;
-    for(int i=0;i<10;++i)tooMany.append(QJsonObject{{"heading","word"},{"body","text"}});
+    for(int i=0;i<=ATOK_HOMONYM_MAX;++i)tooMany.append(QJsonObject{{"heading","word"},{"body","text"}});
     rejectsSections(tooMany);
     for(int i=0;i<9;++i)tooLarge.append(QJsonObject{{"heading","word"},{"body",QString(32768,'B')}});
     rejectsSections(tooLarge);

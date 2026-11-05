@@ -12,7 +12,10 @@ uint32_t wire_u32(const unsigned char *p){return (uint32_t)p[0]<<24|(uint32_t)p[
 void wire_put(unsigned char *p,uint32_t n){p[0]=n>>24;p[1]=n>>16;p[2]=n>>8;p[3]=n;}
 int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,uint32_t n){
     (void)fd;(void)req;assert(type==101&&sid>=7&&sid<=8&&n>=4);
-    flags[sid-7]=wire_u32((const unsigned char *)data+n-4);return 0;
+    /* Schema 3 appends action_count after the per-candidate availability
+       flags. These fixtures emit no actions, so the last flag is n-8. */
+    assert(n>=8&&wire_u32((const unsigned char *)data+n-4)==0);
+    flags[sid-7]=wire_u32((const unsigned char *)data+n-8);return 0;
 }
 int host_basic_dictionary_availability(uint32_t sid,uint32_t ordinal,uint32_t seq,IMAuxDrawCallbackStruct **reply){
     static int ints[7];static IMAuxDrawCallbackStruct aux;
