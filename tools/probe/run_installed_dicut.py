@@ -60,6 +60,7 @@ SCRATCH_ROOT_BASE = Path('/tmp/opencode')
 sys.path.insert(0, str(PROBE))
 sys.path.insert(0, str(TESTS_PROBE))
 from external_paths import assets  # noqa: E402
+from installed_stage import stage_runtime
 
 # Wire message types shared with src/fcitx5/protocol.h.
 WIRE_CREATE = 1
@@ -753,12 +754,8 @@ def main():
     controller = controller_mounts([(str(ROOT), True), (str(external), True),
                                     (str(addon.parent), True), (str(worker.parent), True),
                                     (str(bridge), True), (str(workroot), False)])
-    stage_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/stage_runtime.py'), str(external), str(stage),
-        '--addon', str(addon), '--worker', str(worker),
-        '--fcitx-addon-dir', paths['FCITX_ADDON_DIR'], '--fcitx-data-dir', paths['FCITX_DATA_DIR'],
-        '--lib-dir', paths['LIBDIR'], '--data-dir', paths['DATADIR'], '--with-gtk2',
-        '--propertyaux-bridge', str(bridge)])
+    stage_log = stage_runtime(controller_image, controller, external, stage, paths,
+                              addon, worker, bridge, repository_root=ROOT)
     (output / 'stage.log').write_text(stage_log, encoding='utf-8')
 
     unrelated = root / 'opt/unrelated/keep.txt'

@@ -39,6 +39,7 @@ from installed_container import (
     run_in_controller, parse_install_paths, docker_exec, desktop_env,
     record_container_isolation,
 )
+from installed_stage import stage_runtime
 
 MODE_GET = 0x04200003
 MODE_GET_REPLY = 0x04300003
@@ -381,12 +382,8 @@ def main():
                                     (str(addon.parent), True), (str(worker.parent), True),
                                     (str(bridge), True), (str(workroot), False)])
     summary['controller_image'] = controller_image
-    stage_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/stage_runtime.py'), str(external), str(stage),
-        '--addon', str(addon), '--worker', str(worker),
-        '--fcitx-addon-dir', paths['FCITX_ADDON_DIR'], '--fcitx-data-dir', paths['FCITX_DATA_DIR'],
-        '--lib-dir', paths['LIBDIR'], '--data-dir', paths['DATADIR'], '--with-gtk2',
-        '--propertyaux-bridge', str(bridge)])
+    stage_log = stage_runtime(controller_image, controller, external, stage, paths,
+                              addon, worker, bridge, repository_root=ROOT)
     (output / 'stage.log').write_text(stage_log, encoding='utf-8')
 
     unrelated = root / 'opt/unrelated/keep.txt'
