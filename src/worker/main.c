@@ -1762,12 +1762,23 @@ static int detail_reply(host_session *s)
         a->ordinal==a->page_start+a->page_ordinal &&
         a->ordinal>0 && a->ordinal<=65535 && a->homonym_count>0 && a->homonym_count<=ATOK_HOMONYM_MAX) {
         const atok_text *candidate=&a->candidates[a->page_ordinal-1];
-        if (candidate->data && candidate->length) for (int i=0;i<a->homonym_count;i++)
-            if (a->homonym_words[i].data && a->homonym_words[i].length==candidate->length &&
-                !memcmp(a->homonym_words[i].data,candidate->data,candidate->length*sizeof(UTFCHAR)) &&
-                a->homonym_notes[i].data && a->homonym_notes[i].length) {
-                kind=1; ordinal=(uint32_t)a->ordinal; title=candidate; body=&a->homonym_notes[i]; break;
-            }
+        if (candidate->data && candidate->length) {
+            /* The LE HomonymID columns are the product identity: the page slot
+               and the group entry carry the same opaque id. A group headword is
+               the dictionary form and is never required to equal the candidate
+               glyph. The older exact-word route stays as the fallback. */
+            int paired=atok_adapter_homonym_pair(a,a->page_ordinal-1);
+            if (paired>=0 && a->homonym_words[paired].data && a->homonym_words[paired].length &&
+                a->homonym_notes[paired].data && a->homonym_notes[paired].length) {
+                kind=1; ordinal=(uint32_t)a->ordinal;
+                title=&a->homonym_words[paired]; body=&a->homonym_notes[paired];
+            } else for (int i=0;i<a->homonym_count;i++)
+                if (a->homonym_words[i].data && a->homonym_words[i].length==candidate->length &&
+                    !memcmp(a->homonym_words[i].data,candidate->data,candidate->length*sizeof(UTFCHAR)) &&
+                    a->homonym_notes[i].data && a->homonym_notes[i].length) {
+                    kind=1; ordinal=(uint32_t)a->ordinal; title=candidate; body=&a->homonym_notes[i]; break;
+                }
+        }
     }
     wire_put(payload+n,1); n+=4; wire_put(payload+n,kind); n+=4; wire_put(payload+n,ordinal); n+=4;
     size_t lens[3]={kind?title->length:0,0,kind?body->length:0};
@@ -1825,7 +1836,14 @@ static int detail_group_reply(host_session *s)
         candidate=&a->candidates[a->page_ordinal-1];
         if (!candidate->data && candidate->length) return -1;
         if (candidate->data && candidate->length) {
-            for (int i=0; i<a->homonym_count; ++i) {
+            int paired=atok_adapter_homonym_pair(a,a->page_ordinal-1);
+            if (paired>=0 && a->homonym_words[paired].data && a->homonym_words[paired].length &&
+                a->homonym_notes[paired].data && a->homonym_notes[paired].length) {
+                selected=&a->homonym_notes[paired];
+                title=&a->homonym_words[paired];
+                kind=1;
+                ordinal=(uint32_t)a->ordinal;
+            } else for (int i=0; i<a->homonym_count; ++i) {
                 const atok_text *word=&a->homonym_words[i];
                 const atok_text *note=&a->homonym_notes[i];
                 if ((!word->data && word->length) || (!note->data && note->length)) return -1;

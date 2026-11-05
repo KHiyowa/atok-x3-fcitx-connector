@@ -33,6 +33,10 @@ typedef struct {
     /* Per-candidate BasicAux HomonymID availability for the current page.
      * Opaque IDs are reduced to a boolean; 0 means no example entry. */
     int homonym_available[9];
+    /* Each page slot's LE HomonymID kept as the opaque u32 that was sent.
+     * The page column (ints[10+i]) and the group column (ints[5+T+i]) are the
+     * same identity space, so a candidate pairs a group entry through it. */
+    uint32_t candidate_homonym_ids[9];
     int homonym_visible, homonym_count;
     /* A structurally valid 0x88100003 group exceeded ATOK_HOMONYM_MAX and was
      * suppressed whole. The ordinal is the adapter ordinal current when the
@@ -41,6 +45,11 @@ typedef struct {
     int homonym_suppressed, homonym_suppressed_ordinal;
     uint64_t homonym_revision;
     atok_text homonym_words[ATOK_HOMONYM_MAX], homonym_notes[ATOK_HOMONYM_MAX];
+    /* Each cached group entry's opaque LE HomonymID, and the page_revision that
+     * was current when the group arrived. A page notification starts a new
+     * generation, and pairing is only trusted for the current one. */
+    uint32_t homonym_ids[ATOK_HOMONYM_MAX];
+    uint64_t homonym_page_revision;
     atok_text preedit;
     /* Abbreviation prediction (byway) window type 0, single candidate only.
      * prediction_visible is false until a 0x8a100001 Show(type=0) arrives after
@@ -114,6 +123,14 @@ const atok_text *atok_adapter_comment(const atok_adapter *, int candidate_index)
 /* Whether the current page slot has a homonym/detail ID. The LE ID is opaque,
  * so only zero/non-zero is meaningful. Out-of-page and negative indices are 0. */
 int atok_adapter_has_homonym(const atok_adapter *, int candidate_index);
+/* The opaque LE HomonymID of a page slot (ints[10+i]) and of a cached group
+ * entry (ints[5+T+i]). Out-of-range indices read 0, which means "no identity". */
+uint32_t atok_adapter_candidate_homonym_id(const atok_adapter *, int candidate_index);
+uint32_t atok_adapter_homonym_id(const atok_adapter *, int entry_index);
+/* Group entry index paired with a page slot by exact HomonymID identity, or -1
+ * when the id is zero, absent, ambiguous, or the group is not from the current
+ * page generation. It never inspects any text. */
+int atok_adapter_homonym_pair(const atok_adapter *, int candidate_index);
 int atok_adapter_electronic_count(const atok_adapter *);
 const atok_text *atok_adapter_electronic_name(const atok_adapter *, int index);
 const atok_text *atok_adapter_electronic_path(const atok_adapter *, int index);

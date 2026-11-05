@@ -274,9 +274,13 @@ bit0は候補別HomonymIDが非zero（同音語用例あり）。BasicAux ints[1
 DETAIL_REPLY: `schema:u32(1), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text`。
 現在kindは0（本文なし）か1（同音語用例）だけ。0はordinal=0・3文字列すべて空、1はordinal=1〜65535・
 titleとbodyが非空・dictionary_idは空。bodyは**plain text**でありHTMLとして解釈しない。
-通常はfocus・候補一覧・同音語用例の表示中だけ、選択候補と完全一致するcacheを取り出す。
+通常はfocus・候補一覧・同音語用例の表示中だけ、LEが候補別に出すHomonymID（page通知の
+`ints[10+i]`）とgroup entryのHomonymID（`ints[5+T+i]`）がちょうど1件一致し、かつそのgroupが
+到着時点の現在page generation（`page_revision`）由来である結線から本文を取り出す。
 明示的なEndによる詳細要求では、focused・preedit非空・有効page／ordinalが整合する
-候補窓非表示中の変換候補も対象にできる。workerは現在候補との用例語全文一致を引き続き要求し、
+候補窓非表示中の変換候補も対象にできる。候補IDが0・group内にそのIDが無い・group内に同一IDが
+2件以上ある・groupが古いpage由来のいずれかでは結線しない。結線できない場合に限り従来の
+用例語全文一致をフォールバックとして用いる。
 hideで破棄された古いcacheだけを根拠に表示しない。preedit非空だけでは詳細取得を起動しない。
 通常の短い候補コメントを用例として流用しない。要求／応答のrequest IDとsession IDは通常どおり対応する。
 成功時は107の後に既存の全存続session SNAPSHOTとDONEを返す。GUI／DicUT roleからの17はE_STATE。
@@ -286,7 +290,10 @@ hideで破棄された古いcacheだけを根拠に表示しない。preedit非�
 形式は `schema:u32(2), kind:u32, global_ordinal:u32, title:text, dictionary_id:text, body:text, group_count:u32, (entry_title:text, entry_body:text)*`。
 schema 1の要求と応答は従来の選択1件だけの形式を厳密に保持する。schema 2ではkind 0が空のbase fieldsとcount 0、
 kind 1が1〜16件の非空entryをLE cache順で返し、現在の候補page外のentryも含む。選択候補のtitle/bodyは
-そのgroup内に必ず存在する。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
+結線されたgroup entryそのもの（entry見出しと用例本文）であり、送信されたentry列に必ず現れる
+（Fcitx側も一致するentryが無いkind 1を拒否する）。全文一致で結線した場合はtitleが選択候補の表示
+文字列と一致し、ID結線の場合はLEの見出しが辞書語形（連体形など）であるためtitleが候補の
+表示文字列と異なることがある。各textはNULなしの厳密なUTF-16で1 fieldあたり32768単位までとし、
 応答全体がframe上限内に収まることを送信前に検査する。非空entryのpointer欠落はinvalidとして部分送信しない。
 これはowned同音語cacheの読み取りだけであり、LEの走査・選択、追加I/O、候補変更、comment変更は行わない。
 語数上限16はadapter配列のconnector-local safety capacityで製品仕様の上限ではない。正しい0x88100003 envelopeが

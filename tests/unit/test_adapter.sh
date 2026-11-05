@@ -35,3 +35,13 @@ gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-pie -no-
     -I "$IIIMF_SOURCE_DIR/include" -I src/host \
     src/host/atok_adapter.c tests/unit/test_homonym_layout.c -o build/unit/test_homonym_layout_sanitized
 build/unit/test_homonym_layout_sanitized
+# LE HomonymID columns are the candidate/group identity: permanent C32 plus
+# 64bit ASan/UBSan non-PIE retention and pairing coverage.
+gcc -m32 -std=c11 -Wall -Wextra -Werror -g \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_homonym_identity.c -o build/unit/test_homonym_identity
+build/unit/test_homonym_identity
+gcc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-pie -no-pie \
+    -I "$IIIMF_SOURCE_DIR/include" -I src/host \
+    src/host/atok_adapter.c tests/unit/test_homonym_identity.c -o build/unit/test_homonym_identity_sanitized
+build/unit/test_homonym_identity_sanitized

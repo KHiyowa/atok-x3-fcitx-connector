@@ -71,6 +71,8 @@ static void diagnose_electronic_metadata(const atok_text *names,const atok_text 
 static void clear_homonyms(atok_adapter *a)
 {
     for (int i=0;i<ATOK_HOMONYM_MAX;++i) { clear(&a->homonym_words[i]); clear(&a->homonym_notes[i]); }
+    memset(a->homonym_ids,0,sizeof(a->homonym_ids));
+    a->homonym_page_revision=0;
     a->homonym_count=0; a->homonym_visible=0;
     a->homonym_suppressed=0; a->homonym_suppressed_ordinal=0;
     if (!++a->homonym_revision) ++a->homonym_revision;
@@ -78,6 +80,7 @@ static void clear_homonyms(atok_adapter *a)
 static void clear_availability(atok_adapter *a)
 {
     memset(a->homonym_available,0,sizeof(a->homonym_available));
+    memset(a->candidate_homonym_ids,0,sizeof(a->candidate_homonym_ids));
 }
 static int preedit_all_underline(const atok_adapter *a)
 {
@@ -259,6 +262,34 @@ int atok_adapter_has_homonym(const atok_adapter *a, int index)
     if (!a || index<0 || index>=a->page_count || index>=9) return 0;
     return a->homonym_available[index]!=0;
 }
+uint32_t atok_adapter_candidate_homonym_id(const atok_adapter *a, int index)
+{
+    if (!a || index<0 || index>=9) return 0u;
+    return a->candidate_homonym_ids[index];
+}
+uint32_t atok_adapter_homonym_id(const atok_adapter *a, int index)
+{
+    if (!a || index<0 || index>=a->homonym_count) return 0u;
+    return a->homonym_ids[index];
+}
+/* The product client pairs a candidate with the group entry carrying the same
+ * HomonymID; no text comparison is involved. Zero is never an identity, an id
+ * no entry carries pairs nothing, and an id carried by two entries is
+ * ambiguous. A cached group is only pairable while it belongs to the current
+ * page generation, because a page notification can arrive without a group. */
+int atok_adapter_homonym_pair(const atok_adapter *a, int index)
+{
+    if (!a || index<0 || index>=9 || index>=a->page_count || !a->homonym_count) return -1;
+    uint32_t id=a->candidate_homonym_ids[index];
+    if (!id || a->homonym_page_revision!=a->page_revision) return -1;
+    int found=-1;
+    for (int i=0;i<a->homonym_count;++i) {
+        if (a->homonym_ids[i]!=id) continue;
+        if (found>=0) return -1;
+        found=i;
+    }
+    return found;
+}
 static int valid_homonym_string(const IMText *in)
 {
     return in && in->encoding==UTF16_CODESET && in->char_length<=MAX_TEXT &&
@@ -329,9 +360,13 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         return 1;
     }
     atok_text words[ATOK_HOMONYM_MAX]={{0}}, notes[ATOK_HOMONYM_MAX]={{0}};
+    uint32_t ids[ATOK_HOMONYM_MAX]={0};
     size_t offset=0;
     for (int i=0;i<v[4];++i) {
         size_t lines=(size_t)v[5+i];
+        /* The trailing column carries the same opaque HomonymID the page sent
+         * for the candidate, so it is retained next to the entry text. */
+        ids[i]=(uint32_t)v[5+(size_t)v[4]+i];
         int ok=copy_text(&words[i],&d->string_values[offset++]);
         size_t total=0, nonempty=0;
         for (size_t j=0;ok>0 && j<lines;++j) {
@@ -364,12 +399,19 @@ static int homonyms(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     }
     int visible=a->homonym_visible;
     clear_homonyms(a);
-    for (int i=0;i<ATOK_HOMONYM_MAX;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; }
+    for (int i=0;i<ATOK_HOMONYM_MAX;++i) { a->homonym_words[i]=words[i]; a->homonym_notes[i]=notes[i]; a->homonym_ids[i]=ids[i]; }
     a->homonym_count=v[4]; a->homonym_visible=visible;
+    /* Pairing a candidate with an entry is only trusted while the group and the
+     * page come from the same notification generation. */
+    a->homonym_page_revision=a->page_revision;
     /* clear_homonyms() cleared a previous suppression marker. */
     if (!++a->homonym_revision) ++a->homonym_revision;
-    if (homonym_diag_enabled())
-        fprintf(stderr,"LE adapter: homonym entries=%zu outcome=retained\n",count);
+    if (homonym_diag_enabled()) {
+        /* Ids and counts only: never the group text, a candidate or the input. */
+        fprintf(stderr,"LE adapter: homonym entries=%zu outcome=retained ids=",count);
+        for (size_t i=0;i<count;++i) fprintf(stderr,"%s%08x",i?",":"",ids[i]);
+        fprintf(stderr,"\n");
+    }
     return 1;
 }
 static int electronic_metadata(atok_adapter *a,const IMAuxDrawCallbackStruct *d)
@@ -659,6 +701,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     atok_text next[9] = {{0}};
     atok_text comments[9] = {{0}};
     int available[9] = {0};
+    uint32_t page_ids[9] = {0};
     for (int i = 0; i < v[6]; ++i) {
         if (copy_text(&next[i], &d->string_values[i]) < 0 ||
             copy_text(&comments[i], &d->string_values[9+i]) < 0) {
@@ -668,13 +711,21 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         /* The HomonymID is opaque. Signed-negative values are still present;
          * only zero means "no example entry". The trailing list-wide flag at
          * v[9] is not a per-candidate gate and is deliberately ignored. */
-        available[i] = (uint32_t)v[10+i] != 0;
+        page_ids[i] = (uint32_t)v[10+i];
+        available[i] = page_ids[i] != 0;
     }
     int changed = a->total != v[4] || a->page_start != v[5]-v[7] || a->page_count != v[6];
     for (int i = 0; i < 9; ++i) {
         clear(&a->candidates[i]); a->candidates[i] = next[i];
         clear(&a->comments[i]); a->comments[i] = comments[i];
         a->homonym_available[i] = available[i];
+        a->candidate_homonym_ids[i] = page_ids[i];
+    }
+    if (homonym_diag_enabled()) {
+        /* Ids and counts only: never a candidate string or the input. */
+        fprintf(stderr,"LE adapter: homonym page slots=%d ids=",v[6]);
+        for (int i=0;i<v[6];++i) fprintf(stderr,"%s%08x",i?",":"",page_ids[i]);
+        fprintf(stderr,"\n");
     }
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
