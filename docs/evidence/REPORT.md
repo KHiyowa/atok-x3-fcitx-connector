@@ -7843,3 +7843,20 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 予測・校正: protocol schema 2は1..8候補集合（単一もcount=1）を表現し、Engine試験では2件の表示・個別クリックを確認済み。実LE・実GUIでの複数候補受入は未確認。独自キー割当は追加しない。
 - 配置: layer-shell等の表示backendが利用できる範囲では座標取得不能等で固定位置へ戻るが、layer-shell自体を利用できない環境で通常windowへ自動fallbackする保証はない。GNOME/Mutterの横配置は対象外。
 - 再確認: Markdown相対リンク／anchor 69ファイル・140リンク欠落0（既知の既存REPORT 6564行目1件だけallow）、`test_handoff_diagnostics.py` 1/1 PASS（`link-and-handoff-recheck.log`）、`git diff --check`成功。commit／pushなし。
+
+### 2026-11-06 installed probe 共通helper抽出（Tier 1/2）
+
+- `run_installed_gtk2.py` の `atomic_json`／`read_text`／`wait_for` を `tools/probe/installed_evidence.py` へ抽出し、GTK2 runnerとDicUT runnerの既存API名は同じ関数objectの再exportとして維持した。`controller_mounts`／`run_in_controller`／`desktop_env`／`parse_install_paths`／`docker_exec` とcontroller image定数は `tools/probe/installed_container.py` へ抽出した。runnerからの再exportを維持し、共通controllerの `subprocess.run` は標準subprocess moduleを通すためrunner側の既存monkeypatch契約を維持する。
+- isolation記録処理はrepository rootを引数に取る内部helperへ移し、既存runnerの `_record_container_isolation(container, summary)` wrapperは従来シグネチャで維持した。`run_dicut_xim_input.py` は同名helperとの同一契約を確認できなかったため変更していない。
+- `tools/docker/check-installer-tests.sh` に `test_installed_common*.py`、`test_installed_dicut*.py`、`test_installed_gui_lock.py` の実行を追加し、複数行形式へ整理した。
+- Docker `atok-x3-test:bookworm`、network無効・source RO・cap-drop ALL・UID 1000で `tools/docker/check-installer-tests.sh` を実行し成功。installer main port 3件、installed common 10件、installed GTK2 19件、installed DicUT 51件、GUI lock 6件、native GUI wiring 3件に加え、package install回帰がPASS（`/tmp/opencode/installed-common-refactor-20261106/installer-tests.log`）。
+- 同Docker条件で `tests/probe/check_installed_detail.py --help`、`tools/probe/run_installed_gtk2.py --help`、`tools/probe/run_installed_dicut.py --help` のimport/CLI smokeも成功（`/tmp/opencode/installed-common-refactor-20261106/import-smoke.log`）。
+- 未実施: 実LE受入、実GUI入力、実ホームstore接続。製品資産・ホスト設定には触れていない。commit／pushなし。
+
+#### 追記（2026-11-06）Tier 2 isolation helper移設の完了
+
+- `record_container_isolation(container, summary, repository_root)` の実装を `tools/probe/installed_container.py` へ移し、GTK2 runnerは共有関数をimportする。従来の `_record_container_isolation(container, summary)` はrunnerの `ROOT` を渡す薄い互換wrapperとし、中間 `_root` helperを削除した。既存のsummary fields・Docker inspect・network/product/home/display判定は維持した。`read_text` importを上部へ移動し、unused `time` importおよびGTK2 runnerの空controller見出し／余分な空行も整理した。
+- 親追加の `test_isolation_wrapper_passes_runner_repository_root` を含むDocker `check-installer-tests.sh` は全成功。installed common **11件**、GTK2 19件、DicUT 51件、GUI lock 6件、installer main port 3件、native GUI wiring 3件、およびpackage install回帰がPASS（`/tmp/opencode/installed-common-refactor-20261106-followup/installer-tests.log`）。
+- `check_installed_detail.py --help`、GTK2 runner `--help`、DicUT runner `--help` はDocker内import/CLI smoke成功（`/tmp/opencode/installed-common-refactor-20261106-followup/import-smoke.log`）。`git diff --check`、Python compile、shell syntax checkも成功。
+- working-tree auditはEXIT 1で、既存5件だけがUnapproved: `tests/probe/test_kwin_panel_observer.js`、`tools/docker/Dockerfile.kwin-isolated`、`tools/probe/CMakeLists.txt`、`tools/probe/kwin_panel_move_once.js`、`tools/probe/kwin_panel_observer.js`。今回の変更では解消していない（`/tmp/opencode/installed-common-refactor-20261106-followup/audit.log`）。
+- 実LE受入・実GUI入力は未実施。commit／pushなし。
