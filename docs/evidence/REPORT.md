@@ -7941,3 +7941,12 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 旧731 filesはrollback stageの全sha256一致とDocker内dry-run検証の後、root backup `/var/backups/atokx3-fcitx/20261106-6175a1e-full/{rollback-stage,manifest-before.json,rollback-payload.sha256}` にコピー済み。custom viewer-only deployは全未実行。
 - ホスト依存、IME選択、autostart、環境変数の変更はない。profile内容SHAは前後で一致したが、Fcitx停止を挟んだためmtime差の原因は断定せず、metadata全体が不変とは扱わない。le-storeディレクトリのdev/inode/size/mtime/mode/uid/gidは一致し、store内容には接続していない。
 - Fcitx起動とGUI入力確認はユーザー手動で行う。親から起動してよい旨を連絡済みで、実GUI成功は未判定。custom viewer-only用の未使用script 4点（repo外）は今回不要のため削除した。
+
+### 2026-11-06 音声navigation試験の段階deadline同期（DETAIL-002）
+
+- 対象は`tests/fcitx5/test_detail_engine.cpp`の`--audio-navigation`だけで、製品コード、IPC schema、helper frame、安全検査は変更していない。親が追加した`detail_engine_audio_navigation_slow_tail`とtype21直前の1.2秒遅延はそのまま維持した。
+- 旧fixtureは初期KEYから単一2.5秒予算だった。mock childはtype21を受理した時点の実際の`CLOCK_MONOTONIC`時刻を8 byteで専用pipeへ送り、親はcapture fileを先に観測してからpipeを非同期に読む。初期本文`dictionary-body-B`は初観測時刻で`ready+2.5秒`の独立期限を常に検査し、受付を先に観測してもこの期限を置き換えない。受付後は親のpoll時刻ではなくchildが送った受付時刻から解決本文の2.5秒を測り、本文未観測時の符号なし差は計算しない。部分frameと未完了表示の期限も同じ段階期限を使う。子のwrite endは親でfork後に閉じ、read endは終了時に閉じる。
+- 旧単一予算でのRED: `detail_engine_audio_navigation`はPASS（2.51秒）、slow_tailは`no structured detail delivered to helper before deadline`でFAIL（約3.18秒）。修正後はDebugで通常2.75秒／slow_tail4.00秒、どちらもPASS。
+- 否定対照は一時的なfixture注入だけをbuildし、元ファイルへ復元した。初期本文2.8秒遅延は`no structured detail delivered to helper before phase deadline`、type21受付2.8秒遅延は`worker accepted navigation before phase deadline`、解決本文2.8秒遅延は`no structured detail delivered to helper before phase deadline`で、各段階ともFAILした。prod/testのソースに否定対照用envは残していない。
+- 回帰: Docker `atok-x3-fcitx5:resolute`、network無効、`/opt/atok-fcitx-build`をrepo外build bind、UID 1000で実行。DebugとASan・UBSanの通常／slow_tail各10回連続PASS。`ctest -R '^detail_engine'`はDebug 52/52、sanitizer 52/52 PASS。4MiB×2、chunk identity、stop-audio identity、既存assertionは変更していない。
+- ログ: `/tmp/opencode/red2-20261106T124824Z-151266.log`、`/tmp/opencode/verify2-20261106T130338Z-157045.log`、`/tmp/opencode/neg-20261106T131151Z-159095.log`。実GUI／実LE／ユーザー資産は未使用で、全suiteの`detail_engine*`以外は今回再実行していない。commitは親担当。

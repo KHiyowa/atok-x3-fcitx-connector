@@ -25,8 +25,8 @@
 
 ## DETAIL-002: ASan `detail_engine_audio_navigation` の断続deadline失敗
 
-- **状態**: 未修正の残件（2026-11-05）。Engine reply分離（レビュー項1・6）の変更前ソース／親 `baseline-sanitize` でも再現しており、今回のリファクタ新規回帰ではない。
-- **現象**: ASanで `test_detail_engine --audio-navigation` が `no structured detail delivered to helper before deadline`（`tests/fcitx5/test_detail_engine.cpp:768`）で間欠abort。元fixtureの新規ASan測定は15/20、Debugは複数回成功（失敗はdeadlineメッセージのみでASan/UBSan診断なし）。
-- **経路**: 初期KEYから2.5秒の単一予算に、1.5秒quiet reservation＋初回4MiB音声＋helperの明示navigate＋2回目4MiB音声が直列する。ASanでは4MiB送出が約0.4〜0.5秒/回で予算境界に達する。製品側の非決定要因ではない。
-- **保留事項**: テスト側の段階同期（初回detail確認→navigate解放→worker受信通知→独立deadline）は試作したが、利用者方針によりfixture改修は取り下げ、元のテストへ戻した。IPC自動replayや製品コードへのタイミング対策は行わない。
-- **再開時**: テスト再試行設計として、既存assertionを弱めずに段階ごとのdeadlineと明示的な受信通知を整理する。単純なtimeout延長や任意sleepは行わない。
+- **状態**: テスト側の段階同期で解消（2026-11-06）。製品コード、IPC schema、既存の4MiB×2音声・chunk identity・stop-audio検査は変更していない。
+- **現象**: ASanで `test_detail_engine --audio-navigation` が `no structured detail delivered to helper before deadline` で間欠abort。初期KEYから2.5秒の単一予算に、1.5秒quiet reservation＋初回4MiB音声＋helperの明示navigate＋2回目4MiB音声が直列し、ASanでは4MiB送出が約0.4〜0.5秒/回で予算境界に達していた。製品側の非決定要因ではない。
+- **修正**: `--audio-navigation` だけを、初期detail本文、worker type21受付、解決本文の3段階に分けた。mock childはtype21を受理した時点の実際の`CLOCK_MONOTONIC`時刻を8 byteで専用pipeへ送り、親はcaptureを先に観測してからpipeを読む。初期表示の2.5秒期限は受付を観測しても置き換えず、本文の初観測時刻で独立に検査する。受付後は親のpoll時刻ではなくchildが送った受付時刻から解決本文の2.5秒を測る。部分frameの期限も現在段階の期限へ従い、未観測状態での符号なし差は計算しない。全段階の観測完了と各段階の期限超過を明示的に検査する。既存assertionは弱めず、単純な一律timeout延長や再試行は行っていない。
+- **回帰**: 親追加の1.2秒slow_tail fixtureを維持。旧単一予算ではslow_tailがFAIL（normal PASS）し、修正後はDebug／ASan・UBSanとも通常・slow_tailを各10回連続PASS。`detail_engine*` 52件もDebug／sanitizerとも全PASS。2.8秒へ超えた否定対照は初期表示・type21受付・解決本文の各段階でFAILすることを確認した。受付先行時も初期期限を維持する構造で、受付時刻を親poll時刻へ置き換えない。
+- **未確認**: 実GUI／実LE／ユーザー資産は未使用、全suiteは今回の`detail_engine*`範囲外を再実行していない。証跡は`docs/evidence/REPORT.md`の2026-11-06節と`/tmp/opencode/{red2-20261106T124824Z-151266,verify2-20261106T130338Z-157045,neg-20261106T131151Z-159095}.log`。

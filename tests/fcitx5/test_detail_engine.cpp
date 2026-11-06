@@ -192,7 +192,8 @@ int main(int argc, char **argv)
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool suppressedFixture = argc > 1 && std::string(argv[1]) == "--homonym-suppressed";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
-    const bool navigationMode = navigationStale || mode=="--navigation" || mode=="--audio-navigation";
+    const bool audioNavigationMode = mode=="--audio-navigation";
+    const bool navigationMode = navigationStale || mode=="--navigation" || audioNavigationMode;
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
     duplicateOpeningShowFixture=endImmediate;
@@ -201,13 +202,16 @@ int main(int argc, char **argv)
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
+        int navigationPipe[2]={-1,-1};
         if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
+        if(audioNavigationMode)
+            check(pipe2(navigationPipe,O_CLOEXEC|O_NONBLOCK)==0,"navigation acceptance pipe");
         if(stale||navigationStale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
         Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
-                    readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1]](int fd) {
+                    readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
@@ -429,6 +433,17 @@ int main(int argc, char **argv)
                     auto expected=integers({2,1});asciiText(expected,"electronic:0");
                     put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
                     check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
+                    // Send the actual CLOCK_MONOTONIC acceptance timestamp to
+                    // the parent. A marker byte would make the resolved-phase
+                    // start depend on when the parent happened to poll.
+                    if(navigationWrite>=0) {
+                        const uint64_t acceptedAt=fcitx::now(CLOCK_MONOTONIC);
+                        ssize_t written;
+                        do { written=write(navigationWrite,&acceptedAt,sizeof acceptedAt); }
+                        while(written<0 && errno==EINTR);
+                        check(written==static_cast<ssize_t>(sizeof acceptedAt),
+                              "report navigation acceptance timestamp");
+                    }
                     if(navigationStale) {
                         char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
@@ -436,6 +451,9 @@ int main(int argc, char **argv)
                     auto b=integers({2,1});put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});asciiText(b,"electronic:1");
                     asciiText(b,"Dictionary B");asciiText(b,audioFixture?
                         "navigation-resolved-body<SOUND source=17 />":"navigation-resolved-body");
+                    // Inject slow worker output only in the dedicated phase-deadline regression.
+                    if(audioFixture && std::getenv("ATOK_TEST_DETAIL_AUDIO_SLOW_TAIL"))
+                        usleep(1200000);
                     if(audioFixture)syntheticAudio(fd,q,"electronic:1");
                     syntheticResources(b,!audioFixture);
                     writeBytes(fd,response(q,109,b),true);
@@ -477,6 +495,8 @@ int main(int argc, char **argv)
         // guard must outlive the test so it cannot masquerade as IPC EOF.
         }, lifetime ? 20u : (audioFixture || hiddenEndFixture) ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
+        // The mock child keeps its inherited write end for navigation acceptance.
+        if(navigationPipe[1]>=0) close(navigationPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
         const std::string helperStarts=mock.directory+"/helper-starts";
         int startFile=open(helperStarts.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
@@ -560,10 +580,68 @@ int main(int argc, char **argv)
                 }
                 return captureCache;
             };
+            // Audio navigation is observed at three independent stages:
+            // initial body, worker type-21 acceptance, and the resolved body.
+            // The initial body always keeps its own deadline from the initial
+            // KEY, even when the acceptance timestamp arrives first. The
+            // parent uses the child's actual monotonic acceptance timestamp,
+            // not the poll time, to start the resolved-phase deadline. A
+            // delayed resolved tail must not consume the initial budget.
+            uint64_t navigationBodyObservedAt=0;
+            uint64_t navigationAcceptedAt=0;
+            uint8_t navigationAcceptanceBytes[sizeof(uint64_t)]{};
+            size_t navigationAcceptanceBytesRead=0;
+            bool navigationBodyObserved=false;
+            bool navigationAcceptedObserved=false;
+            bool navigationResolvedObserved=false;
+            auto navigationPhaseDeadline=[&]() -> uint64_t {
+                // Initial display is never replaced by a later phase.
+                if(!navigationBodyObserved) return ready+2500000u;
+                if(!navigationAcceptedObserved) return navigationBodyObservedAt+2500000u;
+                return navigationAcceptedAt+2500000u;
+            };
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     char signal;
+                    // Observe the capture file before the worker pipe so the
+                    // phase order is the real protocol order even when both
+                    // become readable between two event-loop turns.
+                    if(audioNavigationMode && stage==1 && !navigationBodyObserved) {
+                        const auto &early=readCapture();
+                        if(early.find("dictionary-body-B")!=std::string::npos) {
+                            navigationBodyObservedAt=now;
+                            navigationBodyObserved=true;
+                            // This deadline is independent of acceptance and
+                            // must hold even if the pipe was observed first.
+                            check(navigationBodyObservedAt<=ready+2500000u,
+                                  "initial detail displayed before phase deadline");
+                            if(navigationAcceptedObserved)
+                                check(navigationAcceptedAt<=
+                                      navigationBodyObservedAt+2500000u,
+                                      "worker accepted navigation before phase deadline");
+                        }
+                    }
+                    if(audioNavigationMode && stage==1 && !navigationAcceptedObserved &&
+                       navigationPipe[0]>=0) {
+                        while(navigationAcceptanceBytesRead<sizeof(navigationAcceptedAt)) {
+                            const auto count=read(navigationPipe[0],
+                                navigationAcceptanceBytes+navigationAcceptanceBytesRead,
+                                sizeof(navigationAcceptedAt)-navigationAcceptanceBytesRead);
+                            if(count<0 && errno==EINTR) continue;
+                            if(count<=0) break;
+                            navigationAcceptanceBytesRead+=static_cast<size_t>(count);
+                        }
+                        if(navigationAcceptanceBytesRead==sizeof(navigationAcceptedAt)) {
+                            std::memcpy(&navigationAcceptedAt,navigationAcceptanceBytes,
+                                        sizeof(navigationAcceptedAt));
+                            navigationAcceptedObserved=true;
+                            if(navigationBodyObserved)
+                                check(navigationAcceptedAt<=
+                                      navigationBodyObservedAt+2500000u,
+                                      "worker accepted navigation before phase deadline");
+                        }
+                    }
                     if(stale && stage==1 && !injected && read(readyPipe[0],&signal,1)==1) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
                         engine.keyEvent(entry,key);check(key.accepted(),"input while detail pending");
@@ -688,7 +766,9 @@ int main(int argc, char **argv)
                                            offset+=4+length;
                                        }
                                        if(!complete) {
-                                           check(now-ready<(atokManual?4500000u:2500000u),"complete helper frame before deadline");
+                                           check(audioNavigationMode?now<=navigationPhaseDeadline():
+                                               now-ready<(atokManual?4500000u:2500000u),
+                                               "complete helper frame before deadline");
                                            event->setTime(now+10000);event->setOneShot();return true;
                                        }
                                         const bool resolved=bytes.find("navigation-resolved-body")!=std::string::npos;
@@ -701,6 +781,16 @@ int main(int argc, char **argv)
                                  else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
                              }
                               if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
+                              if(audioNavigationMode && !navigationResolvedObserved &&
+                                 bytes.find("navigation-resolved-body")!=std::string::npos) {
+                                  navigationResolvedObserved=true;
+                                  check(navigationBodyObserved && navigationAcceptedObserved,
+                                        "resolved body requires both prior phases");
+                                  // Start from the worker's actual acceptance
+                                  // timestamp, not the parent poll time.
+                                  check(now<=navigationAcceptedAt+2500000u,
+                                        "navigation resolved before phase deadline");
+                              }
                                if(hiddenEndFixture && !hiddenSpanFailure && displayed) {
                                    if(cursorDiagnostics && !cursorRectMoved) {
                                        ic.setCursorRect(fcitx::Rect().setPosition(121,240).setSize(0,18),1.25);
@@ -765,7 +855,11 @@ int main(int argc, char **argv)
                                       "search off must keep only the homonym body");
                               }
                               if (!unsupported && !crash && !expectNoDetail && !displayed) {
-                                  check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
+                                  if(audioNavigationMode)
+                                      check(now<=navigationPhaseDeadline(),
+                                            "no structured detail delivered to helper before phase deadline");
+                                  else
+                                      check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
                               } else if (now-ready>(disabledMode||atokManual?1800000u:100000u)) {
                                  if(disabledMode)check(disabledEndObserved,"disabled mode End pass-through exercised");
                                 if(endImmediate) {
@@ -918,6 +1012,7 @@ int main(int argc, char **argv)
         }
         unlink(capture.c_str());
         if(stale||navigationStale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
+        if(navigationPipe[0]>=0) close(navigationPipe[0]);
         if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;
