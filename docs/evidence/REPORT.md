@@ -1,7 +1,20 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-03 開発機への導入
+
+- 利用者の明示依頼・承認によりUbuntu 26.04.1へi386実行依存を導入。aptは84新規・11更新。Debian archiveの旧PangoXを `/legacy/usr/lib/i386-linux-gnu` に置き、`/etc/ld.so.conf.d/00-legacy-pangox.conf` へ登録、32bit preflight成功。
+- main `baf97d3` から詳細診断既定ON・Qt viewer有効bundleをDocker構築し、dry-run後 `--apply` で731 files導入。addon／workerのbuild成果物と導入物のSHA-256一致。ログ `/tmp/opencode/atok-host-diag-bundle-20261103-01/{build.log,install-dryrun.log,install-apply.log}`。Fcitx設定・実GUIは未操作、既存辞書には接続していない。
+- 公式PDF／helpとの照合 `investigation/atok-manual-gap-audit-20261103-01/FINDINGS.md` を作成。設定GUIの未修正項目をOKで上書きし得る既知リスクがあり、古いbacklogと利用者確認済み機能の矛盾は再確認が必要。
+
+## 2026-11-02 キー配送・ヘルプ記録の追補
+
+- Tabでの推測候補操作は利用者が実GUI確認。固定候補処理調査ではTab／Ctrl+上下の固定横取りはなく、非native idle Ctrl+Cの直接配送を確認。fresh store実LEはFORWARDを返したためATOKへ配送するよう変更。Qt有効Debug **227/227 PASS**（`/tmp/opencode/atok-help-consistency-parent-20261102-01/key-routing-ctest.log`）。別非Qt構成の詳細表示65件失敗は原因未確定、実GUI Ctrl+C／clipboard未確認。
+- snap Firefoxが `/opt/atokx3` を読めない報告を受け、製品help／informationを `/usr/share/doc/atokx3` に公開しFcitx menuから開く経路を追加。その後の指示で新規stageは同所のみ、既存 `/opt/atokx3/doc` は変更しない方針に一本化。純正設定画面内Helpは対象外。
+- メニュー非表示について旧addon＋新helper、LIBDIR不一致は隔離再現したが実機原因未確定。helper pathのstage/install検証と欠落・不安全時警告を追加。配置先一本化のhelp unit 20件、snap向けHelp Python 19/19、menu欠落回帰16/16、初期実装12/12成功。各Qt有効Debug全回帰 **226/226 PASS**。製品RO stage／installer dry-run成功。実snap／VM／実GUI未確認。
+
 ## 2026-11-02 校正・省入力問い合わせ遅延
 
+- **利用者による実GUI確認の追補**: commit `dbbc0f1` について、省入力ツールチップ、誤った敬語のSpace後の校正ツールチップ、Homeによる解説が復旧したとの報告。アプリとnative Wayland／XWayland経路は未報告。
 - 利用者は同一ビルドを確認し、「おめにかかっていただく」変換後Endでツールチップと解説が出たと報告。隔離調査 `investigation/atok-correction-display-delay-20261102-01/FINDINGS.md` では実LEのSpace直後に校正tipがあり、Homeで解説通知が出た。合成FE比較で `ee61948`以降、特定のbusy／HIDE条件でq23／q25問い合わせが後続キーまで進まないケースを確認。実LE+FEで校正表示そのものは未再現。Endで実GUIに見えたものが解説ペインか注記かは未確定。
 - Home時のHIDEが解説問い合わせを妨げるREDを追加し、認証済みsnapshot保持と有限のdrain再試行を実装。focus取消・stale・無効snapshot・再問い合わせ防止も回帰。親独立Docker Qt有効Debug **224/224 PASS**、ASan/UBSan **208/208 PASS**（`/tmp/opencode/atok-detail-separate-20261031-01/{delay-red.log,correction-ctest.log,correction-sanitize.log}`）。実GUI・commit・導入は未実施。
 
@@ -7727,6 +7740,15 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 通知方式ならSpace1回・候補窓なしで取得できないかとの利用者質問に対し、管理外 `investigation/atok-taishou-hidden-homonym-20261030-01/FINDINGS.md` で現worker `81f2c08e…` と隔離fresh store実LEを対照。Space1回のsnapshotはtotal／ordinal／page_countが0、Endは電子辞典familyのSHOWを出したが同音語SHOW／本文は観測されず、GET_DETAILは空、ENSUREはE_STATE。自動待機相当のSTATEも通知なし。
 - positive controlではSpace2回で候補一覧を開くと同音語SHOWと本文を取得。今回の工場store条件では通知方式単独でpage0の同音語本文を得る口は確認できなかった。通知schema3は操作情報であり本文を運ばない。純正表示設定・非公開経路など未検証のため全経路の不存在とは断定しない。ordinal捏造・安全検査撤去・設定変更はしていない。先に内部span照会を行ったrunでは後続EndがSHOWでなくPAGEとなる副作用も観測した。
+
+### 2026-11-05 単漢字候補の同音語結線とoptional通知malformed耐性
+
+- 管理外調査 `../atok-homonym-identity-20261105-01/FINDINGS.md`／`ID-SPACE-FINDINGS.md`。従来は候補表示文字列とgroup見出しの全文一致だけで結線していたため、「とる→取」「かえる→帰」のような単漢字／語頭形候補では不一致。実LEは候補別HomonymIDをpage `0x81101003` の `ints[10+i]`、entry別HomonymIDをgroup `0x88100003` の `ints[5+T+i]` に出していた。
+- adapterは両ID列とgroup到着時の `page_revision` を保持。`atok_adapter_homonym_pair()` は候補ID非zero・同一page generation・group内ちょうど1件の場合だけ結線し、0件／重複／旧generation／ID0は拒否。workerはID結線を優先し従来の全文一致をfallbackにする。schema 1/2ともtitle/bodyは送信entry内の結線entryそのものとし、Fcitxのselected検査を満たす。ordinal・generation・visible gate・`T>16` kind=2・wire上限・surrogate・FE世代検査等は維持。
+- fresh store実LE（networkなし・製品mount RO・UID1000）で `toru` と `kaeru` のID集合が候補／group間で対応し、`check_homonym_group.py` のkind=1・entry所属・後続group検査に合格。`taishou 対象` の既存positive caseも維持。残るharness不一致は `moved` が候補にあるgroup見出しを前提とする点、および10件以上要求と3件caseの不整合。実行証跡 `../atok-homonym-identity-20261105-01/real-{toru,kaeru,taishou}/`。
+- 新規C32／ASan/UBSan `test_homonym_identity.c` とC32 worker fixture追加。`test_adapter.sh`・`test_wire.sh`・`test_readonly_fop.sh`・`make worker`・`tests/ipc/check_worker.py` はDockerで成功。変更前HEAD `eb35c0a` でも `test_adapter.sh` は失敗しており、古いmalformed期待をdocs準拠（nonfatal、cache失効、再Showで復旧）へ更新。`make test` のGTK2 staging欠落、nativeunit passwd未mount、check-ipc docker.sock未mount、auditの既存Unapprovedは環境／既存要因として区別。
+- `0x88100003` の識別済みoptional notificationのmalformed payloadは旧homonym cacheを失効しadapterから0を返す。部分適用なし。未知命令・callback構造不正・必須入力経路のfail-fastは維持。`ATOK_HOMONYM_DIAG=1` の時だけ本文・候補語・入力を含まない固定reasonをstderrへ出す。callback contextから安全に入力contextへ紐付くFcitx通知APIを確認できず、画面通知は未実装。`tools/docker/check.sh` は既存 `test-kana-baseline` のASan `DEADLYSIGNAL` で全suite未完了。別途adapter／host fixtureのC32 `-Wall -Wextra -Werror -fsyntax-only` と `git diff --check` は成功。
+- 未確認: core側のHomonymID採番・一意性・page再生成後の再利用規則、実GUI（native Wayland／XWayland・KWin・Fcitx5）表示、利用者storeでの `▶` とworker終了有無。実LE確認は隔離fresh storeに限り、実GUI成功とは扱わない。commit・導入なし。
 
 ### 2026-11-05 CMakeテスト定義の共通化（レビュー項5）
 

@@ -15,6 +15,21 @@
 - 以下の時系列記録は内容を変更せず保持する。古い仕様・未対応の記述は書かれた時点の状態であり、
   現行の対応範囲は `current-spec.md` を優先する。
 
+## 2026-11-05 同音語optional通知のmalformed耐性
+
+- 識別済みBasicAux `0x88100003` の不正payloadは旧homonym cacheを原子的に失効し、fatal callbackにせず通常入力を継続する。未知命令、callback構造異常、preedit／commit等の必須経路は変更しない。診断は `ATOK_HOMONYM_DIAG=1` の固定reasonのみで既定off。
+- callback中に入力contextへ安全に結び付けられる既存Fcitx通知APIを確認できず、画面通知は追加していない。Docker `tools/docker/check.sh` は既存 `test-kana-baseline` の `AddressSanitizer:DEADLYSIGNAL` で停止し全suite未完了。実GUI試験なし、未commit。
+
+## 2026-11-03 キー配送の固定処理見直し
+
+- 利用者は推測候補のTab操作が実GUIで動作すると報告。Tab／Ctrl+上下の候補向け固定横取りはなく、非native idle Ctrl+Cの直接配送だけを除去候補とした。fresh store実LEではidle Ctrl+CにFORWARDを確認。idle Ctrl+CもATOKへ渡し返却に従う変更を実施。親独立Docker Qt有効Debug **227/227 PASS**（`/tmp/opencode/atok-help-consistency-parent-20261102-01/key-routing-ctest.log`）。別非Qt構成の詳細表示系65件失敗は原因未確定。変更後の実GUI Ctrl+C／クリップボードは未確認、未commit。
+
+## 2026-11-02 ヘルプ配置・公開先・メニューの調査と更新
+
+- 利用者の実環境でヘルプ表示を確認したとの報告を受領（ブラウザ等の詳細未報告）。snap Firefoxが `/opt/atokx3` を読めないとの報告を受け、製品 `help`／`information` の公開コピーを `/usr/share/doc/atokx3` にstageし、Fcitxメニューのopenerを公開先へ変更。後続の利用者指示で新規stageは `/usr/share/doc/atokx3` のみに一本化し、既存 `/opt/atokx3/doc` は変更しない方針へ更新。純正設定画面内Helpは対象外。
+- ヘルプメニュー非表示について旧addon＋新helper、LIBDIR不一致を隔離再現したが実機原因は未確定。stage/installでaddon内helper pathを検証し、欠落・不安全時は固定警告。異なるLIBDIR、製品LEとaddonの同名ファイルも検査する。
+- Dockerで関連unit 20件（配置先一本化時）、Help Python 19/19（snap対応）、16/16（メニュー非表示対応）、初期helper実装時12/12が成功。Qt有効Debugは各 **226/226 PASS**。実製品資産ROのstage／installer dry-run成功。snap Firefox／VMでの表示、導入、実GUI再確認は未実施。調査資料は管理外 `investigation/atok-snap-help-access-20261102-01/FINDINGS.md`、`investigation/atok-help-menu-missing-20261102-01/FINDINGS.md`。
+
 ## 2026-11-02 校正・省入力問い合わせ遅延の修正（実GUI未確認）
 
 - 利用者は `4242245` の同一ビルドを確認後、「おめにかかっていただく」の変換後Endでツールチップと解説が出たと報告。隔離調査 `investigation/atok-correction-display-delay-20261102-01/FINDINGS.md` は、実LEがSpace直後に校正tipを保持し、Homeで解説を生成する一方、`ee61948`以降の合成FEでは問い合わせが後続キーまで遅れる条件とHome時HIDEで解説問い合わせが抑止される条件を確認。実LE+FEでの校正表示自体は未再現で、実GUIの原因確定とは区別する。
