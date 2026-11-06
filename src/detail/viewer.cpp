@@ -3,6 +3,7 @@
 #include "../ipc/detail_limits.h"
 #include "audio_player.h"
 #include "first_show_gate.h"
+#include "layer_shell_surface.h"
 #include "../fcitx5/trace_flags.h"
 
 #include <QApplication>
@@ -57,16 +58,8 @@
 #include <unistd.h>
 #include <vector>
 
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-#include <LayerShellQt/Window>
-#include <qguiapplication_platform.h>
-#include <cstring>
-#include <wayland-client.h>
-#endif
-
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-#include "placement_bus.h"
-#include "placement_script.h"
+#include "kwin_placement_controller.h"
 #include <memory>
 #endif
 
@@ -356,87 +349,7 @@ void replaceBrokenImageTags(QString &html,const QVector<DecodedImage> &images,st
     }
 }
 
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-// Experimental native-Wayland policy. KeyboardInteractivityNone makes the
-// compositor treat this surface as non-focusable; activateOnShow=false keeps
-// the layer surface from requesting activation even on compositors that would
-// otherwise activate a newly mapped surface. LayerTop and no exclusive zone
-// keep the window above normal content without reserving desktop space.
-// Anchors/margins are only a first placement (top-right, 12 px from each
-// anchored edge); they are not tied to the candidate window's geometry.
-void applyDetailLayerShellSettings(LayerShellQt::Window *window)
-{
-    window->setLayer(LayerShellQt::Window::LayerTop);
-    window->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    window->setActivateOnShow(false);
-    window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-        | LayerShellQt::Window::AnchorRight);
-    window->setMargins(QMargins(0,12,12,0));
-    window->setExclusiveZone(0);
-    window->setScope(QStringLiteral("atok-detail-viewer"));
-}
 
-#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-// Change only the anchored edge and margins. Layer, keyboard interactivity and
-// focus policy stay untouched so a placement update cannot remap or activate
-// an existing layer surface.
-void applyDetailLayerPlacementSettings(LayerShellQt::Window *window,bool placed,const QPointF &local)
-{
-    if (!window) return;
-    if (!placed) {
-        window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-            | LayerShellQt::Window::AnchorRight);
-        window->setMargins(QMargins(0,12,12,0));
-        return;
-    }
-    window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-        | LayerShellQt::Window::AnchorLeft);
-    window->setMargins(QMargins(static_cast<int>(std::lround(local.x())),
-                                static_cast<int>(std::lround(local.y())),0,0));
-}
-
-// Convert a logical desktop position into margins for a top/left anchored
-// layer surface on the same output. DPR is deliberately not involved.
-std::optional<QPointF> detailLocalPlacement(const QRectF &candidate,const QRectF &bounds,
-                                            const QSizeF &viewerSize,const QPointF &screenOrigin)
-{
-    const auto desktop=atok::detail::adjacentPlacement(candidate,bounds,viewerSize);
-    if (!desktop) return std::nullopt;
-    return QPointF(desktop->x()-screenOrigin.x(),desktop->y()-screenOrigin.y());
-}
-#endif
-
-struct LayerShellGlobalProbe {
-    bool layerShell=false;
-};
-
-void registryGlobal(void *data,wl_registry *,std::uint32_t,const char *interface,std::uint32_t)
-{
-    if (std::strcmp(interface,"zwlr_layer_shell_v1")==0)
-        static_cast<LayerShellGlobalProbe *>(data)->layerShell=true;
-}
-
-const wl_registry_listener registryListener={registryGlobal,nullptr};
-
-// Check the compositor's advertised globals through Qt's public native
-// interface. The probe uses a separate registry on Qt's existing connection and
-// does not use private Qt headers. If the global is absent we do not create a
-// normal xdg-toplevel as a silent fallback (that could take keyboard focus in
-// exactly the case this experimental path is meant to avoid).
-bool layerShellProtocolAdvertised()
-{
-    auto *application=qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    if (!application || !application->display()) return false;
-    auto *display=application->display();
-    auto *registry=wl_display_get_registry(display);
-    if (!registry) return false;
-    LayerShellGlobalProbe probe;
-    wl_registry_add_listener(registry,&registryListener,&probe);
-    const bool ok=wl_display_roundtrip(display)>=0;
-    wl_registry_destroy(registry);
-    return ok && probe.layerShell;
-}
-#endif
 }
 
 class Viewer final : public QWidget {
@@ -449,8 +362,8 @@ public:
     }
     void testNotifyFirstShowPlacement() { refreshAndReleaseFirstShow(); }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-    void testStartPlacementReceiver() { startPlacementReceiver(); }
-    bool testPlacementReceiverStarted() const { return placementBus_ && placementBus_->started(); }
+    void testStartPlacementReceiver() { testNoPlacementScript_=true; startPlacementReceiver(); }
+    bool testPlacementReceiverStarted() const { return placementController_ && placementController_->started(); }
 #endif
 #endif
     // The external opener handles validated user-clicked http/https anchors.
@@ -516,15 +429,6 @@ public:
         firstShowTimer_->setTimerType(Qt::PreciseTimer);
         connect(firstShowTimer_,&QTimer::timeout,this,[this]{ refreshAndReleaseFirstShow(); });
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenAdded,this,[this](QScreen *){
-            attachScreenSignals();
-            updateAdjacentPlacement();
-        }));
-        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenRemoved,this,[this](QScreen *){
-            attachScreenSignals();
-            updateAdjacentPlacement();
-        }));
-        attachScreenSignals();
         updateAdjacentPlacement();
 #endif
         hide();
@@ -881,7 +785,7 @@ private:
         // In the experimental layer-shell build, a compositor without the
         // layer-shell global gets no window at all rather than a silent
         // xdg-toplevel that could take keyboard focus.
-        if(backend_==Backend::LayerUnavailable) {
+        if(backend_==atok::detail::LayerShellSurface::Backend::LayerUnavailable) {
             hide();
             traceIdentity("display","layer_unavailable",identity.session,identity.contextGeneration,
                           identity.compositionGeneration,identity.ordinal,0,0);
@@ -968,7 +872,7 @@ private:
             // A new display boundary is a deliberate diagnostic sample, even
             // when the same placement was last observed earlier in this
             // helper's lifetime. Subsequent unchanged geometry remains deduped.
-            lastPlacementTrace_.clear();
+            if(placementController_) placementController_->clearTraceSample();
             updateAdjacentPlacement();
         }
 #endif
@@ -978,8 +882,7 @@ private:
                 const bool newBoundary=!firstShowGate_.pending();
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
                 if(newBoundary) {
-                    firstShowPlacementRevision_=placementBus_ ? placementBus_->acceptedRevision() : 0;
-                    firstShowBoundarySet_=true;
+                    if(placementController_) placementController_->beginFirstShowBoundary();
                 }
 #else
                 (void)newBoundary;
@@ -1003,7 +906,7 @@ private:
         if(testPlacementApply_) return true;
 #endif
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        return layerShell_ && backend_==Backend::Layer && placementBus_ && placementBus_->started();
+        return layerShell_ && backend_==atok::detail::LayerShellSurface::Backend::Layer && placementController_ && placementController_->started();
 #else
         return false;
 #endif
@@ -1011,25 +914,20 @@ private:
     void cancelFirstShow() {
         firstShowGate_.cancel();
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        firstShowBoundarySet_=false;
+        if(placementController_) placementController_->clearFirstShowBoundary();
 #endif
         if(firstShowTimer_) firstShowTimer_->stop();
     }
     void refreshAndReleaseFirstShow() {
         if(!firstShowGate_.pending()) return;
         bool placed=false;
-#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        bool freshAccepted=false;
-#endif
 #if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
         if(testPlacementApply_) placed=testPlacementApply_();
         else
 #endif
         {
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-            updateAdjacentPlacement();
-            freshAccepted=placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_;
-            placed=placementApplied_ && freshAccepted;
+            placed=updateAdjacentPlacement();
 #endif
         }
         if(firstShowGate_.takeReady(static_cast<std::uint64_t>(firstShowClock_.elapsed()),placed)) {
@@ -1408,110 +1306,26 @@ private:
     }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     void startPlacementReceiver() {
-        auto bus=std::make_unique<atok::detail::PlacementBus>(placementPane_,this);
-        bus->setChangeHandler([this]{ updateAdjacentPlacement(); });
-        bus->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
+        placementController_=std::make_unique<atok::detail::KWinPlacementController>(placementPane_,this);
+        placementController_->setTraceContext(traceEnabled_,backendName());
+        placementController_->setChangedHandler([this]{ updateAdjacentPlacement(); });
+        placementController_->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
         QString error;
-        if (!bus->start(&error)) {
-            tracePlacement("fixed","bus-unavailable",false,QPointF(12,12),0,nullptr,nullptr,
-                           QSizeF(width(),height()));
+        if (!placementController_->start(&error, !testNoPlacementScript_)) {
+            placementController_->traceBusUnavailable(QSizeF(width(),height()));
             return;
         }
-        placementBus_=std::move(bus);
-        if (backend_==Backend::Layer && qGuiApp->platformName().contains(QStringLiteral("wayland"))) {
-            placementScript_=std::make_unique<atok::detail::PlacementScript>(placementPane_,this);
-            placementScript_->start();
-        }
     }
-    void attachScreenSignals() {
-        for (const auto &connection : screenConnections_) disconnect(connection);
-        screenConnections_.clear();
-        for (QScreen *screen : QGuiApplication::screens()) {
-            if (!screen) continue;
-            screenConnections_.append(connect(screen,&QScreen::geometryChanged,this,
-                [this]{ updateAdjacentPlacement(); }));
-            screenConnections_.append(connect(screen,&QScreen::availableGeometryChanged,this,
-                [this]{ updateAdjacentPlacement(); }));
-        }
-    }
-    void updateAdjacentPlacement() {
-        if (!layerShell_ || backend_!=Backend::Layer || placementUpdating_) return;
-        // Applying margins can cause a configure/resize; do not recurse.
+    // Apply the current decision and report whether that same decision left the
+    // surface ready. Do not derive readiness from applyPlacement()'s changed
+    // return: an unchanged, already-ready placement is still ready.
+    bool updateAdjacentPlacement() {
+        if (!layerShell_ || backend_!=atok::detail::LayerShellSurface::Backend::Layer || placementUpdating_) return false;
         QScopedValueRollback<bool> guard(placementUpdating_, true);
-        auto *shell=LayerShellQt::Window::get(windowHandle());
-        if (!shell) return;
-        bool placed=false;
-        QPointF local(12,12);
-        const char *reason="no-lease";
-        const bool leaseAfterBoundary=!firstShowBoundarySet_ ||
-            (placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_);
-        const auto candidate=placementBus_ && leaseAfterBoundary ? placementBus_->current() : std::nullopt;
-        const std::uint32_t windowId=candidate && placementBus_
-            ? placementBus_->currentWindowId().value_or(0) : 0;
-        const auto screens=QGuiApplication::screens();
-        QRectF workArea;
-        bool haveWorkArea=false;
-        if (screens.size()==1 && screens.first()) {
-            workArea=screens.first()->availableGeometry();
-            haveWorkArea=true;
-        }
-        if (candidate && screens.size()!=1) {
-            // Multiple outputs are not implemented or verified: stay at the
-            // conservative fixed position rather than guessing an output.
-            reason="multiple-screens";
-        } else if (candidate && haveWorkArea) {
-            const QRectF bounds=workArea;
-            const auto target=detailLocalPlacement(*candidate,bounds,
-                QSizeF(width(),height()),screens.first()->geometry().topLeft());
-            if (target) {
-                placed=true;
-                local=*target;
-                reason="lease";
-            } else {
-                reason="no-fit";
-            }
-        }
-        // Apply and request a normal Qt repaint/commit only when the effective
-        // placement changes. Heartbeats with the same geometry do nothing.
-        if (placed!=placementApplied_ || (placed && local!=placementLocal_)) {
-            applyDetailLayerPlacementSettings(shell,placed,local);
-            if (auto *handle=windowHandle()) handle->requestUpdate();
-            placementApplied_=placed;
-            if (placed) placementLocal_=local;
-        }
-        tracePlacement(placed?"adjacent":"fixed",reason,placed,local,windowId,
-                       candidate ? &*candidate : nullptr,
-                       haveWorkArea ? &workArea : nullptr,QSizeF(width(),height()));
-    }
-    // Metadata-only trace: fixed classifications plus bounded numeric geometry.
-    // It never records content, titles, classes, PIDs, bus names, environment
-    // values, exception text or raw JSON. Identical snapshots are suppressed,
-    // while a changed anonymous id or source rectangle is still recorded even
-    // when the resulting margin is unchanged.
-    void tracePlacement(const char *status,const char *reason,bool placed,const QPointF &local,
-                        std::uint32_t windowId,const QRectF *candidate,
-                        const QRectF *workArea,const QSizeF &viewerSize) {
-        if (!traceEnabled_) return;
-        auto finite=[](double value) { return std::isfinite(value) ? value : 0.0; };
-        const double marginX=finite(placed?local.x():12.0);
-        const double marginY=finite(placed?local.y():12.0);
-        char line[1024];
-        std::snprintf(line,sizeof line,
-            "ATOK detail component=viewer event=placement status=%s reason=%s backend=%s source=kwin "
-            "window_id=%u candidate_x=%.2f candidate_y=%.2f candidate_width=%.2f candidate_height=%.2f "
-            "work_x=%.2f work_y=%.2f work_width=%.2f work_height=%.2f "
-            "viewer_width=%.2f viewer_height=%.2f margin_x=%.2f margin_y=%.2f\n",
-            status,reason,backendName(),static_cast<unsigned>(windowId),
-            candidate?finite(candidate->x()):0.0,candidate?finite(candidate->y()):0.0,
-            candidate?finite(candidate->width()):0.0,candidate?finite(candidate->height()):0.0,
-            workArea?finite(workArea->x()):0.0,workArea?finite(workArea->y()):0.0,
-            workArea?finite(workArea->width()):0.0,workArea?finite(workArea->height()):0.0,
-            finite(viewerSize.width()),finite(viewerSize.height()),marginX,marginY);
-        const QString key=QString::fromLatin1(line);
-        if (lastPlacementTrace_==key) return;
-        lastPlacementTrace_=key;
-        std::fputs(line,stderr);
-        std::fflush(stderr);
+        auto *handle=windowHandle(); if(!handle) return false;
+        const auto result=placementController_ ? placementController_->decision(QSizeF(width(),height())) : atok::detail::PlacementDecision{};
+        surface_.applyPlacement(handle,result.placed,result.local);
+        return result.placed && surface_.adjacentApplied();
     }
 #endif
 protected:
@@ -1592,47 +1406,29 @@ private:
         while(tabs_->count()) tabs_->removeTab(tabs_->count()-1);
         tabs_->hide(); hide();
     }
-    enum class Backend { Offscreen, Xcb, Layer, QtToplevel, LayerUnavailable };
     const char *backendName() const {
         switch (backend_) {
-        case Backend::Offscreen: return "offscreen";
-        case Backend::Xcb: return "xcb";
-        case Backend::Layer: return "layer";
-        case Backend::LayerUnavailable: return "layer-unavailable";
-        case Backend::QtToplevel: break;
+        case atok::detail::LayerShellSurface::Backend::Offscreen: return "offscreen";
+        case atok::detail::LayerShellSurface::Backend::Xcb: return "xcb";
+        case atok::detail::LayerShellSurface::Backend::Layer: return "layer";
+        case atok::detail::LayerShellSurface::Backend::LayerUnavailable: return "layer-unavailable";
+        case atok::detail::LayerShellSurface::Backend::QtToplevel: break;
         }
         return "qt-toplevel";
     }
     void configureBackend() {
-        const QString platform=QGuiApplication::platformName();
-        if (platform==QStringLiteral("offscreen")) {
-            backend_=Backend::Offscreen;
-        } else if (platform==QStringLiteral("xcb")) {
-            backend_=Backend::Xcb;
-        } else if (platform==QStringLiteral("wayland")) {
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-            layerProtocol_=layerShellProtocolAdvertised();
-            if (layerProtocol_) {
+        const auto configured=atok::detail::LayerShellSurface::configureBackend(
+            [this]() -> QWindow * {
                 if (!windowHandle()) (void)winId();
-                if (windowHandle()) {
-                    if (auto *shell=LayerShellQt::Window::get(windowHandle())) {
-                        applyDetailLayerShellSettings(shell);
-                        layerShell_=true;
-                        backend_=Backend::Layer;
-                    }
-                }
-            }
-            if (!layerShell_) backend_=Backend::LayerUnavailable;
-#else
-            backend_=Backend::QtToplevel;
-#endif
-        } else {
-            backend_=Backend::QtToplevel;
-        }
+                return windowHandle();
+            },QGuiApplication::platformName());
+        backend_=configured.backend;
+        layerProtocol_=configured.protocolAdvertised;
+        layerShell_=configured.layerShellConfigured;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
         // Only the native-Wayland layer backend has a geometry receiver. X11,
         // offscreen and ordinary Qt toplevels keep their fixed placement.
-        if (backend_==Backend::Layer) startPlacementReceiver();
+        if (backend_==atok::detail::LayerShellSurface::Backend::Layer) startPlacementReceiver();
 #endif
         traceStartup();
     }
@@ -1706,19 +1502,13 @@ private:
     bool layerProtocol_=false;
     bool layerShell_=false;
     QString placementPane_;
+    bool testNoPlacementScript_=false;
+    atok::detail::LayerShellSurface surface_;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-    std::unique_ptr<atok::detail::PlacementBus> placementBus_;
-    std::unique_ptr<atok::detail::PlacementScript> placementScript_;
-    QVector<QMetaObject::Connection> screenConnections_;
-    QVector<QMetaObject::Connection> screenWatchConnections_;
-    bool placementApplied_=false;
-    bool firstShowBoundarySet_=false;
-    std::uint64_t firstShowPlacementRevision_=0;
+    std::unique_ptr<atok::detail::KWinPlacementController> placementController_;
     bool placementUpdating_=false;
-    QPointF placementLocal_{12,12};
-    QString lastPlacementTrace_;
 #endif
-    Backend backend_=Backend::QtToplevel;
+    atok::detail::LayerShellSurface::Backend backend_=atok::detail::LayerShellSurface::Backend::QtToplevel;
 };
 
 int main(int argc,char **argv) {

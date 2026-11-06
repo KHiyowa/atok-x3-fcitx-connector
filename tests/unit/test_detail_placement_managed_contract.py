@@ -1,5 +1,6 @@
 """Managed placement must retain the independently bounded manual probe."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,10 +12,13 @@ class ManagedPlacementContract(unittest.TestCase):
         self.assertIn('src/detail/placement_script.cpp', cmake)
         self.assertTrue((ROOT / 'src/detail/placement_script.h').is_file())
 
-    def test_viewer_owns_automatic_script_lifecycle(self):
+    def test_controller_owns_automatic_script_lifecycle(self):
         viewer = (ROOT / 'src/detail/viewer.cpp').read_text()
-        self.assertIn('PlacementScript', viewer)
-        self.assertIn('placementScript_', viewer)
+        self.assertIsNone(re.search(r'\bPlacementScript\b', viewer),
+                          'viewer still owns the managed KWin script')
+        controller = ROOT / 'src/detail/kwin_placement_controller.cpp'
+        self.assertTrue(controller.is_file(), 'missing KWin placement controller')
+        self.assertIn('PlacementScript', controller.read_text())
 
     def test_manual_probe_keeps_its_safety_deadline(self):
         probe = (ROOT / 'tools/probe/kwin_detail_placement.js').read_text()
