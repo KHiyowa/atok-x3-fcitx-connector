@@ -4,11 +4,18 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QStringList>
 #include <cassert>
 #include <cerrno>
 #include <csignal>
 #include <functional>
 #include <unistd.h>
+
+static QStringList diagnostics;
+static void captureDiagnostic(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    diagnostics.append(message);
+}
 
 static bool waitFor(const std::function<bool()> &predicate)
 {
@@ -25,6 +32,12 @@ int main(int argc,char **argv)
     QCoreApplication app(argc,argv);
     // A fake playback executable: consumes stdin but never accesses audio.
     if(argc>1) {
+        const auto mode=qEnvironmentVariable("ATOK_TEST_AUDIO_MODE");
+        if(mode=="close") {
+            ::close(STDIN_FILENO);
+            usleep(50000);
+            _exit(7);
+        }
         QByteArray bytes;char buffer[65536];
         for(;;) {
             const auto n=::read(STDIN_FILENO,buffer,sizeof buffer);
@@ -37,6 +50,8 @@ int main(int argc,char **argv)
         assert(capture.open(QIODevice::WriteOnly));
         capture.write(QByteArray::number(getpid())+'\n'+bytes);capture.close();
         assert(QFile::rename(destination+".partial",destination));
+        if(mode=="normal-exit")return 0;
+        if(mode=="abnormal-exit")return 9;
         for(;;)pause();
     }
     QTemporaryDir directory;assert(directory.isValid());
@@ -45,6 +60,12 @@ int main(int argc,char **argv)
     atok::detail::AudioPlayer player(QCoreApplication::applicationFilePath());
     assert(!player.isPlaying()&&!QFile::exists(capturePath));
     atok::detail::Sound sound{"MP3",{0xff,0xf3,0x80,0}};
+    const auto previousHandler = qInstallMessageHandler(captureDiagnostic);
+    atok::detail::AudioPlayer missing(directory.filePath("missing-player"));
+    assert(!missing.play(sound));
+    assert(diagnostics.join('\n').contains("audio playback: start failed"));
+    assert(diagnostics.filter("audio playback: start failed").size()==1);
+    qInstallMessageHandler(previousHandler);
     assert(player.play(sound));
     assert(waitFor([&]{return QFile::exists(capturePath);}));
     QFile capture(capturePath);assert(capture.open(QIODevice::ReadOnly));
@@ -73,6 +94,45 @@ int main(int argc,char **argv)
     assert(waveCapture.mid(waveCapture.indexOf('\n')+1)==QByteArray(
         reinterpret_cast<const char*>(wav.data.data()),static_cast<qsizetype>(wav.data.size())));
     player.stop();assert(!player.isPlaying());
+    assert(QFile::remove(capturePath));
+    diagnostics.clear();
+    qInstallMessageHandler(captureDiagnostic);
+    qputenv("ATOK_TEST_AUDIO_MODE","normal-exit");
+    assert(player.play(sound));
+    assert(waitFor([&]{return !player.isPlaying();}));
+    assert(diagnostics.isEmpty());
+    QFile::remove(capturePath);
+    qputenv("ATOK_TEST_AUDIO_MODE","abnormal-exit");
+    assert(player.play(sound));
+    assert(waitFor([&]{return !player.isPlaying();}));
+    assert(diagnostics.filter("audio playback: player exited abnormally").size()==1);
+    QFile::remove(capturePath);
+    qputenv("ATOK_TEST_AUDIO_MODE","normal-exit");
+    assert(player.play(sound));
+    assert(waitFor([&]{return !player.isPlaying();}));
+    assert(diagnostics.filter("audio playback: player exited abnormally").size()==1);
+    QFile::remove(capturePath);
+    qputenv("ATOK_TEST_AUDIO_MODE","abnormal-exit");
+    assert(player.play(sound));
+    assert(waitFor([&]{return !player.isPlaying();}));
+    assert(diagnostics.filter("audio playback: player exited abnormally").size()==2);
+    QFile::remove(capturePath);
+    qputenv("ATOK_TEST_AUDIO_MODE","close");
+    sound.data.resize(4u*1024u*1024u);
+    assert(player.play(sound));
+    assert(waitFor([&]{return !player.isPlaying();}));
+    assert(diagnostics.filter("audio playback: send failed").size()==1);
+    assert(diagnostics.filter("audio playback: player exited abnormally").size()==2);
+    qputenv("ATOK_TEST_AUDIO_MODE","hold");
+    sound.data.resize(4);
+    player.stop();
+    diagnostics.clear();
+    assert(player.play(sound));
+    assert(waitFor([&]{return QFile::exists(capturePath);}));
+    QFile::remove(capturePath);
+    player.stop();
+    assert(diagnostics.isEmpty());
+    qInstallMessageHandler(previousHandler);
     assert(!player.play({"MP3",{'I','D','3'}}));
     assert(!player.play({"GIF",sound.data}));
     sound.data.resize(4u*1024u*1024u+1);

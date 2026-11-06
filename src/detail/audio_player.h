@@ -4,6 +4,7 @@
 
 #include <QProcess>
 #include <QString>
+#include <QMetaObject>
 
 namespace atok::detail {
 
@@ -20,8 +21,13 @@ public:
     bool isPlaying() const;
 
 private:
+    void reportFailure(const char *message);
     QString executable_;
     QProcess process_;
+    bool intentionalStop_ = false;
+    bool failureReported_ = false;
+    QMetaObject::Connection errorConnection_;
+    QMetaObject::Connection finishedConnection_;
 };
 
 }
