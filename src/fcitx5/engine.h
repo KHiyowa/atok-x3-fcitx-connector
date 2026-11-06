@@ -72,6 +72,19 @@ private:
     void traceDictionary(const char *state, uint32_t request, uint32_t ordinal,
                          size_t entries, int replySeen, uint32_t code, uint64_t ticket);
     void reply(const Request &, const Reply &);
+    // Feature-local reply handlers. reply() is only the fixed arbitration
+    // order; ownership/staleness checks remain with the transaction handler.
+    void handlePredictionReply(const Request &, const Reply &);
+    void handleAudioChunkReply(const Request &, const Reply &);
+    void handleCurrentSpanReply(const Request &, const Reply &);
+    void handleDetailSettingsProbeReply(const Request &, const Reply &);
+    void handleDetailSettingsQueryReply(const Request &, const Reply &);
+    void handleDictionaryAvailabilityReply(const Request &, const Reply &);
+    void handleEnsureDetailReply(const Request &, const Reply &);
+    void handleGetDetailReply(const Request &, const Reply &);
+    void handleQueryDictionariesReply(const Request &, const Reply &);
+    void handleSearchDictionaryReply(const Request &, const Reply &);
+    void handleInputReply(const Request &, const Reply &);
     void failure(const std::string &);
     void observeNativeWorkerExit(const char *);
     void clearPanel();
@@ -164,7 +177,6 @@ private:
     // An explicit helper path selects the executable only; ATOK's detail mode
     // readback remains authoritative and may still disable the feature.
     bool detailEnvExplicit_=false;
-    bool detailSettingsAvailable_=false;
     std::string detailHelperPath_;
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
@@ -191,13 +203,105 @@ private:
     int queriedMode_=-1;
     Bytes modeReplyBytes_;
     enum class DetailMode { Unknown, Disabled, Manual, Automatic, Failed };
-    DetailMode detailMode_=DetailMode::Unknown;
-    bool detailSettingsPending_=false, detailSettingsAttempted_=false;
-    bool detailSettingsProbeSeen_=false, detailSettingsProbeIdle_=false, detailSettingsProbeError_=false;
-    bool detailSettingsReplySeen_=false, detailSettingsQueryError_=false;
-    bool detailSettingsQuerySnapshotSeen_=false, detailSettingsQuerySnapshotIdle_=false;
-    uint64_t detailSettingsGeneration_=1;
-    Bytes detailSettingsReplyBytes_;
+    // The optional detail feature has deliberately separate lifetimes:
+    //  - detailFetch_ owns the in-flight request/ensure/current-span
+    //    transaction and its staged reply/audio. Any input or close boundary
+    //    abandons it.
+    //  - detailDisplay_ owns what the helper currently shows and the identity
+    //    captured when it was shown. It survives fetch invalidation.
+    //  - detailSelection_ is a one-shot SHOW notification waiting for a
+    //    matching display; it never replaces the visible body by itself.
+    struct DetailFetchState {
+        // Same width as compositionGeneration_ and Request::auxTag. A
+        // truncating ticket would stop matching the local AuxService route.
+        uint64_t ticket=0;
+        uint32_t requestId=0;
+        uint32_t expectedOrdinal=0;
+        std::string expectedPageKey, expectedPreedit;
+        bool replySeen=false;
+        DetailData detail;
+        DictionariesData dictionaries;
+        bool dictionaryReplySeen=false, dictionaryQueryActive=false;
+        uint32_t dictionaryRequestId=0;
+        AudioAssembly audio;
+        bool audioFailed=false;
+        uint32_t audioRequestId=0;
+        bool ensureSent=false, ensuring=false, ensureSnapshotSeen=false;
+        bool currentSpanPending=false;
+        uint64_t spanInputGeneration=0;
+        std::string spanExpectedPreedit;
+        int spanExpectedCaret=0;
+        bool spanSnapshotSeen=false, spanReplySeen=false;
+        // One-shot quiet reservation for the read-only cache query. A
+        // completed press may still have local pass-through work (its key
+        // release) queued, so the query is deferred until that work drains.
+        std::unique_ptr<fcitx::EventSourceTime> queryTimer;
+        bool queryPending=false, immediateRequested=false;
+        uint64_t pendingEpoch=0;
+        uint32_t pendingSession=0, pendingOrdinal=0;
+        uint64_t pendingGeneration=0;
+        int queryRetries=0;
+    };
+    struct DetailDisplayState {
+        bool displayed=false;
+        SnapshotData snapshot;
+        bool snapshotValid=false;
+        uint64_t generation=0;
+        uint32_t ordinal=0;
+        bool currentSpan=false;
+        std::string dictionary="homonym";
+        std::vector<std::string> dictionaryIds;
+        uint64_t contextGeneration=1;
+        std::string preferredDictionary;
+    };
+    struct DetailSelectionState {
+        bool pending=false;
+        uint32_t family=0;
+        std::string dictionaryId;
+        SnapshotData snapshot;
+        bool snapshotValid=false;
+    };
+    struct DetailSettingsState {
+        DetailMode mode=DetailMode::Unknown;
+        bool pending=false, attempted=false;
+        bool probeSeen=false, probeIdle=false, probeError=false;
+        bool replySeen=false, queryError=false;
+        bool querySnapshotSeen=false, querySnapshotIdle=false;
+        uint64_t generation=1;
+        Bytes replyBytes;
+        bool available=false;
+    };
+    struct DictionaryAvailabilityState {
+        uint64_t serial=0, inputGeneration=0;
+        uint64_t pendingInputGeneration=0, pendingEpoch=0;
+        uint32_t pendingSession=0, pendingOrdinal=0;
+        bool pending=false;
+        std::string pendingPage, lastPage;
+    };
+    // Narrow SearchDictionary transaction. It is internal (never an AUX
+    // command) and is issued only from a viewer click.
+    struct DictionarySearchState {
+        bool pending=false;
+        uint64_t ticket=0, epoch=0, contextGeneration=0, generation=0;
+        uint32_t session=0, ordinal=0, requestId=0, replyOrdinal=0;
+        bool replySeen=false, miss=false;
+        std::string word, sourceId;
+        std::string token, requestToken;
+        DictionaryEntry entry;
+        Text headword;
+    };
+    struct PredictionState {
+        bool visible=false, replySeen=false, snapshotSeen=false, poisoned=false;
+        bool disabled=false;
+        uint64_t generation=0, inputGeneration=0;
+        bool lookupPending=false;
+        uint32_t lookupRetries=0;
+        uint32_t requestId=0, revisionHi=0, revisionLo=0;
+        SnapshotData snapshot, expectedSnapshot;
+        std::vector<Text> candidates;
+        uint32_t cursor=0, kind=0;
+    };
+    DetailSettingsState detailSettings_;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;
@@ -213,29 +317,14 @@ private:
     uint64_t conversionOffFromEpoch_=0, conversionOffToEpoch_=0;
     uint64_t conversionOffFocusGeneration_=0;
     uint32_t conversionOffSession_=0;
-    uint64_t compositionGeneration_=1, detailTicket_=0, detailContextGeneration_=1;
-    uint32_t detailRequestId_=0;
-    uint32_t detailExpectedOrdinal_=0;
-    std::string detailExpectedPageKey_, detailExpectedPreedit_;
-    bool detailReplySeen_=false;
-    DetailData pendingDetail_;
-    DictionariesData pendingDictionaries_;
-    AudioAssembly pendingAudio_;
-    bool pendingAudioFailed_=false;
-    uint32_t pendingAudioRequestId_=0;
-    bool dictionaryReplySeen_=false, dictionaryQueryActive_=false;
-    uint32_t dictionaryRequestId_=0;
+    uint64_t compositionGeneration_=1;
     // The fixed BasicAux ensure is sent at most once per composition lifetime
-    // (first automatic display, or after a real close/session boundary).  The
+    // (first automatic display, or after a real close/session boundary). The
     // read-only GetDetail remains the only per-candidate cache read.
-    bool detailEnsureSent_=false;
-    bool detailEnsuring_=false;
-    bool detailEnsureSnapshotSeen_=false;
     // The body currently shown by the helper is retained independently of the
-    // in-flight request.  An empty/invalid reply never tears it down.
-    bool detailDisplayed_=false;
-    SnapshotData detailDisplaySnapshot_;
-    bool detailDisplaySnapshotValid_=false;
+    // in-flight request; an empty/invalid reply never tears it down.
+    DetailFetchState detailFetch_;
+    DetailDisplayState detailDisplay_;
     uint64_t lastWindowActionSequence_=0;
     SnapshotData keyActionSnapshot_;
     uint32_t keyActionSnapshotSession_=0;
@@ -250,70 +339,20 @@ private:
     SnapshotData keyActionHideQuerySnapshot_;
     bool keyActionHideQuerySnapshotValid_=false;
     bool explainKeyClosePending_=false;
-    std::string preferredElectronicDictionary_;
-    bool detailSelectionPending_=false;
-    uint32_t detailSelectionFamily_=0;
-    std::string detailSelectionDictionaryId_;
-    SnapshotData detailSelectionSnapshot_;
-    bool detailSelectionSnapshotValid_=false;
-    uint64_t detailDisplayGeneration_=0;
-    uint32_t detailDisplayOrdinal_=0;
-    bool detailDisplayCurrentSpan_=false, detailCurrentSpanPending_=false;
-    uint64_t detailSpanInputGeneration_=0;
-    std::string detailSpanExpectedPreedit_;
-    int detailSpanExpectedCaret_=0;
-    bool detailSpanSnapshotSeen_=false, detailSpanReplySeen_=false;
-    std::string detailDisplayDictionary_="homonym";
-    uint64_t dictionaryAvailabilitySerial_=0, dictionaryAvailabilityInputGeneration_=0;
-    uint64_t dictionaryAvailabilityPendingInputGeneration_=0, dictionaryAvailabilityPendingEpoch_=0;
-    uint32_t dictionaryAvailabilityPendingSession_=0, dictionaryAvailabilityPendingOrdinal_=0;
-    bool dictionaryAvailabilityPending_=false;
-    std::string dictionaryAvailabilityPendingPage_, dictionaryAvailabilityLastPage_;
-    // Narrow SearchDictionary transaction. It is internal (never an AUX
-    // command) and is issued only from a viewer click. The displayed
-    // dictionary cache retains just the ids needed to validate the source tab
-    // identity, including the combined homonym identity.
-    bool dictionarySearchPending_=false;
-    uint64_t dictionarySearchTicket_=0;
-    uint64_t dictionarySearchEpoch_=0;
-    uint64_t dictionarySearchContextGeneration_=0;
-    uint64_t dictionarySearchGeneration_=0;
-    uint32_t dictionarySearchSession_=0;
-    uint32_t dictionarySearchOrdinal_=0;
-    uint32_t dictionarySearchRequestId_=0;
-    uint32_t dictionarySearchReplyOrdinal_=0;
-    bool dictionarySearchReplySeen_=false, dictionarySearchMiss_=false;
-    std::string dictionarySearchWord_, dictionarySearchSourceId_;
-    std::string dictionarySearchToken_, dictionarySearchRequestToken_;
-    DictionaryEntry pendingDictionarySearchEntry_;
-    Text pendingDictionarySearchHeadword_;
-    std::vector<std::string> detailDisplayDictionaryIds_;
+    DetailSelectionState detailSelection_;
+    DictionaryAvailabilityState dictionaryAvailability_;
+    // The displayed dictionary cache retains just the ids needed to validate
+    // the source tab identity, including the combined homonym identity.
+    DictionarySearchState dictionarySearch_;
     uint64_t navigationSerial_=0;
     // A completed press may still have local pass-through work (its key
     // release) queued.  Defer one query until that work has drained instead
     // of losing the description or refreshing an older snapshot.
-    std::unique_ptr<fcitx::EventSourceTime> detailQueryTimer_;
-    bool detailQueryPending_=false;
-    bool detailImmediateRequested_=false;
-    uint64_t detailPendingEpoch_=0;
-    uint32_t detailPendingSession_=0;
-    uint32_t detailPendingOrdinal_=0;
-    uint64_t detailPendingGeneration_=0;
-    int detailQueryRetries_=0;
     SnapshotData latestSnapshot_;
     bool latestSnapshotValid_=false;
     std::deque<DeferredKey> deferredKeys_;
     bool candidatesVisible_=false;
-    bool predictionVisible_=false, predictionReplySeen_=false, predictionSnapshotSeen_=false, predictionPoisoned_=false;
-    bool predictionDisabled_=false;
-    uint64_t predictionGeneration_=0, predictionInputGeneration_=0;
-    bool predictionLookupPending_=false;
-    uint32_t predictionLookupRetries_=0;
-    uint32_t predictionRequestId_=0, predictionRevisionHi_=0, predictionRevisionLo_=0;
-    SnapshotData predictionSnapshot_;
-    SnapshotData predictionExpectedSnapshot_;
-    std::vector<Text> predictionCandidates_;
-    uint32_t predictionCursor_=0, predictionKind_=0;
+    PredictionState prediction_;
     // One fixed explanation query per KEY press Done. Only one is in flight at
     // any time (the client is strictly serialized); a stale or malformed reply
     // never changes the last displayed pane.
