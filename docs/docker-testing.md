@@ -29,6 +29,14 @@ Dockerfileのあるディレクトリだけをbuild contextとして送信する
 製品mount読取専用、capability削除、UID=1000、新規ユーザーデータtmpfsを維持する。
 実ホームや過去のnamed storeを接続しない。
 
+`tools/docker/check-fcitx5.sh` は同様に `--network=none` と呼出元UID/GIDを使い、
+コンテナ内 `/tmp` を `rw,exec,nosuid,nodev` の3GiB tmpfsとして明示する。
+一部Docker環境では通常のscratch領域が `noexec` となり、Python unit testが一時
+ネイティブmockを起動できないためである。これは試験用scratchに限定され、製品資産や
+ホスト領域を実行可能にする変更ではない。mock起動失敗時はrunnerの実行条件と
+`build/fcitx5/check-<実行ID>.log` を確認する。Fcitx5 runnerは各実行で `/tmp` 内に新しい
+build directoryを使い、既存build cacheに依存しない（実行IDごとの一時出力は`/opt/atok-fcitx-build`へbindしたリポジトリ外の一時ディレクトリ）。Debug／sanitizerともviewerを明示的に有効にする。ログは`build/fcitx5/runner-<実行ID>/check.log`へ保存し、既存ログを上書きしない。
+
 runnerの既定動作は従来どおり `python:3.11-slim` とホストの `/lib32`, `/usr/lib32`。
 このスクリプトでは `ATOK_TEST_CONTAINER_LIBS=1` を指定し、ホストライブラリをmountせず、
 選択したイメージに導入済みの32bitライブラリを使う。
