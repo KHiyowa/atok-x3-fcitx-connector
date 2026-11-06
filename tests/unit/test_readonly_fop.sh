@@ -14,25 +14,25 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror \
 build/unit/test_readonly_guard_failures
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_readonly_worker_scope.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_readonly_worker_scope.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_readonly_worker_scope
 build/unit/test_readonly_worker_scope
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_native_gui_scope.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_native_gui_scope.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_native_gui_scope
 build/unit/test_native_gui_scope
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_bitmask_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_bitmask_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_bitmask_worker
 build/unit/test_bitmask_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_edict_readback_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_edict_readback_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_edict_readback_worker
 build/unit/test_edict_readback_worker
@@ -42,46 +42,46 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -Isrc/ipc \
 build/unit/test_dicset_profile
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_abbrev_readback_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_abbrev_readback_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_abbrev_readback_worker
 build/unit/test_abbrev_readback_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_detail_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_detail_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_detail_worker
 build/unit/test_detail_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_homonym_group_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_homonym_group_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c -o build/unit/test_homonym_group_worker
 build/unit/test_homonym_group_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_homonym_identity_worker.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_homonym_identity_worker.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c -o build/unit/test_homonym_identity_worker
 build/unit/test_homonym_identity_worker
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_detail_dispatch.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_detail_dispatch.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_detail_dispatch
 build/unit/test_detail_dispatch
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_prediction_dispatch.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_prediction_dispatch.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_prediction_dispatch
 build/unit/test_prediction_dispatch
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_explain_dispatch.c src/host/local_fop.c src/host/native_store.c \
+    tests/unit/test_explain_dispatch.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_explain_dispatch
@@ -99,16 +99,16 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
 build/unit/test_electronic_empty_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_electronic_collection.c src/host/atok_adapter.c src/host/electronic_title.c src/host/local_fop.c src/host/native_store.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
+    tests/unit/test_electronic_collection.c src/worker/worker_dictionary.c src/host/atok_adapter.c src/host/electronic_title.c src/host/local_fop.c src/host/native_store.c src/ipc/dicset_profile.c src/ipc/rawdic_data.c \
     -o build/unit/test_electronic_collection
 build/unit/test_electronic_collection
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_audio_chunks.c -o build/unit/test_audio_chunks
+    tests/unit/test_audio_chunks.c src/worker/worker_dictionary.c -o build/unit/test_audio_chunks
 build/unit/test_audio_chunks
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I"$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_electronic_order.c src/host/native_store.c src/ipc/dicset_profile.c \
+    tests/unit/test_electronic_order.c src/worker/worker_dictionary.c src/host/native_store.c src/ipc/dicset_profile.c \
     -o build/unit/test_electronic_order
 TMPDIR="$(pwd)/build/unit" build/unit/test_electronic_order
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
@@ -119,7 +119,7 @@ build/unit/test_electronic_title
 # never against installed product assets, so it is not registered here.
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
-    tests/unit/test_electronic_availability.c src/host/atok_adapter.c -o build/unit/test_electronic_availability
+    tests/unit/test_electronic_availability.c src/worker/worker_dictionary.c src/host/atok_adapter.c -o build/unit/test_electronic_availability
 build/unit/test_electronic_availability
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
     tests/unit/test_homonym_layout.c src/host/atok_adapter.c -o build/unit/test_homonym_layout
