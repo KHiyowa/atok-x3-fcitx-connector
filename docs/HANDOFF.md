@@ -1,5 +1,20 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-05 現在の参照先（文書整理後の案内）
+
+- 現行機能・互換維持範囲・安全境界・確認済み／未確認の要約は [`current-spec.md`](current-spec.md)。
+  現在のプロセス構成と状態所有は [`architecture.md`](architecture.md)。入口は [`../README.md`](../README.md)。
+- 今回段階: review項6の文書整理。READMEを入口へ整理し、旧README全文と旧headless architectureを
+  [`history/`](history/README.md)へ保存した。製品コード・IPC schema・旧viewer scopeなし形式は変更していない。
+- 確認済み: Engine段階Debug 228/228、ASan 227/228（既存DETAIL-002のみ）。viewer段階Debug／ASan各228/228。
+  worker C32、parent workerのreadonly FOP／native store／`make test`／help、`make probe check-ipc check-probe`、
+  production addon/viewerのLayerShell・KWin placement buildは成功。詳細は `evidence/REPORT.md` の2026-11-05節。
+- 未確認: 今回リファクタ後の実GUI（native Wayland／XWayland・KWin・実Fcitx5・実アプリ）、
+  実GUIでのcontext切替／複数候補表示・クリック、実ホーム接続。
+  worker補助ASan 2 fixtureのリンク未解決、audit既存5ファイルUnapproved、DETAIL-002は未修正のまま。
+- 以下の時系列記録は内容を変更せず保持する。古い仕様・未対応の記述は書かれた時点の状態であり、
+  現行の対応範囲は `current-spec.md` を優先する。
+
 ## 2026-11-02 校正・省入力問い合わせ遅延の修正（実GUI未確認）
 
 - 利用者は `4242245` の同一ビルドを確認後、「おめにかかっていただく」の変換後Endでツールチップと解説が出たと報告。隔離調査 `investigation/atok-correction-display-delay-20261102-01/FINDINGS.md` は、実LEがSpace直後に校正tipを保持し、Homeで解説を生成する一方、`ee61948`以降の合成FEでは問い合わせが後続キーまで遅れる条件とHome時HIDEで解説問い合わせが抑止される条件を確認。実LE+FEでの校正表示自体は未再現で、実GUIの原因確定とは区別する。

@@ -67,7 +67,7 @@ set(ATOK_INSTALLED_DEFINITIONS_BASE
 set(ATOK_INSTALLED_DEFINITIONS ${ATOK_INSTALLED_DEFINITIONS_BASE}
     ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
     ATOK_DEFAULT_HELP_OPENER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atokx3-help-opener")
-add_library(atokx3 MODULE src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp src/fcitx5/native_worker.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/factory.cpp)
+add_library(atokx3 MODULE src/fcitx5/engine.cpp src/fcitx5/engine_reply_detail.cpp src/fcitx5/engine_reply_input.cpp src/fcitx5/detail_bridge.cpp src/fcitx5/native_worker.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/factory.cpp)
 set_target_properties(atokx3 PROPERTIES PREFIX "")
 target_link_libraries(atokx3 PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
 target_compile_options(atokx3 PRIVATE -Wall -Wextra -Werror)
@@ -103,9 +103,10 @@ if(ATOK_BUILD_DETAIL_VIEWER)
     if(ATOK_DETAIL_KWIN_PLACEMENT)
         find_package(Qt6 REQUIRED COMPONENTS DBus)
         add_library(atok_detail_placement STATIC src/detail/placement_bus.cpp src/detail/placement_bus.h
+            src/detail/kwin_placement_controller.cpp src/detail/kwin_placement_controller.h
             src/detail/placement_script.cpp src/detail/placement_script.h)
         target_include_directories(atok_detail_placement PUBLIC src/detail)
-        target_link_libraries(atok_detail_placement PUBLIC Qt6::Core Qt6::DBus)
+        target_link_libraries(atok_detail_placement PUBLIC Qt6::Core Qt6::DBus Qt6::Gui)
         target_compile_options(atok_detail_placement PRIVATE -Wall -Wextra -Werror)
         target_compile_definitions(atok_detail_placement PUBLIC ATOK_DETAIL_KWIN_PLACEMENT=1)
         set_target_properties(atok_detail_placement PROPERTIES
@@ -117,7 +118,8 @@ if(ATOK_BUILD_DETAIL_VIEWER)
         # The diagnostic bundle's default-on trace applies to the viewer too.
         list(APPEND ATOK_DETAIL_VIEWER_DEFINITIONS ATOK_FCITX_TRACE_DETAIL_DEFAULT=1)
     endif()
-    set(ATOK_DETAIL_VIEWER_SOURCES src/detail/viewer.cpp src/detail/detail_model.cpp)
+    set(ATOK_DETAIL_VIEWER_SOURCES src/detail/viewer.cpp src/detail/detail_message.cpp src/detail/detail_model.cpp
+        src/detail/layer_shell_surface.cpp src/detail/layer_shell_surface.h)
     if(ATOK_DETAIL_KWIN_PLACEMENT)
         list(APPEND ATOK_DETAIL_VIEWER_SOURCES src/detail/placement_script.qrc)
         set(CMAKE_AUTORCC ON)
@@ -135,28 +137,120 @@ if(ATOK_BUILD_DETAIL_VIEWER)
     target_compile_options(atok-detail-viewer PRIVATE -Wall -Wextra -Werror)
     install(TARGETS atok-detail-viewer RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}/atokx3")
 endif()
+# Test target helpers.  The Engine implementation is shared by many tests that
+# differ only in their compile definitions and entry point.  Keep the shared
+# source list here so a new Engine translation unit is wired once for every
+# test; each caller below states only its own differences.
+set(ATOK_ENGINE_TEST_SOURCES
+    src/fcitx5/keymap.cpp
+    src/fcitx5/kana_layout.cpp
+    src/fcitx5/native_worker.cpp
+    src/fcitx5/engine.cpp
+    src/fcitx5/engine_reply_detail.cpp
+    src/fcitx5/engine_reply_input.cpp
+    src/fcitx5/detail_bridge.cpp)
+set(ATOK_ENGINE_TEST_LIBRARIES atok_ipc Fcitx5::Core PkgConfig::XKB)
+set(ATOK_ENGINE_TEST_COMPILE_OPTIONS -Wall -Wextra -Werror)
+# Engine tests normally receive test-only asset paths instead of the installed
+# viewer/help artifacts.  Tests that emulate an installed addon use
+# ATOK_ENGINE_TEST_INSTALLED_DEFINITIONS instead, and detail-window tests add
+# their own self-capturing viewer path via SELF_DETAIL_VIEWER.
+set(ATOK_ENGINE_TEST_ASSET_DEFINITIONS
+    ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
+    ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
+    ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+set(ATOK_ENGINE_TEST_DEFINITIONS
+    ${ATOK_INSTALLED_DEFINITIONS_BASE}
+    ${ATOK_ENGINE_TEST_ASSET_DEFINITIONS})
+set(ATOK_ENGINE_TEST_INSTALLED_DEFINITIONS ${ATOK_INSTALLED_DEFINITIONS})
+function(atok_add_engine_test target)
+    cmake_parse_arguments(ARG "SELF_DETAIL_VIEWER" "" "DEFINITIONS;EXTRA_SOURCES" ${ARGN})
+    add_executable(${target} ${ARG_EXTRA_SOURCES} ${ATOK_ENGINE_TEST_SOURCES})
+    target_link_libraries(${target} PRIVATE ${ATOK_ENGINE_TEST_LIBRARIES})
+    target_compile_options(${target} PRIVATE ${ATOK_ENGINE_TEST_COMPILE_OPTIONS})
+    if(ARG_DEFINITIONS)
+        target_compile_definitions(${target} PRIVATE ${ARG_DEFINITIONS})
+    endif()
+    if(ARG_SELF_DETAIL_VIEWER)
+        target_compile_definitions(${target} PRIVATE
+            ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:${target}>")
+    endif()
+endfunction()
+
+# Detail-viewer tests share the model translation unit and the Qt libraries.
+# Add future parser modules to ATOK_DETAIL_TEST_SOURCES once and every test
+# using the model picks them up.  Per-test differences stay at the call site.
+set(ATOK_DETAIL_TEST_SOURCES src/detail/detail_model.cpp)
+# Tests that include viewer.cpp rather than linking the viewer executable need
+# the widget-independent protocol parser alongside it. Keep this list separate
+# from ATOK_DETAIL_TEST_SOURCES: model-only tests must not pull in Qt widget
+# parser dependencies just because the viewer gained a new translation unit.
+set(ATOK_DETAIL_VIEWER_TEST_SOURCES src/detail/detail_message.cpp src/detail/layer_shell_surface.cpp)
+set(ATOK_DETAIL_TEST_COMPILE_OPTIONS -Wall -Wextra -Werror)
+set(ATOK_DETAIL_TEST_COMPILE_OPTIONS_UNDEBUG -Wall -Wextra -Werror -UNDEBUG)
+function(atok_add_detail_test target)
+    cmake_parse_arguments(ARG
+        "UNDEBUG;QRC;TESTING;NO_MODEL;NO_VIEWER_LIBS;VIEWER"
+        ""
+        "SOURCES;INCLUDES;DEFINITIONS"
+        ${ARGN})
+    set(sources ${ARG_SOURCES})
+    if(NOT ARG_NO_MODEL)
+        list(APPEND sources ${ATOK_DETAIL_TEST_SOURCES})
+    endif()
+    if(ARG_VIEWER)
+        list(APPEND sources ${ATOK_DETAIL_VIEWER_TEST_SOURCES})
+    endif()
+    if(ARG_QRC AND ATOK_DETAIL_KWIN_PLACEMENT)
+        list(APPEND sources src/detail/placement_script.qrc)
+    endif()
+    add_executable(${target} ${sources})
+    if(ARG_INCLUDES)
+        target_include_directories(${target} PRIVATE ${ARG_INCLUDES})
+    endif()
+    if(NOT ARG_NO_VIEWER_LIBS)
+        target_link_libraries(${target} PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
+    endif()
+    if(ARG_DEFINITIONS)
+        target_compile_definitions(${target} PRIVATE ${ARG_DEFINITIONS})
+    endif()
+    if(ARG_TESTING)
+        target_compile_definitions(${target} PRIVATE ATOK_DETAIL_VIEWER_TESTING=1)
+    endif()
+    if(ARG_UNDEBUG)
+        target_compile_options(${target} PRIVATE ${ATOK_DETAIL_TEST_COMPILE_OPTIONS_UNDEBUG})
+    else()
+        target_compile_options(${target} PRIVATE ${ATOK_DETAIL_TEST_COMPILE_OPTIONS})
+    endif()
+endfunction()
+
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(test_detail_model tests/unit/test_detail_model.cpp src/detail/detail_model.cpp)
-    target_include_directories(test_detail_model PRIVATE src/detail)
-    target_compile_options(test_detail_model PRIVATE -Wall -Wextra -Werror)
+    atok_add_detail_test(test_detail_model
+        SOURCES tests/unit/test_detail_model.cpp
+        INCLUDES src/detail
+        NO_VIEWER_LIBS)
     add_test(NAME detail_model COMMAND test_detail_model)
-    add_executable(test_detail_model_edges tests/unit/test_detail_model_edges.cpp src/detail/detail_model.cpp)
-    target_include_directories(test_detail_model_edges PRIVATE src/detail)
-    target_compile_options(test_detail_model_edges PRIVATE -Wall -Wextra -Werror)
+    atok_add_detail_test(test_detail_model_edges
+        SOURCES tests/unit/test_detail_model_edges.cpp
+        INCLUDES src/detail
+        NO_VIEWER_LIBS)
     add_test(NAME detail_model_edges COMMAND test_detail_model_edges)
-    add_executable(test_detail_first_show_gate tests/unit/test_detail_first_show_gate.cpp)
-    target_include_directories(test_detail_first_show_gate PRIVATE src/detail)
-    target_compile_options(test_detail_first_show_gate PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    atok_add_detail_test(test_detail_first_show_gate
+        SOURCES tests/unit/test_detail_first_show_gate.cpp
+        INCLUDES src/detail
+        UNDEBUG NO_MODEL NO_VIEWER_LIBS)
     add_test(NAME detail_first_show_gate COMMAND test_detail_first_show_gate)
-    add_executable(test_detail_styles tests/unit/test_detail_styles.cpp src/detail/detail_model.cpp)
-    target_include_directories(test_detail_styles PRIVATE src/detail)
-    target_compile_options(test_detail_styles PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    atok_add_detail_test(test_detail_styles
+        SOURCES tests/unit/test_detail_styles.cpp
+        INCLUDES src/detail
+        UNDEBUG NO_VIEWER_LIBS)
     add_test(NAME detail_styles COMMAND test_detail_styles)
     foreach(test_name IN ITEMS native_values sound)
-        add_executable(test_detail_${test_name} tests/unit/test_detail_${test_name}.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_${test_name} PRIVATE src/detail)
-        target_compile_options(test_detail_${test_name} PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_${test_name}
+            SOURCES tests/unit/test_detail_${test_name}.cpp
+            INCLUDES src/detail
+            UNDEBUG NO_VIEWER_LIBS)
         add_test(NAME detail_${test_name} COMMAND test_detail_${test_name})
     endforeach()
     add_executable(test_detail_protocol tests/fcitx5/test_detail_protocol.cpp src/fcitx5/protocol.cpp)
@@ -208,175 +302,148 @@ if(BUILD_TESTING)
     target_compile_options(test_trace_flags_diagnostic PRIVATE -Wall -Wextra -Werror)
     add_test(NAME trace_flags_diagnostic COMMAND test_trace_flags_diagnostic --diagnostic)
     if(ATOK_BUILD_DETAIL_VIEWER)
-        add_executable(test_detail_tables tests/unit/test_detail_tables.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_tables PRIVATE src/detail)
-        target_link_libraries(test_detail_tables PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        target_compile_options(test_detail_tables PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_tables
+            SOURCES tests/unit/test_detail_tables.cpp
+            INCLUDES src/detail
+            UNDEBUG)
         add_test(NAME detail_tables COMMAND test_detail_tables)
         set_tests_properties(detail_tables PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_indent tests/unit/test_detail_indent.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_indent PRIVATE src/detail)
-        target_link_libraries(test_detail_indent PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        target_compile_options(test_detail_indent PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_indent
+            SOURCES tests/unit/test_detail_indent.cpp
+            INCLUDES src/detail
+            UNDEBUG)
         add_test(NAME detail_indent COMMAND test_detail_indent)
         set_tests_properties(detail_indent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_markup_resources tests/unit/test_detail_markup_resources.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_markup_resources PRIVATE src/detail)
-        target_link_libraries(test_detail_markup_resources PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_markup_resources PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        if(ATOK_DETAIL_KWIN_PLACEMENT)
-            target_sources(test_detail_markup_resources PRIVATE src/detail/placement_script.qrc)
-        endif()
-        target_compile_options(test_detail_markup_resources PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_markup_resources
+            SOURCES tests/unit/test_detail_markup_resources.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG QRC VIEWER)
         add_test(NAME detail_markup_resources COMMAND test_detail_markup_resources)
         set_tests_properties(detail_markup_resources PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_native_layout tests/unit/test_detail_native_layout.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_native_layout PRIVATE src/detail src/fcitx5)
-        target_link_libraries(test_detail_native_layout PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_native_layout PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        if(ATOK_DETAIL_KWIN_PLACEMENT)
-            target_sources(test_detail_native_layout PRIVATE src/detail/placement_script.qrc)
-        endif()
-        target_compile_options(test_detail_native_layout PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_native_layout
+            SOURCES tests/unit/test_detail_native_layout.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG QRC VIEWER)
         add_test(NAME detail_native_layout COMMAND test_detail_native_layout)
         set_tests_properties(detail_native_layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_kwic_copy tests/unit/test_detail_kwic_copy.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_kwic_copy PRIVATE src/detail src/fcitx5)
-        target_link_libraries(test_detail_kwic_copy PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_kwic_copy PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        if(ATOK_DETAIL_KWIN_PLACEMENT)
-            target_sources(test_detail_kwic_copy PRIVATE src/detail/placement_script.qrc)
-        endif()
-        target_compile_options(test_detail_kwic_copy PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_kwic_copy
+            SOURCES tests/unit/test_detail_kwic_copy.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG QRC VIEWER)
         add_test(NAME detail_kwic_copy COMMAND test_detail_kwic_copy)
         set_tests_properties(detail_kwic_copy PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_viewer tests/unit/test_detail_viewer.cpp src/detail/detail_model.cpp)
-        add_executable(test_audio_player tests/unit/test_audio_player.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_audio_player PRIVATE src/detail)
-        target_link_libraries(test_audio_player PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        target_compile_options(test_audio_player PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_viewer
+            SOURCES tests/unit/test_detail_viewer.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS})
+        atok_add_detail_test(test_audio_player
+            SOURCES tests/unit/test_audio_player.cpp
+            INCLUDES src/detail
+            UNDEBUG)
         add_test(NAME detail_audio_player COMMAND test_audio_player)
         set_tests_properties(detail_audio_player PROPERTIES TIMEOUT 15)
-        add_executable(test_audio_viewer tests/unit/test_audio_viewer.cpp src/detail/detail_model.cpp)
-        target_link_libraries(test_audio_viewer PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_audio_viewer PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        if(ATOK_DETAIL_KWIN_PLACEMENT)
-            target_sources(test_audio_viewer PRIVATE src/detail/placement_script.qrc)
-        endif()
-        target_compile_options(test_audio_viewer PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_audio_viewer
+            SOURCES tests/unit/test_audio_viewer.cpp
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG QRC VIEWER)
         add_test(NAME detail_audio_viewer COMMAND test_audio_viewer)
         set_tests_properties(detail_audio_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        target_include_directories(test_detail_viewer PRIVATE src/detail)
-        target_link_libraries(test_detail_viewer PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_viewer PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_viewer PRIVATE -Wall -Wextra -Werror)
         add_test(NAME detail_viewer COMMAND test_detail_viewer)
         set_tests_properties(detail_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_explain_viewer tests/unit/test_explain_viewer.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_explain_viewer PRIVATE src/detail src/fcitx5)
-        target_link_libraries(test_explain_viewer PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_explain_viewer PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_explain_viewer PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_explain_viewer
+            SOURCES tests/unit/test_explain_viewer.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG VIEWER)
         add_test(NAME explain_viewer COMMAND test_explain_viewer)
         set_tests_properties(explain_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_select_fallback tests/unit/test_detail_select_fallback.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_select_fallback PRIVATE src/detail src/fcitx5)
-        target_link_libraries(test_detail_select_fallback PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_select_fallback PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_select_fallback PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        atok_add_detail_test(test_detail_select_fallback
+            SOURCES tests/unit/test_detail_select_fallback.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG VIEWER)
         add_test(NAME detail_select_fallback COMMAND test_detail_select_fallback)
         set_tests_properties(detail_select_fallback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_viewer_acceptance tests/unit/test_detail_viewer_acceptance.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_viewer_acceptance PRIVATE src/detail)
-        target_link_libraries(test_detail_viewer_acceptance PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_viewer_acceptance PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_viewer_acceptance PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_viewer_acceptance
+            SOURCES tests/unit/test_detail_viewer_acceptance.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
         add_test(NAME detail_viewer_acceptance COMMAND test_detail_viewer_acceptance)
         set_tests_properties(detail_viewer_acceptance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_viewer_stream tests/unit/test_detail_viewer_stream.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_viewer_stream PRIVATE src/detail)
-        target_link_libraries(test_detail_viewer_stream PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_viewer_stream PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_viewer_stream PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_viewer_stream
+            SOURCES tests/unit/test_detail_viewer_stream.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
         add_test(NAME detail_viewer_stream COMMAND test_detail_viewer_stream)
         set_tests_properties(detail_viewer_stream PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_viewer_integration tests/unit/test_detail_viewer_integration.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_viewer_integration PRIVATE src/detail)
-        target_link_libraries(test_detail_viewer_integration PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_viewer_integration PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_viewer_integration PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_viewer_integration
+            SOURCES tests/unit/test_detail_viewer_integration.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
         add_test(NAME detail_viewer_integration COMMAND test_detail_viewer_integration)
         set_tests_properties(detail_viewer_integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_first_show_viewer tests/unit/test_detail_first_show_viewer.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_first_show_viewer PRIVATE src/detail src/fcitx5)
-        target_link_libraries(test_detail_first_show_viewer PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        target_compile_definitions(test_detail_first_show_viewer PRIVATE ATOK_DETAIL_VIEWER_TESTING=1)
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_first_show_viewer PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        if(ATOK_DETAIL_KWIN_PLACEMENT)
-            target_sources(test_detail_first_show_viewer PRIVATE src/detail/placement_script.qrc)
-        endif()
-        target_compile_options(test_detail_first_show_viewer PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_first_show_viewer
+            SOURCES tests/unit/test_detail_first_show_viewer.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            TESTING QRC VIEWER)
         add_test(NAME detail_first_show_viewer COMMAND test_detail_first_show_viewer)
         set_tests_properties(detail_first_show_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_viewer_window tests/unit/test_detail_viewer_window.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_viewer_window PRIVATE src/detail)
-        target_link_libraries(test_detail_viewer_window PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_viewer_window PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_viewer_window PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_viewer_window
+            SOURCES tests/unit/test_detail_viewer_window.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
         add_test(NAME detail_viewer_window COMMAND test_detail_viewer_window)
         set_tests_properties(detail_viewer_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-        add_executable(test_detail_dictionary_tabs tests/unit/test_detail_dictionary_tabs.cpp src/detail/detail_model.cpp)
-        target_include_directories(test_detail_dictionary_tabs PRIVATE src/detail)
-        target_link_libraries(test_detail_dictionary_tabs PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-        if(ATOK_DETAIL_VIEWER_DEFINITIONS)
-            target_compile_definitions(test_detail_dictionary_tabs PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-        endif()
-        target_compile_options(test_detail_dictionary_tabs PRIVATE -Wall -Wextra -Werror)
+        atok_add_detail_test(test_detail_dictionary_tabs
+            SOURCES tests/unit/test_detail_dictionary_tabs.cpp
+            INCLUDES src/detail
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
         add_test(NAME detail_dictionary_tabs COMMAND test_detail_dictionary_tabs)
         set_tests_properties(detail_dictionary_tabs PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
         if(ATOK_DETAIL_LAYER_SHELL)
-            add_executable(test_detail_viewer_layer_shell tests/unit/test_detail_viewer_layer_shell.cpp src/detail/detail_model.cpp)
-            target_include_directories(test_detail_viewer_layer_shell PRIVATE src/detail src/fcitx5)
-            target_link_libraries(test_detail_viewer_layer_shell PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-            target_compile_definitions(test_detail_viewer_layer_shell PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-            target_compile_options(test_detail_viewer_layer_shell PRIVATE -Wall -Wextra -Werror)
+            atok_add_detail_test(test_detail_layer_surface_updates
+                SOURCES tests/unit/test_detail_layer_surface_updates.cpp
+                INCLUDES src/detail
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
+            add_test(NAME detail_layer_surface_updates COMMAND test_detail_layer_surface_updates)
+            set_tests_properties(detail_layer_surface_updates PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+            atok_add_detail_test(test_detail_viewer_layer_shell
+                SOURCES tests/unit/test_detail_viewer_layer_shell.cpp
+                INCLUDES src/detail src/fcitx5
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
             add_test(NAME detail_viewer_layer_shell COMMAND test_detail_viewer_layer_shell)
             set_tests_properties(detail_viewer_layer_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
         endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        find_program(ATOK_DBUS_RUN_SESSION dbus-run-session)
+        add_test(NAME detail_surface_contract
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_detail_surface_contract.py)
         if(ATOK_DETAIL_KWIN_PLACEMENT)
+            add_test(NAME detail_controller_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_detail_controller_contract.py)
             add_executable(test_detail_placement tests/unit/test_detail_placement.cpp)
             target_include_directories(test_detail_placement PRIVATE src/detail)
             target_link_libraries(test_detail_placement PRIVATE Qt6::Core)
             target_compile_options(test_detail_placement PRIVATE -Wall -Wextra -Werror)
             add_test(NAME detail_placement COMMAND test_detail_placement)
+            add_executable(test_detail_placement_decision tests/unit/test_detail_placement_decision.cpp)
+            target_link_libraries(test_detail_placement_decision PRIVATE atok_detail_placement Qt6::Core)
+            target_compile_options(test_detail_placement_decision PRIVATE -Wall -Wextra -Werror)
+            add_test(NAME detail_placement_decision COMMAND test_detail_placement_decision)
+            add_executable(test_detail_placement_controller tests/unit/test_detail_placement_controller.cpp)
+            target_link_libraries(test_detail_placement_controller PRIVATE atok_detail_placement Qt6::Core Qt6::DBus Qt6::Gui)
+            target_compile_options(test_detail_placement_controller PRIVATE -Wall -Wextra -Werror)
+            set_target_properties(test_detail_placement_controller PROPERTIES AUTOMOC ON)
+            if(ATOK_DBUS_RUN_SESSION)
+                add_test(NAME detail_placement_controller COMMAND ${ATOK_DBUS_RUN_SESSION} -- $<TARGET_FILE:test_detail_placement_controller>)
+                set_tests_properties(detail_placement_controller PROPERTIES ENVIRONMENT "ATOK_DETAIL_TEST_PRIVATE_BUS=1" TIMEOUT 20)
+            endif()
             add_executable(test_detail_placement_bus tests/unit/test_detail_placement_bus.cpp)
             target_link_libraries(test_detail_placement_bus PRIVATE atok_detail_placement Qt6::Core)
             target_compile_options(test_detail_placement_bus PRIVATE -Wall -Wextra -Werror)
-            find_program(ATOK_DBUS_RUN_SESSION dbus-run-session)
             if(ATOK_DBUS_RUN_SESSION)
                 add_test(NAME detail_placement_bus COMMAND ${ATOK_DBUS_RUN_SESSION} -- $<TARGET_FILE:test_detail_placement_bus>)
                 set_tests_properties(detail_placement_bus PROPERTIES
@@ -384,7 +451,7 @@ if(BUILD_TESTING)
             endif()
             add_executable(test_detail_placement_script tests/unit/test_detail_placement_script.cpp src/detail/placement_script.qrc)
             target_include_directories(test_detail_placement_script PRIVATE src/detail)
-            target_link_libraries(test_detail_placement_script PRIVATE atok_detail_placement Qt6::Core Qt6::DBus)
+            target_link_libraries(test_detail_placement_script PRIVATE atok_detail_placement Qt6::Core Qt6::DBus Qt6::Gui)
             target_compile_options(test_detail_placement_script PRIVATE -Wall -Wextra -Werror)
             set_target_properties(test_detail_placement_script PROPERTIES AUTOMOC ON)
             if(ATOK_DBUS_RUN_SESSION)
@@ -394,18 +461,17 @@ if(BUILD_TESTING)
             add_executable(test_detail_placement_driver tests/integration/detail_placement_driver.cpp)
             target_link_libraries(test_detail_placement_driver PRIVATE Qt6::Core Qt6::DBus)
             target_compile_options(test_detail_placement_driver PRIVATE -Wall -Wextra -Werror)
-            add_executable(test_detail_placement_viewer tests/unit/test_detail_placement_viewer.cpp src/detail/detail_model.cpp)
-            target_include_directories(test_detail_placement_viewer PRIVATE src/detail src/fcitx5)
-            target_link_libraries(test_detail_placement_viewer PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-            target_compile_definitions(test_detail_placement_viewer PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS})
-            target_compile_options(test_detail_placement_viewer PRIVATE -Wall -Wextra -Werror)
+            atok_add_detail_test(test_detail_placement_viewer
+                SOURCES tests/unit/test_detail_placement_viewer.cpp
+                INCLUDES src/detail src/fcitx5
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
             add_test(NAME detail_placement_viewer COMMAND test_detail_placement_viewer)
             set_tests_properties(detail_placement_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
-            add_executable(test_detail_viewer_pane tests/unit/test_detail_viewer_pane.cpp src/detail/detail_model.cpp src/detail/placement_script.qrc)
-            target_include_directories(test_detail_viewer_pane PRIVATE src/detail src/fcitx5)
-            target_link_libraries(test_detail_viewer_pane PRIVATE ${ATOK_DETAIL_VIEWER_LIBS})
-            target_compile_definitions(test_detail_viewer_pane PRIVATE ${ATOK_DETAIL_VIEWER_DEFINITIONS} ATOK_DETAIL_VIEWER_TESTING=1)
-            target_compile_options(test_detail_viewer_pane PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+            atok_add_detail_test(test_detail_viewer_pane
+                SOURCES tests/unit/test_detail_viewer_pane.cpp
+                INCLUDES src/detail src/fcitx5
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+                TESTING QRC UNDEBUG VIEWER)
             if(ATOK_DBUS_RUN_SESSION)
                 add_test(NAME detail_viewer_pane COMMAND ${ATOK_DBUS_RUN_SESSION} -- $<TARGET_FILE:test_detail_viewer_pane>)
                 set_tests_properties(detail_viewer_pane PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
@@ -466,16 +532,12 @@ if(BUILD_TESTING)
     target_include_directories(test_dicset_profile PRIVATE src/ipc)
     target_compile_options(test_dicset_profile PRIVATE -Wall -Wextra -Werror)
     add_test(NAME dicset_profile COMMAND test_dicset_profile)
-    add_executable(test_fcitx_ipc tests/fcitx5/test_client.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_fcitx_ipc PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_fcitx_ipc PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_fcitx_ipc PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
-        ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_fcitx_ipc
+        EXTRA_SOURCES tests/fcitx5/test_client.cpp
+        DEFINITIONS
+            ${ATOK_ENGINE_TEST_DEFINITIONS}
+            ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
+            ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
     add_test(NAME fcitx_ipc COMMAND test_fcitx_ipc)
     foreach(character_type IN ITEMS hiragana wide-kana half-kana wide-alpha half-alpha)
         foreach(character_mode IN ITEMS kana roman)
@@ -531,20 +593,14 @@ if(BUILD_TESTING)
     target_compile_definitions(test_installed_gui PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
     add_test(NAME fcitx_installed_gui COMMAND test_installed_gui)
     set_tests_properties(fcitx_installed_gui PROPERTIES TIMEOUT 20)
-    add_executable(test_installed_scope tests/fcitx5/test_installed_scope.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_installed_scope PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_installed_scope PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_installed_scope PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
+    atok_add_engine_test(test_installed_scope
+        EXTRA_SOURCES tests/fcitx5/test_installed_scope.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_INSTALLED_DEFINITIONS})
     add_test(NAME fcitx_installed_scope COMMAND test_installed_scope)
     set_tests_properties(fcitx_installed_scope PROPERTIES TIMEOUT 20)
-    add_executable(test_prediction_engine tests/fcitx5/test_prediction_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_prediction_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_prediction_engine PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_prediction_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_prediction_engine
+        EXTRA_SOURCES tests/fcitx5/test_prediction_engine.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
     add_test(NAME prediction_engine COMMAND test_prediction_engine)
     add_test(NAME prediction_engine_multi COMMAND test_prediction_engine --multi)
     add_test(NAME prediction_engine_multi_first COMMAND test_prediction_engine --multi-first)
@@ -565,71 +621,41 @@ if(BUILD_TESTING)
         set_tests_properties(prediction_engine_${prediction_fault} PROPERTIES TIMEOUT 15)
     endforeach()
     set_tests_properties(prediction_engine prediction_engine_stale prediction_engine_unfocus prediction_engine_unsupported PROPERTIES TIMEOUT 15)
-    add_executable(test_correction_queries tests/fcitx5/test_correction_queries.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_correction_queries PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_correction_queries PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_correction_queries PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_correction_queries
+        EXTRA_SOURCES tests/fcitx5/test_correction_queries.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
     foreach(correction_query_mode IN ITEMS hide-drain no-repeat hide-focus-cancel hide-stale hide-invalid)
         add_test(NAME correction_query_${correction_query_mode} COMMAND test_correction_queries --${correction_query_mode})
         set_tests_properties(correction_query_${correction_query_mode} PROPERTIES TIMEOUT 15)
     endforeach()
-    add_executable(test_detail_engine tests/fcitx5/test_detail_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_detail_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_detail_engine PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_detail_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_engine>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
-    add_executable(test_detail_save_engine tests/fcitx5/test_detail_save_engine.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    add_executable(test_down_routing tests/fcitx5/test_down_routing.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_down_routing PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_down_routing PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_down_routing PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_down_routing>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_detail_engine
+        EXTRA_SOURCES tests/fcitx5/test_detail_engine.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
+    atok_add_engine_test(test_detail_save_engine
+        EXTRA_SOURCES tests/fcitx5/test_detail_save_engine.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
+    atok_add_engine_test(test_down_routing
+        EXTRA_SOURCES tests/fcitx5/test_down_routing.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
     add_test(NAME down_routing COMMAND test_down_routing)
     set_tests_properties(down_routing PROPERTIES TIMEOUT 15)
-    add_executable(test_page_routing tests/fcitx5/test_page_routing.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_page_routing PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_page_routing PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_page_routing PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_page_routing>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_page_routing
+        EXTRA_SOURCES tests/fcitx5/test_page_routing.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
     add_test(NAME page_routing COMMAND test_page_routing)
     set_tests_properties(page_routing PROPERTIES TIMEOUT 15)
-    add_executable(test_window_actions tests/fcitx5/test_window_actions.cpp src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_window_actions PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_window_actions PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_window_actions PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_window_actions>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_window_actions
+        EXTRA_SOURCES tests/fcitx5/test_window_actions.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
     foreach(window_action IN ITEMS open-end open-ctrl-end open-shift-end open-letter cycle close duplicate no-action internal-only focus-cancel legacy disabled failed-done shared-explain reselect-show silent-end internal-show stale-show auto-hide-new-candidate auto-close-same-displayed auto-close-same-pending hide-query)
         add_test(NAME window_actions_${window_action} COMMAND test_window_actions ${window_action})
         set_tests_properties(window_actions_${window_action} PROPERTIES TIMEOUT 15)
     endforeach()
-    target_link_libraries(test_detail_save_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_detail_save_engine PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_detail_save_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_save_engine>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
     add_test(NAME detail_save_engine COMMAND test_detail_save_engine)
     add_test(NAME detail_save_engine_inactive COMMAND test_detail_save_engine --inactive)
     add_test(NAME detail_save_engine_early_key COMMAND test_detail_save_engine --early-key)
@@ -708,28 +734,14 @@ if(BUILD_TESTING)
         detail_engine_settings_wrong_key detail_engine_settings_wrong_section
         detail_engine_settings_multisession_after detail_engine_settings_multisession_only
         detail_engine_release detail_engine_release_fast detail_engine_lifetime detail_engine_homonym_suppressed PROPERTIES TIMEOUT 15)
-    add_executable(test_electronic_real_engine tests/fcitx5/test_electronic_real_engine.cpp
-        src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp
-        src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_electronic_real_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_electronic_real_engine PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_electronic_real_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_electronic_real_engine>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
-    add_executable(test_detail_lifetime_engine tests/fcitx5/test_detail_lifetime_engine.cpp
-        src/fcitx5/keymap.cpp src/fcitx5/kana_layout.cpp src/fcitx5/native_worker.cpp
-        src/fcitx5/engine.cpp src/fcitx5/detail_bridge.cpp)
-    target_link_libraries(test_detail_lifetime_engine PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
-    target_compile_options(test_detail_lifetime_engine PRIVATE -Wall -Wextra -Werror)
-    target_compile_definitions(test_detail_lifetime_engine PRIVATE
-        ${ATOK_INSTALLED_DEFINITIONS_BASE}
-        ATOK_DEFAULT_DETAIL_VIEWER="$<TARGET_FILE:test_detail_lifetime_engine>"
-        ATOK_TEST_KANA_TEMPLATE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-custom.xkb"
-        ATOK_TEST_NATIVE_MOCK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fcitx5/mock_native_worker.py"
-        ATOK_TEST_MAC_KANA_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/data/kana-us-mac.xkb")
+    atok_add_engine_test(test_electronic_real_engine
+        EXTRA_SOURCES tests/fcitx5/test_electronic_real_engine.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
+    atok_add_engine_test(test_detail_lifetime_engine
+        EXTRA_SOURCES tests/fcitx5/test_detail_lifetime_engine.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
     if(ATOK_DETAIL_KWIN_PLACEMENT)
         foreach(anchor_engine_target IN ITEMS test_fcitx_ipc test_installed_scope test_prediction_engine test_detail_engine
                 test_detail_save_engine test_electronic_real_engine test_detail_lifetime_engine)

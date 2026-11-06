@@ -7727,3 +7727,195 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 
 - 通知方式ならSpace1回・候補窓なしで取得できないかとの利用者質問に対し、管理外 `investigation/atok-taishou-hidden-homonym-20261030-01/FINDINGS.md` で現worker `81f2c08e…` と隔離fresh store実LEを対照。Space1回のsnapshotはtotal／ordinal／page_countが0、Endは電子辞典familyのSHOWを出したが同音語SHOW／本文は観測されず、GET_DETAILは空、ENSUREはE_STATE。自動待機相当のSTATEも通知なし。
 - positive controlではSpace2回で候補一覧を開くと同音語SHOWと本文を取得。今回の工場store条件では通知方式単独でpage0の同音語本文を得る口は確認できなかった。通知schema3は操作情報であり本文を運ばない。純正表示設定・非公開経路など未検証のため全経路の不存在とは断定しない。ordinal捏造・安全検査撤去・設定変更はしていない。先に内部span照会を行ったrunでは後続EndがSHOWでなくPAGEとなる副作用も観測した。
+
+### 2026-11-05 CMakeテスト定義の共通化（レビュー項5）
+
+- `CMakeLists.txt` のEngine系テスト11 targetを、共通ソースリスト `ATOK_ENGINE_TEST_SOURCES` と `atok_add_engine_test()` に集約。各テスト固有のcompile definitions（installed定義、test asset path、self-capturing detail viewer）、link、compile options、`EXTRA_SOURCES` は呼出側に残した。object libraryへの一本化は行っていない。
+- detail/ビューア系テストは `ATOK_DETAIL_TEST_SOURCES` と `atok_add_detail_test()` に集約。`UNDEBUG`、offscreen/timeoutのCTest登録、Qt link、`ATOK_DETAIL_VIEWER_DEFINITIONS`、`ATOK_DETAIL_KWIN_PLACEMENT` 時のqrc、`ATOK_DETAIL_VIEWER_TESTING` の有無を呼出引数で明示した。CTestの登録名・引数・プロパティ・登録順は変更していない。将来のEngine追加cppは `ATOK_ENGINE_TEST_SOURCES`、viewer parser追加cppは `ATOK_DETAIL_TEST_SOURCES` へ1か所追加で各テストへ配線できる。
+- 製品C／C++コード、テストassertion、`docs/HANDOFF.md` は変更していない。`tests/unit/test_installed_gtk2_package.py` の旧`/opt`ヘルプ期待を`/usr/share/doc/atokx3`へ修正した既存作業は保持した。
+- 変更前baselineは親記録のDebug／ASan・UBSan各228/228、`make test`、help 22件、read-only FOP、native store、probe/IPC、KWin・layer-shell production build成功を前提とした。今回の指示により本体ビルド・テスト実行は行わず、独立scratchのconfigureと生成metadata比較に限定した。
+- 検証条件: image `atok-x3-fcitx5:detail-layer-qt6`、source `/work` read-only、scratch `/evidence`（root 0755）、UID 1000、networkなし、root read-only、`/tmp` tmpfs exec。Debugは `-DCMAKE_BUILD_TYPE=Debug -DATOK_BUILD_DETAIL_VIEWER=ON`、sanitizerは追加で `-DATOK_SANITIZE=ON`。KWin・layer-shellは両option ONで、旧`HEAD`の`CMakeLists.txt`（`orig-src`、git archive）と新定義を同一条件でconfigureして比較した。
+- 結果（`refactor-metadata-comparison.log`）: Debug／sanitizeとも **228 tests** のadd_test名・コマンド・引数・CTestプロパティがbaselineと一致し、**56 target** の`flags.make`と`link.txt`が全一致。viewer OFFの既定構成も旧新比較で **212 tests／38 target** が全一致。KWin・layer-shell・tests ONの旧新比較は **235 tests／66 target** が全一致。親`baseline-layer`のproduction 6 targetもflags/link全一致。未ビルドscratchの`ctest --show-only=json-v1`は実行ファイル未生成のためcommandを省略するので、command/property比較は生成済み`CTestTestfile.cmake`で行った。
+- 失敗・環境要因: 初回Qt baselineはscratch root 0775を`safeExecutable`が拒否して失敗した。scratch rootを0755に修正後は全成功し、安全検査は緩めていない。既存`tools/audit_repository.py --working-tree`は5ファイルをUnapprovedとして失敗する既知状態のままで、今回変更なし。auditはbaseline成功判定に含めていない。
+- 証跡: `/tmp/opencode/atok-refactor-review-20261105-01/` の `baseline-*`（親baseline）、`refactor-check-{debug,sanitize,default-orig,default-new,layer-orig,layer-new}-configure.log`、`refactor-check-{debug,sanitize}-target-flags.json`、`refactor-compare-metadata.py`、`refactor-metadata-comparison.log`。commit・push・host設定変更は行っていない。
+
+### 2026-11-05 Engine reply分離と詳細状態の構造化（レビュー項1・6）
+
+- `Engine::reply()` を固定の仲裁順だけを持つ約40行のdispatcherにし、分岐本体を挙動そのまま `src/fcitx5/engine_reply_detail.cpp`（audio chunk／current span／settings probe／settings query／dictionary availability／ensure／get detail／query dictionaries／search dictionary）と `src/fcitx5/engine_reply_input.cpp`（prediction／通常input・state）へ移した。仲裁順（QueryExplain→QueryPrediction→AudioChunk→QueryCurrentSpan→detailSettingsProbe→detailSettingsQuery→QueryDictionaryAvailability→EnsureDetail→GetDetail→QueryDictionaries→SearchDictionary→input/state）、AuxServiceの先頭処理、失敗判定順、session／epoch／generation／role／DONEの成功条件、stale guard、初期値・clear境界、呼出順、ログ文字列は変更していない。
+- 詳細系の純粋な述語・payload生成／復号と `LookupWord`／`LookupList` は新規internal header `src/fcitx5/engine_internal_helpers.h`（`namespace atok::detail_internal`、header-inline）へ集約し3 TUで共有した。ルールの二重実装は作っていない。
+- 状態は `engine.h` のnested structへ1対1で改名した: `DetailFetchState detailFetch_`、`DetailDisplayState detailDisplay_`、`DetailSelectionState detailSelection_`、`DetailSettingsState detailSettings_`（旧`detailSettingsAvailable_`は`available`として内包）、`DictionaryAvailabilityState dictionaryAvailability_`、`DictionarySearchState dictionarySearch_`、`PredictionState prediction_`。field名・初期値は機械的に維持し、単一の巨大`detailState`や重複memberは作っていない。共有`latestSnapshot_`は移動していない。`clearDetailFetch`は表示済み本文を消さない既存境界のまま。
+- 分割中に見つけた等価性の破損は修正済み: dispatcherに残っていた`auxService_->onReply(q,r)`を`handleInputReply`先頭へ戻し、新TUの`LookupList`と`using namespace detail_internal`を補った。`detail_save_engine`系のAuxService routingはこれで復旧した。
+- `CMakeLists.txt`は`atokx3`のMODULE sourcesと`ATOK_ENGINE_TEST_SOURCES`へ新2 cppを追加しただけ。他のCMake整理（レビュー項5）には触れていない。
+- 検証（image `atok-x3-fcitx5:detail-layer-qt6`、source `/work` read-only、scratch `/evidence`、UID 1000、networkなし、root read-only、`/tmp` tmpfs exec、`/tmp/opencode` writable）:
+  - Debug configure／build成功（`engine-debug-configure.log`、`engine-debug-build-all.log`、228 targets）。
+  - Debug全CTest **227/228 PASS**（`engine-debug-ctest-full.log`）。唯一の失敗`fcitx_installed_help_menu_missing`はEngine変更と無関係のfixture競合。`-j2`で`fcitx_installed_help_menu`（108）と同時実行すると109が必ず失敗し、直列では2/2 PASS（`help-menu-race-debug.log`）。親baseline-debugの同じバイナリでも108並走時に109が3/3失敗（`baseline-help-menu-1.log`、`baseline-help-missing-1.log`）。両テストは`/tmp/opencode/atokx3-help-opener`を共有し、108が作成中の固定pathを109が「不在」前提で検査するため。
+  - Engine重点回帰 **113/113 PASS**（prediction／correction／down／page／window_actions／detail_save／detail_engine／electronic_real／detail_lifetime、`engine-debug-ctest-focused-03.log`）。
+  - ASan build（`-DATOK_SANITIZE=ON`）と`test_detail_engine`のビルド成功（`engine-sanitize-build.log`）。
+
+#### `detail_engine_audio_navigation` 既存のASan間欠失敗（調査のみ、製品コード変更なし）
+
+- 現象: ASanで`test_detail_engine --audio-navigation`が間欠的に`no structured detail delivered to helper before deadline`（`tests/fcitx5/test_detail_engine.cpp:768`）でabortする。今回の分割前から存在し、親baseline-sanitizeでも再現（`cmake-phase-sanitize-audio-repeat.log`、3回目2.75秒）。今回のASan実測は**15/20 PASS・5/20 FAIL**（`audio-navigation-sanitize-repeat.log`、`asan-run-*.log`）。失敗は全て同じdeadlineメッセージで、ASan／UBSanの診断は出ていない。Debugは**30/30 PASS**。
+- 経路: このfixtureは初期KEYから2.5秒以内に、初期詳細表示と、helperが返す逆方向`navigate`に対する解決済み表示の両方を要求する。初期表示はnativeの1.5秒quiet reservation（`kNativeSelectionDelayUsec`）＋先頭4MiB音声64 chunkの送出。helperは`dictionary-body-A`を見て`navigate` frameを1 byteずつ書き（`test_detail_engine.cpp:140`付近）、engineは`detail_bridge.cpp`の`readAvailable`／`drainFrames`で受けて電子辞典を引き、`navigationResult()`が2回目の4MiB音声64 chunkを`queueAudio`で先に送ってから`navigation`display frameを送る。したがって`displayed`判定に必要な`navigation-resolved-body`は2回目の4MiB送出完了後にしかhelperへ届かない。
+- 実測trace（`audio-trace-1.log`）: activate 4378993395µs、初期`display` 4381127788µs（+2.13秒）、直後に`nav_issued`、`nav_reply`／`nav_hit`の直後（activate+約2.6秒）にdeadline。1.5秒quiet＋2回の4MiB base64／FIFO／captureが直列し、ASanでは各4MiBが約0.4〜0.5秒。2.5秒予算がほぼ境界で、10ms周期のtimerが2.5秒を跨いだ最初のtickで`!displayed`を見ると失敗する。製品側の非決定要因ではなく、**テストの同期・予算不足**。
+- 改善案（実装はしない。assertion／timeoutを弱めない）:
+  1. 推奨: navigation phaseに独立のdeadlineを与える。既存の`readyPipe`／`gatePipe`と同様に、mock workerがnavigate照会を受けた時点で親へ1 byte通知し、テストはそれを受けて`ready=now`（別変数`navReady`）へ再設定する。初期表示は従来どおり2.5秒、navigate解決も2.5秒で検査でき、意味を弱めない。
+  2. 次点: helperの逆方向frameを1 byteずつではなく、先頭数byteだけ分割し残りを1回の`send`にする（nonblocking readerの分割受信は維持）。約250回のevent-loop turnを削減できるが、4MiB本体のコストは残る。
+  3. 非推奨: このfixtureだけtimeoutを4.5秒へ延ばす／音声を縮小する。既存の4MiB・2.5秒の検査意図を弱めるため、親の判断なしには行わない。
+- 切り分け: 製品コード・テスト・timeoutは変更していない。ASan全成功としては記録しない。
+
+- 未確認: 親独立のDebug／ASan全回帰、`make test`、KWin／layer-shell本番build、実GUI（native Wayland／XWayland）での入力・表示。ASanは全228件を分割後に完走しておらず、`test_detail_engine`に限定した確認のみ。
+- 変更は未commit・未push。`AGENTS.md`削除、`docs/HANDOFF.md`、`docs/evidence/REPORT.md`、`tests/unit/test_installed_gtk2_package.py`の既存変更は保持。証跡は `/tmp/opencode/atok-engine-split-20261105-01/`。
+
+#### 追記（2026-11-05）レビュー指摘の型修正と音声fixture改修の取り下げ
+
+- 親レビューで `DetailFetchState::ticket` が旧 `uint64_t detailTicket_` に対し `uint32_t` へ狭まっていたことを指摘され、`uint64_t` へ復元した（`Request::auxTag` と同幅）。全状態fieldの型・初期値・寿命を旧 `engine.h` と一対一照合し、他のnarrowingは無し。`compositionGeneration_`／`detailDisplay_.contextGeneration`／`detailSettings_.generation` 等は旧型のまま。`queryTimer` はstruct内へ移動したが、`~Engine` が `clearDetailFetch()` で先に無効化し、event loopはEngineより長命のため寿命変更なし。
+- 音声navigationの段階同期改修（初回detail確認→明示navigate解放→worker受信通知→独立deadline）は試作し `tests/fcitx5/test_detail_engine.cpp` に一時適用して反復したが、利用者方針（リファクタ新規回帰でない残件は深追いせず大局へ進む）により**取り下げ**、同ファイルは開始時の未変更状態へ戻した。試作差分は `/tmp/opencode/atok-engine-split-20261105-01/test-sync-withdraw.patch` に保持。製品コードへのタイミング対策・IPC自動replay・timeout延長は行っていない。
+- これにより確定差分はEngine分離（`engine.cpp`／`engine.h`／`engine_reply_detail.cpp`／`engine_reply_input.cpp`／`engine_internal_helpers.h`／`CMakeLists.txt`）とticket型修正のみ。ASan音声navigationの断続失敗は、変更前同一ソース／親 `baseline-sanitize` でも再現する未修正の既存flakeとして `docs/backlog.md` の DETAIL-002 に残す。
+- 参考: 修正前の直列Debug全CTestは **228/228 PASS**（`engine-debug-ctest-full-sequential.log`、307.60秒）。`-j4` の227/228は `fcitx_installed_help_menu_missing` がヘルプfixtureの固定pathを共有する並走競合で、baselineバイナリでも再現する。Debug重点回帰は **113/113 PASS**（`engine-debug-ctest-focused-03.log`）。
+
+### 2026-11-05 詳細ビューア message の parse／prepare／apply 分離（レビュー項3）
+
+- 対象は `src/detail/viewer.cpp` の `Viewer::message()` のみ。Engine、worker、音声fixture、HANDOFF、README、時間切れ既存flakeの修復には触れていない。
+- 新規 `src/detail/detail_message.h`／`src/detail/detail_message.cpp` を追加し、JSON envelope・identity・scope・各actionの構造検証をwidget非依存の純粋関数 `parseDetailMessage()` へ分離した。返す型は `DetailMessage`／`MessageIdentity`／`ParsedDictionary`／`ParsedSection`／`ParsedLine` の値型で、受信 `QJsonObject` へのポインタやwidget参照は保持しない。
+- parseは次を検証する: action／version／identityのsession・contextGeneration・compositionGeneration・ordinal、targetKind、dictionaryId、scope、token、format、kind／heading、dictionaries件数（1〜11）、entryのid／name／body、重複id、resources（既存の型・key・format・base64・集約上限）、homonym sections（`ATOK_HOMONYM_MAX` 以下・heading／body・集約上限）、explain lines（1〜16・type・text／spans同長・0/1・surrogate対）、identityDictionaryの存在。hide／stop-audio／audio-chunk／next／select／navigationのaction固有構造も同じparserで検証する。
+- `Viewer::prepareDisplay()` は、検証済みの値から全タブのHTML・復号画像・コピー領域・音声をローカル `PreparedDisplay` に構築する。resourceへの音声chunk添付条件、`atok`描画、broken image差し替え、plain／explain／homonym sectionsの生成順は既存条件のまま。失敗時は表示状態・widget・音声状態を変更しない。
+- `Viewer::applyDisplay()` が世代／tombstone／context／scope所有権を判定し、成功時だけdetailTabs_／explainTabs_、display*、generation*、`renderSerial_`、タブwidget、タイトル、本文を原子的に更新する。hide／stop-audio／audio-chunk／next／selectは個別の `apply*` が担当し、`rejectMessage()` が拒否時の音声停止・hideを一元化する。
+- 不変条件は維持: 旧scopeなしframe、新scope detail／explain、hide／select／navigation／audio全形式、scope別tombstone、stale no-op、context切替時のclear、layer-shell unavailable、first-show gate、表示中更新でraiseしないこと、拒否時の音声停止とhide、全体検証成功前に部分適用しないこと、診断文言。既存assertの削除・弱化・skip・timeout延長は行っていない。
+- CMake: productionの `ATOK_DETAIL_VIEWER_SOURCES` に `detail_message.cpp` を追加。`ATOK_DETAIL_TEST_SOURCES` はQt非依存modelテストと共用のため変更せず、viewer専用 `ATOK_DETAIL_VIEWER_TEST_SOURCES` を新設し、`atok_add_detail_test(... VIEWER)` でviewer.cppをincludeする15 targetへ配線した。CTest登録名・引数・プロパティ・順序は変更していない。
+- 変更ファイル: `src/detail/detail_message.h`（新規）、`src/detail/detail_message.cpp`（新規）、`src/detail/viewer.cpp`、`CMakeLists.txt`。既存の未commit変更（Engine分離、CMake helper整理、`tests/unit/test_installed_gtk2_package.py`、HANDOFF等）は保持。
+- 検証（image `atok-x3-fcitx5:detail-layer-qt6`、source `/work` read-only、scratch `/evidence`、UID 1000、networkなし、root read-only、`/tmp` tmpfs exec）:
+  - Debug configure／build成功（`configure-viewer-msg-split.log`、`build-viewer-msg-split.log`）。CTest #1〜#31 **31/31 PASS**（`ctest-viewer-msg-split.log`）。
+  - KWin placement・layer-shell ONのDebug configure／build成功（`configure-viewer-msg-split-layer.log`、`build-viewer-msg-split-layer.log`）。#1〜#38（model／viewer／audio／explain／select／markup／native layout／dictionary tabs／layer shell／placement viewer／viewer paneを含む）**38/38 PASS**（`ctest-viewer-msg-split-layer.log`）。
+  - 音声testは変更していない。ASan/UBSanのviewer単独再実行は親の独立回帰に委ねた。
+- 親の固定engine-source独立Docker直列全回帰: Debug **228/228 PASS**（314.11秒、`engine-phase-debug-ctest.log`）、ASan/UBSan **227/228**（335.64秒、`engine-phase-sanitize-ctest.log`）。唯一の失敗は `detail_engine_audio_navigation` の既知 `no structured detail delivered to helper before deadline` で、変更前同一バイナリでも再現済み（DETAIL-002）。ASan／UBSanの診断出力はなく、ユーザー方針どおり反復・flake修正は行わず、Engine段階の新規回帰なしとして扱う。
+- 未確認: 実GUI（native Wayland／XWayland・KWin・Fcitx5）での表示操作、`make test`、ASan/UBSanでのviewer全target再実行、commit・push。コンテナ内CTest成功を実GUIの成功とは扱わない。
+
+#### 追記（2026-11-05）親差分レビュー指摘2点の意味保存修正
+
+- display tokenの検証を旧viewerと同じ「stringかつ非空」に戻した。`detail_message.cpp` の `parseDisplay` にあった独自の `boundedString(token,1024,1024)` を削除した。フレーム全体は従来どおり `FrameReader` の262144 byte上限に従う。audio chunkの`requestToken`／`token`の既存上限は変更していない。
+- explain linesのUTF-16 surrogate pairについて、両unitのunderline flag一致検査 `spans[unit+1] != spans[unit]` をparserのline検証へ戻した。不一致はメッセージ全体の拒否となり、旧`render`ループ内の検査と同じ結果になる。既存assertは削除・弱化・skip・timeout延長していない。
+- `tests/unit/test_explain_viewer.cpp` へ小さな確認2ケースを追加: 2048 unitのdisplay tokenが受理されること、surrogate pairのspansが`01`で不一致ならframeが拒否されること。
+- 再検証（image `atok-x3-fcitx5:detail-layer-qt6`、同じ隔離条件）:
+  - Debug viewer重点 #1〜#31 **31/31 PASS**（`build-viewer-msg-split-fix.log`、`ctest-viewer-msg-split-fix.log`）。
+  - KWin placement・layer-shell ON #1〜#38 **38/38 PASS**（`build-viewer-msg-split-layer-fix.log`、`ctest-viewer-msg-split-layer-fix.log`）。
+- 移設差分を旧`Viewer::message()`と再照合し、token以外の独自長制限追加がないこと、lineのflag／surrogate検査、resources／sections／linesの上限、identity／scope／世代判定の条件が保存されていることを確認した。コードは再固定済みで未commit・未push。
+
+### 2026-11-05 worker電子辞典処理の独立TU化（レビュー項2）
+
+- `src/worker/main.c` から電子辞典のidentity／本文応答／検索／markup資源収集を新規 `src/worker/worker_dictionary.c`／`.h` へ分離した。`.c`のunity includeや行移動だけの分割ではなく、productionと全関連unit testで同じ独立TUをリンクする。
+- 依存APIは `worker_dictionary_ops` に限定した。mainが所有する `ordinary_session`、hidden ensure判定、`detail_state_hash`、`ensure_detail`、page0 ensureの出力抑止、wire text検証／比較／複製、title復旧、rawdic decode、profile読出し、UTF-8変換、request id、電子辞典診断、`put_text`、`send_message`、audio chunk送出の17フックだけを明示的に渡す。モジュールはmainのstatic状態へ直接触れず、role／permission／readonly／peer UID／generation／schema／相関検査の判断を持たない。
+- mainに残したのはdispatchのrole別認可、readonly開始／終了、native store capability、schema検査、`ensure_detail`、詳細表示、AUX設定、prediction／explain、起動／peer検証。電子辞典の公開entryは薄いbridgeのみで、既存testが見る `dictionary_reply`／`dictionary_reply_version`／`dictionary_search_reply`／`dictionary_search_reply_version`／`query_availability`／`current_span_reply`／`build_edict_order`／`collect_resource_keys` の名前とシグネチャを維持した。
+- モジュールが所有する状態: `dictionary_identity`（initial metadata path、hash、published mask）、辞典queryの出力抑止flag、resource batching、provider順序、音声資源の集約。mainの`output()`はモジュールの `worker_dictionary_query_active()`／`note_output()` を参照し、query中のCOMMIT／FORWARDを従来どおり破棄してqueryをfail closedにする。
+- 維持した性質: prepare→select→body取得→original path復元→ensureの順序、metadata reorder前のidentity pin、disabled slotをlinkableにしないpublished mask、raw resourceのreadonly＋出力抑止transaction、batch call上限／decode上限／96KiB集約budget／4MiB音声上限、schema 1と2のbyte列、chargeされるdiagnostics文言。test fixture用に `rawdic_decode_reply`／`atok_electronic_title_read` のmacro差し替えがmain側のbridgeで従来どおり効くよう、decodeとtitle復旧はops経由にした。
+- 変更ファイル: `src/worker/main.c`（2828→1938行）、`src/worker/worker_dictionary.c`（新規）、`src/worker/worker_dictionary.h`（新規）、`tests/unit/test_readonly_fop.sh`（worker系15 linkへ新TU追加）、`tools/build_worker.sh`（新TU追加）。既存の未commit変更（Engine分離、CMake helper整理、viewer分離、`tests/unit/test_explain_viewer.cpp`、`tests/unit/test_installed_gtk2_package.py`、HANDOFF等）は保持。製品資産・IIIMF headerのrepoコピー、fresh storeの外部接続、commit／push／host設定変更は行っていない。
+- Docker検証（image `atok-x3-test:bookworm`、UID 1000、networkなし、cap-drop ALL、no-new-privileges、`/iiimf` RO、`tools/probe/passwd`→`/etc/passwd` RO、scratch `/tmp/opencode/atok-refactor-review-20261105-01`→`/evidence` RW、独立 `worker-source`）:
+  - `tools/build_worker.sh`: 成功。`atok-worker` は ELF 32-bit LSB i386、debug_info付き（`worker-dict-build.log`、`worker-dict-final.log`）。
+  - `tests/unit/test_readonly_fop.sh`: 全件EXIT 0。readonly FOP／guard failures／worker scope／native GUI scope／bitmask／edict／dicset／abbrev／detail worker／homonym group・identity／detail・prediction・explain dispatch／electronic empty host／audio chunks／electronic order／availabilityを含む（`worker-dict-readonly.log`）。
+  - `tests/unit/test_native_store.sh`: PASS（`worker-dict-native-store.log`）。
+  - `make test CC='gcc -fno-pie -no-pie'`: EXIT 0。kana baseline、dicset profile、native worker port／generation、adapter／wire、aux wire、no-settings guard、lifecycle／handoff diagnostics、electronic detail report、repository audit、installer main port、installed GTK2 package／launcherがOK（`worker-dict-make-test.log`）。
+  - 補助ASan/UBSan（C32）: `test_electronic_collection`、`test_readonly_worker_scope`、`test_native_gui_scope`、`test_electronic_availability` はPASS。`test_electronic_order`／`test_audio_chunks` はASanリンク時に未使用のops tableが保持されfixture側の未定義symbolでlinkできず未実施（通常C32実行はPASS）。既存testのtimeout／assert／skipは変更していない。
+- 親の固定viewer-source独立Docker全CTest: Debug **228/228 PASS**（305.64秒、`viewer-phase-debug-ctest.log`）、ASan/UBSan **228/228 PASS**（324.51秒、`viewer-phase-sanitize-ctest.log`）。今回のviewer phaseでは音声flakeも成功したが、DETAIL-002は未修正のままbacklogに残す。
+- 未確認: 実LE（atokx3core.so）を用いたbuild／CLI／実GUI入力、実ホームstore接続、worker全pathのASan/UBSan完走。実LE検証は親がfresh store隔離runnerの既存条件（network無効・製品mount RO・fresh store）で行う。コンテナ内C32試験成功を実GUI入力成功とは扱わない。
+
+
+### 2026-11-05 文書を現行仕様と開発履歴に分離（レビュー項6）
+
+- `README.md`を「概要／対応範囲／リポジトリ構成／導入・build／試験／参照先／ライセンス」の入口へ整理した。過去の時系列記録は内容を欠落させず`docs/history/readme-2026-11-05.md`へ全文保存し、移動に伴うリポジトリ内相対リンクだけを`docs/history/`から解決できる形へ調整した。旧`docs/architecture.md`（初期headless試作の説明）も`docs/history/architecture-headless-2026-11-05.md`へ全文保存した。
+- 新規`docs/current-spec.md`に、現行機能、互換性維持範囲（IPC framing v3、snapshot schema 1/2/3、viewer schema 1とscopeなし旧形式、worker辞典schema 1/2、予測・解説schema）、安全境界、確認済み／未確認を要約した。詳細protocol、設定実測、実機手順は既存専門文書を参照し、全文を重複させない。同音語グループ20件上限はconnector-local safetyであり製品仕様上限ではないと明記した。
+- `docs/architecture.md`を現行実装へ更新した。64bit Fcitx addon／nonblocking `AsyncClient`／32bit worker／host adapter／独立`worker_dictionary`／Qt viewerのparse→prepare→apply／純正GTK2 PropertyAux・DicUT role／KWin・LayerShell配置／明示クリック音声の構成と、Engine・worker・viewer・adapterの状態所有を記載した。詳細取得中と表示済みの状態を分ける既存不変条件、detail/explain scopeの独立、role/readonly/peer UID/schema検査を緩めない境界を明記した。
+- `docs/HANDOFF.md`は先頭に「現在の参照先／今回段階／確認済み／未確認」の短い案内だけを追加し、既存の時系列本文は全保持した。`docs/history/README.md`を履歴の入口とし、現行文書との役割を対応付けた。
+- 文書検査（Docker `atok-x3-test:bookworm`、source read-only、networkなし、UID 1000、`/tmp` tmpfs exec）:
+  - `test_handoff_diagnostics.py` 1/1 PASS（`unit-test_handoff_diagnostics.py.log`）。
+  - `test_detail_placement_contract.py` 3件中2 PASS・1 skip（Node fixtureはprobe-test imageで別実行、`unit-test_detail_placement_contract.py.log`）。
+  - `test_electronic_detail_report_commit.py` 3/3 PASS（`unit-test_electronic_detail_report_commit.py.log`）。
+  - リポジトリ内Markdownの相対リンク／見出しanchor検査は、既知の既存履歴1件だけをallow指定して69ファイル・139リンクで欠落0（`link-check.log`）。`docs/evidence/REPORT.md`の6564行目（`detail-window-desktop-test.md`）は今回の変更前からある壊れた相対リンクで、追記専用方針のため修正していない。新規追記分のリンクは実在ファイルを指す。
+  - `tools/audit_repository.py --working-tree`は既存5ファイル（`tests/probe/test_kwin_panel_observer.js`、`tools/docker/Dockerfile.kwin-isolated`、`tools/probe/CMakeLists.txt`、`tools/probe/kwin_panel_move_once.js`、`tools/probe/kwin_panel_observer.js`）のUnapprovedだけでEXIT 1（`audit-working-tree.log`）。今回の文書追加による新規Unapprovedはない。baseline成功判定には含めない。
+- parent worker固定ソースの確定結果: readonly FOP全件、native store、`make test`（非PIE）、help 22件が成功（`parent-worker-readonly.log`、`parent-worker-native-store.log`、`parent-worker-make-test.log`、`parent-worker-help.log`）。`make probe check-ipc check-probe`もEXIT 0（`parent-worker-real-cli.log`）で、選択23例、probe 24例、AUX 14例、反復20回、2 session、権限・保存の検査が成功した。唯一のSKIPはbaselineと同じ「unattested bind-store case: external connector-stores is absent/read-only」。network無効・製品RO・fresh storeの条件を維持し、実GUI成功とは扱わない。
+- production addon/viewerの最終固定build: `BUILD_TESTING=OFF`、Debug、`ATOK_BUILD_DETAIL_VIEWER=ON`、`ATOK_DETAIL_LAYER_SHELL=ON`、`ATOK_DETAIL_KWIN_PLACEMENT=ON`でconfigure／build成功（`final-layer-configure.log`、`final-layer-build.log`）。
+- Engine段階Debug 228/228、ASan/UBSan 227/228（既存DETAIL-002のみ）、viewer段階Debug／ASan各228/228、worker C32のreadonly FOP／native store／`make test`／build成功は既存の本節前段記録を維持する。新規回帰と既存flakeを区別し、ASanの既知audio navigation失敗を成功へ読み替えない。
+- 未確認・残件: 今回リファクタ後の実GUI（native Wayland／XWayland、KWin、実Fcitx5、実アプリ）、実ホームstore接続、worker全pathのASan/UBSan完走。worker補助ASanの`test_electronic_order`／`test_audio_chunks`はリンク未解決で未実施。DETAIL-002は未修正。製品コード・IPC schema・旧viewer scopeなし形式は今回変更していない。
+- 変更: `README.md`、`docs/current-spec.md`（新規）、`docs/architecture.md`、`docs/history/README.md`・`docs/history/readme-2026-11-05.md`・`docs/history/architecture-headless-2026-11-05.md`（新規）、`docs/HANDOFF.md`（先頭案内のみ追加）、本REPORT追記。製品資産のrepoコピー、commit、push、host導入・設定変更は行っていない。
+
+#### 追記（2026-11-05）親文書レビュー差戻し（文書のみ）
+
+- README／`current-spec.md`／`architecture.md`／HANDOFF先頭の関連記述を、現行実装と実GUI未確認の区別が明確になるよう修正した。歴史README・製品コード・IPC schema・旧viewer形式は変更していない。
+- 入力context: 通常入力を同時にactiveにできるのは1つで、context切替は旧frontendのFOCUS=0後に単一LE sessionへ再bindする直列handoff。Engine試験は2 contextのpass-throughとA→B→A handoffを確認済み。worker／IPCの最大16 sessionは通常・GUI・DicUT roleを含むsession枠であり、同時multi-context入力を意味しない。実GUIでのcontext切替は未確認。
+- 予測・校正: protocol schema 2は1..8候補集合（単一もcount=1）を表現し、Engine試験では2件の表示・個別クリックを確認済み。実LE・実GUIでの複数候補受入は未確認。独自キー割当は追加しない。
+- 配置: layer-shell等の表示backendが利用できる範囲では座標取得不能等で固定位置へ戻るが、layer-shell自体を利用できない環境で通常windowへ自動fallbackする保証はない。GNOME/Mutterの横配置は対象外。
+- 再確認: Markdown相対リンク／anchor 69ファイル・140リンク欠落0（既知の既存REPORT 6564行目1件だけallow）、`test_handoff_diagnostics.py` 1/1 PASS（`link-and-handoff-recheck.log`）、`git diff --check`成功。commit／pushなし。
+
+### 2026-11-06 installed probe 共通helper抽出（Tier 1/2）
+
+- `run_installed_gtk2.py` の `atomic_json`／`read_text`／`wait_for` を `tools/probe/installed_evidence.py` へ抽出し、GTK2 runnerとDicUT runnerの既存API名は同じ関数objectの再exportとして維持した。`controller_mounts`／`run_in_controller`／`desktop_env`／`parse_install_paths`／`docker_exec` とcontroller image定数は `tools/probe/installed_container.py` へ抽出した。runnerからの再exportを維持し、共通controllerの `subprocess.run` は標準subprocess moduleを通すためrunner側の既存monkeypatch契約を維持する。
+- isolation記録処理はrepository rootを引数に取る内部helperへ移し、既存runnerの `_record_container_isolation(container, summary)` wrapperは従来シグネチャで維持した。`run_dicut_xim_input.py` は同名helperとの同一契約を確認できなかったため変更していない。
+- `tools/docker/check-installer-tests.sh` に `test_installed_common*.py`、`test_installed_dicut*.py`、`test_installed_gui_lock.py` の実行を追加し、複数行形式へ整理した。
+- Docker `atok-x3-test:bookworm`、network無効・source RO・cap-drop ALL・UID 1000で `tools/docker/check-installer-tests.sh` を実行し成功。installer main port 3件、installed common 10件、installed GTK2 19件、installed DicUT 51件、GUI lock 6件、native GUI wiring 3件に加え、package install回帰がPASS（`/tmp/opencode/installed-common-refactor-20261106/installer-tests.log`）。
+- 同Docker条件で `tests/probe/check_installed_detail.py --help`、`tools/probe/run_installed_gtk2.py --help`、`tools/probe/run_installed_dicut.py --help` のimport/CLI smokeも成功（`/tmp/opencode/installed-common-refactor-20261106/import-smoke.log`）。
+- 未実施: 実LE受入、実GUI入力、実ホームstore接続。製品資産・ホスト設定には触れていない。commit／pushなし。
+
+#### 追記（2026-11-06）Tier 2 isolation helper移設の完了
+
+- `record_container_isolation(container, summary, repository_root)` の実装を `tools/probe/installed_container.py` へ移し、GTK2 runnerは共有関数をimportする。従来の `_record_container_isolation(container, summary)` はrunnerの `ROOT` を渡す薄い互換wrapperとし、中間 `_root` helperを削除した。既存のsummary fields・Docker inspect・network/product/home/display判定は維持した。`read_text` importを上部へ移動し、unused `time` importおよびGTK2 runnerの空controller見出し／余分な空行も整理した。
+- 親追加の `test_isolation_wrapper_passes_runner_repository_root` を含むDocker `check-installer-tests.sh` は全成功。installed common **11件**、GTK2 19件、DicUT 51件、GUI lock 6件、installer main port 3件、native GUI wiring 3件、およびpackage install回帰がPASS（`/tmp/opencode/installed-common-refactor-20261106-followup/installer-tests.log`）。
+- `check_installed_detail.py --help`、GTK2 runner `--help`、DicUT runner `--help` はDocker内import/CLI smoke成功（`/tmp/opencode/installed-common-refactor-20261106-followup/import-smoke.log`）。`git diff --check`、Python compile、shell syntax checkも成功。
+- working-tree auditはEXIT 1で、既存5件だけがUnapproved: `tests/probe/test_kwin_panel_observer.js`、`tools/docker/Dockerfile.kwin-isolated`、`tools/probe/CMakeLists.txt`、`tools/probe/kwin_panel_move_once.js`、`tools/probe/kwin_panel_observer.js`。今回の変更では解消していない（`/tmp/opencode/installed-common-refactor-20261106-followup/audit.log`）。
+- 実LE受入・実GUI入力は未実施。commit／pushなし。
+
+### 2026-11-06 stage CLI command shared helper extraction
+
+- Added `tools/probe/installed_stage.py` with `stage_runtime(..., *, repository_root)`. Both installed GTK2 and DicUT runners now call the shared helper for the unchanged controller stage CLI argv and stdout result. Runner ownership of external asset checks, scratch/workroot and mount setup, install root/home, evidence, PASS, and summary remains unchanged. Install/uninstall extraction and package/runtime implementation were not changed.
+- Added `test_installed_stage*.py` to `tools/docker/check-installer-tests.sh`. Docker regression completed successfully: installer main port 3, installed common 11, GTK2 19, DicUT 51, GUI lock 6, native GUI wiring 3, plus package install checks (log `/tmp/opencode/installed-stage-refactor-20261106/check-installer-tests.log`). The focused stage tests passed 5/5. Stage CLI and both installed runner `--help` smoke checks passed. `py_compile` and `git diff --check` passed.
+- Existing product-stage baseline was not repaired or rerun: the saved prior check failed with `Errno 28: No space left on device` while copying external product assets into the container stage (`/tmp/opencode/installed-stage-refactor-20261106/baseline-check-stage.log`). This is an environment capacity failure, not evidence of a successful product stage.
+- No real LE or GUI acceptance, host configuration change, product asset copy into the repository, or commit was performed. Commit remains with the parent.
+
+#### Follow-up: controller import review and stage baseline retry
+
+- Removed the redundant `installed_stage.run_in_controller` wrapper and its private alias. `installed_stage` now directly imports the established `installed_container.run_in_controller` entrypoint, retaining its full signature and hardened behavior. Parent regression `test_stage_uses_existing_hardened_controller_entrypoint` now passes; focused stage tests pass **6/6**.
+- Reran `tools/docker/check-installer-tests.sh` successfully, including installed common **11**, stage **6**, GTK2 **19**, DicUT **51**, GUI lock **6**, installer main port **3**, native GUI wiring **3**, and package install checks. The script still does not run `test_installed_install*.py`; install extraction remains the next stage. Verification log: `/tmp/opencode/installed-stage-refactor-20261106/check-installer-tests-followup.log`.
+- Correction to the preceding baseline note: a separate retry succeeded using a new private scratch directory mounted read-write while repository and external product assets remained read-only, network was disabled, rootfs read-only, UID 1000, capabilities dropped, and no-new-privileges enabled. All seven lines in `baseline-check-stage-retry2.log` report PASS/NOTE. Command and constraints are preserved in `baseline-check-stage-retry2.command.txt`. The earlier no-space failure remains a valid record of that earlier attempt, not an unresolved stage failure; the retry staged files only and did not start the real LE.
+- Commit remains with the parent; no real GUI or real-LE acceptance was performed.
+
+### 2026-11-06 install/uninstall CLI shared helper extraction
+
+- Added `install_runtime` and `uninstall_runtime` to `tools/probe/installed_stage.py`. They invoke the established `installed_container.run_in_controller` entrypoint with the existing install/uninstall CLI argv and return stdout unchanged. Both installed GTK2 and DicUT runners now delegate only those command invocations; their existing PASS checks, summary updates, logs, finalization ordering, fresh-store/root/home/mount/scratch ownership, and other acceptance behavior remain runner-owned. No package installer, Docker command/bootstrap/proxy, frames, or window matcher behavior was changed.
+- Added `test_installed_install*.py` to `tools/docker/check-installer-tests.sh`. Docker installer regression passed: installer main port 3, installed common 11, stage 6, install 5, GTK2 19, DicUT 51, GUI lock 6, native GUI wiring 3, and package install checks (`/tmp/opencode/installed-install-refactor-20261106/check-installer-tests.log`). A single-process discover run of all `test_installed*.py` passed **113 tests**, checking import/monkeypatch interactions (`installed-discover-and-help.log`). The three requested CLI `--help` smoke checks passed (`cli-help-smoke.log`). Python compile, shell syntax, and `git diff --check` passed.
+- Stage product baseline remains the already-passing scratch-mount retry recorded above; it was not repeated. No real-LE or real-GUI acceptance was performed. No commit/push or host configuration change was made; commit remains with the parent.
+
+### 2026-11-06 詳細viewer LayerShellSurface抽出（stage 1）
+
+- `src/detail/layer_shell_surface.h/.cpp` に `atok::detail::LayerShellSurface` を追加し、初期surface policy、配置専用anchor/margin更新、LayerShell capability検出、backend選択を移設した。配置更新はlayer/focus/exclusion-zone/scopeを変更せず、show/hide/raise/activateや再mapを行わない。viewerからLayerShellQt直接参照とWayland registry検査を除去し、配置計算・PlacementBus/Script・画面signalはviewerに残した。
+- 安全順序として、native Wayland window factoryは `zwlr_layer_shell_v1` 広告確認後にだけ呼ぶ。非対応時は `LayerUnavailable` のままで `winId()` を生成しない。LayerShell無効buildのbackend挙動も維持する。stage 2 controllerやplacement lease/revision等の抽出は含めていない。
+- Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・source ro・build scratch rw・UID 1000・container read-only rootfs・private `/tmp` のDebug buildで、LayerShell有効のproduction viewerと `test_detail_viewer_layer_shell`／`test_detail_placement_viewer` をbuild。offscreen CTestは両既存testと新 `detail_surface_contract` の **3/3 PASS**。LayerShell無効でもproduction viewerと `test_detail_viewer` がbuildしoffscreen **1/1 PASS**。ログはrepo外 `/tmp/opencode/placement-refactor-20261106/stage1-logs/{layer-debug.log,no-layer-debug.log}`。
+- KWin/Wayland実環境、compositor surfaceの生成・表示、実GUI入力は未試験。製品資産・実home・host display/busには接続していない。commitは親担当。
+
+### 2026-11-06 詳細viewer KWinPlacementController抽出（stage 2）
+
+- 配置policyを純粋な`decidePlacement`へ移し、`KWinPlacementController`がPlacementBus／Script、lease・accepted revision・first-show boundary、screen監視、配置判定、placement traceとdedupを所有する構成にした。Viewerは配置結果と準備状態のみを利用し、`FirstShowGate`の1000ms期限・表示寿命を維持する。`LayerShellSurface`は初期surface policyと変更時だけの配置適用／dedupを所有し、nullまたはLayerShell未取得のwindowを適用済みと扱わない。
+- Controllerのtrace回帰ではboundaryによって無効化された既存leaseのgeometry／window idが`no-lease`診断へ漏れず、重複抑止と明示的なsample resetが機能することを確認。resetがboundaryを解除しないこと、active lease保持中の破棄・停止後のcallback／境界解放もprivate-bus testで確認した。`QCoreApplication`環境でGUI screen APIへ不正castしない。
+- `find_program(dbus-run-session)`をprivate-bus test登録前へ移動。fresh ASan/UBSan configure後の`ctest -N -R detail_placement_controller`でtest登録を確認した（1件）。親追加のmanaged contract、viewer surface-only、null-window、trace captureを含むstage 2テストは変更せず通過。
+- Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・repo `/src` read-only・build dirを`/build`へ直接mount・UID 1000（helper祖先の安全検査を満たす親ディレクトリ）で確認。KWin+LayerShell Debug構成の関連11件 **11/11 PASS**、別scratchのASan+UBSan構成は **9/9 PASS**。LayerShell ON／KWin OFFではproduction viewer buildと関連 **4/4 PASS**、LayerShell OFF／KWin OFFではproduction viewer buildとviewer／first-show／surface contract **3/3 PASS**。再実行用コマンドとログはrepo外`/tmp/opencode/placement-refactor-20261106/stage2-logs/`に保存し、過去証跡は上書きしていない。
+- 先行した全CTest試行でhelper起動を含む多数の失敗が出た。既存safeExecutableの所有者／祖先mode検査は変更していない。親共有の診断ではworkspace親をscratchとしてmountした環境不一致が原因で、safeExecutableに適合するmountでは代表worker回帰がPASSした。改修前baselineの正しいmountによる全suite再試験は別coderが確認中のため、現時点で結果は未確定。今回のstage 2判定は上記配置・first-show・feature matrixに限定する。
+- 親確認のDocker `check-installer-tests.sh`も全成功し、Python runner変更の回帰なし（専用ログは保存されていないためpath記載なし）。実LE／実GUI受入は未実施。commitは親担当。
+
+#### stage 2 全Debug回帰比較（safe mount）
+
+- stage1-buildの既存`Testing/Temporary`証跡を実行前に`/tmp/opencode/placement-refactor-20261106/stage2-logs/preexisting-stage1-testing-temporary/`へコピーして保持した。host上のstage1-buildはmode 777だったため、stage1-build内容をmode 755の独立scratch builddirへ複製し、Docker内ではrepoを`/src:ro`、そのbuilddirを直接`/build:rw`、UID 1000、network無効、read-only rootfs、capabilities drop、no-new-privileges、fresh HOME/XDG/tmpfsで実行。`/build`のmode/ownerを確認後、全test targetsをbuildしてCTestをserial実行した。
+- 改修後の全Debugは **240件中235 PASS／5 FAIL**。失敗は旧baselineと同じ`fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_help_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。旧228件との共通test名は228件、削除0件、新規12件、既存PASSからFAILへの回帰0件、旧FAILの解消0件で、共通testの失敗集合は一致した。残る5件は既存環境／fixture条件の未解消として記録し、製品必須の失敗とは断定しない。fixtureコードや安全検査は変更していない。
+- 旧baseline結果 **223/228 PASS** は親提供の`/tmp/opencode/placement-refactor-20261106/logs/safe-mount-20261106-01/full-228.log`を比較元とした。改修後build・CTestログ、実行コマンド、共通test比較は`/tmp/opencode/placement-refactor-20261106/stage2-logs/full-debug-stage2-bind-{build,ctest}.log`、`full-debug-stage2-bind-safe.command.txt`、`full-debug-stage2-comparison.txt`に保存した。元Testing証跡・過去ログは上書きしていない。
+
+### 2026-11-06 配置レビュー軽微2点の追修正
+
+- 親追加のsource契約RED 2件（`test_first_show_does_not_recompute_placement_readiness`、`test_geometry_notifications_do_not_reconnect_screen_signals`）を含む6件が修正後に **6/6 PASS**（`/tmp/opencode/placement-review-followup-20261106/logs/contract-green.log`）。親作成テストは変更していない。RED時点の **2 FAIL** は親ログ`/tmp/opencode/placement-review-followup-20261106/contract-red.log`に保存済み。
+- `Viewer::refreshAndReleaseFirstShow`は`updateAdjacentPlacement()`を一度だけ呼び、その戻り値を初回表示のreadinessとして共有する。`updateAdjacentPlacement()`は非Layer／再入中／windowなしで`false`、適用後は`result.placed && surface_.adjacentApplied()`を返す。`result`は`decision()`でfirst-show boundaryとaccepted revisionの鮮度filter済みであり、`applyPlacement()`のchanged戻り値はreadinessに使わない。surface更新が同値で`changed=false`でも、既に`adjacentApplied`ならreadyは維持される。再計算用の`placementController_->placementReady()`呼び出しとControllerの`placementReady()`宣言／定義は削除した。
+- `KWinPlacementController::attachScreenSignals`は`screenAdded`／`screenRemoved`だけで再接続する。`geometryChanged`／`availableGeometryChanged`は再接続せず、両方とも`changed_`通知を維持する。
+- Docker `atok-x3-fcitx5:detail-layer-qt6`、repo `/src:ro`、既存builddir直接mount、UID 1000、network無効、read-only rootfs、capabilities drop、no-new-privileges、fresh HOME/XDG、private `/tmp`で確認した。KWin+LayerShell Debug **11/11 PASS**（`kwin-layer-focused.log`）、ASan+UBSan **9/9 PASS**（`asan-ubsan-focused.log`）、LayerShell ON／KWin OFF **4/4 PASS**（`layer-no-kwin.log`）、LayerShell OFF／KWin OFF **3/3 PASS**（`no-layer-no-kwin.log`）、production build成功（`production-build.log`）。全ログ・実行commandはrepo外`/tmp/opencode/placement-review-followup-20261106/logs/`へ保存した。
+- 実行前に再利用builddirの`Testing/Temporary`を`/tmp/opencode/placement-review-followup-20261106/protected-testing/`へコピーして保護した。sourceの実装確認は`source-behavior-check.log`、親stageとworktreeの差分確認は`staged-vs-worktree.log`。親stage済み4ファイル（実装3＋契約test）に追加差分はなく、worktreeのsrc／test差分なし。既存の`D AGENTS.md`、`docs/HANDOFF.md`、`docs/evidence/REPORT.md`既存追記には干渉していない。全CTest、実LE、実GUIは今回の対象外で未実施。commitは親担当。
+
+### 2026-11-06 6175a1e 実機フル再導入（公式 uninstall → new-stage install）
+
+- ユーザーが手動でFcitxを終了した後、親が `ps -C fcitx5,atok-worker,atok-detail-viewer,propertyaux-launcher,iiimd` で0 processを確認した。エージェントによるプロセス停止・再起動は行っていない。
+- immutable source（6175a1e）の公式installerで `sudo ... --uninstall --root / --apply` を実行し `PASS uninstalled 731 files; per-user data/Fcitx profiles retained`。次に `new-stage` の install dry-run、`sudo ... --stage /tmp/opencode/deploy-6175a1e-20261106/new-stage --root / --apply` で `PASS installed 731 files under /`、最後に `--uninstall` dry-runで `verified 731 unchanged installed files` を確認した（`/tmp/opencode/deploy-6175a1e-20261106/host-{uninstall,install-dry-run,install,post-install-integrity}.log`）。
+- 導入後のviewer/addon/workerのsha256はbundleと一致した: viewer `de81e3f87a7222f5ba166dcb13d3878ecacf5335ba2e47bab5f1593c8068a886`、addon `fb0c0acebcce557226639a1858ea3450775e70cb7d78ef08552ffb00cb0e4f64`、worker `0a0e8fe8a9ad202048585efcba1c916a22a2bf4f345bf7d3ef56b6852f1e70f5`。
+- 旧731 filesはrollback stageの全sha256一致とDocker内dry-run検証の後、root backup `/var/backups/atokx3-fcitx/20261106-6175a1e-full/{rollback-stage,manifest-before.json,rollback-payload.sha256}` にコピー済み。custom viewer-only deployは全未実行。
+- ホスト依存、IME選択、autostart、環境変数の変更はない。profile内容SHAは前後で一致したが、Fcitx停止を挟んだためmtime差の原因は断定せず、metadata全体が不変とは扱わない。le-storeディレクトリのdev/inode/size/mtime/mode/uid/gidは一致し、store内容には接続していない。
+- Fcitx起動とGUI入力確認はユーザー手動で行う。親から起動してよい旨を連絡済みで、実GUI成功は未判定。custom viewer-only用の未使用script 4点（repo外）は今回不要のため削除した。

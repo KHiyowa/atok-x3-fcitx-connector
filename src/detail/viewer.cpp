@@ -1,7 +1,9 @@
 #include "detail_model.h"
+#include "detail_message.h"
 #include "../ipc/detail_limits.h"
 #include "audio_player.h"
 #include "first_show_gate.h"
+#include "layer_shell_surface.h"
 #include "../fcitx5/trace_flags.h"
 
 #include <QApplication>
@@ -56,18 +58,16 @@
 #include <unistd.h>
 #include <vector>
 
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-#include <LayerShellQt/Window>
-#include <qguiapplication_platform.h>
-#include <cstring>
-#include <wayland-client.h>
-#endif
-
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-#include "placement_bus.h"
-#include "placement_script.h"
+#include "kwin_placement_controller.h"
 #include <memory>
 #endif
+
+using atok::detail::boundedString;
+using atok::detail::integerField;
+using atok::detail::maxJsonInteger;
+using atok::detail::parseResources;
+using atok::detail::strictBase64;
 
 class SafeDocument final : public QTextDocument {
 public:
@@ -223,74 +223,6 @@ private:
 
 struct DecodedImage { QImage image; bool copyRestricted=false; };
 namespace {
-constexpr double maxJsonInteger=9007199254740991.0; // 2^53-1: exact IEEE-754 JSON integer range.
-bool integerField(const QJsonObject &object,const char *name,double maximum,double &out) {
-    const auto value=object.value(QLatin1String(name));
-    if (!value.isDouble()) return false;
-    out=value.toDouble();
-    return std::isfinite(out) && out>=0 && out<=maximum && std::floor(out)==out;
-}
-bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits,QString &out);
-bool strictBase64(const QString &input,std::vector<unsigned char> &out) {
-    const auto bytes=input.toLatin1();
-    if(bytes.size()%4 || bytes.size()>262144) return false;
-    auto value=[](char c)->int {
-        if(c>='A'&&c<='Z') return c-'A';
-        if(c>='a'&&c<='z') return c-'a'+26;
-        if(c>='0'&&c<='9') return c-'0'+52;
-        if(c=='+') return 62;
-        if(c=='/') return 63;
-        return -1;
-    };
-    out.clear(); out.reserve(static_cast<std::size_t>(bytes.size()/4)*3);
-    for(qsizetype i=0;i<bytes.size();i+=4) {
-        const bool last=i+4==bytes.size();
-        int a=value(bytes[i]),b=value(bytes[i+1]);
-        int c=bytes[i+2]=='='?-2:value(bytes[i+2]);
-        int d=bytes[i+3]=='='?-2:value(bytes[i+3]);
-        if(a<0||b<0||c==-1||d==-1||(!last&&(c==-2||d==-2))||(c==-2&&d!=-2)) return false;
-        if(c==-2 && (b&15)) return false;
-        if(d==-2 && c>=0 && (c&3)) return false;
-        out.push_back(static_cast<unsigned char>((a<<2)|(b>>4)));
-        if(c>=0) out.push_back(static_cast<unsigned char>((b<<4)|(c>>2)));
-        if(d>=0) out.push_back(static_cast<unsigned char>((c<<6)|d));
-    }
-    return true;
-}
-bool parseResources(const QJsonValue &value,std::vector<atok::detail::MarkupResource> &out) {
-    if(value.isUndefined()) { out.clear(); return true; }
-    if(!value.isArray()) return false;
-    const auto array=value.toArray();
-    if(array.size()>65536) return false;
-    out.clear(); out.reserve(static_cast<std::size_t>(array.size()));
-    std::size_t aggregate=0;
-    for(const auto &v:array) {
-        if(!v.isObject()) return false;
-        const auto o=v.toObject(); double type=0,key=0,format=0;
-        if(!integerField(o,"type",std::numeric_limits<std::uint32_t>::max(),type)||
-           !integerField(o,"key",std::numeric_limits<std::uint32_t>::max(),key)||
-           !integerField(o,"format",std::numeric_limits<std::uint32_t>::max(),format)) return false;
-        QString text,data;
-        if(!boundedString(o.value("text"),4096,4096,text)||!boundedString(o.value("data"),262144,262144,data)) return false;
-        atok::detail::MarkupResource r{static_cast<std::uint32_t>(type),static_cast<std::uint32_t>(key),
-            static_cast<std::uint32_t>(format),text.toUtf8().toStdString(),{}};
-        if(r.type==1 && (r.key>255 || r.format!=0 || !data.isEmpty())) return false;
-        if(r.type==2 && (r.key<1 || r.key>3 || r.format!=0 || !data.isEmpty())) return false;
-        if(r.type==4 && (r.key!=0 || r.format!=0 || !data.isEmpty())) return false;
-        if(r.type==3) {
-            if(!text.isEmpty()) return false;
-            if(r.format==0) { if(!data.isEmpty()) return false; }
-            else if(!strictBase64(data,r.data)) return false;
-        } else if(r.type!=1 && r.type!=2 && r.type!=4) {
-            if(!strictBase64(data,r.data)) return false;
-        }
-        aggregate+=r.data.size();
-        if(aggregate>262144) return false;
-        out.push_back(std::move(r));
-    }
-    return true;
-}
-
 class CompactTabBar final : public QTabBar {
 public:
     using QTabBar::QTabBar;
@@ -332,11 +264,6 @@ private:
     }
     QStringList fullTitles_;
 };
-bool boundedString(const QJsonValue &v,std::size_t maxBytes,std::size_t maxUnits,QString &out) {
-    if (!v.isString()) return false;
-    out=v.toString();
-    return static_cast<std::size_t>(out.toUtf8().size())<=maxBytes && static_cast<std::size_t>(out.size())<=maxUnits;
-}
 std::string plainHtml(const QString &text) {
     return "<div style=\"white-space: pre-wrap\">"+text.toHtmlEscaped().toUtf8().toStdString()+"</div>";
 }
@@ -422,87 +349,7 @@ void replaceBrokenImageTags(QString &html,const QVector<DecodedImage> &images,st
     }
 }
 
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-// Experimental native-Wayland policy. KeyboardInteractivityNone makes the
-// compositor treat this surface as non-focusable; activateOnShow=false keeps
-// the layer surface from requesting activation even on compositors that would
-// otherwise activate a newly mapped surface. LayerTop and no exclusive zone
-// keep the window above normal content without reserving desktop space.
-// Anchors/margins are only a first placement (top-right, 12 px from each
-// anchored edge); they are not tied to the candidate window's geometry.
-void applyDetailLayerShellSettings(LayerShellQt::Window *window)
-{
-    window->setLayer(LayerShellQt::Window::LayerTop);
-    window->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    window->setActivateOnShow(false);
-    window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-        | LayerShellQt::Window::AnchorRight);
-    window->setMargins(QMargins(0,12,12,0));
-    window->setExclusiveZone(0);
-    window->setScope(QStringLiteral("atok-detail-viewer"));
-}
 
-#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-// Change only the anchored edge and margins. Layer, keyboard interactivity and
-// focus policy stay untouched so a placement update cannot remap or activate
-// an existing layer surface.
-void applyDetailLayerPlacementSettings(LayerShellQt::Window *window,bool placed,const QPointF &local)
-{
-    if (!window) return;
-    if (!placed) {
-        window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-            | LayerShellQt::Window::AnchorRight);
-        window->setMargins(QMargins(0,12,12,0));
-        return;
-    }
-    window->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
-        | LayerShellQt::Window::AnchorLeft);
-    window->setMargins(QMargins(static_cast<int>(std::lround(local.x())),
-                                static_cast<int>(std::lround(local.y())),0,0));
-}
-
-// Convert a logical desktop position into margins for a top/left anchored
-// layer surface on the same output. DPR is deliberately not involved.
-std::optional<QPointF> detailLocalPlacement(const QRectF &candidate,const QRectF &bounds,
-                                            const QSizeF &viewerSize,const QPointF &screenOrigin)
-{
-    const auto desktop=atok::detail::adjacentPlacement(candidate,bounds,viewerSize);
-    if (!desktop) return std::nullopt;
-    return QPointF(desktop->x()-screenOrigin.x(),desktop->y()-screenOrigin.y());
-}
-#endif
-
-struct LayerShellGlobalProbe {
-    bool layerShell=false;
-};
-
-void registryGlobal(void *data,wl_registry *,std::uint32_t,const char *interface,std::uint32_t)
-{
-    if (std::strcmp(interface,"zwlr_layer_shell_v1")==0)
-        static_cast<LayerShellGlobalProbe *>(data)->layerShell=true;
-}
-
-const wl_registry_listener registryListener={registryGlobal,nullptr};
-
-// Check the compositor's advertised globals through Qt's public native
-// interface. The probe uses a separate registry on Qt's existing connection and
-// does not use private Qt headers. If the global is absent we do not create a
-// normal xdg-toplevel as a silent fallback (that could take keyboard focus in
-// exactly the case this experimental path is meant to avoid).
-bool layerShellProtocolAdvertised()
-{
-    auto *application=qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    if (!application || !application->display()) return false;
-    auto *display=application->display();
-    auto *registry=wl_display_get_registry(display);
-    if (!registry) return false;
-    LayerShellGlobalProbe probe;
-    wl_registry_add_listener(registry,&registryListener,&probe);
-    const bool ok=wl_display_roundtrip(display)>=0;
-    wl_registry_destroy(registry);
-    return ok && probe.layerShell;
-}
-#endif
 }
 
 class Viewer final : public QWidget {
@@ -515,8 +362,8 @@ public:
     }
     void testNotifyFirstShowPlacement() { refreshAndReleaseFirstShow(); }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-    void testStartPlacementReceiver() { startPlacementReceiver(); }
-    bool testPlacementReceiverStarted() const { return placementBus_ && placementBus_->started(); }
+    void testStartPlacementReceiver() { testNoPlacementScript_=true; startPlacementReceiver(); }
+    bool testPlacementReceiverStarted() const { return placementController_ && placementController_->started(); }
 #endif
 #endif
     // The external opener handles validated user-clicked http/https anchors.
@@ -582,15 +429,6 @@ public:
         firstShowTimer_->setTimerType(Qt::PreciseTimer);
         connect(firstShowTimer_,&QTimer::timeout,this,[this]{ refreshAndReleaseFirstShow(); });
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenAdded,this,[this](QScreen *){
-            attachScreenSignals();
-            updateAdjacentPlacement();
-        }));
-        screenWatchConnections_.append(connect(qApp,&QGuiApplication::screenRemoved,this,[this](QScreen *){
-            attachScreenSignals();
-            updateAdjacentPlacement();
-        }));
-        attachScreenSignals();
         updateAdjacentPlacement();
 #endif
         hide();
@@ -609,375 +447,348 @@ public:
     }
 
     bool message(const QJsonObject &o) {
-        auto reject=[this]() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; hide(); return false; };
-        const auto actionValue=o.value("action");
-        if (!actionValue.isString()) return reject();
-        const auto action=actionValue.toString();
-        const auto version=o.value("version");
-        if (!version.isDouble() || version.toDouble()!=1.0) return reject();
-        const auto identityValue=o.value("identity");
-        if (!identityValue.isObject()) return reject();
-        const auto identity=identityValue.toObject();
-        double session=0,context=0,generation=0,ordinal=0;
-        if (!integerField(identity,"session",std::numeric_limits<std::uint32_t>::max(),session) ||
-            !integerField(identity,"contextGeneration",maxJsonInteger,context) ||
-            !integerField(identity,"compositionGeneration",maxJsonInteger,generation) ||
-            !integerField(identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return reject();
-        QString targetKind=QStringLiteral("candidate");
-        if(identity.contains("targetKind") && (!identity.value("targetKind").isString() ||
-            ((targetKind=identity.value("targetKind").toString())!="candidate" && targetKind!="span" && targetKind!="explain"))) return reject();
-        QString identityDictionary;
-        if (!boundedString(identity.value("dictionaryId"),256,256,identityDictionary)) return reject();
-        if (action=="hide") {
-            if (ordinal!=0) return reject();
-            if (o.contains("scope")) {
-                if (!o.value("scope").isString()) return reject();
-                const auto scope=o.value("scope").toString();
-                if (scope!="detail" && scope!="explain") return reject();
-                if((scope=="explain" && (identityDictionary!=QStringLiteral("explain") ||
-                                          targetKind!=QStringLiteral("explain"))) ||
-                   (scope=="detail" && (identityDictionary==QStringLiteral("explain") ||
-                                         targetKind==QStringLiteral("explain")))) return true;
-                if (context<contextGeneration_ ||
-                    ((session!=contextSession_ || context!=contextGeneration_) &&
-                     !(contextGeneration_<0 && session==displaySession_ && context==displayContext_))) return true;
-                if(contextGeneration_<0) { contextSession_=session; contextGeneration_=context; }
-                double &last=scope=="explain" ? explainGeneration_ : detailGeneration_;
-                double &dead=scope=="explain" ? explainTombstone_ : detailTombstone_;
-                // A hide belongs to its own producer's generation stream.
-                // In particular, do not let an older hide erase a newer
-                // snapshot (or compare an explanation to the detail stream).
-                if(generation<last) return true;
-                last=std::max(last,generation); dead=std::max(dead,generation);
-                if(scope=="detail") {
-                    audioPlayer_.stop();
-                    audioChunks_.clear(); audioReservedBytes_=0;
-                    pendingNavigation_=false;
-                    disarmNavigationTimeout();
-                    cancelNavigationAudio();
-                    // A detail snapshot may contain several tabs (for example
-                    // homonym plus electronic dictionaries). Remove the whole
-                    // scope, not just its identity tab, while leaving explain
-                    // tabs and their selected content intact.
-                    const auto ids=detailTabs_.ids;
-                    detailTabs_={};
-                    for(auto it=ids.crbegin();it!=ids.crend();++it) clearScopedTab(*it);
-                    return true;
-                }
-                // Remove only the explanation group's tabs. The detail group
-                // may have advanced independently since this explanation.
-                const auto explanation=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
-                if (explanation==ids_.end()) return true;
-                const auto index=static_cast<std::size_t>(explanation-ids_.begin());
-                if (index>=contents_.size() || index>=static_cast<std::size_t>(fullTitles_.size()) || index>=tabRevisions_.size() ||
-                    index>=sounds_.size() || index>=links_.size() || index>=images_.size() || index>=copyRegions_.size()) return true;
-                ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
-                explainTabs_={};
-                contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(index));
-                fullTitles_.removeAt(static_cast<qsizetype>(index));
-                tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
-                sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(index));
-                links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(index));
-                images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(index));
-                copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(index));
-                tabs_->removeTab(static_cast<int>(index));
-                tabs_->setVisible(ids_.size()>1);
-                if (ids_.empty()) { hide(); return true; }
-                const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
-                tabs_->setCurrentIndex(selected);
-                kind_->setText(fullTitles_[selected]);
-                setWindowTitle(fullTitles_[selected]);
-                setTabContent(static_cast<std::size_t>(selected));
-                return true;
+        atok::detail::DetailMessage parsed;
+        if(!atok::detail::parseDetailMessage(o,parsed)) return rejectMessage();
+        bool accepted=false;
+        switch(parsed.action) {
+        case atok::detail::MessageAction::Hide:
+            accepted=applyHide(parsed);
+            break;
+        case atok::detail::MessageAction::StopAudio:
+            accepted=applyStopAudio(parsed);
+            break;
+        case atok::detail::MessageAction::AudioChunk:
+            accepted=applyAudioChunk(o,parsed);
+            break;
+        case atok::detail::MessageAction::Next:
+            accepted=applyNext(parsed);
+            break;
+        case atok::detail::MessageAction::Select:
+            accepted=applySelect(parsed);
+            break;
+        case atok::detail::MessageAction::Navigation:
+            accepted=navigationResult(o);
+            break;
+        case atok::detail::MessageAction::Display: {
+            PreparedDisplay prepared;
+            if(!prepareDisplay(parsed,prepared)) return rejectMessage();
+            accepted=applyDisplay(parsed,std::move(prepared));
+            break;
+        }
+        }
+        return accepted ? true : rejectMessage();
+    }
+private:
+    // A rejected frame has no partial effect: stop the producer's audio and
+    // close the window before reporting failure.
+    bool rejectMessage() {
+        audioPlayer_.stop();
+        audioChunks_.clear();
+        audioReservedBytes_=0;
+        hide();
+        return false;
+    }
+    bool applyHide(const atok::detail::DetailMessage &message) {
+        const auto &identity=message.identity;
+        if(message.scoped) {
+            if((message.scope=="explain" && (identity.dictionaryId!=QStringLiteral("explain") ||
+                                              identity.targetKind!=QStringLiteral("explain"))) ||
+               (message.scope=="detail" && (identity.dictionaryId==QStringLiteral("explain") ||
+                                             identity.targetKind==QStringLiteral("explain")))) return true;
+            if (identity.contextGeneration<contextGeneration_ ||
+                ((identity.session!=contextSession_ || identity.contextGeneration!=contextGeneration_) &&
+                 !(contextGeneration_<0 && identity.session==displaySession_ &&
+                   identity.contextGeneration==displayContext_))) return true;
+            if(contextGeneration_<0) {
+                contextSession_=identity.session;
+                contextGeneration_=identity.contextGeneration;
             }
-            if (generation>=generation_) {
-                generation_=std::max(generation_,generation);
-                // A close boundary invalidates any outstanding traversal so a
-                // late navigation response cannot resurrect the window.
+            double &last=message.scope=="explain" ? explainGeneration_ : detailGeneration_;
+            double &dead=message.scope=="explain" ? explainTombstone_ : detailTombstone_;
+            // A hide belongs to its own producer's generation stream.
+            // In particular, do not let an older hide erase a newer
+            // snapshot (or compare an explanation to the detail stream).
+            if(identity.compositionGeneration<last) return true;
+            last=std::max(last,identity.compositionGeneration);
+            dead=std::max(dead,identity.compositionGeneration);
+            if(message.scope=="detail") {
+                audioPlayer_.stop();
+                audioChunks_.clear(); audioReservedBytes_=0;
                 pendingNavigation_=false;
                 disarmNavigationTimeout();
-                clearMiss();
-                audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0;
-                traceIdentity("hide","action",session,context,generation,ordinal,isVisible()?1:0,0);
-                hide();
-            }
-            return true;
-        }
-        if(action=="stop-audio") {
-            if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
-               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_) {
-                audioPlayer_.stop();
-                for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
-                    if(it->first.s==session && it->first.c==context && it->first.g==generation &&
-                       it->first.o==ordinal && it->first.target==targetKind &&
-                       it->first.identityDictionary==identityDictionary) {
-                        audioReservedBytes_-=it->second.total;
-                        it=audioChunks_.erase(it);
-                    } else ++it;
-                }
-            }
-            return true;
-        }
-        if(action=="audio-chunk") {
-            QString outer;
-            if(!boundedString(o.value("dictionaryId"),256,256,outer) ||
-               !QRegularExpression(QStringLiteral("^electronic:(0|[1-9][0-9]*)$")).match(outer).hasMatch()) return reject();
-            if(!acceptAudioChunk(o,identity,session,context,generation,ordinal,targetKind,identityDictionary,outer)) return reject();
-            return true;
-        }
-        if(action=="next") {
-            if(targetKind==QStringLiteral("explain")) return true;
-            if(session==displaySession_ && context==displayContext_ && generation==displayGeneration_ &&
-               ordinal==displayOrdinal_ && identityDictionary==displayDictionary_ && targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0) {
-                const bool scopedGroups=!detailTabs_.ids.empty() || !explainTabs_.ids.empty();
-                if(scopedGroups) {
-                    // PAGE belongs to the detail producer; never wrap into the
-                    // independent explanation tab.
-                    if(detailTabs_.ids.empty()) return true;
-                    const int count=static_cast<int>(detailTabs_.ids.size());
-                    const int current=tabs_->currentIndex();
-                    tabs_->setCurrentIndex(current>=0 && current<count ? (current+1)%count : 0);
-                } else {
-                    tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
-                }
-            }
-            return true;
-        }
-        if(action=="select") {
-            if(!o.value("scope").isString()) return reject();
-            const auto scope=o.value("scope").toString();
-            if(scope!="detail" && scope!="explain") return reject();
-            int family=0;
-            if(o.contains("family")) {
-                const auto value=o.value("family");
-                if(!value.isDouble() || (value.toDouble()!=1.0 && value.toDouble()!=2.0)) return reject();
-                family=static_cast<int>(value.toDouble());
-            }
-            QString targetDictionaryId;
-            if(o.contains("targetDictionaryId") &&
-               !boundedString(o.value("targetDictionaryId"),256,256,targetDictionaryId)) return reject();
-            if(scope=="explain") {
-                if(family || !targetDictionaryId.isEmpty()) return reject();
-                if(identityDictionary!=QStringLiteral("explain") || targetKind!=QStringLiteral("explain") || ordinal!=0) return reject();
-                if(explainTabs_.ids.empty()) return true;
-                if(contextGeneration_<0 || context<contextGeneration_ || session!=contextSession_ ||
-                   context!=contextGeneration_ || generation!=explainGeneration_ || generation<=explainTombstone_) return true;
-                const auto found=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
-                if(found==ids_.end()) return true;
-                selectTabWithoutTraversalCancel(static_cast<int>(found-ids_.begin()));
+                cancelNavigationAudio();
+                // A detail snapshot may contain several tabs (for example
+                // homonym plus electronic dictionaries). Remove the whole
+                // scope, not just its identity tab, while leaving explain
+                // tabs and their selected content intact.
+                const auto ids=detailTabs_.ids;
+                detailTabs_={};
+                for(auto it=ids.crbegin();it!=ids.crend();++it) clearScopedTab(*it);
                 return true;
             }
-            if(identityDictionary==QStringLiteral("explain") || targetKind==QStringLiteral("explain")) return reject();
-            if(detailTabs_.ids.empty()) return true;
-            // A select belongs to exactly the detail snapshot that is still
-            // displayed. A stale generation/ordinal/identity is a safe no-op.
-            if(contextGeneration_<0 || context<contextGeneration_ || session!=displaySession_ ||
-               context!=displayContext_ || generation!=displayGeneration_ || ordinal!=displayOrdinal_ ||
-               generation<=detailTombstone_ || identityDictionary!=displayDictionary_ ||
-               targetKind!=displayTargetKind_) return true;
-            const auto index=detailSelectIndex(family,targetDictionaryId);
-            if(index<0) return true;
-            selectTabWithoutTraversalCancel(index);
+            // Remove only the explanation group's tabs. The detail group
+            // may have advanced independently since this explanation.
+            const auto explanation=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
+            if (explanation==ids_.end()) return true;
+            const auto index=static_cast<std::size_t>(explanation-ids_.begin());
+            if (index>=contents_.size() || index>=static_cast<std::size_t>(fullTitles_.size()) || index>=tabRevisions_.size() ||
+                index>=sounds_.size() || index>=links_.size() || index>=images_.size() || index>=copyRegions_.size()) return true;
+            ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
+            explainTabs_={};
+            contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(index));
+            fullTitles_.removeAt(static_cast<qsizetype>(index));
+            tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
+            sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(index));
+            links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(index));
+            images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(index));
+            copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(index));
+            tabs_->removeTab(static_cast<int>(index));
+            tabs_->setVisible(ids_.size()>1);
+            if (ids_.empty()) { hide(); return true; }
+            const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
+            tabs_->setCurrentIndex(selected);
+            kind_->setText(fullTitles_[selected]);
+            setWindowTitle(fullTitles_[selected]);
+            setTabContent(static_cast<std::size_t>(selected));
             return true;
         }
-        if(action=="navigation") return navigationResult(o);
-        if (action!="display") return reject();
-        const bool currentSpan=targetKind==QStringLiteral("span");
-        const bool explainPane=targetKind==QStringLiteral("explain");
-        const bool scoped=o.contains("scope");
-        QString scope;
-        bool staleContext=false;
-        if(scoped) {
-            if(!o.value("scope").isString()) return reject();
-            scope=o.value("scope").toString();
-            if((scope!="detail" && scope!="explain") || (scope=="explain")!=explainPane) return reject();
-            staleContext=context<contextGeneration_;
+        if (identity.compositionGeneration>=generation_) {
+            generation_=std::max(generation_,identity.compositionGeneration);
+            // A close boundary invalidates any outstanding traversal so a
+            // late navigation response cannot resurrect the window.
+            pendingNavigation_=false;
+            disarmNavigationTimeout();
+            clearMiss();
+            audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0;
+            traceIdentity("hide","action",identity.session,identity.contextGeneration,
+                          identity.compositionGeneration,identity.ordinal,isVisible()?1:0,0);
+            hide();
         }
-        if(session==0 || (!currentSpan && !explainPane && ordinal==0) ||
-           ((currentSpan || explainPane) && ordinal!=0) || identityDictionary.isEmpty()) return reject();
-        const auto tokenValue=o.value("token");
-        if (!tokenValue.isString() || tokenValue.toString().isEmpty()) return reject();
-        const auto displayToken=tokenValue.toString();
-        const auto formatValue=o.value("format");
-        if (!formatValue.isString()) return reject();
-        const auto format=formatValue.toString();
-        if (format!="plain" && format!="atok" && format!="explain") return reject();
-        // Explanations may now be one tab in the regular dictionary viewer.
-        // The legacy explain target remains accepted while callers migrate.
-        if (explainPane && (ordinal!=0 || identityDictionary!=QStringLiteral("explain") || format!="explain")) return reject();
-        if (!explainPane && format=="explain") return reject();
-        QString kind,heading;
-        if (!boundedString(o.value("kind"),1024,256,kind) || !boundedString(o.value("heading"),4096,1024,heading)) return reject();
-        const auto arrayValue=o.value("dictionaries");
-        if (!arrayValue.isArray()) return reject();
-        const auto dictionaries=arrayValue.toArray();
-        if (dictionaries.isEmpty() || dictionaries.size()>11) return reject();
+        return true;
+    }
+    bool applyStopAudio(const atok::detail::DetailMessage &message) {
+        const auto &identity=message.identity;
+        if(identity.session==displaySession_ && identity.contextGeneration==displayContext_ &&
+           identity.compositionGeneration==displayGeneration_ &&
+           identity.ordinal==displayOrdinal_ && identity.dictionaryId==displayDictionary_ &&
+           identity.targetKind==displayTargetKind_) {
+            audioPlayer_.stop();
+            for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+                if(it->first.s==identity.session && it->first.c==identity.contextGeneration &&
+                   it->first.g==identity.compositionGeneration && it->first.o==identity.ordinal &&
+                   it->first.target==identity.targetKind &&
+                   it->first.identityDictionary==identity.dictionaryId) {
+                    audioReservedBytes_-=it->second.total;
+                    it=audioChunks_.erase(it);
+                } else ++it;
+            }
+        }
+        return true;
+    }
+    bool applyAudioChunk(const QJsonObject &o,const atok::detail::DetailMessage &message) {
+        return acceptAudioChunk(o,message);
+    }
+    bool applyNext(const atok::detail::DetailMessage &message) {
+        const auto &identity=message.identity;
+        if(identity.targetKind==QStringLiteral("explain")) return true;
+        if(identity.session==displaySession_ && identity.contextGeneration==displayContext_ &&
+           identity.compositionGeneration==displayGeneration_ &&
+           identity.ordinal==displayOrdinal_ && identity.dictionaryId==displayDictionary_ &&
+           identity.targetKind==displayTargetKind_ && isVisible() && tabs_->count()>0) {
+            const bool scopedGroups=!detailTabs_.ids.empty() || !explainTabs_.ids.empty();
+            if(scopedGroups) {
+                // PAGE belongs to the detail producer; never wrap into the
+                // independent explanation tab.
+                if(detailTabs_.ids.empty()) return true;
+                const int count=static_cast<int>(detailTabs_.ids.size());
+                const int current=tabs_->currentIndex();
+                tabs_->setCurrentIndex(current>=0 && current<count ? (current+1)%count : 0);
+            } else {
+                tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
+            }
+        }
+        return true;
+    }
+    bool applySelect(const atok::detail::DetailMessage &message) {
+        const auto &identity=message.identity;
+        if(message.scope==QStringLiteral("explain")) {
+            if(message.family || !message.targetDictionaryId.isEmpty()) return false;
+            if(identity.dictionaryId!=QStringLiteral("explain") || identity.targetKind!=QStringLiteral("explain") ||
+               identity.ordinal!=0) return false;
+            if(explainTabs_.ids.empty()) return true;
+            if(contextGeneration_<0 || identity.contextGeneration<contextGeneration_ ||
+               identity.session!=contextSession_ || identity.contextGeneration!=contextGeneration_ ||
+               identity.compositionGeneration!=explainGeneration_ ||
+               identity.compositionGeneration<=explainTombstone_) return true;
+            const auto found=std::find(ids_.begin(),ids_.end(),QStringLiteral("explain"));
+            if(found==ids_.end()) return true;
+            selectTabWithoutTraversalCancel(static_cast<int>(found-ids_.begin()));
+            return true;
+        }
+        if(identity.dictionaryId==QStringLiteral("explain") || identity.targetKind==QStringLiteral("explain")) return false;
+        if(detailTabs_.ids.empty()) return true;
+        // A select belongs to exactly the detail snapshot that is still
+        // displayed. A stale generation/ordinal/identity is a safe no-op.
+        if(contextGeneration_<0 || identity.contextGeneration<contextGeneration_ ||
+           identity.session!=displaySession_ || identity.contextGeneration!=displayContext_ ||
+           identity.compositionGeneration!=displayGeneration_ || identity.ordinal!=displayOrdinal_ ||
+           identity.compositionGeneration<=detailTombstone_ || identity.dictionaryId!=displayDictionary_ ||
+           identity.targetKind!=displayTargetKind_) return true;
+        const auto index=detailSelectIndex(message.family,message.targetDictionaryId);
+        if(index<0) return true;
+        selectTabWithoutTraversalCancel(index);
+        return true;
+    }
+    struct PreparedDisplay {
         QStringList names;
-        std::vector<QString> builtContents;
-        std::vector<std::vector<atok::detail::Link>> builtLinks;
-        std::vector<QVector<DecodedImage>> builtImages;
-        std::vector<std::vector<atok::detail::CopyRegion>> builtCopyRegions;
-        std::vector<std::uint64_t> builtRevisions;
-        std::vector<std::vector<atok::detail::Sound>> builtSounds;
         std::vector<QString> ids;
+        std::vector<QString> contents;
+        std::vector<std::vector<atok::detail::Link>> links;
+        std::vector<QVector<DecodedImage>> images;
+        std::vector<std::vector<atok::detail::CopyRegion>> copyRegions;
+        std::vector<std::vector<atok::detail::Sound>> sounds;
+        std::vector<std::uint64_t> revisions;
+        std::uint64_t nextRevision=0;
+    };
+    // Build every tab body, decoded image and sound before any viewer state is
+    // touched. Failure leaves the previous snapshot and audio untouched.
+    bool prepareDisplay(const atok::detail::DetailMessage &message,PreparedDisplay &out) {
+        out={};
+        const auto &identity=message.identity;
         auto nextRevision=renderSerial_;
-        bool identityDictionaryFound=false;
         try {
-            for (const auto &entry : dictionaries) {
-                if (!entry.isObject()) return reject();
-                const auto d=entry.toObject();
-                QString id,name,body;
-                 QString entryFormat=format=="explain" ?
-                     (d.value("id").toString()==QStringLiteral("explain") ? QStringLiteral("explain") : QStringLiteral("plain")) : format;
-                 if(d.contains("format") && (!d.value("format").isString() ||
-                    ((entryFormat=d.value("format").toString())!="plain" && entryFormat!="atok" && entryFormat!="explain"))) return reject();
-                if (!boundedString(d.value("id"),256,256,id) || id.isEmpty() ||
-                    !boundedString(d.value("name"),1024,256,name) || name.isEmpty() ||
-                    !boundedString(d.value("body"),262144,262144,body)) return reject();
-                if (entryFormat=="explain" && (id!=QStringLiteral("explain") || d.contains("resources") || d.contains("sections"))) return reject();
-                if (ids.end()!=std::find(ids.begin(),ids.end(),id)) return reject();
-                ids.push_back(id); names.push_back(name);
+            for(std::size_t index=0;index<message.dictionaries.size();++index) {
+                const auto &dictionary=message.dictionaries[index];
                 const auto revision=++nextRevision;
-                builtRevisions.push_back(revision);
-                if(id==identityDictionary) identityDictionaryFound=true;
                 std::string html;
-                std::vector<atok::detail::MarkupResource> resources;
-                if(!parseResources(d.value("resources"),resources)) return reject();
+                auto resources=dictionary.resources;
                 for(const auto &entry:audioChunks_) {
                     const auto &assembly=entry.second;
-                    if(assembly.identitySession==session && assembly.identityContext==context && assembly.identityGeneration==generation &&
-                        assembly.identityOrdinal==ordinal && assembly.identityTarget==targetKind && assembly.identityDictionary==identityDictionary && assembly.requestToken.isEmpty() &&
-                       assembly.dictionary==id && assembly.token==displayToken) {
+                    if(assembly.identitySession==identity.session &&
+                       assembly.identityContext==identity.contextGeneration &&
+                       assembly.identityGeneration==identity.compositionGeneration &&
+                       assembly.identityOrdinal==identity.ordinal &&
+                       assembly.identityTarget==identity.targetKind &&
+                       assembly.identityDictionary==identity.dictionaryId && assembly.requestToken.isEmpty() &&
+                       assembly.dictionary==dictionary.id && assembly.token==message.token) {
                         bool attached=false;
                         if(assembly.data.size()==assembly.total) for(auto &resource:resources) {
                             if(resource.type==3 && resource.key==assembly.key && resource.format==assembly.format && resource.data.empty()) {
                                 resource.data=assembly.data; attached=true; break;
                             }
                         }
-                        if(!attached) return reject();
+                        if(!attached) return false;
                     }
                 }
                 QVector<DecodedImage> images;
-                if (d.contains("sections")) {
-                    if (id!="homonym" || entryFormat!="plain" || !d.value("sections").isArray()) return reject();
-                    const auto sections=d.value("sections").toArray();
-                    if (sections.isEmpty() || sections.size()>ATOK_HOMONYM_MAX) return reject();
-                    std::size_t aggregateBytes=0;
-                    html.reserve(static_cast<std::size_t>(body.size())*3+128);
+                if(dictionary.hasSections) {
+                    html.reserve(static_cast<std::size_t>(dictionary.body.size())*3+128);
                     bool first=true;
-                    for (const auto &sectionValue : sections) {
-                        if (!sectionValue.isObject()) return reject();
-                        const auto section=sectionValue.toObject();
-                        QString sectionHeading,sectionBody;
-                        if (!boundedString(section.value("heading"),4096,1024,sectionHeading) || sectionHeading.isEmpty() ||
-                            !boundedString(section.value("body"),131072,32768,sectionBody) || sectionBody.isEmpty()) return reject();
-                        aggregateBytes+=static_cast<std::size_t>(sectionHeading.toUtf8().size())+
-                            static_cast<std::size_t>(sectionBody.toUtf8().size());
-                        if (aggregateBytes>262144) return reject();
-                        if (!first) html+="<hr>";
+                    for(const auto &section:dictionary.sections) {
+                        if(!first) html+="<hr>";
                         first=false;
                         html+="<div style=\"font-weight: bold; white-space: pre-wrap\">"+
-                            sectionHeading.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+                            section.heading.toHtmlEscaped().toUtf8().toStdString()+"</div>";
                         html+="<div style=\"white-space: pre-wrap\">"+
-                            sectionBody.toHtmlEscaped().toUtf8().toStdString()+"</div>";
+                            section.body.toHtmlEscaped().toUtf8().toStdString()+"</div>";
                     }
                 }
-                if (entryFormat=="explain") {
-                    if (!d.value("lines").isArray()) return reject();
-                    const auto lines=d.value("lines").toArray();
-                    if(lines.isEmpty() || lines.size()>16) return reject();
-                    std::size_t aggregate=0;
-                    for(const auto &lineValue:lines) {
-                        if(!lineValue.isObject()) return reject();
-                        const auto line=lineValue.toObject();
-                        double lineType=0;
-                        QString text,spans;
-                        if(!integerField(line,"type",UINT32_MAX,lineType) ||
-                           (lineType!=0 && lineType!=2 && lineType!=3 && lineType!=4) ||
-                           !boundedString(line.value("text"),32768,4096,text) || text.isEmpty() ||
-                           !boundedString(line.value("spans"),32768,4096,spans) || spans.size()!=text.size()) return reject();
-                        aggregate+=static_cast<std::size_t>(text.toUtf8().size()+spans.toUtf8().size());
-                        if(aggregate>262144) return reject();
-                        for(qsizetype unit=0;unit<spans.size();++unit) {
-                            const auto flag=spans[unit];
-                            if(flag!=QLatin1Char('0') && flag!=QLatin1Char('1')) return reject();
-                            if(text[unit].isHighSurrogate() && (unit+1>=text.size() || !text[unit+1].isLowSurrogate())) return reject();
-                            if(text[unit].isLowSurrogate() && (unit==0 || !text[unit-1].isHighSurrogate())) return reject();
-                        }
+                if(dictionary.format==QStringLiteral("explain")) {
+                    for(const auto &line:dictionary.lines) {
                         if(!html.empty()) html+="<br>";
-                        const char *style=lineType==2 ? "font-weight: bold;" :
-                            lineType==3 ? "margin-left: 1em;" : lineType==4 ? "font-size: smaller;" : "";
+                        const char *style=line.type==2 ? "font-weight: bold;" :
+                            line.type==3 ? "margin-left: 1em;" : line.type==4 ? "font-size: smaller;" : "";
                         html+="<div style=\"white-space: pre-wrap;"+std::string(style)+"\">";
-                        for(qsizetype unit=0;unit<text.size();) {
+                        for(qsizetype unit=0;unit<line.text.size();) {
                             qsizetype end=unit+1;
-                            const bool pair=text[unit].isHighSurrogate() && end<text.size() && text[end].isLowSurrogate();
+                            const bool pair=line.text[unit].isHighSurrogate() &&
+                                end<line.text.size() && line.text[end].isLowSurrogate();
                             if(pair) ++end;
-                            const bool underline=spans[unit]==QLatin1Char('1');
-                            if(pair && spans[unit+1]!=spans[unit]) return reject();
+                            const bool underline=line.spans[unit]==QLatin1Char('1');
                             if(underline) html+="<span style=\"text-decoration: underline\">";
-                            html+=text.mid(unit,end-unit).toHtmlEscaped().toUtf8().toStdString();
+                            html+=line.text.mid(unit,end-unit).toHtmlEscaped().toUtf8().toStdString();
                             if(underline) html+="</span>";
                             unit=end;
                         }
                         html+="</div>";
                     }
                 }
-                if (!d.contains("sections") && entryFormat=="plain") html=plainHtml(body);
+                if(!dictionary.hasSections && dictionary.format==QStringLiteral("plain"))
+                    html=plainHtml(dictionary.body);
                 std::vector<atok::detail::Link> renderedLinks;
                 std::vector<atok::detail::CopyRegion> renderedCopyRegions;
-                if (!d.contains("sections") && entryFormat=="atok") {
-                    auto rendered=renderAtokEntry(body,resources,static_cast<std::uint64_t>(generation),
-                                                  revision,ids.size()-1);
+                if(!dictionary.hasSections && dictionary.format==QStringLiteral("atok")) {
+                    auto rendered=renderAtokEntry(dictionary.body,resources,
+                        static_cast<std::uint64_t>(identity.compositionGeneration),revision,index);
                     images=decodeImages(rendered.images);
-                    replaceBrokenImageTags(rendered.html,images,static_cast<std::uint64_t>(generation),
-                                           revision,ids.size()-1);
+                    replaceBrokenImageTags(rendered.html,images,
+                        static_cast<std::uint64_t>(identity.compositionGeneration),revision,index);
                     html=rendered.html.toUtf8().toStdString();
                     renderedLinks=std::move(rendered.links);
                     renderedCopyRegions=std::move(rendered.copyRegions);
-                    builtSounds.push_back(std::move(rendered.sounds));
-                } else builtSounds.emplace_back();
-                builtContents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
-                builtLinks.push_back(std::move(renderedLinks));
-                builtImages.push_back(std::move(images));
-                builtCopyRegions.push_back(std::move(renderedCopyRegions));
+                    out.sounds.push_back(std::move(rendered.sounds));
+                } else out.sounds.emplace_back();
+                out.ids.push_back(dictionary.id);
+                out.names.append(dictionary.name);
+                out.revisions.push_back(revision);
+                out.contents.push_back(QString::fromUtf8(html.data(),static_cast<qsizetype>(html.size())));
+                out.links.push_back(std::move(renderedLinks));
+                out.images.push_back(std::move(images));
+                out.copyRegions.push_back(std::move(renderedCopyRegions));
             }
-        } catch (...) { return reject(); }
-        if(!identityDictionaryFound) return reject();
+        } catch (...) { return false; }
+        out.nextRevision=nextRevision;
+        return true;
+    }
+    // Apply a fully prepared display snapshot. Generation/tombstone checks,
+    // display-state ownership and widget updates happen only here.
+    bool applyDisplay(const atok::detail::DetailMessage &message,PreparedDisplay prepared) {
+        const auto &identity=message.identity;
+        const bool scoped=message.scoped;
+        const bool staleContext=scoped && identity.contextGeneration<contextGeneration_;
         if(scoped) {
             if(staleContext) return true;
-            if(session!=contextSession_ || context!=contextGeneration_) {
-                contextSession_=session; contextGeneration_=context;
+            if(identity.session!=contextSession_ || identity.contextGeneration!=contextGeneration_) {
+                contextSession_=identity.session;
+                contextGeneration_=identity.contextGeneration;
                 detailGeneration_=explainGeneration_=detailTombstone_=explainTombstone_=0;
                 clearContentForContext();
             }
-            const double last=scope=="explain" ? explainGeneration_ : detailGeneration_;
-            const double tomb=scope=="explain" ? explainTombstone_ : detailTombstone_;
-            if(generation<=last || generation<=tomb) return true;
+            const double last=message.scope=="explain" ? explainGeneration_ : detailGeneration_;
+            const double tomb=message.scope=="explain" ? explainTombstone_ : detailTombstone_;
+            if(identity.compositionGeneration<=last || identity.compositionGeneration<=tomb) return true;
         }
         // A valid stale show is a successful no-op: keep current contents visible.
-        if(!scoped && generation<=generation_) return true;
-        if(!scoped || scope==QStringLiteral("detail")) audioPlayer_.stop();
-        if(!scoped || scope==QStringLiteral("detail")) for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
-            if(it->second.identitySession==session && it->second.identityContext==context &&
-               it->second.identityGeneration==generation && it->second.identityOrdinal==ordinal &&
-               it->second.identityTarget==targetKind && it->second.identityDictionary==identityDictionary &&
-               it->second.token==displayToken) {
-                if(std::find(ids.begin(),ids.end(),it->second.dictionary)==ids.end()) return reject();
+        if(!scoped && identity.compositionGeneration<=generation_) return true;
+        if(!scoped || message.scope==QStringLiteral("detail")) audioPlayer_.stop();
+        if(!scoped || message.scope==QStringLiteral("detail")) for(auto it=audioChunks_.begin();it!=audioChunks_.end();) {
+            if(it->second.identitySession==identity.session &&
+               it->second.identityContext==identity.contextGeneration &&
+               it->second.identityGeneration==identity.compositionGeneration &&
+               it->second.identityOrdinal==identity.ordinal &&
+               it->second.identityTarget==identity.targetKind &&
+               it->second.identityDictionary==identity.dictionaryId &&
+               it->second.token==message.token) {
+                if(std::find(prepared.ids.begin(),prepared.ids.end(),it->second.dictionary)==prepared.ids.end()) return false;
                 audioReservedBytes_-=it->second.total;
                 it=audioChunks_.erase(it);
                 continue;
             }
-            if(it->first.g!=generation || it->first.s!=session || it->first.c!=context || it->first.o!=ordinal ||
-               it->first.target!=targetKind || it->first.identityDictionary!=identityDictionary || it->first.t!=displayToken) {
-                audioReservedBytes_-=it->second.total; it=audioChunks_.erase(it);
+            if(it->first.g!=identity.compositionGeneration || it->first.s!=identity.session ||
+               it->first.c!=identity.contextGeneration || it->first.o!=identity.ordinal ||
+               it->first.target!=identity.targetKind || it->first.identityDictionary!=identity.dictionaryId ||
+               it->first.t!=message.token) {
+                audioReservedBytes_-=it->second.total;
+                it=audioChunks_.erase(it);
             } else ++it;
         }
         // In the experimental layer-shell build, a compositor without the
         // layer-shell global gets no window at all rather than a silent
         // xdg-toplevel that could take keyboard focus.
-        if(backend_==Backend::LayerUnavailable) {
+        if(backend_==atok::detail::LayerShellSurface::Backend::LayerUnavailable) {
             hide();
-            traceIdentity("display","layer_unavailable",session,context,generation,ordinal,0,0);
+            traceIdentity("display","layer_unavailable",identity.session,identity.contextGeneration,
+                          identity.compositionGeneration,identity.ordinal,0,0);
             return true;
         }
         const bool wasVisible=isVisible();
@@ -989,12 +800,12 @@ public:
             ? ids_[static_cast<std::size_t>(tabs_->currentIndex())] : QString();
         if(scoped) {
             ScopedTabs snapshot;
-            snapshot.ids=ids; snapshot.titles=names;
-            snapshot.contents=std::move(builtContents); snapshot.links=std::move(builtLinks);
-            snapshot.images=std::move(builtImages); snapshot.copyRegions=std::move(builtCopyRegions);
-            snapshot.sounds=std::move(builtSounds); snapshot.revisions=std::move(builtRevisions);
-            snapshot.heading=heading; snapshot.kind=kind;
-            if(scope==QStringLiteral("detail")) detailTabs_=std::move(snapshot);
+            snapshot.ids=prepared.ids; snapshot.titles=prepared.names;
+            snapshot.contents=std::move(prepared.contents); snapshot.links=std::move(prepared.links);
+            snapshot.images=std::move(prepared.images); snapshot.copyRegions=std::move(prepared.copyRegions);
+            snapshot.sounds=std::move(prepared.sounds); snapshot.revisions=std::move(prepared.revisions);
+            snapshot.heading=message.heading; snapshot.kind=message.kind;
+            if(message.scope==QStringLiteral("detail")) detailTabs_=std::move(snapshot);
             else explainTabs_=std::move(snapshot);
             const auto &groups={detailTabs_,explainTabs_};
             ids_.clear(); fullTitles_.clear(); contents_.clear(); links_.clear(); images_.clear();
@@ -1009,46 +820,49 @@ public:
                 sounds_.insert(sounds_.end(),group.sounds.begin(),group.sounds.end());
                 tabRevisions_.insert(tabRevisions_.end(),group.revisions.begin(),group.revisions.end());
             }
-            names=fullTitles_;
+            prepared.names=fullTitles_;
         } else {
             detailTabs_={}; explainTabs_={};
         }
         // Commit only after the complete message validates and renders.
-        if(!scoped) generation_=generation;
-        else if(scope=="explain") explainGeneration_=generation;
+        if(!scoped) generation_=identity.compositionGeneration;
+        else if(message.scope=="explain") explainGeneration_=identity.compositionGeneration;
         else {
             // The shared viewer still has one active detail traversal stream.
             // Explanation snapshots are independent and must not perturb it;
             // advancing detail invalidates its previous links/responses.
-            generation_=generation;
-            detailGeneration_=generation;
+            generation_=identity.compositionGeneration;
+            detailGeneration_=identity.compositionGeneration;
         }
-        renderSerial_=nextRevision;
+        renderSerial_=prepared.nextRevision;
         if(!scoped) {
-            tabRevisions_=std::move(builtRevisions); contents_=std::move(builtContents);
-            sounds_=std::move(builtSounds); links_=std::move(builtLinks); images_=std::move(builtImages);
-            copyRegions_=std::move(builtCopyRegions); fullTitles_=names; ids_=ids;
+            tabRevisions_=std::move(prepared.revisions); contents_=std::move(prepared.contents);
+            sounds_=std::move(prepared.sounds); links_=std::move(prepared.links); images_=std::move(prepared.images);
+            copyRegions_=std::move(prepared.copyRegions); fullTitles_=prepared.names; ids_=prepared.ids;
         }
         while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
-        for (const auto &name : names) {
+        for (const auto &name : prepared.names) {
             const int tab=tabs_->addTab(name);
             tabs_->setTabToolTip(tab,name);
         }
-        static_cast<CompactTabBar *>(tabs_)->setFullTitles(names);
+        static_cast<CompactTabBar *>(tabs_)->setFullTitles(prepared.names);
         auto selected=std::find(ids_.begin(),ids_.end(),selectedId);
         const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
-            static_cast<int>(std::find(ids_.begin(),ids_.end(),identityDictionary)-ids_.begin());
+            static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin());
         tabs_->setCurrentIndex(identityIndex);
-        tabs_->setVisible(names.size()>1);
-        if(!scoped || scope==QStringLiteral("detail")) {
-            displaySession_=session; displayContext_=context; displayGeneration_=generation;
-            displayOrdinal_=ordinal; displayDictionary_=identityDictionary; displayTargetKind_=targetKind;
-            displayToken_=displayToken;
+        tabs_->setVisible(prepared.names.size()>1);
+        if(!scoped || message.scope==QStringLiteral("detail")) {
+            displaySession_=identity.session; displayContext_=identity.contextGeneration;
+            displayGeneration_=identity.compositionGeneration;
+            displayOrdinal_=identity.ordinal; displayDictionary_=identity.dictionaryId;
+            displayTargetKind_=identity.targetKind;
+            displayToken_=message.token;
             pendingNavigation_=false;
             disarmNavigationTimeout();
         }
         clearMiss();
-        kind_->setText(fullTitles_[identityIndex]); heading_->setText(heading); setTabContent(static_cast<std::size_t>(identityIndex));
+        kind_->setText(fullTitles_[identityIndex]); heading_->setText(message.heading);
+        setTabContent(static_cast<std::size_t>(identityIndex));
         // An already visible passive viewer only changes its contents. Showing
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the
@@ -1058,7 +872,7 @@ public:
             // A new display boundary is a deliberate diagnostic sample, even
             // when the same placement was last observed earlier in this
             // helper's lifetime. Subsequent unchanged geometry remains deduped.
-            lastPlacementTrace_.clear();
+            if(placementController_) placementController_->clearTraceSample();
             updateAdjacentPlacement();
         }
 #endif
@@ -1068,8 +882,7 @@ public:
                 const bool newBoundary=!firstShowGate_.pending();
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
                 if(newBoundary) {
-                    firstShowPlacementRevision_=placementBus_ ? placementBus_->acceptedRevision() : 0;
-                    firstShowBoundarySet_=true;
+                    if(placementController_) placementController_->beginFirstShowBoundary();
                 }
 #else
                 (void)newBoundary;
@@ -1083,16 +896,17 @@ public:
                 }
             } else show();
         }
-        traceIdentity("display","displayable",session,context,generation,ordinal,wasVisible?1:0,(!wasVisible && isVisible())?1:0);
+        traceIdentity("display","displayable",identity.session,identity.contextGeneration,
+                      identity.compositionGeneration,identity.ordinal,wasVisible?1:0,
+                      (!wasVisible && isVisible())?1:0);
         return true;
     }
-private:
     bool firstShowShouldGate() const {
 #if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
         if(testPlacementApply_) return true;
 #endif
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        return layerShell_ && backend_==Backend::Layer && placementBus_ && placementBus_->started();
+        return layerShell_ && backend_==atok::detail::LayerShellSurface::Backend::Layer && placementController_ && placementController_->started();
 #else
         return false;
 #endif
@@ -1100,25 +914,20 @@ private:
     void cancelFirstShow() {
         firstShowGate_.cancel();
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        firstShowBoundarySet_=false;
+        if(placementController_) placementController_->clearFirstShowBoundary();
 #endif
         if(firstShowTimer_) firstShowTimer_->stop();
     }
     void refreshAndReleaseFirstShow() {
         if(!firstShowGate_.pending()) return;
         bool placed=false;
-#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-        bool freshAccepted=false;
-#endif
 #if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
         if(testPlacementApply_) placed=testPlacementApply_();
         else
 #endif
         {
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-            updateAdjacentPlacement();
-            freshAccepted=placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_;
-            placed=placementApplied_ && freshAccepted;
+            placed=updateAdjacentPlacement();
 #endif
         }
         if(firstShowGate_.takeReady(static_cast<std::uint64_t>(firstShowClock_.elapsed()),placed)) {
@@ -1230,7 +1039,15 @@ private:
         }
     }
     struct AudioAssembly { double identitySession=0,identityContext=0,identityGeneration=0,identityOrdinal=0; QString identityDictionary,identityTarget,dictionary,token,requestToken; std::uint32_t key=0,format=0,total=0; std::vector<unsigned char> data; };
-    bool acceptAudioChunk(const QJsonObject &o,const QJsonObject &,double session,double context,double generation,double ordinal,const QString &target,const QString &identityDictionary,const QString &dictionary) {
+    bool acceptAudioChunk(const QJsonObject &o,const atok::detail::DetailMessage &message) {
+        const auto &identity=message.identity;
+        const double session=identity.session;
+        const double context=identity.contextGeneration;
+        const double generation=identity.compositionGeneration;
+        const double ordinal=identity.ordinal;
+        const auto &target=identity.targetKind;
+        const auto &identityDictionary=identity.dictionaryId;
+        const auto &dictionary=message.outerDictionaryId;
         QString token,requestToken;
         const bool hasRequestToken=o.contains("requestToken");
         if(hasRequestToken && (!boundedString(o.value("requestToken"),1024,1024,requestToken) || requestToken.isEmpty() ||
@@ -1489,110 +1306,26 @@ private:
     }
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     void startPlacementReceiver() {
-        auto bus=std::make_unique<atok::detail::PlacementBus>(placementPane_,this);
-        bus->setChangeHandler([this]{ updateAdjacentPlacement(); });
-        bus->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
+        placementController_=std::make_unique<atok::detail::KWinPlacementController>(placementPane_,this);
+        placementController_->setTraceContext(traceEnabled_,backendName());
+        placementController_->setChangedHandler([this]{ updateAdjacentPlacement(); });
+        placementController_->setAcceptedHandler([this]{ refreshAndReleaseFirstShow(); });
         QString error;
-        if (!bus->start(&error)) {
-            tracePlacement("fixed","bus-unavailable",false,QPointF(12,12),0,nullptr,nullptr,
-                           QSizeF(width(),height()));
+        if (!placementController_->start(&error, !testNoPlacementScript_)) {
+            placementController_->traceBusUnavailable(QSizeF(width(),height()));
             return;
         }
-        placementBus_=std::move(bus);
-        if (backend_==Backend::Layer && qGuiApp->platformName().contains(QStringLiteral("wayland"))) {
-            placementScript_=std::make_unique<atok::detail::PlacementScript>(placementPane_,this);
-            placementScript_->start();
-        }
     }
-    void attachScreenSignals() {
-        for (const auto &connection : screenConnections_) disconnect(connection);
-        screenConnections_.clear();
-        for (QScreen *screen : QGuiApplication::screens()) {
-            if (!screen) continue;
-            screenConnections_.append(connect(screen,&QScreen::geometryChanged,this,
-                [this]{ updateAdjacentPlacement(); }));
-            screenConnections_.append(connect(screen,&QScreen::availableGeometryChanged,this,
-                [this]{ updateAdjacentPlacement(); }));
-        }
-    }
-    void updateAdjacentPlacement() {
-        if (!layerShell_ || backend_!=Backend::Layer || placementUpdating_) return;
-        // Applying margins can cause a configure/resize; do not recurse.
+    // Apply the current decision and report whether that same decision left the
+    // surface ready. Do not derive readiness from applyPlacement()'s changed
+    // return: an unchanged, already-ready placement is still ready.
+    bool updateAdjacentPlacement() {
+        if (!layerShell_ || backend_!=atok::detail::LayerShellSurface::Backend::Layer || placementUpdating_) return false;
         QScopedValueRollback<bool> guard(placementUpdating_, true);
-        auto *shell=LayerShellQt::Window::get(windowHandle());
-        if (!shell) return;
-        bool placed=false;
-        QPointF local(12,12);
-        const char *reason="no-lease";
-        const bool leaseAfterBoundary=!firstShowBoundarySet_ ||
-            (placementBus_ && placementBus_->acceptedRevision()>firstShowPlacementRevision_);
-        const auto candidate=placementBus_ && leaseAfterBoundary ? placementBus_->current() : std::nullopt;
-        const std::uint32_t windowId=candidate && placementBus_
-            ? placementBus_->currentWindowId().value_or(0) : 0;
-        const auto screens=QGuiApplication::screens();
-        QRectF workArea;
-        bool haveWorkArea=false;
-        if (screens.size()==1 && screens.first()) {
-            workArea=screens.first()->availableGeometry();
-            haveWorkArea=true;
-        }
-        if (candidate && screens.size()!=1) {
-            // Multiple outputs are not implemented or verified: stay at the
-            // conservative fixed position rather than guessing an output.
-            reason="multiple-screens";
-        } else if (candidate && haveWorkArea) {
-            const QRectF bounds=workArea;
-            const auto target=detailLocalPlacement(*candidate,bounds,
-                QSizeF(width(),height()),screens.first()->geometry().topLeft());
-            if (target) {
-                placed=true;
-                local=*target;
-                reason="lease";
-            } else {
-                reason="no-fit";
-            }
-        }
-        // Apply and request a normal Qt repaint/commit only when the effective
-        // placement changes. Heartbeats with the same geometry do nothing.
-        if (placed!=placementApplied_ || (placed && local!=placementLocal_)) {
-            applyDetailLayerPlacementSettings(shell,placed,local);
-            if (auto *handle=windowHandle()) handle->requestUpdate();
-            placementApplied_=placed;
-            if (placed) placementLocal_=local;
-        }
-        tracePlacement(placed?"adjacent":"fixed",reason,placed,local,windowId,
-                       candidate ? &*candidate : nullptr,
-                       haveWorkArea ? &workArea : nullptr,QSizeF(width(),height()));
-    }
-    // Metadata-only trace: fixed classifications plus bounded numeric geometry.
-    // It never records content, titles, classes, PIDs, bus names, environment
-    // values, exception text or raw JSON. Identical snapshots are suppressed,
-    // while a changed anonymous id or source rectangle is still recorded even
-    // when the resulting margin is unchanged.
-    void tracePlacement(const char *status,const char *reason,bool placed,const QPointF &local,
-                        std::uint32_t windowId,const QRectF *candidate,
-                        const QRectF *workArea,const QSizeF &viewerSize) {
-        if (!traceEnabled_) return;
-        auto finite=[](double value) { return std::isfinite(value) ? value : 0.0; };
-        const double marginX=finite(placed?local.x():12.0);
-        const double marginY=finite(placed?local.y():12.0);
-        char line[1024];
-        std::snprintf(line,sizeof line,
-            "ATOK detail component=viewer event=placement status=%s reason=%s backend=%s source=kwin "
-            "window_id=%u candidate_x=%.2f candidate_y=%.2f candidate_width=%.2f candidate_height=%.2f "
-            "work_x=%.2f work_y=%.2f work_width=%.2f work_height=%.2f "
-            "viewer_width=%.2f viewer_height=%.2f margin_x=%.2f margin_y=%.2f\n",
-            status,reason,backendName(),static_cast<unsigned>(windowId),
-            candidate?finite(candidate->x()):0.0,candidate?finite(candidate->y()):0.0,
-            candidate?finite(candidate->width()):0.0,candidate?finite(candidate->height()):0.0,
-            workArea?finite(workArea->x()):0.0,workArea?finite(workArea->y()):0.0,
-            workArea?finite(workArea->width()):0.0,workArea?finite(workArea->height()):0.0,
-            finite(viewerSize.width()),finite(viewerSize.height()),marginX,marginY);
-        const QString key=QString::fromLatin1(line);
-        if (lastPlacementTrace_==key) return;
-        lastPlacementTrace_=key;
-        std::fputs(line,stderr);
-        std::fflush(stderr);
+        auto *handle=windowHandle(); if(!handle) return false;
+        const auto result=placementController_ ? placementController_->decision(QSizeF(width(),height())) : atok::detail::PlacementDecision{};
+        surface_.applyPlacement(handle,result.placed,result.local);
+        return result.placed && surface_.adjacentApplied();
     }
 #endif
 protected:
@@ -1673,47 +1406,29 @@ private:
         while(tabs_->count()) tabs_->removeTab(tabs_->count()-1);
         tabs_->hide(); hide();
     }
-    enum class Backend { Offscreen, Xcb, Layer, QtToplevel, LayerUnavailable };
     const char *backendName() const {
         switch (backend_) {
-        case Backend::Offscreen: return "offscreen";
-        case Backend::Xcb: return "xcb";
-        case Backend::Layer: return "layer";
-        case Backend::LayerUnavailable: return "layer-unavailable";
-        case Backend::QtToplevel: break;
+        case atok::detail::LayerShellSurface::Backend::Offscreen: return "offscreen";
+        case atok::detail::LayerShellSurface::Backend::Xcb: return "xcb";
+        case atok::detail::LayerShellSurface::Backend::Layer: return "layer";
+        case atok::detail::LayerShellSurface::Backend::LayerUnavailable: return "layer-unavailable";
+        case atok::detail::LayerShellSurface::Backend::QtToplevel: break;
         }
         return "qt-toplevel";
     }
     void configureBackend() {
-        const QString platform=QGuiApplication::platformName();
-        if (platform==QStringLiteral("offscreen")) {
-            backend_=Backend::Offscreen;
-        } else if (platform==QStringLiteral("xcb")) {
-            backend_=Backend::Xcb;
-        } else if (platform==QStringLiteral("wayland")) {
-#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
-            layerProtocol_=layerShellProtocolAdvertised();
-            if (layerProtocol_) {
+        const auto configured=atok::detail::LayerShellSurface::configureBackend(
+            [this]() -> QWindow * {
                 if (!windowHandle()) (void)winId();
-                if (windowHandle()) {
-                    if (auto *shell=LayerShellQt::Window::get(windowHandle())) {
-                        applyDetailLayerShellSettings(shell);
-                        layerShell_=true;
-                        backend_=Backend::Layer;
-                    }
-                }
-            }
-            if (!layerShell_) backend_=Backend::LayerUnavailable;
-#else
-            backend_=Backend::QtToplevel;
-#endif
-        } else {
-            backend_=Backend::QtToplevel;
-        }
+                return windowHandle();
+            },QGuiApplication::platformName());
+        backend_=configured.backend;
+        layerProtocol_=configured.protocolAdvertised;
+        layerShell_=configured.layerShellConfigured;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
         // Only the native-Wayland layer backend has a geometry receiver. X11,
         // offscreen and ordinary Qt toplevels keep their fixed placement.
-        if (backend_==Backend::Layer) startPlacementReceiver();
+        if (backend_==atok::detail::LayerShellSurface::Backend::Layer) startPlacementReceiver();
 #endif
         traceStartup();
     }
@@ -1787,19 +1502,13 @@ private:
     bool layerProtocol_=false;
     bool layerShell_=false;
     QString placementPane_;
+    bool testNoPlacementScript_=false;
+    atok::detail::LayerShellSurface surface_;
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
-    std::unique_ptr<atok::detail::PlacementBus> placementBus_;
-    std::unique_ptr<atok::detail::PlacementScript> placementScript_;
-    QVector<QMetaObject::Connection> screenConnections_;
-    QVector<QMetaObject::Connection> screenWatchConnections_;
-    bool placementApplied_=false;
-    bool firstShowBoundarySet_=false;
-    std::uint64_t firstShowPlacementRevision_=0;
+    std::unique_ptr<atok::detail::KWinPlacementController> placementController_;
     bool placementUpdating_=false;
-    QPointF placementLocal_{12,12};
-    QString lastPlacementTrace_;
 #endif
-    Backend backend_=Backend::QtToplevel;
+    atok::detail::LayerShellSurface::Backend backend_=atok::detail::LayerShellSurface::Backend::QtToplevel;
 };
 
 int main(int argc,char **argv) {

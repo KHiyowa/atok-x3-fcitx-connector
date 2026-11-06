@@ -33,6 +33,13 @@ PROBE = ROOT / 'tools/probe'
 TESTS_PROBE = ROOT / 'tests/probe'
 sys.path.insert(0, str(PROBE))
 from external_paths import assets
+from installed_evidence import atomic_json, read_text, wait_for
+from installed_container import (
+    CONTROLLER_IMAGE_ENV, CONTROLLER_IMAGE_DEFAULT, controller_mounts,
+    run_in_controller, parse_install_paths, docker_exec, desktop_env,
+    record_container_isolation,
+)
+from installed_stage import stage_runtime, install_runtime, uninstall_runtime
 
 MODE_GET = 0x04200003
 MODE_GET_REPLY = 0x04300003
@@ -42,19 +49,6 @@ SECTION, KEY = '入力・変換', '漢字入力モード'
 MODES = ('Ｒ漢', 'カナ漢')
 
 
-def atomic_json(path, data):
-    temporary = path.with_name(path.name + f'.tmp.{os.getpid()}')
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    os.replace(temporary, path)
-
-
-def read_text(path):
-    try:
-        return Path(path).read_text(errors='replace')
-    except OSError:
-        return ''
-
-
 def run_capture(command, timeout=300):
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=timeout)
@@ -62,122 +56,6 @@ def run_capture(command, timeout=300):
         raise RuntimeError(f"command failed ({result.returncode}): {' '.join(map(str, command))}\n"
                            f"{result.stdout[-4000:]}")
     return result.stdout
-
-
-# --------------------------------------------------------------------------- #
-# CLI controller: staging/installing/uninstalling runs inside an isolated,
-# network-less, read-only container.  The host only orchestrates and inspects
-# the evidence; it never executes the packaging CLI against its own root.
-# --------------------------------------------------------------------------- #
-CONTROLLER_IMAGE_ENV = 'ATOK_INSTALLED_GTK2_CONTROLLER_IMAGE'
-CONTROLLER_IMAGE_DEFAULT = 'atok-x3-test:bookworm'
-
-
-def _covered_target(target, targets):
-    return any(target == existing or target.startswith(existing.rstrip('/') + '/')
-               for existing in targets)
-
-
-def controller_mounts(entries):
-    """Deduplicated absolute bind mounts, each visible at its own host path.
-
-    A path already covered by an ancestor mount is skipped so overlapping bind
-    mounts never collide (the read-only repository mount, for instance, already
-    exposes any artifact built inside it).
-    """
-    mounts, targets = [], []
-    for source, readonly in entries:
-        target = str(Path(source).expanduser().resolve())
-        if _covered_target(target, targets):
-            continue
-        mounts.append((target, target, readonly))
-        targets.append(target)
-    return mounts
-
-
-def run_in_controller(image, mounts, command, timeout=600):
-    """Execute a packaging/CLI helper inside a hardened container.
-
-    The container keeps the same absolute paths as the host so the exact
-    ``--root /tmp/opencode/...`` semantics are preserved, has no network, a
-    read-only root filesystem, no capabilities and the host UID, and only the
-    explicitly mounted scratch tree is writable.
-    """
-    name = 'atok-installed-controller-' + uuid.uuid4().hex[:10]
-    argv = ['docker', 'run', '--rm', '--init', '--pull=never', '--name', name,
-            '--network=none', '--user=1000:1000', '--read-only', '--cap-drop=ALL',
-            '--security-opt=no-new-privileges', '--pids-limit=256', '--memory=2g',
-            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m,uid=1000,gid=1000',
-            '--tmpfs=/run:rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=700',
-            '--env=PYTHONDONTWRITEBYTECODE=1', '--env=HOME=/tmp', '--env=LANG=C.UTF-8']
-    for source, target, readonly in mounts:
-        argv += ['--mount', f'type=bind,source={source},target={target}'
-                            + (',readonly' if readonly else '')]
-    argv += [image] + [str(item) for item in command]
-    result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, timeout=timeout)
-    if result.returncode:
-        raise RuntimeError(f"controller command failed ({result.returncode}): "
-                           f"{' '.join(map(str, command))}\n{result.stdout[-4000:]}")
-    return result.stdout
-
-
-def wait_for(predicate, timeout, description, log=None, process=None):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        if process is not None and process.poll() is not None:
-            detail = f'; see {log}' if log else ''
-            raise RuntimeError(f'container exited {process.returncode} while waiting for {description}{detail}')
-        time.sleep(0.05)
-    detail = f'; see {log}' if log else ''
-    raise TimeoutError(f'timed out waiting for {description}{detail}')
-
-
-def parse_install_paths(path):
-    values = {}
-    for line in Path(path).read_text(encoding='utf-8').splitlines():
-        key, separator, value = line.partition('=')
-        if not separator or key not in {'FCITX_ADDON_DIR', 'FCITX_DATA_DIR', 'LIBDIR', 'DATADIR'}:
-            raise RuntimeError(f'invalid install-path line: {line!r}')
-        values[key] = value
-    if values.keys() != {'FCITX_ADDON_DIR', 'FCITX_DATA_DIR', 'LIBDIR', 'DATADIR'}:
-        raise RuntimeError('install-path metadata must define exactly the four keys')
-    return values
-
-
-def docker_exec(name, command, env=None, check=True, detach=False, timeout=120):
-    argv = ['docker', 'exec']
-    if detach:
-        argv.append('-d')
-    for key, value in (env or {}).items():
-        argv += ['-e', f'{key}={value}']
-    argv += [name] + list(command)
-    if detach:
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, timeout=timeout)
-    result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, timeout=timeout)
-    if check and result.returncode:
-        raise RuntimeError(f"docker exec failed ({result.returncode}): {' '.join(command)}\n{result.stdout[-3000:]}")
-    return result
-
-
-def desktop_env(private=None):
-    env = {
-        'DISPLAY': ':99', 'XAUTHORITY': '/run/atok/Xauthority',
-        'HOME': '/home/probe', 'XDG_CONFIG_HOME': '/home/probe/.config',
-        'XDG_CACHE_HOME': '/home/probe/.cache', 'XDG_DATA_HOME': '/home/probe/.local/share',
-        'XDG_DATA_DIRS': '/usr/local/share:/usr/share',
-        'XDG_RUNTIME_DIR': '/run/atok',
-        'FCITX_CONFIG_HOME': '/home/probe/.config/fcitx5',
-        'GTK_IM_MODULE': 'xim', 'XMODIFIERS': '@im=fcitx',
-    }
-    address = read_text(private / 'dbus.address').strip() if private else ''
-    if address:
-        env['DBUS_SESSION_BUS_ADDRESS'] = address
-    return env
 
 
 # --------------------------------------------------------------------------- #
@@ -504,12 +382,8 @@ def main():
                                     (str(addon.parent), True), (str(worker.parent), True),
                                     (str(bridge), True), (str(workroot), False)])
     summary['controller_image'] = controller_image
-    stage_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/stage_runtime.py'), str(external), str(stage),
-        '--addon', str(addon), '--worker', str(worker),
-        '--fcitx-addon-dir', paths['FCITX_ADDON_DIR'], '--fcitx-data-dir', paths['FCITX_DATA_DIR'],
-        '--lib-dir', paths['LIBDIR'], '--data-dir', paths['DATADIR'], '--with-gtk2',
-        '--propertyaux-bridge', str(bridge)])
+    stage_log = stage_runtime(controller_image, controller, external, stage, paths,
+                              addon, worker, bridge, repository_root=ROOT)
     (output / 'stage.log').write_text(stage_log, encoding='utf-8')
 
     unrelated = root / 'opt/unrelated/keep.txt'
@@ -518,9 +392,8 @@ def main():
     home = root / 'home/probe'
     home.mkdir(parents=True, mode=0o700)
     os.chmod(home, 0o700)
-    install_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--stage', str(stage), '--apply'])
+    install_log = install_runtime(controller_image, controller, stage, root,
+                                  repository_root=ROOT)
     (output / 'install.log').write_text(install_log, encoding='utf-8')
     summary['isolated_install_completed'] = 'PASS installed' in install_log
     if not summary['isolated_install_completed']:
@@ -903,34 +776,7 @@ def _fcitx_alive(container, private):
 
 
 def _record_container_isolation(container, summary):
-    result = subprocess.run(['docker', 'inspect', container], check=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, timeout=15)
-    inspected = json.loads(result.stdout)[0]
-    host = inspected.get('HostConfig', {})
-    mounts = inspected.get('Mounts', [])
-    summary['network_none'] = host.get('NetworkMode') == 'none'
-    products = [mount for mount in mounts if mount.get('Destination') in
-                ('/opt/atokx3', '/etc/opt/atokx3', '/usr/lib/iiim/le/atokx3')]
-    summary['product_readonly'] = len(products) == 3 and all(not m.get('RW', True) for m in products)
-    sources = [Path(m.get('Source', '')).resolve() for m in mounts if m.get('Source')]
-    summary['runtime_source_repo_visible'] = any(
-        source == ROOT or ROOT in source.parents or source in ROOT.parents for source in sources)
-    home = Path.home().resolve()
-    summary['host_home_used'] = any(source == home or home in source.parents for source in sources)
-    destinations = {m.get('Destination') for m in mounts}
-    config_env = inspected.get('Config', {}).get('Env', [])
-    display_values = [item.partition('=')[2] for item in config_env if item.startswith('DISPLAY=')]
-    summary['host_display_used'] = (any(path in destinations for path in
-                                       ('/tmp/.X11-unix', '/run/user/' + str(os.getuid())))
-                                    or any(value not in ('', ':99') for value in display_values))
-    summary['container_inspect'] = {
-        'network_mode': host.get('NetworkMode'),
-        'mounts': [{'source': m.get('Source'), 'destination': m.get('Destination'), 'rw': m.get('RW')}
-                   for m in mounts],
-        'container_env': config_env,
-    }
-
+    return record_container_isolation(container, summary, ROOT)
 
 def container_entry_text(summary, private, output):
     return read_text(private / 'entry-text.json')
@@ -973,9 +819,8 @@ def _finalize(summary, output, private, root, stage, unrelated, home,
             pass
     # Uninstall the isolated tree and prove what survived, again inside the
     # controller so no packaging CLI ever touches the host root.
-    uninstall_log = run_in_controller(controller_image, controller, [
-        'python3', str(ROOT / 'tools/package/install_system.py'),
-        '--root', str(root), '--uninstall', '--apply'])
+    uninstall_log = uninstall_runtime(controller_image, controller, root,
+                                      repository_root=ROOT)
     (output / 'uninstall.log').write_text(uninstall_log, encoding='utf-8')
     summary['uninstall_completed'] = 'PASS uninstalled' in uninstall_log
     summary['unrelated_files_preserved'] = unrelated.is_file()

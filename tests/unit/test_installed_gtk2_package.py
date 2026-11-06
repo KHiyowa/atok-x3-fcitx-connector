@@ -67,13 +67,20 @@ class InstalledGtk2Package(unittest.TestCase):
                 self.assertIn(option, help_result.stdout)
             self.assertEqual((stage / 'opt/atokx3/lib/client/xaux/PropertyAux').read_bytes(), b'product-gui')
             self.assertEqual((stage / 'opt/atokx3/lib/client/libsynthetic.so').read_bytes(), b'client-library')
+            # Product help is sourced from the external /opt tree but must be
+            # published only at the public system documentation path.
+            self.assertFalse((stage / 'opt/atokx3/doc').exists(),
+                             'product documentation must only be staged under /usr/share/doc/atokx3')
             for name in ('main.html', 'section/topic.html'):
                 source = external / 'root/opt/atokx3/doc/help' / name
-                target = stage / 'opt/atokx3/doc/help' / name
+                target = stage / 'usr/share/doc/atokx3/help' / name
                 self.assertEqual(target.read_bytes(), source.read_bytes())
-                self.assertIn('opt/atokx3/doc/help/' + name, (stage / 'STAGING-MANIFEST.txt').read_text())
+                self.assertIn('usr/share/doc/atokx3/help/' + name,
+                              (stage / 'STAGING-MANIFEST.txt').read_text())
             self.assertEqual((stage / 'usr/share/doc/atokx3/information/license.html').read_bytes(),
                              b'<html>synthetic license</html>')
+            self.assertIn('usr/share/doc/atokx3/information/license.html',
+                          (stage / 'STAGING-MANIFEST.txt').read_text())
             layout = json.loads((installed / 'installed-gui.json').read_text())
             self.assertEqual(layout['version'], 1)
             self.assertNotIn('tools/settings/qt_settings.py', (stage / 'STAGING-MANIFEST.txt').read_text())
