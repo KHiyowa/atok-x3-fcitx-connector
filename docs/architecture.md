@@ -146,6 +146,11 @@ parse／prepareの失敗では表示状態・widget・音声を変更しない�
 旧viewer形式（scopeなし）と新形式（`detail`／`explain`）の受信互換は維持する。
 現行bridgeはscope付きで送るが、互換削除は別の仕様判断である。
 
+配置機能のクラス責務はプロセス境界とは別に分ける。`KWinPlacementController`が
+KWin Bus／Script、lease・revision・screen監視、配置policyとplacement traceを所有し、
+`LayerShellSurface`が初期設定・配置適用・実効値のdedupを所有する。`Viewer`には
+1000msの`FirstShowGate`と表示寿命を残し、controllerの配置結果と準備状態を使って表示する。
+
 ## 5. 状態の所有者
 
 | 状態 | 所有者 | 寿命・境界 |

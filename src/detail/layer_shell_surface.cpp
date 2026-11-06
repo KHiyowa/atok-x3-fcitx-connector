@@ -100,6 +100,23 @@ bool LayerShellSurface::protocolAdvertised()
 #endif
 }
 
+bool LayerShellSurface::applyPlacement(QWindow *window, bool placed, const QPointF &local)
+{
+    if (!window) return false;
+#if defined(ATOK_DETAIL_LAYER_SHELL) && ATOK_DETAIL_LAYER_SHELL
+    if (!LayerShellQt::Window::get(window)) return false;
+#else
+    return false;
+#endif
+    const QPointF effective=placed ? local : QPointF(12,12);
+    if (adjacentApplied_==placed && (!placed || placementLocal_==effective)) return false;
+    applyPlacementSettings(window,placed,effective);
+    window->requestUpdate();
+    adjacentApplied_=placed;
+    placementLocal_=effective;
+    return true;
+}
+
 LayerShellSurface::Configuration LayerShellSurface::configureBackend(
     const std::function<QWindow *()> &windowFactory, const QString &platform)
 {

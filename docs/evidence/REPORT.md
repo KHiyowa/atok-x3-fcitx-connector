@@ -7887,3 +7887,18 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 安全順序として、native Wayland window factoryは `zwlr_layer_shell_v1` 広告確認後にだけ呼ぶ。非対応時は `LayerUnavailable` のままで `winId()` を生成しない。LayerShell無効buildのbackend挙動も維持する。stage 2 controllerやplacement lease/revision等の抽出は含めていない。
 - Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・source ro・build scratch rw・UID 1000・container read-only rootfs・private `/tmp` のDebug buildで、LayerShell有効のproduction viewerと `test_detail_viewer_layer_shell`／`test_detail_placement_viewer` をbuild。offscreen CTestは両既存testと新 `detail_surface_contract` の **3/3 PASS**。LayerShell無効でもproduction viewerと `test_detail_viewer` がbuildしoffscreen **1/1 PASS**。ログはrepo外 `/tmp/opencode/placement-refactor-20261106/stage1-logs/{layer-debug.log,no-layer-debug.log}`。
 - KWin/Wayland実環境、compositor surfaceの生成・表示、実GUI入力は未試験。製品資産・実home・host display/busには接続していない。commitは親担当。
+
+### 2026-11-06 詳細viewer KWinPlacementController抽出（stage 2）
+
+- 配置policyを純粋な`decidePlacement`へ移し、`KWinPlacementController`がPlacementBus／Script、lease・accepted revision・first-show boundary、screen監視、配置判定、placement traceとdedupを所有する構成にした。Viewerは配置結果と準備状態のみを利用し、`FirstShowGate`の1000ms期限・表示寿命を維持する。`LayerShellSurface`は初期surface policyと変更時だけの配置適用／dedupを所有し、nullまたはLayerShell未取得のwindowを適用済みと扱わない。
+- Controllerのtrace回帰ではboundaryによって無効化された既存leaseのgeometry／window idが`no-lease`診断へ漏れず、重複抑止と明示的なsample resetが機能することを確認。resetがboundaryを解除しないこと、active lease保持中の破棄・停止後のcallback／境界解放もprivate-bus testで確認した。`QCoreApplication`環境でGUI screen APIへ不正castしない。
+- `find_program(dbus-run-session)`をprivate-bus test登録前へ移動。fresh ASan/UBSan configure後の`ctest -N -R detail_placement_controller`でtest登録を確認した（1件）。親追加のmanaged contract、viewer surface-only、null-window、trace captureを含むstage 2テストは変更せず通過。
+- Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・repo `/src` read-only・build dirを`/build`へ直接mount・UID 1000（helper祖先の安全検査を満たす親ディレクトリ）で確認。KWin+LayerShell Debug構成の関連11件 **11/11 PASS**、別scratchのASan+UBSan構成は **9/9 PASS**。LayerShell ON／KWin OFFではproduction viewer buildと関連 **4/4 PASS**、LayerShell OFF／KWin OFFではproduction viewer buildとviewer／first-show／surface contract **3/3 PASS**。再実行用コマンドとログはrepo外`/tmp/opencode/placement-refactor-20261106/stage2-logs/`に保存し、過去証跡は上書きしていない。
+- 先行した全CTest試行でhelper起動を含む多数の失敗が出た。既存safeExecutableの所有者／祖先mode検査は変更していない。親共有の診断ではworkspace親をscratchとしてmountした環境不一致が原因で、safeExecutableに適合するmountでは代表worker回帰がPASSした。改修前baselineの正しいmountによる全suite再試験は別coderが確認中のため、現時点で結果は未確定。今回のstage 2判定は上記配置・first-show・feature matrixに限定する。
+- 親確認のDocker `check-installer-tests.sh`も全成功し、Python runner変更の回帰なし（専用ログは保存されていないためpath記載なし）。実LE／実GUI受入は未実施。commitは親担当。
+
+#### stage 2 全Debug回帰比較（safe mount）
+
+- stage1-buildの既存`Testing/Temporary`証跡を実行前に`/tmp/opencode/placement-refactor-20261106/stage2-logs/preexisting-stage1-testing-temporary/`へコピーして保持した。host上のstage1-buildはmode 777だったため、stage1-build内容をmode 755の独立scratch builddirへ複製し、Docker内ではrepoを`/src:ro`、そのbuilddirを直接`/build:rw`、UID 1000、network無効、read-only rootfs、capabilities drop、no-new-privileges、fresh HOME/XDG/tmpfsで実行。`/build`のmode/ownerを確認後、全test targetsをbuildしてCTestをserial実行した。
+- 改修後の全Debugは **240件中235 PASS／5 FAIL**。失敗は旧baselineと同じ`fcitx_ipc`、`fcitx_installed_dicut_menu`、`fcitx_installed_help_menu`、`fcitx_installed_gui`、`fcitx_installed_scope`。旧228件との共通test名は228件、削除0件、新規12件、既存PASSからFAILへの回帰0件、旧FAILの解消0件で、共通testの失敗集合は一致した。残る5件は既存環境／fixture条件の未解消として記録し、製品必須の失敗とは断定しない。fixtureコードや安全検査は変更していない。
+- 旧baseline結果 **223/228 PASS** は親提供の`/tmp/opencode/placement-refactor-20261106/logs/safe-mount-20261106-01/full-228.log`を比較元とした。改修後build・CTestログ、実行コマンド、共通test比較は`/tmp/opencode/placement-refactor-20261106/stage2-logs/full-debug-stage2-bind-{build,ctest}.log`、`full-debug-stage2-bind-safe.command.txt`、`full-debug-stage2-comparison.txt`に保存した。元Testing証跡・過去ログは上書きしていない。

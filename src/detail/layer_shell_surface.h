@@ -1,8 +1,8 @@
 #pragma once
 
-#include <QPointF>
 #include <QString>
 #include <functional>
+#include <QPointF>
 
 class QWindow;
 
@@ -26,6 +26,11 @@ public:
                                        const QPointF &local);
     static void applyPlacementSettings(QWindow *window, bool placed, const QPointF &local);
     static bool protocolAdvertised();
+    bool applyPlacement(QWindow *window, bool placed, const QPointF &local);
+    bool adjacentApplied() const { return adjacentApplied_; }
+private:
+    bool adjacentApplied_=false;
+    QPointF placementLocal_{12,12};
 };
 
 } // namespace atok::detail
