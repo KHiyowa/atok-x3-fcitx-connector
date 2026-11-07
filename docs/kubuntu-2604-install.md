@@ -224,19 +224,25 @@ Debian package 内の `usr/share/doc/libpangox-1.0-0/` などは `/legacy` へ
 
 ## 導入後の確認とロールバック
 
-ファイルを消さずに manifest と内容を確認します。
+ファイルを消さずに manifest と内容を確認します。dry-run は削除予定の全 path を表示し、
+ATOK が更新した system dictionary も「updated system dictionary」と明示します。
 
 ```sh
 sudo python3 tools/package/install_system.py --uninstall
 ```
 
-変更されていない manifest 管理ファイルだけを削除する場合:
+manifest 管理ファイルを削除する場合:
 
 ```sh
 sudo python3 tools/package/install_system.py --uninstall --apply
 ```
 
-ユーザー辞書、Fcitx の per-user 設定、無関係なファイルは保持されます。
+通常の manifest 管理ファイルは、hash・mode・device・inode が記録と一致する場合だけ削除します。
+例外として、`/opt/atokx3/share/systemdic/` 直下の `.dic` / `.drt` / `.dar` / `.dxp`
+（大小文字を問わない）は ATOK による更新・置換を許容し、manifest に記録された path に限り
+削除します。ただし symlink・hardlink・非 regular file は拒否し、削除直前にも対象の同一性を
+再検査します。ほかのファイルが変更・置換されていれば、1 件も削除せずに中止します。
+ユーザー辞書、Fcitx の per-user 設定、manifest 未登録ファイル、無関係なファイルは保持されます。
 apt で導入した i386 / Qt6 パッケージを戻す場合は、利用者の承認を得たうえで
 `apt-get remove` 系を使います。`/legacy` と
 `/etc/ld.so.conf.d/00-legacy-pangox.conf` を削除する場合も個別に確認し、

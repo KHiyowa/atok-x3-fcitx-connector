@@ -7976,3 +7976,16 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 利用者が実環境でATOK標準キー割付「文字未入力時に推測変換確定」にShift+Enter／Ctrl+Enterが割り当てられていることを特定した。当該割当を外すと、未確定文字列なしのShift+Enter／Ctrl+Enterが両方ともチャット／Calcへ通ると報告を受けた。
 - これにより前項の未確定文字列なしmodified EnterはLE側の標準キー割付が原因と整理でき、Fcitx側の修正案（A: 合成キー送信、B: Fcitx特例pass-through）はこの条件では不要と判断した。前項のIPC実測・fixture結果は当時の観測として保持し、削除・上書きしない。
 - キー割付の変更は利用者自身が実環境で実施した。エージェントは実GUI検証・設定操作を行っておらず、native Wayland／XWayland、KWin、実Fcitx5、チャット、Calcでの受入は未判定。実装・commit・push・host設定変更なし。既存の `D AGENTS.md` は保持。
+
+### 2026-11-08 uninstall時の更新済みsystem dictionary許可（実装・Docker検証）
+
+- 既存format 2 manifestを維持したまま、`/opt/atokx3/share/systemdic/` 直下の
+  `.dic`/`.drt`/`.dar`/`.dxp`（大小文字問わず）だけ、ATOKによるhash/mode/device/inodeの
+  変化を許容してuninstallする。対象はmanifest記載pathに限定し、symlink・hardlink・
+  directory等の非regular fileは拒否する。削除直前に対象のdevice/inodeを再検査する。
+- 上記以外のmanifest管理ファイルは従来どおりhash/mode/device/inode/nlinkを厳格に検査し、
+  1件でも不一致なら削除前に全件中止する。未登録ファイル、per-user data、profileは保持する。
+  dry-runは更新済みsystem dictionaryを明示し、`--apply`なしでは削除しない。
+- `tests/package/check_updated_systemdic.py` をDocker `atok-x3-test:bookworm`、network無効、
+  read-only rootfs、UID 1000、`/tmp/opencode`一時領域でPASS。既存
+  `tests/package/check_install.py` もPASS。ホストへのinstall/uninstallは実行していない。

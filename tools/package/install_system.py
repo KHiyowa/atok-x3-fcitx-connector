@@ -22,6 +22,12 @@ BASE_DEB = pathlib.Path("bin/deb/ATOK/atokx_20.0-3.0.0_i386.deb")
 UPDATE_TAR = pathlib.Path("bin/ATOK/atokxup-20.0-3.0.0.i386.tar.gz")
 UPDATE_NAMES = ("atokx3core.so", "atokx3de.so")
 MANIFEST = pathlib.Path("var/lib/atokx3-fcitx/manifest.json")
+# ATOK updates these dictionaries in place after installation.  They stay
+# manifest-owned payload, but their bytes/mode/inode may legitimately differ
+# at uninstall time.  Only direct regular-file children of this fixed
+# directory with these suffixes (case-insensitive) get that allowance.
+SYSTEMDIC_DIRECTORY = ("opt", "atokx3", "share", "systemdic")
+UPDATABLE_SYSTEMDIC_SUFFIXES = frozenset({".dic", ".drt", ".dar", ".dxp"})
 DETAIL_VIEWER_NAME = "atok-detail-viewer"
 DETAIL_RUNTIME = ("libQt6Widgets.so.6", "libQt6Gui.so.6", "libQt6Core.so.6")
 HELP_OPENER_NAME = "atokx3-help-opener"
@@ -492,6 +498,28 @@ def unchanged(path, record):
     return info
 
 
+def is_updatable_systemdic(relative):
+    """True only for direct .dic/.drt/.dar/.dxp children of the fixed system dictionary directory."""
+    rel = safe_relative(relative)
+    return (len(rel.parts) == len(SYSTEMDIC_DIRECTORY) + 1 and
+            rel.parts[:-1] == SYSTEMDIC_DIRECTORY and
+            rel.suffix.lower() in UPDATABLE_SYSTEMDIC_SUFFIXES)
+
+
+def replaceable_systemdic(path):
+    """Validate a manifest-owned dictionary that the product may have updated in place.
+
+    The manifest proves the path is ours, so content/mode/inode differences are
+    accepted here.  Links and non-regular files are never safe to unlink.
+    """
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(
+            "updated system dictionary is not a safe regular file "
+            f"(symlink/hardlink/special file rejected); refusing to remove anything: {path}")
+    return info
+
+
 def uninstall(root, apply):
     manifest_path = checked_path(root, MANIFEST)
     info = manifest_path.lstat()
@@ -512,8 +540,9 @@ def uninstall(root, apply):
         path = checked_path(root, record["path"])
         if not path.exists() and not path.is_symlink():
             continue  # Allows retry after an interrupted uninstall.
-        unchanged(path, record)
-        targets.append((path, record))
+        updatable = is_updatable_systemdic(record["path"])
+        current = replaceable_systemdic(path) if updatable else unchanged(path, record)
+        targets.append((path, record, updatable, current))
     directories = []
     for record in manifest["created_directories"]:
         path = checked_path(root, record["path"])
@@ -525,14 +554,24 @@ def uninstall(root, apply):
             raise ValueError(f"installed directory was replaced: {path}")
         directories.append(path)
     if not apply:
-        print(f"DRY-RUN: verified {len(targets)} unchanged installed files; no files removed")
-        for path, _record in targets:
-            print(f"  remove {path}")
-        print("DRY-RUN: per-user dictionaries/settings, profiles and unrelated files will be retained")
+        updated = sum(1 for _path, _record, updatable, _info in targets if updatable)
+        print(f"DRY-RUN: verified {len(targets)} manifest-owned files "
+              f"({updated} updated system dictionaries, {len(targets) - updated} unchanged); "
+              "no files removed")
+        for path, _record, updatable, _info in targets:
+            suffix = " (updated system dictionary)" if updatable else ""
+            print(f"  remove {path}{suffix}")
+        print("DRY-RUN: per-user dictionaries/settings, profiles, unregistered files and "
+              "unrelated files will be retained")
         return
     # Recheck each file immediately before removal. Never recursively remove a directory.
-    for path, record in targets:
-        unchanged(path, record)
+    for path, record, updatable, expected in targets:
+        if updatable:
+            current = replaceable_systemdic(path)
+            if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
+                raise ValueError(f"updated system dictionary was replaced during uninstall: {path}")
+        else:
+            unchanged(path, record)
         path.unlink()
     current = manifest_path.lstat()
     if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
@@ -543,7 +582,9 @@ def uninstall(root, apply):
             path.rmdir()
         except OSError:
             pass  # Keep directories containing files not installed by us.
-    print(f"PASS uninstalled {len(targets)} files; per-user data and Fcitx profiles retained")
+    updated = sum(1 for item in targets if item[2])
+    print(f"PASS uninstalled {len(targets)} files ({updated} updated system dictionaries); "
+          "per-user data and Fcitx profiles retained")
 
 
 def main():

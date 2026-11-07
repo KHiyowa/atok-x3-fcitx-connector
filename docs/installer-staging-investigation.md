@@ -208,6 +208,9 @@ build moduleと同一hashであることを確認した（stage prefixからのl
   配信前にもepoch/focusを確認する。context破棄後のsession再作成と、native policy overrideの一致も修正。
 - installerのdry-runも配置前検査を実行する。format2 manifestにhash/mode/device/inodeを記録し、
   uninstallは変更/置換を事前に検査したうえで配置物だけを削除。専用user dataとprofileは残す。
+  ただし `/opt/atokx3/share/systemdic/` 直下の `.dic`/`.drt`/`.dar`/`.dxp`（大小文字問わず）は
+  製品による更新・置換を許容し、manifest記載pathに限って削除する。symlink／hardlink／
+  非regular fileは拒否し、削除直前に対象の同一性を再検査する。ほかの変更は従来どおり全件停止。
   in-place upgradeは未対応で、停止→撤去→再配置を使う。失敗時rollbackとumask077も試験する。
 
 試験は全てDocker内、network無効・製品mount read-only・新規store。

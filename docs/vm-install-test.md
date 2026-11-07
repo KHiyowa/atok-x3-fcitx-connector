@@ -207,7 +207,11 @@ No VM install, host setup, or real-home GUI trial is authorized here. Before a
 manual VM trial, use a disposable snapshot, review the dry-run and dependencies,
 and retain the exact stage/manifest. Roll back only through the matching
 installer's reviewed `--uninstall --apply`; changed files make uninstall refuse
-before removal. User dictionaries, profiles, and unrelated files are retained.
+before removal. The only expected in-place updates are `.dic`/`.drt`/`.dar`/`.dxp`
+files directly under `/opt/atokx3/share/systemdic/`; those manifest-owned paths
+are revalidated against links/special files and removed, while every other
+change still refuses the whole uninstall. User dictionaries, profiles, and
+unrelated files are retained.
 Native Wayland/KWin and real-desktop GUI success, existing-home dictionary behavior,
 every settings item, and complete
 dependency preservation remain unverified.

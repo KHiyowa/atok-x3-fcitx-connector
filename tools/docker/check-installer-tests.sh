@@ -21,4 +21,5 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
         python3 -m unittest discover -s tests/unit -p "test_installed_gui_lock.py"
         python3 tests/unit/test_native_gui_test_wiring.py
         python3 tests/package/check_install.py
+        python3 tests/package/check_updated_systemdic.py
     '
