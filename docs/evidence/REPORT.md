@@ -7950,3 +7950,29 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 否定対照は一時的なfixture注入だけをbuildし、元ファイルへ復元した。初期本文2.8秒遅延は`no structured detail delivered to helper before phase deadline`、type21受付2.8秒遅延は`worker accepted navigation before phase deadline`、解決本文2.8秒遅延は`no structured detail delivered to helper before phase deadline`で、各段階ともFAILした。prod/testのソースに否定対照用envは残していない。
 - 回帰: Docker `atok-x3-fcitx5:resolute`、network無効、`/opt/atok-fcitx-build`をrepo外build bind、UID 1000で実行。DebugとASan・UBSanの通常／slow_tail各10回連続PASS。`ctest -R '^detail_engine'`はDebug 52/52、sanitizer 52/52 PASS。4MiB×2、chunk identity、stop-audio identity、既存assertionは変更していない。
 - ログ: `/tmp/opencode/red2-20261106T124824Z-151266.log`、`/tmp/opencode/verify2-20261106T130338Z-157045.log`、`/tmp/opencode/neg-20261106T131151Z-159095.log`。実GUI／実LE／ユーザー資産は未使用で、全suiteの`detail_engine*`以外は今回再実行していない。commitは親担当。
+
+### 2026-11-07 未確定文字列なしのCtrl+Enter／Shift+Enter（調査のみ・実装なし）
+
+- 対象: branch `investigate/idle-modified-enter`、HEAD `458c4b7`。依頼は、未確定文字列がない状態でCtrl+Enter／Shift+Enterがチャット／Calcの改行に届かない問題の経路切り分け。詳細と生ログは管理外 `investigation/atok-idle-modified-enter-20261107/FINDINGS.md` と同`evidence/`。
+- 実LE fresh store（HEAD sourceから再buildしたworker、network無効、read-only rootfs、製品mount RO、UID 1000、core=0、GUIなし、fresh tmpfs store）のIPC実測:
+  - idle Enter `(10,10,0)` → FORWARD。idle Shift+Enter `(10,10,1)`／Ctrl+Enter `(10,10,2)` → **COMMITもFORWARDもなく消費**。idle Ctrl+Shift+Enter `(10,10,3)` → FORWARD。
+  - 未確定「かんじ」Enter → COMMIT。Shift+Enter／Ctrl+Enter → 消費されpreedit不変。Space×2の候補表示中もShift/Ctrl+Enterは消費。
+  - keyCodeを13にした `(13,13,1)`／`(13,13,2)`（および`13,10`、`13,0xff0d`）はidle・未確定中ともFORWARD。keyCode=10のままkeyCharだけ変えた`(10,0,*)`／`(10,13,*)`／`(10,0xff0d,*)`は消費。code13はplain Enter `(13,13,0)`でもFORWARDし未確定を確定しない。
+  - したがって現行wireのままではLEがキーを所有して返却しない。workerはLEの出力をそのまま送るだけで、FORWARD欠落の原因ではない（`idle-shift-enter.jsonl`等はSNAPSHOT/DONEのみ）。
+- 独立Fcitx fake LE fixture（非native／native Wayland相当のcode-only）:
+  - mockが`FORWARD(10,10,1)`を返す場合、非nativeはReturn+Shiftのpress/releaseを配送、nativeはcode=28のcode-only press/releaseを配送。
+  - mockが消費する場合、非nativeはpressなし・releaseのみ、nativeはpressもreleaseもなし。LEが返さない限りEngineからpressは出せないことを確認。
+- 修正選択肢: (A) idleのShift/Ctrl+EnterだけLEへ`13,13,mods`を送りFORWARDを戻す（ATOK-first維持だが合成キー形状でidleのATOK再割当を迂回）、(B) idleのこれらのキーをFcitx側で特例pass-throughする（`BlockIdleConversionKeys`と同系のopt-inが安全）、(C) 消費時にEngineがfallback配送する案は「返却されたFORWARDだけを戻す」現行契約を破るため非推奨。RED test案はidle A/B、未確定中と候補表示中の非変更、busy境界、非native/nativeのconsume/forward、release非KEY化、設定既定値。
+- 未確認: 実GUI（native Wayland／XWayland、KWin、実Fcitx5、チャット、Calc）、実ユーザーstoreの再割当・学習履歴、code13の他LE版での挙動、Fcitx coreのglobal hotkey競合。実装・commit・push・host設定変更は行っていない。既存の `D AGENTS.md` は保持。
+
+### 2026-11-07 追補: fake LE fixtureのidle readback応答（調査のみ・実装なし）
+
+- 独立Fcitx fixtureを実idle snapshot（`focused=1, visible=0, preedit空`）へ修正したところ、idleモードだけが`mock: modified Enter press must reach ATOK as KEY`で失敗した。原因はキー配送ではなく、idle snapshotでEngineが起動する任意のdetail-settings readback（`STATE` probe→読み取り専用`GetProperty`）にfixtureが応答していなかったこと。
+- fixtureへ`AuxReply`＋`Snapshot`＋`Done`の正当な応答を追加し、idle／composing × FORWARD／consumeの4モードが全PASS。応答を除いた負の対照は同じcheckで再現FAIL（`exit 134`）。readbackを`ATOK_FCITX_DETAIL_HELPER=/usr/bin/true`で明示有効化したrunでも4モード全PASSで、idleモードだけにdetail無効警告が出る（validな`AuxReply` parse後にのみmodeがAutomaticへ遷移するため、readback経路の実通過を確認）。
+- 生ログは管理外 `investigation/atok-idle-modified-enter-20261107/evidence/` の`fake-le-fixtures.log`、`fake-le-fixtures-detail-readback.log`、`fake-le-fixtures-negative.log`、`fake-le-fixtures-idle-fail-before-fix.log`。fixture sourceとbuild/run scriptも同`evidence/`へ保存。結論・修正選択肢・未確認範囲は前項から変わらない。commit／push／host変更なし。既存の `D AGENTS.md` は保持。
+
+#### 2026-11-07 追記: 実環境の標準キー割付による原因特定（設定は利用者対応）
+
+- 利用者が実環境でATOK標準キー割付「文字未入力時に推測変換確定」にShift+Enter／Ctrl+Enterが割り当てられていることを特定した。当該割当を外すと、未確定文字列なしのShift+Enter／Ctrl+Enterが両方ともチャット／Calcへ通ると報告を受けた。
+- これにより前項の未確定文字列なしmodified EnterはLE側の標準キー割付が原因と整理でき、Fcitx側の修正案（A: 合成キー送信、B: Fcitx特例pass-through）はこの条件では不要と判断した。前項のIPC実測・fixture結果は当時の観測として保持し、削除・上書きしない。
+- キー割付の変更は利用者自身が実環境で実施した。エージェントは実GUI検証・設定操作を行っておらず、native Wayland／XWayland、KWin、実Fcitx5、チャット、Calcでの受入は未判定。実装・commit・push・host設定変更なし。既存の `D AGENTS.md` は保持。

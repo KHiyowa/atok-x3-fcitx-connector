@@ -52,6 +52,13 @@ Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから�
 - ASanの`detail_engine_audio_navigation`断続失敗（DETAIL-002）は既存flakeとして残る。
 - 旧IPC schema、旧viewerのscopeなし形式は互換維持のため残しており、廃止時期は未決定。
 
+### Shift+Enter／Ctrl+Enterがアプリへ届かない場合
+
+未確定文字列がない状態でShift+Enter／Ctrl+Enterがチャットや電卓の改行として届かない場合、
+ATOKのキー割付でコマンド「文字未入力時に推測変換確定」に標準で両キーが割り当てられていることが原因になり得る。
+ATOKのキー割付設定でこのコマンドからShift+Enter／Ctrl+Enterの割当を外すと、両キーはATOKに消費されずアプリへ渡る
+（実環境で確認済み）。設定画面の具体的なメニュー名・階層は環境により異なるため、ここでは確定した名称を記載しない。
+
 ## リポジトリ構成
 
 - `src/host/`: 実環境向けの32bit Cアダプター。LE session、候補・preedit・AUX cache。
