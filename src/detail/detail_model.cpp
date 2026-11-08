@@ -473,12 +473,13 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                         if(attribute.second=="false") blockImage=false;
                     } else if(attribute.first=="turn") {
                         if(attribute.second!="true"&&attribute.second!="false") { good=false; break; }
-                        // Rotation is not implemented; keep the warning for the
-                        // active state instead of silently dropping the image.
-                        if(attribute.second=="true") { good=false; break; }
+                        // Both exact values are accepted for the supplied
+                        // horizontal image, which is shown as-is. Rotation and
+                        // vertical writing layout are not implemented here.
                     } else if(attribute.first=="color") {
                         if(attribute.second!="true"&&attribute.second!="false") { good=false; break; }
-                        if(attribute.second!="true") { good=false; break; }
+                        // Both exact values are display hints for the supplied
+                        // horizontal image; neither suppresses the resource.
                     }
                 }
                 auto it=good?resourceMap.find({3,source}):resourceMap.end();

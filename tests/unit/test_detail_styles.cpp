@@ -104,6 +104,53 @@ int main()
     assert(!signedImage.unsupported&&signedImage.images.size()==1);
     auto uncertainCopy=renderMarkup("<IMG source=99 copycontrol=\"MAYBE\" />",{{3,99,1,"",gif}});
     assert(uncertainCopy.unsupported&&uncertainCopy.html.find("[unsupported:")!=std::string::npos);
+    // Synthetic horizontal images with dictionary-style display hints.
+    for(const auto &hints:{"color=\"false\"", "turn=\"true\"",
+                            "color=\"false\" turn=\"true\""}) {
+        auto image=renderMarkup(std::string("<IMG source=99 fold=\"false\" ")+hints+
+                                " subst=\"fallback\" />",{{3,99,1,"",gif}});
+        assert(!image.unsupported&&image.images.size()==1);
+        assert(image.html.find("[unsupported:")==std::string::npos);
+    }
+    for(const auto &value:{"TRUE","MAYBE",""}) {
+        for(const auto &name:{"turn","color"}) {
+            auto invalid=renderMarkup(std::string("<IMG source=99 ")+name+"=\""+value+
+                                      "\" subst=\"fallback\" />",{{3,99,1,"",gif}});
+            assert(invalid.unsupported&&invalid.images.empty());
+            assert(invalid.html.find("fallback")!=std::string::npos);
+        }
+    }
+    auto missingHintImage=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" />",{});
+    assert(missingHintImage.unsupported&&missingHintImage.images.empty());
+    auto protectedHintImage=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" copycontrol=\"true\" />",
+                                        {{3,99,1,"",gif}});
+    assert(!protectedHintImage.unsupported&&protectedHintImage.images.size()==1&&
+           protectedHintImage.images[0].copyRestricted);
+    // Exact false/true hints are both acceptable in the supplied horizontal
+    // layout; the source image is rendered without a rotation transform.
+    for(const auto &hints:{"turn=\"false\" color=\"true\"",
+                            "turn=\"false\" color=\"false\"",
+                            "turn=\"true\" color=\"true\"",
+                            "turn=\"true\" color=\"false\""}) {
+        auto exact=renderMarkup(std::string("<IMG source=99 fold=\"false\" ")+hints+
+                                " subst=\"fallback\" />",{{3,99,1,"",gif}});
+        assert(!exact.unsupported&&exact.images.size()==1);
+        assert(exact.html.find("atok-image:1")!=std::string::npos);
+    }
+    auto blockHintImage=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" subst=\"fallback\" />",
+                                     {{3,99,1,"",gif}});
+    assert(!blockHintImage.unsupported&&blockHintImage.images.size()==1);
+    assert(blockHintImage.html.find("<div><img src=\"atok-image:1\"")!=std::string::npos);
+    auto unknownHintImage=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" bogus=\"1\" />",
+                                       {{3,99,1,"",gif}});
+    assert(unknownHintImage.unsupported&&unknownHintImage.images.empty());
+    auto badDataHintImage=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" subst=\"fallback\" />",
+                                       {{3,99,1,"",{'G','I','F','8'}}});
+    assert(badDataHintImage.unsupported&&badDataHintImage.images.empty());
+    auto uncertainHintCopy=renderMarkup("<IMG source=99 color=\"false\" turn=\"true\" copycontrol=\"MAYBE\" />",
+                                        {{3,99,1,"",gif}});
+    assert(uncertainHintCopy.unsupported&&uncertainHintCopy.images.size()==1&&
+           uncertainHintCopy.images[0].copyRestricted);
     auto sound=renderMarkup("<SOUND source=17 subst=\"音声\" />",{
         {3,17,17,"",{0xff,0xf3,0x80,0x00}}});
     assert(!sound.unsupported&&sound.html.find("音声")!=std::string::npos);

@@ -213,7 +213,10 @@ decoded image caches, and KWIC regions are bound to the current tab/revision;
 switching/replacing content cannot reuse a stale image handle.
 Only exact `fold="false"` keeps an image inline; other/absent fold values place
 it in a standalone block. Informational IMG `type` never overrides the supplied
-resource format or byte validation. `turn="true"` remains visibly unsupported.
+resource format or byte validation. Exact `turn` and `color` values (`true` or
+`false`) are accepted and the supplied source image is rendered as-is for the
+horizontal layout; rotation and vertical writing layout are not implemented.
+Other spellings remain visibly unsupported.
 `copycontrol="true"` retains image display but excludes the image from copy/
 drag MIME extraction while keeping text selection and surrounding text.
 Rendering never changes the clipboard. Unknown copy-control values remain

@@ -75,6 +75,40 @@ int main(int argc,char **argv){
         assert(!mime->hasImage()&&!mime->html().contains("atok-image:"));
         assert(mime->text().contains("before")&&mime->text().contains("after"));
     }
+    // Exact turn/color hints keep the supplied horizontal image visible. The
+    // source image is rendered as-is; rotation and a separate vertical layout
+    // are not implemented at this layer.
+    for(const auto &body:{QString("before<IMG source=99 fold=\"false\" color=\"false\" turn=\"true\" copycontrol=\"true\" />after"),
+                          QString("before<IMG source=99 color=\"false\" turn=\"true\" copycontrol=\"true\" />after")}) {
+        auto hinted=entry;hinted["body"]=body;
+        auto hintedMessage=message;hintedMessage["dictionaries"]=QJsonArray{hinted};
+        Viewer hintedViewer;assert(hintedViewer.message(hintedMessage));
+        auto *hintedBrowser=hintedViewer.findChild<QTextBrowser*>();assert(hintedBrowser);
+        assert(!hintedBrowser->toPlainText().contains("unsupported:"));
+        auto hintedBefore=hintedBrowser->document()->find("before");
+        auto hintedAfter=hintedBrowser->document()->find("after");
+        assert(!hintedBefore.isNull()&&!hintedAfter.isNull());
+        QTextBlock hintedImageBlock;int hintedImages=0;
+        for(auto block=hintedBrowser->document()->begin();block.isValid();block=block.next())
+            for(auto it=block.begin();!it.atEnd();++it){auto f=it.fragment();
+                if(f.isValid()&&f.charFormat().isImageFormat()){
+                    hintedImageBlock=block;++hintedImages;
+                    assert(hintedBrowser->document()->resource(QTextDocument::ImageResource,
+                        QUrl(f.charFormat().toImageFormat().name())).isValid());
+                }
+            }
+        assert(hintedImages==1);
+        if(body.contains("fold=\"false\""))
+            assert(hintedBefore.block()==hintedImageBlock&&hintedAfter.block()==hintedImageBlock);
+        else
+            assert(hintedBefore.block().position()<hintedImageBlock.position()&&
+                   hintedImageBlock.position()<hintedAfter.block().position());
+        QApplication::clipboard()->setText("hint clipboard sentinel");
+        hintedBrowser->selectAll();hintedBrowser->copy();
+        const auto *hintedMime=QApplication::clipboard()->mimeData();assert(hintedMime);
+        assert(!hintedMime->hasImage()&&!hintedMime->html().contains("atok-image:"));
+        assert(hintedMime->text().contains("before")&&hintedMime->text().contains("after"));
+    }
     // No resource lookup may escape the delivered dictionary resource set.
     assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("file:///etc/passwd")).isValid());
     assert(!browser->document()->resource(QTextDocument::ImageResource,QUrl("https://example.invalid/image")).isValid());
