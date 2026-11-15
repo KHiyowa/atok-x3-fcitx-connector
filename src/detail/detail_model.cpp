@@ -110,6 +110,30 @@ bool decimal(const std::string &s, unsigned &v) {
     for(unsigned char c:s) { if(c<'0'||c>'9'||n>(std::numeric_limits<unsigned>::max()-(c-'0'))/10)return false; n=n*10+(c-'0'); }
     v=n; return true;
 }
+// Indent definitions accept full-width digits as a compatibility extension.
+// This is deliberately separate from decimal(): other numeric attributes keep
+// their ASCII-only contract. Each byte must be part of an ASCII digit or a
+// well-formed U+FF10..U+FF19, and the whole value must be one number.
+bool indentDecimal(const std::string &s, unsigned &v) {
+    if (s.empty()) return false;
+    unsigned n=0;
+    for(std::size_t i=0;i<s.size();) {
+        const unsigned char c=static_cast<unsigned char>(s[i]);
+        unsigned digit=0; std::size_t width=0;
+        if(c>='0'&&c<='9') {digit=c-'0';width=1;}
+        else if(c==0xef) {
+            if(i+2>=s.size())return false;
+            const unsigned char c1=static_cast<unsigned char>(s[i+1]);
+            const unsigned char c2=static_cast<unsigned char>(s[i+2]);
+            if(c1!=0xbc||c2<0x90||c2>0x99)return false;
+            digit=c2-0x90;width=3;
+        }
+        else return false;
+        if(n>(std::numeric_limits<unsigned>::max()-digit)/10)return false;
+        n=n*10+digit;i+=width;
+    }
+    v=n; return true;
+}
 bool styleKeyAllowed(const std::string &key) {
     static const std::set<std::string> allowed={"color","background-color","font-size","font-weight","font-style","text-decoration","vertical-align","text-indent","font-family"};
     return allowed.count(key)!=0;
@@ -418,7 +442,7 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                             else {
                                 unsigned n=0;
                                 // Native truncates the parsed value into u16 storage.
-                                if(!decimal(value,n)) valid=false;
+                                if(!indentDecimal(value,n)) valid=false;
                                 else raw=n&0xffffu;
                             }
                         } else raw=0;

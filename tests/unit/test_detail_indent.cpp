@@ -26,5 +26,42 @@ int main(int argc,char **argv){
     auto large=atok::detail::renderMarkup("<I1>large valid indent</I1>",{{2,1,0,"<I1 text-indent=257 />",{}}});
     assert(!large.unsupported);doc.setHtml(QString::fromStdString(large.html));
     assert(doc.find("large valid indent").blockFormat().leftMargin()==2056);
+    // Full-width indentation digits occur in dictionary display definitions.
+    auto wide=atok::detail::renderMarkup("<I1>wide</I1>",{
+        {2,1,0,"<I1 text-indent=\"１\" />",{}}});
+    assert(!wide.unsupported);
+    doc.setHtml(QString::fromStdString(wide.html));
+    assert(doc.find("wide").blockFormat().leftMargin()==8);
+    auto mixed=atok::detail::renderMarkup("<I1>mixed</I1>",{
+        {2,1,0,"<I1 text-indent=\"１2３\" />",{}}});
+    assert(!mixed.unsupported);
+    doc.setHtml(QString::fromStdString(mixed.html));
+    assert(doc.find("mixed").blockFormat().leftMargin()==984);
+    // The existing u16 truncation contract still applies to full-width input.
+    auto wideLarge=atok::detail::renderMarkup("<I1>wide large</I1>",{
+        {2,1,0,"<I1 text-indent=\"６５５３５\" />",{}}});
+    assert(!wideLarge.unsupported);doc.setHtml(QString::fromStdString(wideLarge.html));
+    assert(doc.find("wide large").blockFormat().leftMargin()==524280);
+    auto wideWrapped=atok::detail::renderMarkup("<I1>wide wrapped</I1>",{
+        {2,1,0,"<I1 text-indent=\"６５５３６\" />",{}}});
+    assert(!wideWrapped.unsupported);doc.setHtml(QString::fromStdString(wideWrapped.html));
+    assert(doc.find("wide wrapped").blockFormat().leftMargin()==0);
+    // Malformed sequences, other digit scripts and unsigned overflow stay invalid.
+    const std::vector<std::string> invalidIndents={
+        "１x","一","－１","９９９９９９９９９９９",
+        std::string("\xef\xbc",2),std::string("\xe2\x91",2),
+        std::string("\xe2\x91\xff",3),std::string("\xc0\xaf",2)};
+    for(const auto &bad:invalidIndents) {
+        auto invalid=atok::detail::renderMarkup("<I1>test</I1>",{
+            {2,1,0,std::string("<I1 text-indent=\"")+bad+"\" />",{}}});
+        assert(invalid.unsupported);
+    }
+    // Other numeric style attributes keep their ASCII-only contract.
+    auto wideFontSize=atok::detail::renderMarkup("<EXT0A>font size</EXT0A>",{
+        {1,10,0,"<EXT0A font-size=\"１２\" />",{}}});
+    assert(wideFontSize.unsupported);
+    auto wideWeight=atok::detail::renderMarkup("<EXT0A>font weight</EXT0A>",{
+        {1,10,0,"<EXT0A font-weight=\"７００\" />",{}}});
+    assert(wideWeight.unsupported);
     return 0;
 }
