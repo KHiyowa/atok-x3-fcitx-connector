@@ -447,10 +447,11 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
         !jsonInteger(*identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return false;
     if (!jsonStringField(*identity,"dictionaryId",1024,out.dictionaryId) || out.dictionaryId.empty()) return false;
     if (!canonicalElectronicDictionaryId(out.dictionaryId)) return false;
-    // A zero session/ordinal or an out-of-range ordinal cannot address a real
-    // displayed candidate. Ordinal 2 stays valid here so the engine can ignore
-    // an obsolete traversal without the bridge disabling the helper.
-    if (session==0 || ordinal==0 || ordinal>65535) return false;
+    // A zero session or an out-of-range ordinal cannot address a real displayed
+    // candidate. Ordinal 0 is the legitimate identity of a current-span page,
+    // so it must parse without disabling the helper; the dispatcher answers it
+    // as an unsupported traversal instead of forwarding a candidate click.
+    if (session==0 || ordinal>65535) return false;
     out.session=static_cast<std::uint32_t>(session);
     out.contextGeneration=static_cast<std::uint64_t>(context);
     out.compositionGeneration=static_cast<std::uint64_t>(generation);
@@ -707,6 +708,24 @@ struct DetailBridge::Impl {
             if (!parser.parse(root)) { disable("read_json"); return false; }
             DetailNavigationAction action;
             if (!decodeNavigation(root,action)) { disable("read_schema"); return false; }
+            // A current-span page displays ordinal 0 and can still expose
+            // internal anchors. It does not address a navigable candidate, so
+            // answer the waiting viewer with a cancel rather than disabling
+            // the optional helper or forwarding an invalid candidate click.
+            if (action.ordinal==0) {
+                DetailNavigationResult cancel;
+                cancel.token=action.token;
+                cancel.requestToken=action.requestToken;
+                cancel.session=action.session;
+                cancel.contextGeneration=action.contextGeneration;
+                cancel.compositionGeneration=action.compositionGeneration;
+                cancel.ordinal=action.ordinal;
+                cancel.dictionaryId=action.dictionaryId;
+                cancel.word=action.word;
+                cancel.cancel=true;
+                if (!navigationResult(cancel)) return false;
+                continue;
+            }
             if (navigationHandler) navigationHandler(action);
             if (fd<0) return false;
         }

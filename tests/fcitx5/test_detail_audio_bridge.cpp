@@ -20,6 +20,14 @@ static std::string drain(int fd) {
     }
     return out;
 }
+static void feedNavigation(atok::DetailBridge::Impl &impl,const std::string &json) {
+    const auto n=static_cast<uint32_t>(json.size());
+    std::string frame;
+    frame.push_back(static_cast<char>(n>>24));frame.push_back(static_cast<char>(n>>16));
+    frame.push_back(static_cast<char>(n>>8));frame.push_back(static_cast<char>(n));
+    impl.readPending=frame+json;
+    (void)impl.drainFrames();
+}
 int main() {
     fcitx::EventLoop loop;atok::DetailBridge bridge(loop);
     int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,sockets)==0);
@@ -75,5 +83,44 @@ int main() {
         assert(suppressedFrames.find("\"action\":\"display\"")==std::string::npos);
     }
     close(overSockets[1]);
+    {
+        fcitx::EventLoop navLoop;atok::DetailBridge nav(navLoop);
+        int pair[2];assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)==0);
+        nav.impl_->fd=pair[0];
+        int handled=0;
+        nav.setNavigationHandler([&](const atok::DetailNavigationAction &action) {
+            assert(action.ordinal==1);++handled;
+        });
+        const std::string prefix="{\"action\":\"navigate\",\"identity\":{\"compositionGeneration\":7,"
+            "\"contextGeneration\":5,\"dictionaryId\":\"electronic:0\",\"ordinal\":";
+        const std::string suffix=",\"session\":1},\"requestToken\":\"nav-1\",\"token\":\"7\","
+            "\"version\":1,\"word\":\"target\"}";
+        feedNavigation(*nav.impl_,prefix+"0"+suffix);
+        assert(nav.enabled()&&handled==0);
+        const auto cancelFrame=drain(pair[1]);
+        assert(cancelFrame.find("\"action\":\"navigation\"")!=std::string::npos);
+        assert(cancelFrame.find("\"cancel\":true")!=std::string::npos);
+        assert(cancelFrame.find("\"requestToken\":\"nav-1\"")!=std::string::npos);
+        feedNavigation(*nav.impl_,prefix+"1"+suffix);
+        assert(nav.enabled()&&handled==1);
+        std::string invalid=prefix+"0"+suffix;
+        invalid.replace(invalid.find("electronic:0"),12,"electronic:10");
+        feedNavigation(*nav.impl_,invalid);
+        assert(!nav.enabled());
+        close(pair[1]);
+    }
+    // An out-of-range ordinal stays a schema failure: it must not be mistaken
+    // for the current-span ordinal 0.
+    {
+        fcitx::EventLoop badOrdinalLoop;atok::DetailBridge badOrdinal(badOrdinalLoop);
+        int pair[2];assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)==0);
+        badOrdinal.impl_->fd=pair[0];
+        const std::string json="{\"action\":\"navigate\",\"identity\":{\"compositionGeneration\":7,"
+            "\"contextGeneration\":5,\"dictionaryId\":\"electronic:0\",\"ordinal\":65536,"
+            "\"session\":1},\"requestToken\":\"nav-2\",\"token\":\"7\",\"version\":1,\"word\":\"target\"}";
+        feedNavigation(*badOrdinal.impl_,json);
+        assert(!badOrdinal.enabled());
+        close(pair[1]);
+    }
     close(sockets[1]);
 }

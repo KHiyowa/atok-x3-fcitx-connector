@@ -31,7 +31,13 @@ int main()
     auto duplicate=action();duplicate.insert(1,"\"version\":1,");assert(!accepts(duplicate));
     assert(!accepts(action()+" trailing"));
     assert(!accepts(action("1.00000000000000000001"))); // double rounding must not invent an integer
-    assert(!accepts(action("0")));
+    // Ordinal 0 is the legitimate current-span identity; the dispatcher turns
+    // it into a cancel instead of a candidate traversal. Ordinal-based bounds
+    // and the canonical dictionary id remain strict.
+    assert(accepts(action("0"),&decoded)&&decoded.ordinal==0);
+    assert(!accepts(action("0","\"bad\\nword\"")));
+    auto badSpanId=action("0");auto spanAt=badSpanId.find("electronic:0");
+    badSpanId.replace(spanAt,12,"electronic:10");assert(!accepts(badSpanId));
     assert(!accepts(action("65536")));
     auto badSession=action();auto at=badSession.find("\"session\":1");
     badSession.replace(at,11,"\"session\":0");assert(!accepts(badSession));
