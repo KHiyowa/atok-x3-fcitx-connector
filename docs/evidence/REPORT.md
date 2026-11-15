@@ -7989,3 +7989,12 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - `tests/package/check_updated_systemdic.py` をDocker `atok-x3-test:bookworm`、network無効、
   read-only rootfs、UID 1000、`/tmp/opencode`一時領域でPASS。既存
   `tests/package/check_install.py` もPASS。ホストへのinstall/uninstallは実行していない。
+
+### 2026-11-15 main既存不具合2件の修正（全角indent／span ordinal 0でのhelper disable）
+
+- 対象はbranch `main` 由来の作業ブランチ `rebuild/dictionary-minimal`。既存証跡は変更せず本項を末尾追記のみとし、commitは親担当で未実施。既存の `D AGENTS.md` は保持。
+- **辞書本文の全角indent**: `53fb86b`（Render horizontal dictionary images with display hints）時点のmainで、全角数字indentが解釈されないREDを確認した（再現・build/test領域 `/tmp/opencode/dictionary-minimal-indent-red`）。`2f75950`（Accept full-width digits in dictionary indentation）で修正し、関連test **9/9 PASS**。
+- **span ordinal 0でのdetail helper disable**: mainでspan linkのordinal 0をviewerへ通知するとhelperがdisableされる不具合を、親RED `detail_audio_bridge` で確認した（`tests/fcitx5/test_detail_audio_bridge.cpp:99` の `nav.enabled()&&handled==0` assertion失敗、`/tmp/opencode/dictionary-minimal-indent-red/Testing/Temporary/LastTest.log`）。`4e9e615`（Keep detail helper alive on span link clicks）で、span link clickのcancel経路でもhelperを維持するよう修正した。
+- 回帰: Docker Debug構成の `detail_` 系＋`window_actions` が **115/115 PASS**（0 failed、`/tmp/opencode/atok-detail-ordinal0-20261115T041002Z-110376/full-ctest.log`）。ASan/UBSan構成の関連6件（`detail_navigation_parser`、`detail_audio_bridge`、`detail_engine_audio_navigation`、`detail_engine_audio_span`、`detail_engine_navigation`、`detail_engine_navigation_stale`）も **6/6 PASS**（同ディレクトリ `sanitize-ctest.log`）。
+- 空name問題との区別: mainではtype21／q19／q26の空nameは復元済みであり、今回の旧type27由来の空name問題はこれらとは別事象として扱う。当該調査はコードと合成データに限定し、実LEでの再測定は行っていない。
+- 未確認: 実GUI（native Wayland／XWayland、KWin、実Fcitx5）での受入は未実施。実LE・実ユーザーstoreは今回使用しておらず、ホスト設定の変更もない。
