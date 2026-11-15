@@ -11,7 +11,11 @@ static void send_event(iml_session session,IMInputEvent *event)
     assert(request&&request->aux_index==1);
     assert(!strcmp(request->aux_name,"jp.co.justsystem.atokx3.BasicAux"));
     assert((uint32_t)request->integer_values[2]==0x8c200011u);
-    assert(request->count_integer_values==11&&request->count_string_values==1);
+    assert((request->count_integer_values==7||request->count_integer_values==11)&&
+           request->count_string_values==1);
+    if(request->count_integer_values==7)
+        assert(request->integer_values[4]==1&&request->integer_values[5]==4&&
+               request->integer_values[6]==0);
     ++sent;event->auxget.toaux=&response;
 }
 static void *cleanup(iml_session session){assert(session==&sessions[0].le);++cleaned;return NULL;}
@@ -50,5 +54,27 @@ int main(void)
     s->ui.total=13;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);s->ui.total=24;
     values[2]=(int)0x8c200012u;assert(host_aux_get(7,1,11,values,1,&text,&reply)<0);
     assert(sent==3&&cleaned==3);
+
+    /* The page-less correction span gets a separate path-bound scope. It
+       requires BASE in the first batch and rejects a different session/path. */
+    s->ui.visible=0;s->ui.total=s->ui.ordinal=s->ui.page_count=0;
+    s->ui.page_ordinal=s->ui.page_start=0;
+    UTFCHAR correction[]={'c','x'};uint32_t feedback[]={1,2};
+    s->ui.preedit=(atok_text){correction,2};s->ui.preedit_feedback=feedback;
+    s->ui.electronic_count=1;s->ui.electronic_selected=0;
+    s->ui.electronic_raw_enabled[0]=1;s->ui.electronic_paths[0]=(atok_text){path,6};
+    int base_values[]={7,1,(int)0x8c200011u,43,1,4,0};
+    host_current_span_scope(7,1);host_current_span_resource_scope(7,&text,1);
+    assert(host_aux_get(7,1,7,base_values,1,&text,&reply)==0&&sent==4);
+    host_aux_get_done(7);assert(cleaned==4);
+    int no_base[]={7,1,(int)0x8c200011u,44,1,1,3};
+    assert(host_aux_get(7,1,7,no_base,1,&text,&reply)<0);
+    UTFCHAR wrong_path[]={'/','o','t','h','e','r'};
+    IMText wrong={.encoding=UTF16_CODESET,.char_length=6,.text.utf_chars=wrong_path};
+    assert(host_aux_get(7,1,7,base_values,1,&wrong,&reply)<0);
+    host_current_span_resource_scope(8,&text,1);
+    assert(host_aux_get(7,1,7,base_values,1,&text,&reply)<0);
+    host_current_span_resource_scope(7,NULL,0);host_current_span_scope(7,0);
+    assert(sent==4&&cleaned==4);
     return 0;
 }

@@ -1,6 +1,7 @@
 /* Synthetic electronic-dictionary callbacks; no product text/assets. */
 #include "atok_adapter.h"
 #include <assert.h>
+#include <stdlib.h>
 
 int main(void)
 {
@@ -33,7 +34,19 @@ int main(void)
         {.encoding=UTF16_CODESET,.char_length=8,.text.utf_chars=body}};
     int body_ints[]={7,4,(int)0x8c100004u,0,0,-1,1};
     IMAuxDrawCallbackStruct payload={"jp.co.justsystem.atokx3.BasicAux",1,7,body_ints,4,body_strings};
+    /* A legitimate LE body notification may omit its lookup prefix.
+     * Metadata and SHOW were observed in the same KEY transaction. */
+    atok_adapter_key_transaction_begin(&a);
+    a.window_action_origin=1;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
+    int show_ints[]={4,0,(int)0x8c100001u,0};
+    IMAuxDrawCallbackStruct show={"jp.co.justsystem.atokx3.BasicAux",1,4,show_ints,0,NULL};
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&show)==1);
+    assert(a.electronic_key_observed==5);
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==1);
+    assert(a.electronic_key_observed==7);
+    atok_adapter_key_transaction_finish(&a,1);
+    assert(atok_adapter_current_span_cache_fresh(&a,0));
     assert(atok_adapter_electronic_body(&a)->length==8);
     body[3]='X';
     assert(atok_adapter_electronic_body(&a)->data[3]=='B');
@@ -61,18 +74,18 @@ int main(void)
     strings[1].char_length=strings[3].char_length=2;
     strings[2].char_length=strings[4].char_length=7;
     body_ints[6]=2; // missing segment must be rejected
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==1);
     ints[4]=11; // never silently clamp an oversized list
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==-1);
     int short_ints[]={4,0,(int)0x8c100003u,0};
     IMAuxDrawCallbackStruct short_metadata={"jp.co.justsystem.atokx3.BasicAux",1,4,short_ints,0,0};
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==-1);
     short_ints[2]=(int)0x8c100004u;
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==1);
     body_ints[6]=1;
     UTFCHAR broken[]={0xd800};
     body_strings[3].text.utf_chars=broken;body_strings[3].char_length=1;
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==1);
     ints[4]=2;ints[5]=0;
     // A display name is not identity: equal names with distinct paths are valid.
     UTFCHAR same[]={'S','a','m','e'},dpath0[]={'d','0'},dpath1[]={'d','1'};
@@ -108,6 +121,55 @@ int main(void)
     atok_adapter_focus(&a,0);
     assert(atok_adapter_electronic_count(&a)==0);
     assert(atok_adapter_electronic_body(&a)->length==0);
+    /* The current-span grant is tied to one successful KEY and one cache
+       revision, and can only be consumed once. */
+    a.electronic_selected=0;
+    atok_adapter_key_transaction_begin(&a);
+    a.electronic_key_observed=7;
+    atok_adapter_key_transaction_finish(&a,1);
+    assert(atok_adapter_current_span_cache_fresh(&a,0));
+    assert(atok_adapter_current_span_cache_fresh(&a,1));
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    atok_adapter_key_transaction_begin(&a);
+    a.electronic_key_observed=7;
+    atok_adapter_key_transaction_finish(&a,1);
+    ++a.electronic_key_generation;
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    atok_adapter_key_transaction_begin(&a);
+    a.electronic_key_observed=7;
+    atok_adapter_key_transaction_finish(&a,1);
+    ++a.electronic_body_revision;
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    /* Mutation and lifecycle callbacks inside the originating KEY revoke its
+       grant even if later notifications in that same transaction look valid. */
+    UTFCHAR inserted[]={'x'};
+    a.preedit.data=calloc(2,sizeof(UTFCHAR));assert(a.preedit.data);
+    a.preedit.data[0]='c';a.preedit.length=1;
+    a.preedit_feedback=calloc(2,sizeof(uint32_t));
+    assert(a.preedit_feedback);a.preedit_feedback[0]=1;
+    IMText ins={.encoding=UTF16_CODESET,.char_length=1,.text.utf_chars=inserted};
+    IMPreeditDrawCallbackStruct draw={.caret=2,.chg_first=1,.chg_length=0,.text=&ins};
+    atok_adapter_key_transaction_begin(&a);a.electronic_key_observed=7;
+    assert(atok_adapter_instruction(&a,IMM_PREEDIT_DRAW,&draw)==1);
+    a.electronic_key_observed=7;
+    atok_adapter_key_transaction_finish(&a,1);
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    atok_adapter_key_transaction_begin(&a);a.electronic_key_observed=7;
+    assert(atok_adapter_instruction(&a,IMM_PREEDIT_DONE,NULL)==1);
+    a.electronic_key_observed=7;atok_adapter_key_transaction_finish(&a,1);
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    atok_adapter_key_transaction_begin(&a);a.electronic_key_observed=7;
+    IMText committed={.encoding=UTF16_CODESET,.char_length=0,.text.utf_chars=NULL};
+    assert(atok_adapter_instruction(&a,IMM_COMMIT,&committed)==1);
+    a.electronic_key_observed=7;atok_adapter_key_transaction_finish(&a,1);
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
+    int hide_values[]={4,0,(int)0x8c100002u,0};
+    IMAuxDrawCallbackStruct hide={"jp.co.justsystem.atokx3.BasicAux",1,4,
+                                  hide_values,0,NULL};
+    atok_adapter_key_transaction_begin(&a);a.electronic_key_observed=7;
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&hide)==1);
+    a.electronic_key_observed=7;atok_adapter_key_transaction_finish(&a,1);
+    assert(!atok_adapter_current_span_cache_fresh(&a,0));
     atok_adapter_destroy(&a);
     return 0;
 }

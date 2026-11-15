@@ -7,7 +7,8 @@ namespace atok {
 using namespace detail_internal;
 
 void Engine::handleAudioChunkReply(const Request &q,const Reply &r) {
-        const bool supported=q.type==QueryDictionaries || q.type==SearchDictionary || q.type==QueryCurrentSpan;
+        const bool supported=q.type==QueryDictionaries || q.type==SearchDictionary ||
+            q.type==QueryCurrentSpan || q.type==QueryCurrentSpanCache;
         const bool ticketCurrent=q.type==SearchDictionary ?
             (dictionarySearch_.pending && q.auxTag==dictionarySearch_.ticket && q.epoch==dictionarySearch_.epoch) :
             (q.auxTag==detailFetch_.ticket);
@@ -25,12 +26,14 @@ void Engine::handleAudioChunkReply(const Request &q,const Reply &r) {
 }
 
 void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
+        const bool correction=q.type==QueryCurrentSpanCache;
         if (!detailFetch_.currentSpanPending || !detailBridge_ || !detailBridge_->enabled()) { detailDisplay_.preferredDictionary.clear(); return; }
         if (r.type==Snapshot) {
             if (r.session!=q.session) return;
             const bool current=q.auxTag==detailFetch_.ticket && q.session==session_ && q.epoch==epoch_ &&
                 active_ && !failed_ && !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
-                dictionaryAvailability_.inputGeneration==detailFetch_.spanInputGeneration && coherentCurrentSpan(r.state) &&
+                dictionaryAvailability_.inputGeneration==detailFetch_.spanInputGeneration &&
+                (correction?coherentCorrectionSpan(r.state):coherentCurrentSpan(r.state)) &&
                 r.state.preedit.utf8==detailFetch_.spanExpectedPreedit &&
                 r.state.cursor==detailFetch_.spanExpectedCaret;
             if (!current) { clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
@@ -39,14 +42,21 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
         const bool current=q.auxTag && q.auxTag==detailFetch_.ticket && q.session==session_ && q.epoch==epoch_ &&
             active_ && !failed_ && !resetChecking_ && context_.get() && context_.get()->hasFocus() &&
             dictionaryAvailability_.inputGeneration==detailFetch_.spanInputGeneration && latestSnapshotValid_ &&
-            coherentCurrentSpan(latestSnapshot_) &&
+            (correction?coherentCorrectionSpan(latestSnapshot_):coherentCurrentSpan(latestSnapshot_)) &&
             latestSnapshot_.preedit.utf8==detailFetch_.spanExpectedPreedit &&
             latestSnapshot_.cursor==detailFetch_.spanExpectedCaret;
         if (!current) { clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
         if (r.session!=q.session || r.type==Commit || r.type==Forward || r.type==Error ||
             (r.type==Done && r.code)) { clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
-        if (r.type==CurrentSpanReply) {
+        if (r.type==(correction?CurrentSpanCacheReply:CurrentSpanReply)) {
             if (detailFetch_.spanReplySeen || !r.request) { clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
+            if (correction && (r.dictionaries.ordinal!=0 ||
+                r.dictionaries.title.utf8!=correctionLookupPrefix(latestSnapshot_) ||
+                r.dictionaries.entries.size()!=1 ||
+                (!detailDisplay_.preferredDictionary.empty() &&
+                 r.dictionaries.entries.front().id.utf8!=detailDisplay_.preferredDictionary))) {
+                clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return;
+            }
             detailFetch_.requestId=r.request; detailFetch_.dictionaries=r.dictionaries; detailFetch_.spanReplySeen=true; return;
         }
         if (r.type==Done) {
@@ -59,16 +69,20 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
             detailFetch_.audio.clear(); detailFetch_.audioRequestId=0;
             if (detailFetch_.audioFailed) { detailFetch_.audioFailed=false; clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
             const bool displayable=detailFetch_.spanSnapshotSeen && detailFetch_.spanReplySeen && r.request==detailFetch_.requestId &&
-                detailFetch_.dictionaries.ordinal==0 && detailFetch_.dictionaries.title.utf8==detailFetch_.spanExpectedPreedit &&
-                !detailFetch_.dictionaries.entries.empty();
+                detailFetch_.dictionaries.ordinal==0 &&
+                (correction ? detailFetch_.dictionaries.title.utf8==correctionLookupPrefix(latestSnapshot_)
+                            : detailFetch_.dictionaries.title.utf8==detailFetch_.spanExpectedPreedit) &&
+                !detailFetch_.dictionaries.entries.empty() &&
+                (!correction || detailFetch_.dictionaries.entries.size()==1);
             if (displayable) {
                 const SnapshotData authenticatedSpan=latestSnapshot_;
                 auto selected=std::find_if(detailFetch_.dictionaries.entries.begin(),detailFetch_.dictionaries.entries.end(),
                     [&](const auto &entry){return entry.id.utf8==detailDisplay_.preferredDictionary;});
                 const auto displayDictionary=selected!=detailFetch_.dictionaries.entries.end()
                     ? detailDisplay_.preferredDictionary : detailFetch_.dictionaries.entries.front().id.utf8;
+                const auto preferred=detailDisplay_.preferredDictionary;
                 detailBridge_->display(session_,detailDisplay_.contextGeneration,detailFetch_.ticket,0,
-                    detailFetch_.dictionaries.title.utf8,{},detailFetch_.dictionaries.entries,false,{},true,detailDisplay_.preferredDictionary);
+                    detailFetch_.dictionaries.title.utf8,{},detailFetch_.dictionaries.entries,false,{},true,preferred);
                 detailDisplay_.displayed=true; detailDisplay_.currentSpan=true; detailDisplay_.generation=detailFetch_.ticket;
                 syncDetailAnchor();
                 detailDisplay_.snapshot=authenticatedSpan; detailDisplay_.snapshotValid=true;

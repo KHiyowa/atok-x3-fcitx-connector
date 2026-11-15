@@ -93,6 +93,29 @@ static UTFCHAR prediction_select_commit[32768];
 static size_t prediction_select_commit_length;
 static UTFCHAR prediction_select_expected[32768];
 static size_t prediction_select_expected_length;
+/* Deliberately dormant unless an explicit fixture/future caller sets a
+ * session.  Ordinary query failures never enter this state. */
+static uint32_t input_quarantine[HOST_SESSIONS];
+static unsigned char input_quarantine_notice[HOST_SESSIONS];
+static int quarantine_recovery;
+static int quarantine_recovery_output;
+static void worker_test_set_input_quarantine(uint32_t id,int enabled,int notice_capable)
+{
+    for(int i=0;i<HOST_SESSIONS;i++) if(input_quarantine[i]==id) {
+        if(!enabled) { input_quarantine[i]=0; input_quarantine_notice[i]=0; }
+        else input_quarantine_notice[i]=(unsigned char)(notice_capable!=0);
+        return;
+    }
+    if(enabled&&id) for(int i=0;i<HOST_SESSIONS;i++) if(!input_quarantine[i]) {
+        input_quarantine[i]=id;
+        input_quarantine_notice[i]=(unsigned char)(notice_capable!=0);
+        return;
+    }
+}
+static int input_is_quarantined(uint32_t id)
+{ for(int i=0;i<HOST_SESSIONS;i++) if(id&&input_quarantine[i]==id)return 1; return 0; }
+static int quarantine_notice_capable(uint32_t id)
+{ for(int i=0;i<HOST_SESSIONS;i++) if(id&&input_quarantine[i]==id)return input_quarantine_notice[i]; return 0; }
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -547,6 +570,8 @@ static const char *type_name(uint32_t type)
     case W_SELECT_PREDICTION: return "SELECT_PREDICTION";
     case W_PREDICTION_REPLY: return "PREDICTION_REPLY";
     case W_QUERY_EXPLAIN: return "QUERY_EXPLAIN";
+    case W_QUERY_CURRENT_SPAN_CACHE: return "QUERY_CURRENT_SPAN_CACHE";
+    case W_CURRENT_SPAN_CACHE_REPLY: return "CURRENT_SPAN_CACHE_REPLY";
     case W_EXPLAIN_REPLY: return "EXPLAIN_REPLY";
     case W_SNAPSHOT: return "SNAPSHOT"; case W_COMMIT: return "COMMIT";
     case W_FORWARD: return "FORWARD"; case W_ERROR: return "ERROR";
@@ -989,6 +1014,10 @@ static int current_span_reply(host_session *s)
 {
     return worker_dictionary_current_span_reply(s,&dictionary_ops);
 }
+static int current_span_cache_reply(host_session *s)
+{
+    return worker_dictionary_current_span_cache_reply(s,&dictionary_ops);
+}
 static int parse_electronic_id(const char *id,int *index)
 {
     return worker_dictionary_parse_electronic_id(id,index);
@@ -1020,6 +1049,7 @@ static __attribute__((unused)) void build_edict_order(const atok_text *paths,int
 
 static void output(void *user,atok_output_kind kind,const void *data)
 {
+    host_session *s=user;
     if (peer<0) return; /* Cleanup callbacks are not IPC replies. */
     if(prediction_select_in_progress) {
         host_session *s=user;
@@ -1046,6 +1076,12 @@ static void output(void *user,atok_output_kind kind,const void *data)
         memcpy(prediction_select_commit,t->text.utf_chars,prediction_select_commit_length*sizeof(UTFCHAR));
         return;
     }
+    if(quarantine_recovery) {
+        /* A recovery key is not allowed to commit/forward in any session. A
+         * callback from another session also invalidates the recovery attempt. */
+        quarantine_recovery_output=1;
+        return;
+    }
     if (ensure_in_progress || worker_dictionary_query_active()) {
         /* A detail ensure must never become a commit/forward.  Drop the
          * callback here; the dispatch reports E_STATE and the engine keeps the
@@ -1054,7 +1090,6 @@ static void output(void *user,atok_output_kind kind,const void *data)
         if(worker_dictionary_query_active()) worker_dictionary_note_output();
         return;
     }
-    host_session *s=user;
     if (dicut_session(s->id) || native_dicut_session(s->id)) { fputs("unexpected input output from DicUT role\n",stderr); _Exit(9); }
     if (refresh_in_progress) {
         /* The idle live settings reload must never derive application text.
@@ -1080,11 +1115,14 @@ static void output(void *user,atok_output_kind kind,const void *data)
 static void snapshot(host_session *s)
 {
     atok_adapter *a=&s->ui;
-    size_t action_count=atok_adapter_window_action_count(a);
-    size_t required=52+6*a->preedit.length;
-    for (int i=0;i<a->page_count;++i)
+    int quarantined=input_is_quarantined(s->id);
+    size_t preedit_length=quarantined?0:a->preedit.length;
+    int page_count=quarantined?0:a->page_count;
+    size_t action_count=quarantined?0:atok_adapter_window_action_count(a);
+    size_t required=52+6*preedit_length;
+    for (int i=0;i<page_count;++i)
         required+=8+2*(a->candidates[i].length+atok_adapter_comment(a,i)->length);
-    required+=8+4*a->page_count; /* schema 2 per-candidate detail flags */
+    required+=8+4*(size_t)page_count; /* schema 2 per-candidate detail flags */
     /* A stable public id is at most "electronic:9" (12 UTF-16 units),
        irrespective of the private path captured by the adapter. Reserve the
        maximum encoded action before constructing the actual safe id. */
@@ -1092,15 +1130,16 @@ static void snapshot(host_session *s)
     if (required>WIRE_MAX-16) { fputs("snapshot output exceeds wire limit\n",stderr); _Exit(9); }
     unsigned char *buffer=malloc(WIRE_MAX-16);
     if (!buffer) _Exit(9);
-    int fields[]={a->focused,a->visible,a->total,a->ordinal,a->page_count,
-                  a->page_ordinal,a->page_start,a->caret};
+    int fields[]={a->focused,quarantined?0:a->visible,quarantined?0:a->total,
+                  quarantined?0:a->ordinal,page_count,quarantined?0:a->page_ordinal,
+                  quarantined?0:a->page_start,quarantined?0:a->caret};
     for (int i=0;i<8;++i) wire_put(buffer+4*i,fields[i]);
-    size_t n=32+put_text(buffer+32,a->preedit.data,a->preedit.length);
-    for (int i=0;i<a->page_count;++i)
+    size_t n=32+put_text(buffer+32,a->preedit.data,preedit_length);
+    for (int i=0;i<page_count;++i)
         n+=put_text(buffer+n,a->candidates[i].data,a->candidates[i].length);
-    wire_put(buffer+n,a->preedit.length); n+=4;
-    for (size_t i=0;i<a->preedit.length;++i) { wire_put(buffer+n,a->preedit_feedback[i]); n+=4; }
-    for (int i=0;i<a->page_count;++i) {
+    wire_put(buffer+n,(uint32_t)preedit_length); n+=4;
+    for (size_t i=0;i<preedit_length;++i) { wire_put(buffer+n,a->preedit_feedback[i]); n+=4; }
+    for (int i=0;i<page_count;++i) {
         const atok_text *comment=atok_adapter_comment(a,i);
         n+=put_text(buffer+n,comment->data,comment->length);
     }
@@ -1109,8 +1148,8 @@ static void snapshot(host_session *s)
      * bits are reserved zero.  Candidate text and ordinary comments above are
      * transported unchanged. */
     wire_put(buffer+n,3); n+=4;
-    wire_put(buffer+n,(uint32_t)a->page_count); n+=4;
-    for (int i=0;i<a->page_count;++i) {
+    wire_put(buffer+n,(uint32_t)page_count); n+=4;
+    for (int i=0;i<page_count;++i) {
         uint32_t flags=(uint32_t)atok_adapter_has_homonym(a,i);
         if(s->availability_valid[i]&&s->availability_value[i]) flags|=2u;
         wire_put(buffer+n,flags); n+=4;
@@ -1628,9 +1667,23 @@ static int dispatch(const wire_message *m)
     uint32_t n=m->length;
     const unsigned char *p=m->data;
     diag_type=m->type; diag_session=m->session;
+    int preserve_cache_grant=
+        (m->type==W_STATE&&n==0) ||
+        (m->type==W_QUERY_EXPLAIN&&n==4&&p&&wire_u32(p)==1) ||
+        (m->type==W_GET_DETAIL&&n==4&&p&&
+            (wire_u32(p)==1||wire_u32(p)==2)) ||
+        (m->type==W_QUERY_CURRENT_SPAN_CACHE&&n==4&&p&&wire_u32(p)==1);
+    for(int i=0;i<HOST_SESSIONS;i++) {
+        host_session *item=host_slot(i);
+        if(item&&item->id!=m->session) atok_adapter_key_transaction_finish(&item->ui,0);
+    }
+    if(s&&m->type!=W_KEY&&!preserve_cache_grant)
+        atok_adapter_key_transaction_finish(&s->ui,0);
     if(s) atok_adapter_window_actions_begin(&s->ui,m->type==W_KEY?1u:
         (m->type==W_FOCUS||m->type==W_DESTROY?3u:2u));
     diag("dispatch",m->length);
+    int recovered_now=0;
+    int recovered_notice_capable=0;
     if (!m->request) err=E_REQUEST;
     else if (m->type==W_STOP) {
         if (m->session || n) err=E_REQUEST;
@@ -1654,6 +1707,12 @@ static int dispatch(const wire_message *m)
             }
         }
     } else if (!s) err=E_SESSION;
+    else if(input_is_quarantined(m->session) &&
+            !(m->type==W_STATE||m->type==W_FOCUS||m->type==W_DESTROY||
+              m->type==W_KEY||m->type==W_LOOKUP)) {
+        atok_adapter_key_transaction_finish(&s->ui,0);
+        err=E_STATE;
+    }
     else if (native_gui_session(m->session) && m->type!=W_AUX_GET && m->type!=W_NATIVE_SAVE && m->type!=W_DESTROY) err=E_STATE;
     else if (m->type==W_GET_DETAIL && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_ENSURE_DETAIL && !ordinary_session(m->session)) err=E_STATE;
@@ -1663,6 +1722,7 @@ static int dispatch(const wire_message *m)
     else if (m->type==W_QUERY_CURRENT_SPAN && !ordinary_session(m->session)) err=E_STATE;
     else if ((m->type==W_QUERY_PREDICTION || m->type==W_SELECT_PREDICTION) && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_EXPLAIN && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_CURRENT_SPAN_CACHE && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -1684,16 +1744,40 @@ static int dispatch(const wire_message *m)
             (wire_u32(p+4)>=0xd800 && wire_u32(p+4)<=0xdfff) || wire_u32(p+8)>0xffff)
             err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
+        else if(input_is_quarantined(m->session)) {
+            int esc=wire_u32(p)==27&&wire_u32(p+4)==0xff1b&&wire_u32(p+8)==0;
+            if(esc) {
+                quarantine_recovery=1;
+                quarantine_recovery_output=0;
+                int ok=host_key(m->session,27,0xff1b,0)>=0&&!quarantine_recovery_output&&
+                    s->ui.focused&&!s->ui.visible&&!s->ui.total&&!s->ui.ordinal&&
+                    !s->ui.page_count&&!s->ui.page_ordinal&&!s->ui.page_start&&
+                    !s->ui.electronic_key_active&&s->ui.electronic_selected<0&&
+                    !s->ui.preedit.length&&!s->ui.electronic_heading.length&&
+                    !s->ui.electronic_body.length&&!s->ui.electronic_lookup_prefix.length;
+                quarantine_recovery=0;
+                if(ok) {
+                    recovered_notice_capable=quarantine_notice_capable(m->session);
+                    worker_test_set_input_quarantine(m->session,0,0);
+                    recovered_now=1;
+                }
+            }
+            atok_adapter_key_transaction_finish(&s->ui,0);
+        }
         else {
+            atok_adapter_key_transaction_begin(&s->ui);
             invalidate_hidden_detail_ensure(s);
             atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
             dictionary_identity_unpublish(dictionary_identity_slot(s));
-            if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) err=E_STATE;
+            if (host_key(m->session,wire_u32(p),wire_u32(p+4),wire_u32(p+8))<0) {
+                atok_adapter_key_transaction_finish(&s->ui,0); err=E_STATE;
+            } else atok_adapter_key_transaction_finish(&s->ui,1);
         }
         break;
     case W_LOOKUP:
         if (n!=8 || wire_u32(p)>7 || wire_u32(p+4)>65535) err=E_REQUEST;
         else if (refresh_poison) err=E_STATE;
+        else if(input_is_quarantined(m->session)) { /* intentionally swallowed */ }
         else {
             invalidate_hidden_detail_ensure(s);
             atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
@@ -1707,6 +1791,7 @@ static int dispatch(const wire_message *m)
             atok_adapter_clear_prediction(&s->ui);
             dictionary_identity_clear(dictionary_identity_slot(s));
             if (host_destroy(m->session)<0) err=E_ENGINE;
+            else worker_test_set_input_quarantine(m->session,0,0);
         }
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
@@ -1717,6 +1802,11 @@ static int dispatch(const wire_message *m)
          * correlation is unchanged. */
         if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
         else if (explain_reply(s)<0) err=E_ENGINE;
+        break;
+    case W_QUERY_CURRENT_SPAN_CACHE:
+        if(n!=4||wire_u32(p)!=1) err=E_REQUEST;
+        else if(!atok_adapter_current_span_cache_fresh(&s->ui,0)) err=E_STATE;
+        else if(current_span_cache_reply(s)<0) err=E_STATE;
         break;
     case W_QUERY_PREDICTION:
         if(n!=4||wire_u32(p)!=2) err=E_REQUEST;
@@ -1822,11 +1912,21 @@ static int dispatch(const wire_message *m)
     default: err=E_REQUEST;
     }
     if (err) { diag("request_error",err); error(m->session,err); }
-    else if (!stop) {
-        /* A focus operation may also change a different session. */
-        for (int i=0;i<HOST_SESSIONS;++i) {
-            host_session *item=host_slot(i);
-            if (item) snapshot(item);
+    if (!err) {
+        if (recovered_now) {
+            /* Only the exact recovery KEY may receive this optional reply. */
+            if(recovered_notice_capable) {
+                unsigned char notice[8]; wire_put(notice,1);
+                wire_put(notice+4,2u);
+                send_message(W_INPUT_QUARANTINED,m->session,notice,sizeof notice);
+            }
+        }
+        if (!stop) {
+            /* A focus operation may also change a different session. */
+            for (int i=0;i<HOST_SESSIONS;++i) {
+                host_session *item=host_slot(i);
+                if (item) snapshot(item);
+            }
         }
     }
     unsigned char done[4]; wire_put(done,err);

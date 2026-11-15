@@ -36,6 +36,23 @@ static bool hiddenEndFixture=false;
 static uint32_t windowActionSequence=0;
 static bool duplicateOpeningShowFixture=false;
 static bool hiddenSpanFixture=false;
+static bool correctionSpanFixture=false;
+static bool correctionSpanResources=false;
+static bool correctionSpanAudio=false;
+static bool correctionAudioMissing=false;
+static bool correctionAudioOtherId=false;
+static bool correctionAudioMalformed=false;
+static bool correctionSpanFailure=false;
+static bool correctionSpanOldWorker=false;
+static bool correctionSpanMismatch=false;
+static bool correctionSpanWireMalformed=false;
+static bool correctionSpanEState=false;
+static bool correctionSpanSideEffect=false;
+static bool correctionSpanOtherSession=false;
+static bool correctionSpanHide=false;
+static bool correctionSpanStale=false;
+static bool correctionSpanFocus=false;
+static bool correctionSpanFocusReturned=false;
 static int hiddenSpanFailure=0;
 static std::string hiddenIdentityMutation;
 static Bytes hiddenCandidateSnapshot(uint32_t total,uint32_t ordinal,
@@ -74,8 +91,12 @@ static Bytes selectedDetailState(bool shown,uint32_t availabilityFlags=0,uint32_
 {
     if(hiddenSpanFixture && shown) {
         // Native first-Space conversion: no lookup page has ever been sent.
-        auto b=integers({1,0,0,0,0,0,0,1});
-        asciiText(b,"a");put(b,1);put(b,1);
+        auto b=integers({1,0,0,0,0,0,0,correctionSpanFixture?5u:1u});
+        if(correctionSpanFixture)utf16Text(b,u"漢字abc");
+        else asciiText(b,"a");
+        if(correctionSpanFixture) {
+            put(b,5);for(unsigned v:{1,1,2,2,2})put(b,v);
+        } else { put(b,1);put(b,1); }
         put(b,3);put(b,0);const unsigned actionCount=windowActionKind?
             (duplicateOpeningShowFixture&&windowActionKind==1?2u:1u):0u;put(b,actionCount);
         for(unsigned i=0;i<actionCount;++i) { put(b,0);put(b,++windowActionSequence);put(b,2);put(b,windowActionKind);put(b,1);asciiText(b,"electronic:1"); }
@@ -157,6 +178,25 @@ int main(int argc, char **argv)
     const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
     hiddenSpanFixture=cursorDiagnostics || mode.rfind("--end-hidden-span",0)==0;
+    correctionSpanFixture=mode.rfind("--end-hidden-span-correction",0)==0;
+    correctionSpanResources=mode=="--end-hidden-span-correction-resources";
+    correctionSpanAudio=mode.rfind("--end-hidden-span-correction-audio",0)==0;
+    correctionAudioMissing=mode=="--end-hidden-span-correction-audio-missing";
+    correctionAudioOtherId=mode=="--end-hidden-span-correction-audio-other-id";
+    correctionAudioMalformed=mode=="--end-hidden-span-correction-audio-malformed";
+    correctionSpanOldWorker=mode=="--end-hidden-span-correction-old-worker";
+    correctionSpanMismatch=mode=="--end-hidden-span-correction-mismatch";
+    correctionSpanWireMalformed=mode=="--end-hidden-span-correction-wire-malformed";
+    correctionSpanEState=mode=="--end-hidden-span-correction-estate";
+    correctionSpanSideEffect=mode=="--end-hidden-span-correction-side-effect";
+    correctionSpanOtherSession=mode=="--end-hidden-span-correction-other-session";
+    correctionSpanHide=mode=="--end-hidden-span-correction-hide";
+    correctionSpanStale=mode=="--end-hidden-span-correction-stale";
+    correctionSpanFocus=mode=="--end-hidden-span-correction-focus";
+    correctionSpanFailure=correctionSpanOldWorker||mode=="--end-hidden-span-correction-malformed"||
+        mode=="--end-hidden-span-correction-multi"||correctionSpanMismatch||correctionSpanStale||correctionSpanFocus||
+        correctionSpanWireMalformed||correctionSpanEState||correctionSpanSideEffect||correctionSpanHide||
+        correctionAudioMissing||correctionAudioOtherId||correctionAudioMalformed;
     hiddenSpanFailure=mode=="--end-hidden-span-headword"?1:
         mode=="--end-hidden-span-caret"?2:mode=="--end-hidden-span-no-snapshot"?3:0;
     hiddenEndFixture=hiddenSpanFixture || (argc>1&&(std::string(argv[1]).rfind("--end-hidden-change-",0)==0 ||
@@ -206,11 +246,18 @@ int main(int argc, char **argv)
         if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(audioNavigationMode)
             check(pipe2(navigationPipe,O_CLOEXEC|O_NONBLOCK)==0,"navigation acceptance pipe");
-        if(stale||navigationStale) {
+        if(stale||navigationStale||correctionSpanStale||correctionSpanFocus) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
         Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
+                    correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
+                    correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
+                    correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
+                    correctionSpanSideEffect=correctionSpanSideEffect,correctionSpanMismatch=correctionSpanMismatch,
+                    correctionSpanOtherSession=correctionSpanOtherSession,correctionSpanHide=correctionSpanHide,
+                    correctionSpanStale=correctionSpanStale,
+                    correctionSpanFocus=correctionSpanFocus,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
@@ -227,6 +274,66 @@ int main(int argc, char **argv)
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
                 uint32_t windowActionKind=0;
+                if(correctionSpanFixture && type==26) {
+                    check(q.size()==24 && u32(q.data()+20)==1,
+                          "correction span cache query is fixed schema only");
+                    check(++dictionaryCount==1,"correction span query is issued once");
+                    if(correctionSpanOldWorkerMode) {
+                        writeBytes(fd,response(q,Error,integers({1})));
+                        writeBytes(fd,response(q,Done,integers({1})));continue;
+                    }
+                    if(correctionSpanStale||correctionSpanFocus) {
+                        const char ready='r';
+                        check(write(readyWrite,&ready,1)==1,"signal pending correction fetch");
+                        char release;
+                        check(read(gateRead,&release,1)==1,"wait for stale correction input");
+                    }
+                    if(correctionSpanEState) {
+                        writeBytes(fd,response(q,Error,integers({3})));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                        writeBytes(fd,response(q,Done,integers({3})));continue;
+                    }
+                    if(correctionSpanOtherSession)
+                        writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
+                    if(correctionSpanSideEffect) {
+                        Bytes committed;asciiText(committed,"x");
+                        writeBytes(fd,response(q,Commit,committed));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
+                    Bytes payload;put(payload,1);
+                    utf16Text(payload,correctionSpanMalformed?u"誤":u"漢字");
+                    const auto count=correctionSpanMulti?2u:1u;put(payload,count);
+                    for(unsigned i=0;i<count;++i) {
+                        asciiText(payload,correctionSpanWireMalformed?"bogus:0":
+                            (correctionSpanMismatch?"electronic:2":(i?"electronic:0":"electronic:1")));
+                        asciiText(payload,i?"Other dictionary":"Correction dictionary");
+                        asciiText(payload,i?"other-body":"correction-span-body");
+                        if(correctionSpanAudio && i==0) {
+                            put(payload,1);put(payload,3);put(payload,17);
+                            put(payload,correctionAudioMalformed?18:17);
+                            asciiText(payload,"");put(payload,0);
+                        } else if(correctionSpanResources)syntheticResources(payload,true);
+                        else put(payload,0);
+                    }
+                    if(correctionSpanAudio && !correctionAudioMissing && !correctionAudioMalformed) {
+                        const std::string audioId=correctionAudioOtherId?"electronic:0":"electronic:1";
+                        for(uint32_t index=0;index<2;++index) {
+                            auto chunk=integers({1});asciiText(chunk,audioId);
+                            put(chunk,17);put(chunk,17);put(chunk,131072);
+                            put(chunk,index*65536);
+                            put(chunk,65536);chunk.resize(chunk.size()+65536,0);
+                            if(!index) chunk[chunk.size()-65536]=0xff;
+                            writeBytes(fd,response(q,111,chunk));
+                        }
+                    }
+                    writeBytes(fd,response(q,114,payload));
+                    writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                    writeBytes(fd,response(q,Done,integers({0})));continue;
+                }
+                if(correctionSpanFixture)
+                    check(type!=19 && type!=21 && type!=22,
+                          "correction span must use cache-only query, not dictionary search");
                 if(hiddenSpanFixture && shown)
                     check(type!=EnsureDetail && type!=GetDetail && type!=QueryDictionaries,
                         "page-less span must not manufacture a candidate ordinal");
@@ -336,7 +443,7 @@ int main(int argc, char **argv)
                      * End is only the fixture's chosen trigger; the FE must
                      * forward it unchanged and react to the notification. */
                     if(shown && (code==0xff57u || code==0x23u) && !dictionariesLoaded)
-                        windowActionKind=1;
+                        windowActionKind=correctionSpanHide?3:1;
                     else if(shown && (code==0xff57u || code==0x23u) && dictionaryMode && dictionariesLoaded)
                         windowActionKind=2;
                     if((dictionaryMode && dictionariesLoaded && (code==0x23 || code==0xff57)) ||
@@ -488,6 +595,8 @@ int main(int argc, char **argv)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
+            if(correctionSpanHide)
+                check(dictionaryCount==0,"hide action must suppress the type-26 cache query");
         // The lifetime flow spans two native 1.5 s reservations plus the
         // replacement transaction, so it needs its own mock-child budget.
         // Audio has a bounded 4MiB stream in addition to the native delay.
@@ -554,6 +663,7 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
+            bool correctionSpanGateReleased=false;
             bool outsideEndSent=false;
             bool disabledEndSent=false;
             bool disabledEndObserved=false;
@@ -648,6 +758,22 @@ int main(int argc, char **argv)
                         injected=true;
                         check(write(gatePipe[1],&signal,1)==1,"release obsolete detail after new input");
                     }
+                    if((correctionSpanStale||correctionSpanFocus) && stage==1 && !correctionSpanGateReleased &&
+                       read(readyPipe[0],&signal,1)==1) {
+                        if(correctionSpanFocus) {
+                            ic.focusOut();
+                        } else {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                            engine.keyEvent(entry,key);check(key.accepted(),"input while correction fetch pending");
+                        }
+                        correctionSpanGateReleased=true;
+                        check(write(gatePipe[1],&signal,1)==1,"release invalidated correction fetch");
+                    }
+                    if(correctionSpanFocus && correctionSpanGateReleased &&
+                       !correctionSpanFocusReturned && !engine.busy()) {
+                        ic.focusIn();
+                        correctionSpanFocusReturned=true;
+                    }
                     if(navigationStale&&stage==1&&!injected&&read(readyPipe[0],&signal,1)==1) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
                         engine.keyEvent(entry,key);check(key.accepted(),"input while traversal pending");
@@ -740,9 +866,31 @@ int main(int argc, char **argv)
                                  injected=true;
                              }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
-                              bool displayed=bytes.find(dictionaryMode ? "dictionary-body-B" :
-                                  (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
-                              if(dictionaryMode&&displayed){
+                                bool displayed=bytes.find(correctionSpanFixture?"correction-span-body":
+                                    dictionaryMode ? "dictionary-body-B" :
+                                    (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                                if(correctionSpanResources&&displayed)
+                                    check(bytes.find("R0lGODlh")!=std::string::npos,
+                                          "correction dictionary image reaches helper");
+                                if(correctionSpanAudio&&displayed) {
+                                    check(bytes.find("correction-span-body")!=std::string::npos,
+                                          "audio cache response retains dictionary text");
+                                    if(!correctionAudioMissing&&!correctionAudioOtherId&&!correctionAudioMalformed) {
+                                        check(bytes.find("\"action\":\"audio-chunk\"")!=std::string::npos,
+                                              "type-26 audio reaches existing detail helper");
+                                        check(bytes.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                                              bytes.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos,
+                                              "audio chunk uses the correction-span dictionary identity");
+                                        check(bytes.find("\"type\":3,\"key\":17,\"format\":17,\"text\":\"\",\"data\":\"\"")!=std::string::npos,
+                                              "audio declaration stays with the same dictionary entry");
+                                        check(bytes.size()>131072,
+                                              "audio-specific chunks, not just the dictionary body, reach helper");
+                                    } else {
+                                        check(bytes.find("\"action\":\"audio-chunk\"")==std::string::npos,
+                                              "missing, mismatched, or malformed audio is not attached");
+                                    }
+                                }
+                               if(dictionaryMode&&displayed&&!correctionSpanFixture){
                                   if(audioFixture && (!navigationMode || bytes.find("navigation-resolved-body")!=std::string::npos)) {
                                        check(bytes.find("\"action\":\"audio-chunk\"")!=std::string::npos,
                                            "audio bytes must reach helper in dedicated chunks");
@@ -802,7 +950,8 @@ int main(int argc, char **argv)
                                        cursorScaleChanged=true;
                                    }
                                    if(!hiddenDisplayReady)hiddenDisplayReady=now;
-                                   const auto body=bytes.rfind(dictionaryMode?"dictionary-body-B":"detail-only");
+                                    const auto body=bytes.rfind(correctionSpanFixture?"correction-span-body":
+                                        dictionaryMode?"dictionary-body-B":"detail-only");
                                    if(!hiddenIdentityMutation.empty()) {
                                        const auto hidden=bytes.rfind("\"action\":\"hide\"");
                                        check(now-ready<4500000u || (hidden!=std::string::npos && hidden>body),
@@ -854,7 +1003,7 @@ int main(int argc, char **argv)
                                   check(bytes.find("dictionary-body")==std::string::npos,
                                       "search off must keep only the homonym body");
                               }
-                              if (!unsupported && !crash && !expectNoDetail && !displayed) {
+                               if (!unsupported && !crash && !expectNoDetail && !correctionSpanFailure && !displayed) {
                                   if(audioNavigationMode)
                                       check(now<=navigationPhaseDeadline(),
                                             "no structured detail delivered to helper before phase deadline");
@@ -886,7 +1035,7 @@ int main(int argc, char **argv)
                                      stage=3;ready=now;
                                      event->setTime(now+10000);event->setOneShot();return true;
                                   }
-                                   if(dictionaryMode) {
+                                    if(dictionaryMode&&!correctionSpanFixture) {
                                        if(!activeCycleKeysSent) {
                                            for(int cycle=0;cycle<3;++cycle) {
                                                fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
@@ -917,9 +1066,10 @@ int main(int argc, char **argv)
                              check(disabledMode ? ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_End &&
                                    ic.releases.size()==1 && ic.releases[0] : expectedForwards(),
                                    "only the expected pass-through release may be forwarded");
-                              if(!unsupported && !crash && !expectNoDetail && !hiddenSpanFailure) {
+                               if(!unsupported && !crash && !expectNoDetail && !hiddenSpanFailure && !correctionSpanFailure) {
                                 const auto &bytes=readCapture();
-                                const auto lastBody=bytes.rfind(dictionaryMode?"dictionary-body-B":"detail-only");
+                                 const auto lastBody=bytes.rfind(correctionSpanFixture?"correction-span-body":
+                                     dictionaryMode?"dictionary-body-B":"detail-only");
                                 if(audioFixture)check(bytes.find("\"action\":\"stop-audio\"")!=std::string::npos,
                                     "commit boundary must stop retained audio");
                                 if(audioFixture&&navigationMode) {
@@ -935,12 +1085,12 @@ int main(int argc, char **argv)
                                     event->setTime(now+10000);event->setOneShot();return true;
                                 }
                             }
-                            if(dictionaryMode && !outsideEndSent) {
+                             if(dictionaryMode && !correctionSpanFixture && !outsideEndSent) {
                                 fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
                                 engine.keyEvent(entry,end);check(end.accepted(),"outside-conversion End accepted normally");
                                 outsideEndSent=true; event->setTime(now+10000);event->setOneShot();return true;
                             }
-                            if(dictionaryMode && outsideEndSent) {
+                             if(dictionaryMode && !correctionSpanFixture && outsideEndSent) {
                                 char marker;
                                 if(read(endPipe[0],&marker,1)!=1) { event->setTime(now+10000);event->setOneShot();return true; }
                             }
@@ -989,7 +1139,29 @@ int main(int argc, char **argv)
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait();
-        if(mode=="--explain" || mode=="--explain-dictionaries") {
+        if(correctionSpanFixture&&!correctionSpanFailure) {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            const auto firstDictionary=frames.find("\"id\":\"electronic:");
+            check(firstDictionary!=std::string::npos &&
+                  frames.find("\"id\":\"electronic:",firstDictionary+1)==std::string::npos,
+                  "correction span display contains exactly one dictionary identity");
+            check(frames.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                  frames.find("\"ordinal\":0")!=std::string::npos &&
+                  frames.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos &&
+                  frames.find("\"heading\":\"漢字\"")!=std::string::npos &&
+                  frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
+                  "validated correction span is shown as one plain-text dictionary entry");
+        } else if(correctionSpanFixture) {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            if(correctionSpanAudio && (correctionAudioMissing||correctionAudioOtherId||correctionAudioMalformed))
+                check(frames.find("\"action\":\"audio-chunk\"")==std::string::npos,
+                      "incomplete or malformed correction audio never reaches the viewer");
+            else
+                check(frames.find("\"action\":\"display\"")==std::string::npos,
+                      "invalid correction span reply never reaches the viewer");
+        } else if(mode=="--explain" || mode=="--explain-dictionaries") {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             check(frames.find("\"targetKind\":\"explain\"")!=std::string::npos &&

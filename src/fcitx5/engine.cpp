@@ -251,6 +251,7 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::EnsureIssued: return "ensure_issued";
     case DetailReason::EnsureComplete: return "ensure_complete";
     case DetailReason::HiddenHeartbeat: return "hidden_heartbeat";
+    case DetailReason::CacheReplyMalformed: return "cache_reply_malformed";
     }
     return "unknown";
 }
@@ -270,6 +271,12 @@ Engine::Engine(fcitx::Instance *instance)
     traceDetail_ = traces.detail;
     client_.setOptionalFaultHandler([this](uint32_t type) {
         if (type==QueryExplain && explainQueryPending_) explainFault_=true;
+        if (type==QueryCurrentSpanCache && detailFetch_.currentSpanPending) {
+            traceDetail("optional_fault",DetailReason::CacheReplyMalformed,-1,
+                        detailFetch_.requestId,0,detailFetch_.ticket,detailFetch_.ticket);
+            clearDetailFetch();
+            detailDisplay_.preferredDictionary.clear();
+        }
     });
     client_.setLocalDrainHook([this] { retryPredictionLookup(); });
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
@@ -2065,7 +2072,7 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==QueryExplain) { explainReply(q,r); return; }
     if (q.type==QueryPrediction) { handlePredictionReply(q,r); return; }
     if (r.type==AudioChunk) { handleAudioChunkReply(q,r); return; }
-    if (q.type==QueryCurrentSpan) { handleCurrentSpanReply(q,r); return; }
+    if (q.type==QueryCurrentSpan || q.type==QueryCurrentSpanCache) { handleCurrentSpanReply(q,r); return; }
     if (q.detailSettingsProbe) { handleDetailSettingsProbeReply(q,r); return; }
     if (q.detailSettingsQuery) { handleDetailSettingsQueryReply(q,r); return; }
     if (q.type==QueryDictionaryAvailability) { handleDictionaryAvailabilityReply(q,r); return; }

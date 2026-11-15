@@ -13,10 +13,11 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                        CreateNativeDicut=16,
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
                          SearchDictionary=21, QueryCurrentSpan=22, QueryPrediction=23, SelectPrediction=24,
-                         QueryExplain=25,
+                          QueryExplain=25, QueryCurrentSpanCache=26,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
                            DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111, PredictionReply=112,
-                          ExplainReply=113 };
+                            ExplainReply=113, CurrentSpanCacheReply=114,
+                            InputQuarantined=115 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
 struct Text {
@@ -94,6 +95,9 @@ struct Reply {
     AudioChunkData audioChunk;
     PredictionData prediction;
     ExplainData explain;
+    // Best-effort, payload-free session quarantine notice. Valid only for
+    // schema 1 and reasons 1 (entered) / 2 (Esc recovery completed).
+    uint32_t noticeSchema=0, noticeReason=0;
 };
 uint32_t u32(const uint8_t *p);
 void put(Bytes &out, uint32_t value);

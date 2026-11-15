@@ -212,10 +212,19 @@ void AsyncClient::frames() {
         if (!current_ || sent_!=outgoing_.size())
             throw std::runtime_error("unexpected request ID / unsolicited reply");
         // Validate correlation from the fixed header before decoding payloads.
-        // A bounded frame with an exact DONE header is a transaction boundary
-        // even when its optional-query payload is malformed.
+        // QueryExplain treats a bounded malformed DONE as its transaction
+        // boundary. Other queries keep strict DONE decoding.
         const auto wireType=u32(frame.data()+8), wireRequest=u32(frame.data()+12), wireSession=u32(frame.data()+16);
-        if (wireRequest!=serial_ || ((wireType==Done || wireType==Error) && wireSession!=current_->session) ||
+        const bool quarantineCapableRequest=current_ &&
+             ((current_->type==QueryCurrentSpanCache &&
+               current_->payload.size()==4 && u32(current_->payload.data())==2) ||
+              (current_->type==Key && current_->payload.size()==12 &&
+               u32(current_->payload.data())==27 &&
+               u32(current_->payload.data()+4)==0xff1b &&
+               u32(current_->payload.data()+8)==0));
+        if (wireRequest!=serial_)
+            throw std::runtime_error("unexpected request correlation");
+        if (((wireType==Done || wireType==Error) && wireSession!=current_->session) ||
             (wireType!=Done && wireType!=Error && !wireSession))
             throw std::runtime_error("unexpected request/session correlation");
         Reply r;
@@ -223,11 +232,19 @@ void AsyncClient::frames() {
             r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
                 ? decodeDetailSettingsAuxReply(frame) : decode(frame);
         } catch (const std::exception &) {
-            // An optional query whose reply fails strict validation closes only
-            // that feature. The frame is bounded by its length prefix, so the
-            // remaining SNAPSHOT/DONE can still be consumed and ordinary input
-            // keeps working. Any other transaction keeps the strict abort.
-            if (current_->type==QueryExplain && optionalFault_) {
+            // The quarantine notice is advisory. A malformed notice must not
+            // invalidate the query or its ERROR/SNAPSHOT/DONE transaction.
+            if (quarantineCapableRequest && wireType==InputQuarantined) {
+                if (diag()) { std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=optional_notice_discard id=%u session=%u\n",serial_,current_->session); std::fflush(stderr); }
+                continue;
+            }
+            // QueryExplain localizes malformed reply frames as before. The
+            // current-span cache query localizes only its designated reply
+            // type; malformed transaction-control/state/input frames stay fatal.
+            if (((current_->type==QueryExplain) ||
+                 (current_->type==QueryCurrentSpanCache &&
+                  wireType==CurrentSpanCacheReply) ||
+                 (quarantineCapableRequest && wireType==InputQuarantined)) && optionalFault_) {
                 if (diag()) { std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=optional_malformed id=%u session=%u type=%s\n",serial_,current_->session,typeName(static_cast<uint32_t>(current_->type))); std::fflush(stderr); }
                 optionalFault_(current_->type);
                 if (wireType==Done) {
@@ -242,8 +259,11 @@ void AsyncClient::frames() {
             }
             throw;
         }
-        if (r.type==ExplainReply && current_->type!=QueryExplain)
-            throw std::runtime_error("unsolicited explanation reply");
+        if ((r.type==InputQuarantined && !quarantineCapableRequest) ||
+            (r.type==ExplainReply && current_->type!=QueryExplain) ||
+            (r.type==CurrentSpanCacheReply &&
+             current_->type!=QueryCurrentSpanCache))
+            throw std::runtime_error("unsolicited optional reply");
         if (r.type==Error) {
             if (error_) throw std::runtime_error("duplicate ERROR");
             error_=r.code;

@@ -113,6 +113,9 @@ Bytes encode(const Request &r, uint32_t id) {
         u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
     if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
         throw std::runtime_error("invalid current-span request");
+    if (r.type==QueryCurrentSpanCache && (!r.session || r.payload.size()!=4 ||
+        (u32(r.payload.data())!=1 && u32(r.payload.data())!=2)))
+        throw std::runtime_error("invalid current-span cache request");
     if ((r.type==QueryPrediction && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=2)) ||
         (r.type==SelectPrediction && (!r.session || r.payload.size()!=16 || u32(r.payload.data())!=2 ||
           (!u32(r.payload.data()+4) && !u32(r.payload.data()+8)))))
@@ -148,6 +151,12 @@ Reply decode(const Bytes &frame) {
     if (!r.request) throw std::runtime_error("zero request ID");
     Reader in{frame};
     switch (r.type) {
+    case InputQuarantined:
+        r.noticeSchema=in.word();
+        r.noticeReason=in.word();
+        if (r.noticeSchema!=1 || (r.noticeReason!=1 && r.noticeReason!=2))
+            throw std::runtime_error("invalid quarantine notice");
+        break;
     case Snapshot: {
         auto focused=in.word(), visible=in.word();
         auto &s=r.state; s.focused=focused; s.visible=visible;
@@ -264,9 +273,11 @@ Reply decode(const Bytes &frame) {
         }
         break;
     }
-    case DictionariesReply: case CurrentSpanReply: {
+    case DictionariesReply: case CurrentSpanReply: case CurrentSpanCacheReply: {
+        if (r.type==CurrentSpanCacheReply && !r.session)
+            throw std::runtime_error("invalid current-span cache session");
         const auto schema=in.word();
-        const bool span=r.type==CurrentSpanReply;
+        const bool span=r.type==CurrentSpanReply || r.type==CurrentSpanCacheReply;
         r.dictionaries.ordinal=span ? 0 : in.word();
         if ((span ? schema!=1 : (schema!=1&&schema!=2)) ||
             (!span && (!r.dictionaries.ordinal || r.dictionaries.ordinal>65535)))
@@ -282,6 +293,8 @@ Reply decode(const Bytes &frame) {
             if (entry.id.utf8.empty() || entry.name.utf8.empty() || entry.body.utf8.empty() ||
                 !ids.insert(entry.id.utf8).second)
                 throw std::runtime_error("invalid dictionary entry");
+            if (r.type==CurrentSpanCacheReply && !dictionary_source_id(entry.id.utf8))
+                throw std::runtime_error("invalid current-span cache dictionary id");
             if(schema==2 || span) {
                 const auto rc=in.word(); if(in.pos>frame.size() || rc>(frame.size()-in.pos)/20) throw std::runtime_error("too many dictionary resources");
                 std::set<std::pair<uint32_t,uint32_t>> keys;

@@ -24,7 +24,7 @@
 
 /* A COMMIT/FORWARD callback observed while a dictionary-only LE operation is
  * active is dropped and recorded here. Never relay it to the client. */
-static int dictionary_query_in_progress;
+static int dictionary_query_depth;
 static int dictionary_query_output_seen;
 
 /* Stable public dictionary ids for explicit link traversal. A successful
@@ -39,20 +39,27 @@ static int dictionary_identity_count[HOST_SESSIONS];
  * for provider routing but are never clickable sources. */
 static uint32_t dictionary_identity_published[HOST_SESSIONS];
 
+/* The query scope is re-entrant: an enclosing dictionary operation may invoke
+ * a nested one (for example a lookup/availability helper) while its own LE call
+ * is still being observed. Only the outermost begin starts a new result and
+ * only the outermost end closes suppression, so a nested scope can never hide
+ * output already observed by its caller or re-enable COMMIT/FORWARD midway. */
 static void dictionary_query_begin(void)
 {
-    dictionary_query_in_progress=1;
-    dictionary_query_output_seen=0;
+    if(dictionary_query_depth==0) dictionary_query_output_seen=0;
+    ++dictionary_query_depth;
 }
 
 static void dictionary_query_end(void)
 {
-    dictionary_query_in_progress=0;
+    /* Unbalanced extra ends are ignored rather than driving the depth negative
+     * (which would make a later begin look nested). */
+    if(dictionary_query_depth>0) --dictionary_query_depth;
 }
 
 int worker_dictionary_query_active(void)
 {
-    return dictionary_query_in_progress;
+    return dictionary_query_depth>0;
 }
 
 int worker_dictionary_query_output_seen(void)
@@ -347,7 +354,7 @@ int worker_dictionary_collect_resource_keys(const atok_text *body,rawdic_key *ke
  * inside one readonly/output-suppressed scope, then hand only owned data back. */
 static int fetch_raw_resource_batch(const worker_dictionary_ops *ops,uint32_t sid,
                                     const atok_text *path,const rawdic_key *keys,
-                                    size_t count,atok_adapter *adapter,
+                                    size_t count,int require_base,atok_adapter *adapter,
                                     uint64_t state_before,size_t max_bytes,
                                     rawdic_result *decoded)
 {
@@ -355,6 +362,24 @@ static int fetch_raw_resource_batch(const worker_dictionary_ops *ops,uint32_t si
        path->length>SIZE_MAX/sizeof(UTFCHAR)||!keys||!count||
        count>RAWDIC_BATCH_KEYS||count>(AUX_WIRE_MAX_VALUES-5u)/2u||
        count>(INT_MAX-5)/2)return -1;
+    rawdic_key requested[RAWDIC_BATCH_KEYS];
+    size_t requested_count=0;int has_base=0;
+    if(require_base) {
+        for(size_t i=0;i<count;i++) {
+            int duplicate=0;
+            if(keys[i].type==4&&keys[i].key==0)has_base=1;
+            for(size_t j=0;j<requested_count;j++)
+                if(requested[j].type==keys[i].type&&requested[j].key==keys[i].key)
+                    duplicate=1;
+            if(!duplicate)requested[requested_count++]=keys[i];
+        }
+        if(!has_base) {
+            if(requested_count>=RAWDIC_BATCH_KEYS)return -1;
+            memmove(requested+1,requested,requested_count*sizeof(*requested));
+            requested[0]=(rawdic_key){4,0};++requested_count;
+        }
+        count=requested_count;keys=requested;
+    }
     memset(decoded,0,sizeof(*decoded));
     int *ints=calloc(5+2*count,sizeof(*ints));if(!ints)return -1;
     ints[0]=(int)(5+2*count);ints[1]=1;ints[2]=(int)0x8c200011u;
@@ -368,10 +393,11 @@ static int fetch_raw_resource_batch(const worker_dictionary_ops *ops,uint32_t si
     IMText native_path={.encoding=UTF16_CODESET,.char_length=(int)path->length};
     native_path.text.utf_chars=path_copy;
     IMAuxDrawCallbackStruct *reply=NULL;
-    int result=-1,scope=0,called=0;
+    int result=-1,scope=0,called=0,query_scope=0;
     if(ops->detail_state_hash(adapter)!=state_before||host_readonly_begin(0x8c200011u)<0)goto done;
     scope=1;called=1;
     dictionary_query_begin();
+    query_scope=1;
     if(host_aux_get(sid,1,(int)(5+2*count),ints,1,&native_path,&reply)<0||!reply||
        reply->aux_index!=1||!reply->aux_name||strcmp(reply->aux_name,"jp.co.justsystem.atokx3.BasicAux")||
        !reply->integer_values||reply->count_integer_values<5||reply->count_string_values<0||
@@ -398,7 +424,7 @@ done:
     if(called)host_aux_get_done(sid);
     if(scope&&host_readonly_end()<0)result=-1;
     if(worker_dictionary_query_output_seen()||ops->detail_state_hash(adapter)!=state_before)result=-1;
-    dictionary_query_end();
+    if(query_scope)dictionary_query_end();
     if(result<0)rawdic_result_free(decoded);
     free(path_copy);free(ints);return result;
 }
@@ -406,10 +432,13 @@ done:
 static int append_decoded_resource_items(const worker_dictionary_ops *ops,
                                          const rawdic_result *decoded,
                                          unsigned char *payload,size_t *length,
-                                         size_t *budget,uint32_t *resource_count)
+                                         size_t *budget,uint32_t *resource_count,
+                                         int dedupe_base,int *base_emitted)
 {
     for(size_t i=0;i<decoded->count;i++){
         const rawdic_item *it=&decoded->items[i];
+        int is_base=it->key.type==4&&it->key.key==0;
+        if(dedupe_base&&is_base&&*base_emitted)continue;
         if(it->text_length>SIZE_MAX/sizeof(uint16_t))return -1;
         size_t consumed=it->text_length*sizeof(uint16_t);
         if(it->data_length>SIZE_MAX-consumed)return -1;
@@ -431,6 +460,7 @@ static int append_decoded_resource_items(const worker_dictionary_ops *ops,
         wire_put(payload+pos,(uint32_t)it->data_length);pos+=4;
         if(it->data_length)memcpy(payload+pos,it->data,it->data_length);
         pos+=it->data_length;*length=pos;*budget-=consumed;++*resource_count;
+        if(dedupe_base&&is_base)*base_emitted=1;
     }
     return 0;
 }
@@ -443,37 +473,47 @@ static int append_raw_resource_range(const worker_dictionary_ops *ops,uint32_t s
                                      size_t count,unsigned char *payload,size_t *length,
                                      size_t *budget,atok_adapter *adapter,
                                      uint64_t state_before,size_t *batch_calls,
-                                     uint32_t *resource_count)
+                                     uint32_t *resource_count,int require_base,
+                                     int *base_emitted)
 {
     if(*batch_calls>=RAWDIC_MAX_BATCH_CALLS)return 1;
     ++*batch_calls;
     rawdic_result decoded={0};
-    int fetched=fetch_raw_resource_batch(ops,sid,path,keys,count,adapter,state_before,
+    int fetched=fetch_raw_resource_batch(ops,sid,path,keys,count,require_base,adapter,state_before,
                                          128u*1024u,&decoded);
     if(fetched<0)return -1;
     if(fetched==1){
         rawdic_result_free(&decoded);
         if(count==1){
+            if(require_base&&
+               !(keys[0].type==4&&keys[0].key==0)&&!*base_emitted) {
+                const rawdic_key base={4,0};
+                return append_raw_resource_range(ops,sid,path,&base,1,payload,length,budget,
+                    adapter,state_before,batch_calls,resource_count,require_base,base_emitted);
+            }
             if(ops->diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=decoded-resource-cap\n");
             return 0;
         }
         size_t left=count/2;
         int rc=append_raw_resource_range(ops,sid,path,keys,left,payload,length,budget,
-                                         adapter,state_before,batch_calls,resource_count);
+                                         adapter,state_before,batch_calls,resource_count,
+                                         require_base,base_emitted);
         if(rc!=0)return rc;
         return append_raw_resource_range(ops,sid,path,keys+left,count-left,payload,length,
-                                         budget,adapter,state_before,batch_calls,resource_count);
+                                         budget,adapter,state_before,batch_calls,resource_count,
+                                         require_base,base_emitted);
     }
-    int rc=append_decoded_resource_items(ops,&decoded,payload,length,budget,resource_count);
+    int rc=append_decoded_resource_items(ops,&decoded,payload,length,budget,resource_count,
+                                         require_base,base_emitted);
     rawdic_result_free(&decoded);return rc;
 }
 
 static int append_raw_resources(const worker_dictionary_ops *ops,uint32_t sid,
                                 const atok_text *path,const atok_text *body,
                                 unsigned char *payload,size_t *length,size_t *budget,
-                                atok_adapter *adapter,uint64_t state_before,
-                                size_t *batch_calls,const char *dictionary_id,
-                                size_t *audio_total)
+                                 atok_adapter *adapter,uint64_t state_before,
+                                 size_t *batch_calls,const char *dictionary_id,
+                                 size_t *audio_total,int require_base)
 {
     rawdic_key keys[(AUX_WIRE_MAX_VALUES-5u)/2u],sound_keys[(AUX_WIRE_MAX_VALUES-5u)/2u];
     size_t count=0,sound_count=0;
@@ -481,11 +521,16 @@ static int append_raw_resources(const worker_dictionary_ops *ops,uint32_t sid,
     if(*length>WIRE_MAX-16||WIRE_MAX-16-*length<4)return -1;
     size_t count_offset=*length;wire_put(payload+*length,0);*length+=4;
     uint32_t resource_count=0;
-    for(size_t start=0;start<count;start+=RAWDIC_BATCH_KEYS){
-        size_t batch=count-start;
-        if(batch>RAWDIC_BATCH_KEYS)batch=RAWDIC_BATCH_KEYS;
-        int rc=append_raw_resource_range(ops,sid,path,keys+start,batch,payload,length,budget,
-                                         adapter,state_before,batch_calls,&resource_count);
+    size_t start=0;
+    int base_emitted=0;
+    while(start<count) {
+        rawdic_key batch_keys[RAWDIC_BATCH_KEYS];
+        size_t limit=require_base&&start>0?RAWDIC_BATCH_KEYS-1u:RAWDIC_BATCH_KEYS;
+        size_t batch=count-start;if(batch>limit)batch=limit;
+        memcpy(batch_keys,keys+start,batch*sizeof(*keys));start+=batch;
+        int rc=append_raw_resource_range(ops,sid,path,batch_keys,batch,payload,length,budget,
+                                         adapter,state_before,batch_calls,&resource_count,
+                                         require_base,&base_emitted);
         if(rc<0)return -1;
         if(rc>0){
             if(ops->diag_enabled())fprintf(stderr,"dictionary resources result=omitted reason=batch-call-cap\n");
@@ -497,20 +542,31 @@ static int append_raw_resources(const worker_dictionary_ops *ops,uint32_t sid,
         for(size_t j=0;j<count;j++)if(keys[j].type==sound_keys[i].type&&keys[j].key==sound_keys[i].key){duplicated=1;break;}
         if(duplicated||*audio_total>AUDIO_MAX_BYTES*2u-1u)continue;
         rawdic_result audio={0};
-        int fetched=fetch_raw_resource_batch(ops,sid,path,&sound_keys[i],1,adapter,state_before,
+        int fetched=fetch_raw_resource_batch(ops,sid,path,&sound_keys[i],1,require_base,adapter,state_before,
                                              AUDIO_MAX_BYTES,&audio);
-        if(fetched<0){rawdic_result_free(&audio);return -1;}
-        if(fetched==0&&audio.count==1){
-            rawdic_item *item=&audio.items[0];
-            if((item->format==16||item->format==17)&&item->data_length&&
-               item->data_length<=AUDIO_MAX_BYTES&&item->data_length<=AUDIO_MAX_BYTES*2u-*audio_total&&
-               ops->send_audio_chunks(sid,dictionary_id,sound_keys[i].key,item->format,
-                                      item->data,item->data_length)==0){
-                if(*length>WIRE_MAX-16-20){rawdic_result_free(&audio);return -1;}
-                size_t pos=*length;
-                wire_put(payload+pos,3);pos+=4;wire_put(payload+pos,sound_keys[i].key);pos+=4;
-                wire_put(payload+pos,item->format);pos+=4;wire_put(payload+pos,0);pos+=4;
-                wire_put(payload+pos,0);pos+=4;*length=pos;++resource_count;*audio_total+=item->data_length;
+        if(fetched<0){
+            rawdic_result_free(&audio);
+            return -1;
+        }
+        if(fetched==0){
+            rawdic_item *item=NULL;
+            for(size_t j=0;j<audio.count;j++)
+                if(audio.items[j].key.type==sound_keys[i].type&&
+                   audio.items[j].key.key==sound_keys[i].key)item=&audio.items[j];
+            if(item) {
+                if((item->format==16||item->format==17)&&item->data_length&&
+                   item->data_length<=AUDIO_MAX_BYTES&&
+                   item->data_length<=AUDIO_MAX_BYTES*2u-*audio_total&&
+                   *length<=WIRE_MAX-16-20&&
+                   ops->send_audio_chunks(sid,dictionary_id,sound_keys[i].key,item->format,
+                                          item->data,item->data_length)==0){
+                    size_t pos=*length;
+                    wire_put(payload+pos,3);pos+=4;
+                    wire_put(payload+pos,sound_keys[i].key);pos+=4;
+                    wire_put(payload+pos,item->format);pos+=4;
+                    wire_put(payload+pos,0);pos+=4;wire_put(payload+pos,0);pos+=4;
+                    *length=pos;++resource_count;*audio_total+=item->data_length;
+                }
             }
         }
         rawdic_result_free(&audio);
@@ -789,7 +845,7 @@ int worker_dictionary_reply_version(host_session *s,uint32_t ordinal,uint32_t sc
             size_t raw_start=n;
             char audio_id[32];int audio_idn=snprintf(audio_id,sizeof(audio_id),"electronic:%d",i);
             if(audio_idn<=0||(size_t)audio_idn>=sizeof(audio_id)||
-               append_raw_resources(ops,s->id,path,&body_copy,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total)<0) {
+               append_raw_resources(ops,s->id,path,&body_copy,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total,0)<0) {
                 free(body_copy.data);n=raw_start;goto bad;
             }
             free(body_copy.data);
@@ -954,7 +1010,7 @@ int worker_dictionary_search_reply_version(host_session *s,uint32_t ordinal,
             size_t resource_budget=96u*1024u,raw_batch_calls=0,audio_total=0;
             char audio_id[32];int audio_idn=snprintf(audio_id,sizeof(audio_id),"electronic:%d",resolved);
             if(audio_idn<=0||(size_t)audio_idn>=sizeof(audio_id)||
-               append_raw_resources(ops,s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total)<0) {
+               append_raw_resources(ops,s->id,&copied_path,&copied_body,payload,&n,&resource_budget,a,before,&raw_batch_calls,audio_id,&audio_total,0)<0) {
                 free(recovered_name.data);free(copied_name.data);free(copied_path.data);free(copied_body.data);return -1;
             }
             const atok_text *current_body=atok_adapter_electronic_body(a);
@@ -1045,7 +1101,7 @@ int worker_dictionary_current_span_reply(host_session *s,
         if(n+4+2*(size_t)idn+4+2*names[i].length+4+2*body->length+4>WIRE_MAX-16)goto span_payload_fail;
         atok_text ident={iu,(size_t)idn}; n+=ops->put_text(payload+n,ident.data,ident.length); n+=ops->put_text(payload+n,names[i].data,names[i].length); n+=ops->put_text(payload+n,body->data,body->length);
         atok_text bodycopy={0}; if(ops->copy_text(body,&bodycopy)<0)goto span_payload_fail;
-        if(append_raw_resources(ops,s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls,id,&audio_total)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
+        if(append_raw_resources(ops,s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls,id,&audio_total,0)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
     }
     { int restore=-1; for(int j=0;j<a->electronic_count;j++)if(ops->text_equal(&original,&a->electronic_paths[j])){restore=j;break;} if(restore<0)goto span_payload_fail;
       int already=a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&ops->text_equal(&original,&a->electronic_paths[a->electronic_selected]);
@@ -1091,4 +1147,141 @@ done:
     free(span_headword.data);free(original.data);
     host_current_span_scope(s->id,0);
     return rc;
+}
+
+int worker_dictionary_current_span_cache_reply(host_session *s,
+                                                const worker_dictionary_ops *ops)
+{
+    if(!s||!ops||!ops->valid_text||!ops->copy_text||!ops->text_equal||
+       !ops->put_text||!ops->send_message||!ops->read_title) return -1;
+    atok_adapter *a=&s->ui;
+    if(!a->focused||a->visible||a->total||a->ordinal||a->page_count||
+       a->page_ordinal||a->page_start||a->preedit.length<2||
+       !ops->valid_text(&a->preedit)||!a->preedit_feedback||
+       !atok_adapter_current_span_cache_fresh(a,1)) return -2;
+    size_t span=0;
+    while(span<a->preedit.length&&a->preedit_feedback[span]==1) ++span;
+    if(!span||span==a->preedit.length) return -2;
+    for(size_t i=span;i<a->preedit.length;i++) if(a->preedit_feedback[i]!=2)return -2;
+    for(size_t i=0;i<a->preedit.length;i++) {
+        uint16_t c=a->preedit.data[i];
+        if(c>=0xd800&&c<=0xdbff) {
+            if(i+1>=a->preedit.length||a->preedit.data[i+1]<0xdc00||
+               a->preedit.data[i+1]>0xdfff||a->preedit_feedback[i]!=a->preedit_feedback[i+1])return -2;
+            ++i;
+        } else if(c>=0xdc00&&c<=0xdfff)return -2;
+    }
+    atok_text *lookup_prefix=&a->electronic_lookup_prefix;
+    if(!lookup_prefix->length||!ops->valid_text(lookup_prefix)||lookup_prefix->length>span||
+       memcmp(lookup_prefix->data,a->preedit.data,lookup_prefix->length*sizeof(UTFCHAR)))return -2;
+    int selected=a->electronic_selected;
+    int identity_slot=worker_dictionary_identity_slot(s);
+    if(selected<0||selected>=a->electronic_count||selected>=10||
+       !atok_adapter_electronic_raw_enabled(a,selected))return -2;
+    const atok_text *name=atok_adapter_electronic_name(a,selected);
+    const atok_text *path=atok_adapter_electronic_path(a,selected);
+    const atok_text *body=atok_adapter_electronic_body(a);
+    const atok_text *heading=&a->electronic_heading;
+    const atok_text *prefix=&a->electronic_lookup_prefix;
+    atok_text saved_name={0},saved_path={0},saved_body={0},saved_heading={0},saved_prefix={0};
+    if(!name||!path||!body||!path->length||!body->length||
+       !ops->valid_text(name)||!ops->valid_text(path)||!ops->valid_text(body)||
+       !heading->length||!ops->valid_text(heading)||!ops->valid_text(prefix)||
+       ops->copy_text(name,&saved_name)<0||ops->copy_text(path,&saved_path)<0||
+       ops->copy_text(body,&saved_body)<0||ops->copy_text(heading,&saved_heading)<0||
+       ops->copy_text(prefix,&saved_prefix)<0) {
+        free(saved_name.data);free(saved_path.data);free(saved_body.data);
+        free(saved_heading.data);free(saved_prefix.data);return -2;
+    }
+    name=&saved_name;path=&saved_path;body=&saved_body;
+    int public_id=worker_dictionary_identity_index(identity_slot,&saved_path);
+    if(public_id<0) {
+        /* A published identity snapshot is authoritative. Falling back to the
+         * current metadata order could alias a path that was not published. */
+        if(identity_slot>=0&&identity_slot<HOST_SESSIONS&&
+           dictionary_identity_count[identity_slot]>0) {
+            free(saved_name.data);free(saved_path.data);free(saved_body.data);
+            free(saved_heading.data);free(saved_prefix.data);return -2;
+        }
+        public_id=-1;
+        if(ops->read_profile&&ops->utf8_from_units) {
+            atok_text paths[10]={{0}};int order[10];
+            for(int i=0;i<a->electronic_count;i++)paths[i]=a->electronic_paths[i];
+            build_edict_order_internal(ops,paths,a->electronic_count,order);
+            for(int i=0;i<a->electronic_count;i++)
+                if(ops->text_equal(&saved_path,&paths[order[i]])){public_id=i;break;}
+        }
+    }
+    if(public_id<0||public_id>=DICTIONARY_IDENTITY_MAX) {
+        free(saved_name.data);free(saved_path.data);free(saved_body.data);
+        free(saved_heading.data);free(saved_prefix.data);return -2;
+    }
+    unsigned metadata_revision=a->electronic_metadata_revision;
+    unsigned body_revision=a->electronic_body_revision;
+    unsigned key_generation=a->electronic_key_generation;
+    int key_selected=a->electronic_key_selected;
+    atok_text recovered={0};
+    if(!saved_name.length) {
+        if(ops->read_title(&recovered,&saved_path)!=1||!recovered.length||
+           !ops->valid_text(&recovered)) { free(recovered.data);goto stale; }
+        name=&recovered;
+    } else name=&saved_name;
+    atok_text title={0},id={0};
+    title.data=calloc(span+1,sizeof(UTFCHAR));
+    if(!title.data){free(recovered.data);goto failed;}
+    memcpy(title.data,a->preedit.data,span*sizeof(UTFCHAR));title.length=span;
+    char idbuf[32];int idlen=snprintf(idbuf,sizeof idbuf,"electronic:%d",public_id);
+    UTFCHAR iddata[32];for(int i=0;i<idlen;i++)iddata[i]=(uint8_t)idbuf[i];
+    id=(atok_text){iddata,(size_t)idlen};
+    size_t n=4+4+2*title.length+4+4+2*id.length+4+2*name->length+
+        4+2*body->length+4;
+    if(n>WIRE_MAX-16){free(title.data);free(recovered.data);goto failed;}
+    unsigned char *payload=malloc(WIRE_MAX-16);
+    if(!payload){free(title.data);free(recovered.data);goto failed;}
+    size_t off=0;wire_put(payload+off,1);off+=4;
+    off+=ops->put_text(payload+off,title.data,title.length);
+    wire_put(payload+off,1);off+=4;
+    off+=ops->put_text(payload+off,id.data,id.length);
+    off+=ops->put_text(payload+off,name->data,name->length);
+    off+=ops->put_text(payload+off,body->data,body->length);
+    size_t budget=96u*1024u,raw_calls=0,audio_total=0;
+    uint64_t state_before=ops->detail_state_hash(a);
+    char resource_id[32];
+    int resource_id_length=snprintf(resource_id,sizeof resource_id,"electronic:%d",public_id);
+    host_current_span_scope(s->id,1);
+    IMText scoped_path={.encoding=UTF16_CODESET,.char_length=(int)saved_path.length};
+    scoped_path.text.utf_chars=saved_path.data;
+    host_current_span_resource_scope(s->id,&scoped_path,1);
+    if(append_raw_resources(ops,s->id,&saved_path,&saved_body,payload,&off,&budget,a,
+                            state_before,&raw_calls,resource_id,&audio_total,1)<0) {
+        host_current_span_resource_scope(s->id,NULL,0);
+        host_current_span_scope(s->id,0);
+        free(payload);free(title.data);free(recovered.data);goto stale;
+    }
+    host_current_span_resource_scope(s->id,NULL,0);
+    host_current_span_scope(s->id,0);
+    (void)resource_id_length;
+    if(ops->detail_state_hash(a)!=state_before) {
+        free(payload);free(title.data);free(recovered.data);goto stale;
+    }
+    if(a->electronic_metadata_revision!=metadata_revision||
+       a->electronic_body_revision!=body_revision||a->electronic_selected!=selected||
+       a->electronic_key_generation!=key_generation||a->electronic_key_selected!=key_selected||
+       !ops->text_equal(atok_adapter_electronic_name(a,selected),&saved_name)||
+       !ops->text_equal(atok_adapter_electronic_path(a,selected),&saved_path)||
+       !ops->text_equal(atok_adapter_electronic_body(a),&saved_body)||
+       !ops->text_equal(&a->electronic_heading,&saved_heading)||
+       !ops->text_equal(&a->electronic_lookup_prefix,&saved_prefix)) {
+        free(payload);free(title.data);free(recovered.data);goto stale;
+    }
+    ops->send_message(W_CURRENT_SPAN_CACHE_REPLY,s->id,payload,(uint32_t)off);
+    free(payload);free(title.data);free(recovered.data);
+    free(saved_name.data);free(saved_path.data);free(saved_body.data);
+    free(saved_heading.data);free(saved_prefix.data);return 0;
+stale:
+    free(saved_name.data);free(saved_path.data);free(saved_body.data);
+    free(saved_heading.data);free(saved_prefix.data);return -2;
+failed:
+    free(saved_name.data);free(saved_path.data);free(saved_body.data);
+    free(saved_heading.data);free(saved_prefix.data);return -1;
 }

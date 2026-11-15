@@ -2,7 +2,30 @@
 #define ATOK_LE_HOST_H
 #include "atok_adapter.h"
 #include <stdint.h>
+#include <stddef.h>
 #define HOST_SESSIONS 16
+#define HOST_CORRECTION_MAX_DICTS 10
+typedef enum {
+    HOST_CORRECTION_ERROR=-1, HOST_CORRECTION_EXACT=0,
+    HOST_CORRECTION_DETAIL_ONLY=1, HOST_CORRECTION_INPUT_UNPROVEN=2,
+    HOST_CORRECTION_OUTPUT_SEEN=3
+} host_correction_result;
+typedef struct host_correction_capture {
+    int active;
+    uint32_t session_id;
+    uint64_t key_generation;
+    int key_selected;
+    unsigned metadata_revision, body_revision;
+    int selected_at_capture;
+    atok_text original_path, original_heading, original_body, original_prefix;
+    int allowed_count;
+    atok_text allowed_paths[HOST_CORRECTION_MAX_DICTS];
+    atok_text preedit;
+    uint32_t *feedback;
+    size_t feedback_count;
+    int caret, focused;
+    uint64_t display_hash;
+} host_correction_capture;
 typedef struct host_session {
     uint32_t id;
     int triggered;
@@ -21,6 +44,18 @@ typedef struct host_session {
     iml_session_t le;
     atok_adapter ui;
 } host_session;
+/* These APIs report and mutate only adapter-visible state; they cannot prove
+ * LE-internal state or that no callback occurred between observations.
+ * Host-only selection/restoration cannot guarantee COMMIT/FORWARD absence;
+ * that requires the worker's outer output-observation scope.
+ * Abort clears the capture but intentionally preserves any newer KEY grant:
+ * this differs from the broader revoke wording in docs/ipc-v1.md. */
+int host_correction_capture_begin(host_session *, host_correction_capture *);
+int host_correction_select(host_session *, host_correction_capture *, uint32_t, const IMText *);
+int host_correction_restore(host_session *, host_correction_capture *, uint32_t);
+host_correction_result host_correction_verify(const host_session *, const host_correction_capture *, int);
+void host_correction_clear(host_correction_capture *);
+void host_correction_abort(host_session *, host_correction_capture *);
 /* Single-threaded prototype. Output callback's user is a host_session pointer. */
 int host_open(const char *module, atok_output_fn output);
 host_session *host_find(uint32_t id);
@@ -38,6 +73,7 @@ int host_ensure_detail(uint32_t id, uint32_t ordinal);
  * AUX identifiers or payload. */
 int host_prediction_select(uint32_t id, uint32_t selection);
 void host_current_span_scope(uint32_t id, int active);
+void host_current_span_resource_scope(uint32_t id, const IMText *path, int active);
 /* Fixed BasicAux electronic-dictionary prepare/select operations used only by
  * the worker's validated dictionary query path. */
 int host_basic_dictionary_prepare(uint32_t id, uint32_t ordinal, uint32_t sequence);

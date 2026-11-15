@@ -57,7 +57,7 @@ private:
         Displayable, KindEmpty, HomonymSuppressed, InvalidOrdinal, SnapshotNotCurrent, NoReply,
         StaleTicket, StaleEpoch,
         DuplicateReply, ReplySessionMismatch, ReplySideEffect, WorkerError, UnexpectedReply,
-        EnsureIssued, EnsureComplete, HiddenHeartbeat
+        EnsureIssued, EnsureComplete, HiddenHeartbeat, CacheReplyMalformed
     };
     static const char *detailReasonName(DetailReason);
     void traceDetail(const char *event, DetailReason, int kind=-1, uint32_t request=0,

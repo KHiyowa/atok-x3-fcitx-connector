@@ -1,5 +1,23 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-17 空prefixのhost capture条件
+
+- 空prefixの場合は非空heading/bodyとheadingのreverse span先頭一致を要求し、空値の所有コピー・比較を安全に扱う。非空prefixとschema1の条件は維持。host captureはこの時点では本番dispatch未接続。
+- 独立レビュー `/tmp/opencode/review-empty-prefix-20261117/REVIEW.md` でfake callback、32bit readonly FOP、ASan/UBSanおよび6種のmutationが成功。実LE内部状態や空prefix資源・実GUIの証明ではない。
+
+## 2026-11-17 校正辞典cacheのprefix条件再検討
+
+- 実LEで正当な本文通知にも空prefixがあるため、同一KEY中のmetadata・SHOW・body通知に基づくgrantでは、bodyのheadingと本文を必須としたままprefix非空のみを外した。schema1の表示側条件は変更していない。
+- 実callbackを通す合成REDは修正前に失敗、修正後にDocker 32bitで成功。UID 1000・passwd/groupと外部IIIMF read-only・network noneのreadonly FOP全体も成功。
+- 空prefixと現在の校正対象の対応、複数辞典のselect／restoreや実GUIはこの段階では未検証。実LE調査は管理外 `investigation/atok-schema2-prefix-gate-20261117-01/FINDINGS.md`。
+
+## 2026-11-16 dictionary nested scope 最終レビュー追補
+
+- 独立最終レビュー `/tmp/opencode/dict-nested-final-review-20261116/REPORT.md` の証跡ギャップを補完。`fetch_raw_resource_batch` はreadonly begin前に失敗した場合、query scopeを開始していないため `dictionary_query_end()` を呼ばず、外側scopeを維持する。`nested-resource-prebegin-failure` が detail-state不一致とreadonly-begin失敗を連続実行して外側scopeの存続を検査する。独立レビューのHEAD対照はassert abort（exit 134）、作業ツリーはPASS。cleanup／pre-begin failure／COMMIT stickyの検査結果は上記レビュー §1–2 のmatrix記載を参照。
+- `output_seen` は最外query beginでのみresetされる。したがって同じouter scope内で一度でも出力が観測された後は、後続の兄弟fetchも健全なLE応答であってもfail closedとなる。これは兄弟providerの取得を打ち切り得る意図的な安全側契約であり、nest／multi-provider restore導入時に扱いを再確認する。独立probeのM5/M6/M6bを参照。
+- review指摘のfixture所有権を修正。`test_type26_resource_host.c` の全 `run_*` が使う `if_methods_t` はprocess-static backing storageとし、global `methods` に関数終了後のstack pointerを残さない。`fixture-lifetime` は複数fixtureを同一process内で順次実行し、最後に `methods` が生存中のテーブルを指すことを確認する。通常・ASan/UBSanの両runner経路に登録。
+- Docker `atok-x3-test:bookworm` で32-bit readonly FOP suiteと対象fixtureのASan/UBSan経路を実行し、exit 0。コマンドは `/tmp/opencode/dict-nested-fixture-fix-20261116` の一時コピーで実行（`--pull=never --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 1000:1000`、IIIMF/repo入力はread-only相当）。出力 `/tmp/opencode/dict-nested-fixture-fix-20261116/log/suite.log`。実LE・実home・GUIは使用せず、変更・commit・stageなし。
+
 ## 2026-11-03 開発機への導入
 
 - 利用者の明示依頼・承認によりUbuntu 26.04.1へi386実行依存を導入。aptは84新規・11更新。Debian archiveの旧PangoXを `/legacy/usr/lib/i386-linux-gnu` に置き、`/etc/ld.so.conf.d/00-legacy-pangox.conf` へ登録、32bit preflight成功。
@@ -7998,3 +8016,71 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 回帰: Docker Debug構成の `detail_` 系＋`window_actions` が **115/115 PASS**（0 failed、`/tmp/opencode/atok-detail-ordinal0-20261115T041002Z-110376/full-ctest.log`）。ASan/UBSan構成の関連6件（`detail_navigation_parser`、`detail_audio_bridge`、`detail_engine_audio_navigation`、`detail_engine_audio_span`、`detail_engine_navigation`、`detail_engine_navigation_stale`）も **6/6 PASS**（同ディレクトリ `sanitize-ctest.log`）。
 - 空name問題との区別: mainではtype21／q19／q26の空nameは復元済みであり、今回の旧type27由来の空name問題はこれらとは別事象として扱う。当該調査はコードと合成データに限定し、実LEでの再測定は行っていない。
 - 未確認: 実GUI（native Wayland／XWayland、KWin、実Fcitx5）での受入は未実施。実LE・実ユーザーstoreは今回使用しておらず、ホスト設定の変更もない。
+
+### 2026-11-15 type26 current-span cacheのfreshness／identity回帰
+
+- 独立レビューfixture `/tmp/opencode/review-type26/` のq25 interleave、preedit stale、raw selectedと公開IDの混同、borrowed objectのin-place変更REDを既存unit suiteへ移した。変更範囲は現HEAD `2532e89` の未commit worker差分に限定し、`D AGENTS.md` は維持。
+- 同一sessionの成功KEY grantは読み取り専用Q25／GET_DETAIL／STATEをまたいで保持し、type26で一度だけ消費する。preedit変更・DONE・COMMIT・focus離脱・hide、別操作／別session、cache revision／選択の差異で失効。辞典公開IDは設定順のpath identityから解決し、raw selectedを直接wireへ出さない。本文、heading、lookup prefix、path、nameは別owned copyで保持・比較し、in-place変更を検出する。
+- 識別済み電子辞典本文通知のmalformed shapeは本文関連cacheを失効し、handled callbackとして通常入力を続ける。C32 synthetic LE-host callback fixtureはresult-required callback後もCOMMITが通ることを確認。未知命令・必須入力通知・callback構造破損のfatal境界は変更していない。
+- Docker `atok-x3-test:bookworm`、network無効、read-only rootfs／source／IIIMF、UID/GID 1000、capability全削除、passwd/groupの最小read-only bindで `tests/unit/test_readonly_fop.sh` を実行し成功。新current-span stale／in-place change／configured identity、dispatch interleave、adapter、role/schema/one-shot、電子辞典readbackを含む。C32ログは `/tmp/opencode/review-type26/build-unit/current-span-c32.log`、3新規worker fixtureのASan/UBSanは `current-span-sanitizer.log`。
+- 未確認: 実LEがmalformedな本文notificationを送る条件、実LEでのKEY通知順・複数辞典選択順、実GUIのnative Wayland／XWayland受入。資源は引き続き意図的に0で、画像・音声取得は対象外。コンテナsynthetic結果を実LE／実GUI成功とは扱わない。
+- 独立レビュー指摘A/C/D/Eの追修正: identity snapshotが存在するのに未収載のselected pathは114を返さず失敗し、snapshotが無い場合の従来fallback（fixtureでは通知順 `electronic:2`）と既存identity経路（設定順 `electronic:0`）を対照した。dispatch unitでは不成立KEYのmalformed／refresh_poison／host failureがすべてactive=0で終わることをassert。26のmalformed schemaはgrant失効と文書化し、113の旧FE記述を25節へ移動、preedit条件を「2 UTF-16 unit以上、reverse prefix後の全unit underline」と明記した。q22・FE統合は変更していない。
+- 追試ログ: 最終変更後のC32 identity／dispatchの両target fixture PASS（`/tmp/opencode/type26-logs/target-c32-final.log`）。readonly FOP全体はpasswd/group未mount時に`test_native_gui_scope`がaccount-name assertで停止し、最小passwd/groupを追加した再試行は新規target suiteを含む多数PASS後、末尾`test_rawdic_host`まで完走せず中断（`readonly_fop.log`）；全体PASSとは扱わない。target sanitizer実行はASan `DEADLYSIGNAL`で終了し、有効なsanitizer PASS証跡なし（`target-sanitizer.log`）。これらは隔離C32 fixtureの結果であり、実LE／GUI試験ではない。
+
+### 2026-11-15 type26現sourceの隔離実LE再検証・identity probe訂正
+
+- 管理外 `investigation/atok-type26-current-verify-20261115/FINDINGS.md`。対象はHEAD `2532e8936ebe6b1f19f4050bdbd8f8068605cd09` の現source。`atokx3.so`／`atokx3core.so`をreadonly mountし、現sourceからworkerを構築した。Dockerはnetwork無効、read-only rootfs、capability全削除、UID 1000、fresh tmpfs store。実ホーム・実ユーザーstore・実GUIは使用せず、製品mount等の安全条件は緩和していない。
+- 単一辞典の隔離実LEでは、`ome-space-home-end`、`ome-space-end-home`、`omekakaru-space-home-end` の3シナリオすべてでq26-after-end **114 OK**、ID `electronic:0`、名称「ジーニアス和英辞典 第3版」、本文734 units（sha12 `cefd68c2b93e`）。成功後の同要求再実行、STATE後、ESC後はいずれも`E_STATE`でone-shot。各KEY後にq25を挟んでもq26は成功し、主経路ではq25 `1/7` 後に114、end-home経路では`0/0`後にも114。全phase・全opでCOMMIT／FORWARDは0件。
+- q26を含む全op単位のstore diffはadded／removed／changedすべて0。phase単位では初回keyseqのtype中にfresh storeの初回ユーザー辞書作成として`users/probe/atok20u1.dic`・`atokau.dar`が追加され、`atokch.bin`が変化したが、q26単体による変更ではない。他3 phaseのphase diffは0。現実装のresource_countは0（画像・音声資源は対象外）。辞典未収載の`tsu-space-home-end`はq26=`E_STATE`。実GUI（native Wayland／XWayland）・実ホーム・実ユーザー設定・複数辞典選択は未確認。traceなしのためq26中のLE呼出し回数は未計測。
+- ID probeの先行「aliasing YES」再現主張は、fixtureが`electronic_selected=0`（公開済み`/a`）を使っており、未収載`/c`を選択していなかったため誤り。`dictionary C`という表示ラベルも誤りで、公開済み`/a`へ自身のIDを返した結果だった。修正probeで現sourceを測定し、snapshot存在時の未収載`/c`／`/c.drt`は`-2`・無応答、収載`/b`は114・`electronic:1`。snapshot不在時はfallbackし、basename不一致fixtureではidentity順、`.drt`一致fixtureでは設定順（`/a.drt`→`electronic:1`、未収載`/c.drt`→先頭`electronic:0`）となった。したがって先行alias再現の断定は撤回し、修正後に未登録path拒否とsnapshot不在時fallbackを実測したものとして区別する。repo identity fixtureもC32／ASan・UBSanでPASS。
+- GUI受入は未実施。本文取得の成功、資源0、初回fresh storeの作成差分はそれぞれ区別し、実GUI成功やq26単体のstore無変更を超えて一般化しない。
+
+### 2026-11-16 type26資源接続の独立レビュー・隔離再試験
+
+- 独立レビュー資料 `/tmp/opencode/review-type26-resource2/REVIEW-current.md`。対象はHEAD `e14daeb943ab8144031926506459642ad6f4e3a5` と未commit差分（`git diff` SHA-256 `710140aff5b0c80a0648443c6d462df773f3184546bbd02723fe4665685fbe34`）。レビュー・検証中にリポジトリは変更しておらず、既存の未commit変更と `D AGENTS.md` は保持した。build/test/実LEはrepo外の凍結snapshot `/tmp/opencode/review-type26-resource2/snap`（manifest `dadd88fdb36752f3ae227fbe4b9db7f28c5c0aa1fd16299bbd6f70f9f103be9e`）で実行。
+- **独立した実host境界確認**: 実 `le_host.c`＋実 `worker_dictionary.c` を使った独立32bit harness（`indep/test_indep.c`）を通常とASan/UBSanで実行し、q19/q21相当の通常resource要求、q22相当のhidden span要求、type26を分離して確認した。通常経路は1/14画像（後者は8+7の2 batch）とも成功し、resource scopeを設置しない。q22相当も1/14画像で成功し、q26 scopeへ巻き込まれない。
+- **type26のBASE・batch・再帰分割・SOUND**: 7/14/15/16画像は1/2/3/3 batchで成功。追加batchにもBASEを付け、BASEは出力上1回へdedupeし、画像key順を維持する。decode capで再帰分割した親・左右childの全要求にBASEがあり、114を送出。`<SOUND source=77 />` ではBASE付き音声要求、音声chunk（key 77、format 16、1 byte、`electronic:0`）1件と114を確認した。画像なし本文でも114を返した。画像batch途中のdecode失敗および音声decode失敗ではscopeを解除し、readonly FOPのbegin/endを均衡させ、部分114・COMMIT/FORWARDを送らず失敗する。
+- **scope・認可・片付け**: q26 scope中はBASEなし、scope pathと異なるpath、別session、NULL path、raw-disabled選択を拒否。scope解除後の通常要求は成功した。異常時はいずれもresource scope id 0へ戻る。docsの「q26処理中だけscopeを所有し、通常辞典要求の認可を維持」と実装が一致することを確認。
+- **FE audio専用回帰**: correction spanの音声chunk正常、音声なし、別dictionary ID、malformed音声の4 modeと、既存q22 `--end-hidden-span-audio` の計5 targetをDebug／ASanの対象として実行し、**各5/5 PASS**。これは限定target試験であり、FE最終変更後の全体回帰ではない。先行の全体 **243/243** はこのaudio fixture追加前の結果で、最終FE変更後に全体は再実行していない。`tools/docker/check.sh` の全体検証は `AddressSanitizer:DEADLYSIGNAL` で停止し、全体PASSとは扱わない。
+- **隔離実LE**: ネットワーク無効、read-only rootfs/source/product/runtime、capability削除、UID 1000、fresh tmpfs store、実ホーム・実設定未mountでq26 probeを実施。確認できたのは1本文・9 resources（SOUNDなし）。3つの正常語シナリオで114、本文734 units（SHA prefix `cefd68c2b93e`）、辞典「ジーニアス和英辞典 第3版」を取得。対象語に応じたq25 interleave後も挙動を確認し、同phase再送・STATE後・ESC後のone-shot再要求はE_STATE。COMMIT/FORWARDは0件。q26 operationごとのstore diffはadded/removed/changedなし。一方phase全体では初回romaji TYPE時にfresh storeのユーザー辞書・`atokau.dar`が生成され、`atokch.bin`に変化があり、これはq26起因としない。辞典未収載の語はE_STATE。
+- **確認範囲の境界**: q19/q21/q22の実LE full dispatchではなく、合成host境界での共有resource経路確認である。実LEのSOUND、実LEのq19/q21/q22 full dispatch、大容量resourceの実LE分割、FEからq26音声chunkを実LE経由で配送する一気通貫、実GUI（native Wayland／XWayland、KWin、実Fcitx5）は未確認。合成fixture・隔離CLI成功を実GUI成功とは扱わない。
+- 主な証跡: `/tmp/opencode/review-type26-resource2/{indep-run.log,indep-asan.log,unit-run.log,fe-build/ctest.log,real-le/run.log,real-le/out/result.json,real-le/out/preflight.txt}`。独立harness両ログSHA-256は `48b34d0c5c0222f6b2a69a56d79de4ae9811411fa0b7dd93a311eecfc220c9c9`、unit logは `45c1cf397ddd7cad166a262086b9868a9ddec14d58a2d80acb9dad5f6be1eff4`、FE CTest（13件）は `962e51b24c5005783d8c1b4baa38c2e24c93eef67885683d0fc79406fec711eb`。既存証跡の上書き・他ファイル編集・commitは行っていない。
+
+### 2026-11-16 type26 schema2 capabilityと115 advisory通知のFE回帰
+
+- type 26のencodeは既存schema 1に加えてschema 2 capabilityを許可し、それ以外のschema・payload長・session 0は引き続き拒否する。Engineの送信schemaは変更せずschema 1のまま。現workerのschema 2／type 115生成・隔離動作は未実装のため、この変更で実worker動作を有効化していない。
+- type 115はschema 2 type 26、および正確なEsc KEY三つ組（keyCode 27、keyChar `0xff1b`、modifier 0）の要求に限りbest-effort受理する。要求ID不一致は従来どおり接続fail-closed。115の非zero source sessionはrequest sessionと異なっても通知payloadに保持し、payload不正通知だけを捨ててtransactionを継続する。旧workerのschema 2 `E_REQUEST`後の通常KEY継続、実Esc後の次KEYも回帰確認した。
+- Docker `atok-x3-fcitx5:resolute`、network無効・capability全削除・UID/GID現ユーザー、製品資産／実home／GUIなしのfresh DebugとASan構成で対象を新規configure/build。`detail_protocol` と `fcitx_ipc` はDebug **2/2 PASS**、ASan **2/2 PASS**。ログ `/tmp/opencode/schema2-115-followup-20261116/final-targeted.log`（build dirも同じ管理外ディレクトリ内）。
+- 全CTest、実worker／実LE、実GUIは今回の検証範囲外。変更は未commit。既存 `D AGENTS.md` と未追跡RED testは保持。
+
+### 2026-11-16 worker 入力隔離基盤の独立再レビューと検証
+
+- 対象はHEAD `a701cab` と未commit差分。独立レビュー `/tmp/opencode/review-quarantine-20261116b/REVIEW.md` は15項目の独立fixture検査を含み、前回の重大回帰（ERROR時にSNAPSHOTを送る）は修正済みで再現しなかった。隔離中の通常入力・lookup抑止、正確Esc成功時の `115(schema=1,reason=2) → 空SNAPSHOT → DONE(0)`、失敗時の隔離維持、session境界、destroy・table境界等を確認。worker隔離基盤はfixtureからのみ直接起動され、production multiには未接続、schema 2は未受理。
+- 独立レビューでFEの潜在契約問題を確認。internal reset用の正確Escに115が返ると現行 `Engine::handleInputReply` はabortする。REDは `/tmp/opencode/internal-reset-red.log` に記録（実Esc 115で `RED_EXIT=134`）。修正後のDebugおよびASan/UBSan/LSanはそれぞれGREEN（`/tmp/opencode/internal-reset-debug.log`、`/tmp/opencode/internal-reset-sanitize.log`）。現行resetは隔離中の空STATEからinternal Escを送らないため、この経路は通常到達しないが、FE配線前に115の扱いを契約化する必要がある。
+- 親の最終readonly FOP suiteは、Docker内でsource read-only、IIIMF read-only、UID 1000、network noneの条件で全件PASS（2026-11-16）。実行物は `/tmp/opencode/quarantine-suite-final/unit`。旧IIIMF path誤り、fixtureのrequest_id誤assertに起因してsuite一式が失敗した試行は、この最終成功とは区別する。
+- FE全CTestは247件中240件の時点でtimeoutし、完走していない。実LE・実GUI（native Wayland／XWaylandを含む）は未検証。独立レビュー・Docker fixtureの成功を実環境での入力成功とは扱わない。
+
+### 2026-11-16 未接続host correction capture／verify基礎
+
+- HEAD `fd9b8f9` と差分の独立レビューは `/tmp/opencode/host-correction-review-3/REVIEW.md`。実 `le_host.c` を使う合成試験で、異なるpathのslot回転、path不一致の優先分類、表示hash、one-shot grant再設定後の不正入力検査を確認し、新たなblockingは見つからなかった。snapshot一致はadapter可視状態の部分一致であり、LE内部状態やCOMMIT／FORWARD不発の証明ではない。
+- Docker 32bit readonly FOP一式は成功。Debug CTestは逐次 **235/235 PASS**。並列実行では `/tmp/opencode` を共有するfixtureの競合により1件失敗し、単独・逐次では成功。32bit合成probeのASan/UBSan/LSanも成功した。
+- `select`／`restore` は常に失敗するstubで、本番dispatchには未接続。直接注入された重複pathをcaptureが集約するため、将来のselect／restoreではpathの一意解決を別途検査する必要がある。手動のselect-mutationおよび複数辞典REDは完成機能の合格試験ではない。
+- 今回のcapture／verify差分について製品LE、実GUI、実入力は未検証。通常schema 1・q19／q21／q22の回帰確認は合成fixtureによるものである。
+
+### 2026-11-16 未接続host correction select／restore
+
+- HEAD `cde7c74` 上のhost-only差分を、実 `le_host.c`／adapterとfake LEで検証。独立レビュー `/tmp/opencode/host-correction-select-restore-review-20261116/REPORT.md` のevent path所有権の指摘を修正後、独立probeは64bit通常・ASan/UBSanとも20/20 PASS。修正後ログは同ディレクトリの `indep-current-64bit.log`。
+- Docker network無効、UID 1000、外部IIIMFとrepoを読取専用として32bit readonly FOP一式が成功。select／restoreの対象13モードは通常・ASan/UBSanとも成功した（`full-fop-32bit-current-rerun.log`）。途中のtmpfs設定不備とpasswd未設定による失敗は最終結果と区別する。
+- pathの一意解決、slot回転、既存action保持等は合成fixtureで確認した。host単独ではCOMMIT／FORWARDの不発を保証できず、workerの外側scope・深さ管理・隔離への接続は未実装。本番dispatchにも未接続。action overflow時には既存actionが失われ得る既存仕様に注意する。製品LE、実GUI、実入力は未検証。
+
+### 2026-11-16 `4e9e615` 実機導入・利用者確認
+
+- `4e9e615` 時点のRelease版を導入。事前に現行731ファイルをmanifestと照合して復旧stageを `/var/backups/atokx3-fcitx/pre-4e9e615-20261116/` に保存し、利用者がFcitxを停止した後に正式installerで入れ替えた。導入後731ファイルはmanifestと一致。Docker Debug CTestは適切なhelperパス権限で **232/232 PASS**。先行の67件失敗はグループ書込み可能な試験ディレクトリを安全検査が拒否したためで、negative controlでも同じ警告を再現した。
+- 利用者は三省堂・明鏡・ジーニアス等のリンクが開け、他も問題ないと報告。一方、Endを押さず自動表示された辞書ウィンドウに限り、Endによるタブ送りができないとの報告あり。アプリ名やnative Wayland／XWaylandの別は未報告。自動表示以外との原因比較は未実施。
+
+### 2026-11-16 dictionary query scope の深さ管理（RED→GREEN）
+
+- HEAD `d0aade4` と親追加RED `tests/unit/test_dictionary_nested_scope_red.c` に対し、`src/worker/worker_dictionary.c` の `dictionary_query_begin/end` をbooleanから深さ管理へ変更した。最外のbeginだけが`output_seen`をresetし、内側のendはactiveを維持、最外end後も結果を照会でき、次の最外beginでのみresetする。余剰endは深さを負にせず無視する。通常のq19/q21/q22/q26経路のbegin/end対は変更していない。旧boolean実装をrepo外copyへ戻した対照実行では、親REDがline 14、追加depth試験がline 44でabortし、RED→GREENを確認した（`/tmp/opencode/dict-nested-green-20261116/out/red-sensitivity.log`、SHA-256 `ac75a4f4ae79661597e34226e878cfa4004c6b242990df482f28b896a77ff216`）。
+- 回帰を追加した。`tests/unit/test_dictionary_nested_scope.c` はdepth 3での出力発生、内側cleanup後のactive／output_seen保持、通常の連続scope、endなしbeginや余剰endの不正balanceを検査する。`tests/unit/test_detail_dispatch.c` は実`main.c`の`output()`と同じTUで検査し、nested scope中のCOMMIT／FORWARD抑止、内側end後も抑止継続、最外end後の解除、次のbeginでのresult resetを確認する。両fixtureと親REDを`tests/unit/test_readonly_fop.sh`へ登録した。
+- Docker `atok-x3-test:bookworm`、`-m32`、network none、capability全削除、`--no-new-privileges`、UID/GID 1000、最小passwd/groupのread-only bind、外部IIIMF read-only mount、repo外の書込み可能copyで`tests/unit/test_readonly_fop.sh`を実行し、**全件成功**。新規nested fixtureの通常32bitとASan／UBSan 32bitも成功した（`ASAN_OPTIONS=detect_leaks=0`。LSan成功とは扱わない）。本番`tools/build_worker.sh`も同条件で32-bit workerをビルドできた。ログ: `/tmp/opencode/dict-nested-green-20261116/out/readonly-fop-full-final.log`（SHA-256 `f1ea0f1dc0abbd66cb80c0b2e4a080ced113fd4f5d9524124e95a5f1921f5de0`）、`target.log`、`dispatch-targets.log`、`worker-build.log`。
+- 変更は`src/worker/worker_dictionary.c`、`tests/unit/test_dictionary_nested_scope.c`（新規）、`tests/unit/test_detail_dispatch.c`、`tests/unit/test_readonly_fop.sh`、`docs/evidence/REPORT.md`。既存の`D AGENTS.md`、REPORT既存差分、`tests/unit/test_type26_resource_host.c`、未追跡`tests/unit/test_type26_multidict_restore_red.c`は保持した。commitはしていない。schema 2、多辞典、隔離動作には接続していない。実LE、実GUI、実入力は未検証。

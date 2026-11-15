@@ -511,6 +511,26 @@ if(BUILD_TESTING)
             target_link_options(test_window_actions_adapter PRIVATE ${ATOK_PREDICTION_M32})
         endif()
         add_test(NAME window_actions_adapter COMMAND test_window_actions_adapter)
+        add_executable(test_type26_resource_host tests/unit/test_type26_resource_host.c
+            src/host/atok_adapter.c src/ipc/rawdic_data.c src/ipc/wire.c src/ipc/dicset_profile.c)
+        target_include_directories(test_type26_resource_host PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
+        target_compile_options(test_type26_resource_host PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_type26_resource_host PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        add_test(NAME type26_resource_host_boundary COMMAND test_type26_resource_host)
+        set_tests_properties(type26_resource_host_boundary PROPERTIES TIMEOUT 15)
+        add_executable(test_correction_capture_contract
+            tests/unit/test_correction_capture_contract.c
+            src/host/le_host.c src/host/atok_adapter.c)
+        target_include_directories(test_correction_capture_contract PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host)
+        target_compile_options(test_correction_capture_contract PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_correction_capture_contract PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        add_test(NAME correction_capture_contract COMMAND test_correction_capture_contract)
     endif()
     add_executable(test_native_save_policy tests/unit/test_native_save_policy.c src/ipc/native_save_policy.c)
     target_include_directories(test_native_save_policy PRIVATE src/ipc)
@@ -692,6 +712,40 @@ if(BUILD_TESTING)
         set_tests_properties(detail_engine_end_hidden_change_${hidden_change} PROPERTIES TIMEOUT 15)
     endforeach()
     add_test(NAME detail_engine_end_hidden_span COMMAND test_detail_engine --end-hidden-span)
+    add_test(NAME detail_engine_end_hidden_span_correction COMMAND test_detail_engine --end-hidden-span-correction)
+    add_test(NAME detail_engine_end_hidden_span_correction_resources
+        COMMAND test_detail_engine --end-hidden-span-correction-resources)
+    add_test(NAME detail_engine_end_hidden_span_correction_audio
+        COMMAND test_detail_engine --end-hidden-span-correction-audio)
+    add_test(NAME detail_engine_end_hidden_span_correction_audio_missing
+        COMMAND test_detail_engine --end-hidden-span-correction-audio-missing)
+    add_test(NAME detail_engine_end_hidden_span_correction_audio_other_id
+        COMMAND test_detail_engine --end-hidden-span-correction-audio-other-id)
+    add_test(NAME detail_engine_end_hidden_span_correction_audio_malformed
+        COMMAND test_detail_engine --end-hidden-span-correction-audio-malformed)
+    add_test(NAME detail_engine_end_hidden_span_correction_malformed COMMAND test_detail_engine --end-hidden-span-correction-malformed)
+    add_test(NAME detail_engine_end_hidden_span_correction_multi COMMAND test_detail_engine --end-hidden-span-correction-multi)
+    add_test(NAME detail_engine_end_hidden_span_correction_old_worker COMMAND test_detail_engine --end-hidden-span-correction-old-worker)
+    add_test(NAME detail_engine_end_hidden_span_correction_mismatch COMMAND test_detail_engine --end-hidden-span-correction-mismatch)
+    add_test(NAME detail_engine_end_hidden_span_correction_wire_malformed COMMAND test_detail_engine --end-hidden-span-correction-wire-malformed)
+    add_test(NAME detail_engine_end_hidden_span_correction_estate COMMAND test_detail_engine --end-hidden-span-correction-estate)
+    add_test(NAME detail_engine_end_hidden_span_correction_side_effect COMMAND test_detail_engine --end-hidden-span-correction-side-effect)
+    add_test(NAME detail_engine_end_hidden_span_correction_other_session COMMAND test_detail_engine --end-hidden-span-correction-other-session)
+    add_test(NAME detail_engine_end_hidden_span_correction_hide COMMAND test_detail_engine --end-hidden-span-correction-hide)
+    add_test(NAME detail_engine_end_hidden_span_correction_stale COMMAND test_detail_engine --end-hidden-span-correction-stale)
+    add_test(NAME detail_engine_end_hidden_span_correction_focus COMMAND test_detail_engine --end-hidden-span-correction-focus)
+    set_tests_properties(detail_engine_end_hidden_span_correction
+        detail_engine_end_hidden_span_correction_resources detail_engine_end_hidden_span_correction_audio
+        detail_engine_end_hidden_span_correction_audio_missing
+        detail_engine_end_hidden_span_correction_audio_other_id
+        detail_engine_end_hidden_span_correction_audio_malformed
+        detail_engine_end_hidden_span_correction_malformed
+        detail_engine_end_hidden_span_correction_multi detail_engine_end_hidden_span_correction_old_worker
+        detail_engine_end_hidden_span_correction_mismatch detail_engine_end_hidden_span_correction_wire_malformed
+        detail_engine_end_hidden_span_correction_estate detail_engine_end_hidden_span_correction_side_effect
+        detail_engine_end_hidden_span_correction_other_session detail_engine_end_hidden_span_correction_hide
+        detail_engine_end_hidden_span_correction_stale detail_engine_end_hidden_span_correction_focus
+        PROPERTIES TIMEOUT 15)
     add_test(NAME detail_engine_cursor_diagnostics COMMAND test_detail_engine --cursor-diagnostics)
     add_test(NAME detail_engine_cursor_diagnostics_off COMMAND test_detail_engine --cursor-diagnostics-off)
     set_tests_properties(detail_engine_cursor_diagnostics detail_engine_cursor_diagnostics_off PROPERTIES TIMEOUT 15)

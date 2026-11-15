@@ -80,12 +80,19 @@ typedef struct {
     atok_text explain_texts[ATOK_EXPLAIN_MAX];
     atok_text explain_flags[ATOK_EXPLAIN_MAX];
     atok_text electronic_names[10], electronic_paths[10], electronic_heading, electronic_body;
+    atok_text electronic_lookup_prefix;
     /* electronic_enabled is the effective, display-safe flag. The raw LE flag
      * is kept separately (including for structurally incomplete slots) so the
      * worker can decide whether a missing name may be recovered from a known
      * read-only header. It is never exposed as a displayable name. */
     int electronic_count, electronic_selected, electronic_enabled[10], electronic_raw_enabled[10];
     unsigned electronic_metadata_revision, electronic_body_revision;
+    uint64_t electronic_key_generation;
+    uint64_t electronic_key_granted_generation;
+    unsigned electronic_key_observed;
+    unsigned electronic_key_metadata_revision, electronic_key_body_revision;
+    int electronic_key_selected;
+    int electronic_key_active, electronic_key_granted, electronic_key_invalidated;
     uint32_t *preedit_feedback; /* Owned decoration flags, one per UTF16 unit. */
     int caret;
     atok_output_fn output;
@@ -116,6 +123,11 @@ void atok_adapter_clear_explain(atok_adapter *);
  */
 int atok_adapter_instruction(atok_adapter *, unsigned opcode, const void *operand);
 void atok_adapter_window_actions_begin(atok_adapter *, unsigned origin);
+size_t atok_adapter_window_action_mark(const atok_adapter *);
+int atok_adapter_window_actions_truncate(atok_adapter *, size_t mark);
+void atok_adapter_key_transaction_begin(atok_adapter *);
+void atok_adapter_key_transaction_finish(atok_adapter *, int succeeded);
+int atok_adapter_current_span_cache_fresh(atok_adapter *, int consume);
 size_t atok_adapter_window_action_count(const atok_adapter *);
 const atok_window_action *atok_adapter_window_action_at(const atok_adapter *, size_t index);
 /* Visible same-word homonym explanation, otherwise the page's comment. */

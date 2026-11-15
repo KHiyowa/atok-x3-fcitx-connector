@@ -66,6 +66,8 @@ int worker_dictionary_query_availability(host_session *session,
 /* Page-less current-span collection. */
 int worker_dictionary_current_span_reply(host_session *session,
                                          const worker_dictionary_ops *ops);
+int worker_dictionary_current_span_cache_reply(host_session *session,
+                                               const worker_dictionary_ops *ops);
 
 /* Stable public dictionary identities. State is private to this module. */
 void worker_dictionary_identity_clear(int slot);

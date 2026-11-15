@@ -43,6 +43,7 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
     (void)string_count; (void)strings; *out=&reply; return 0;
 }
 void host_current_span_scope(uint32_t id,int active) { (void)id; (void)active; }
+void host_current_span_resource_scope(uint32_t id,const IMText *path,int active) { (void)id;(void)path;(void)active; }
 void host_aux_get_done(uint32_t id)
 {
     (void)id;

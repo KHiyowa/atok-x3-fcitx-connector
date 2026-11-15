@@ -54,6 +54,8 @@ static void make_zero_cmw(UTFCHAR *units,size_t bytes)
     units[1]=(UTFCHAR)(0x1000+(bytes&0x7fff));
     for(size_t i=2;i<payload+2;++i)units[i]=0x1000;
 }
+void host_current_span_resource_scope(uint32_t id,const IMText *path,int active)
+{ (void)id;(void)path;(void)active; }
 static void make_one_byte_cmw(UTFCHAR *units,unsigned char byte)
 {
     units[0]=0x1000;units[1]=0x1001;units[2]=0x1000;

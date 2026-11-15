@@ -118,7 +118,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             // only an authenticated, focused all-current span snapshot for the
             // subsequent explicit End span query. A displayed span survives only
             // the exact identity check above; all other cases close/invalidate.
-            const bool hiddenCurrentSpan=!r.state.visible && coherentCurrentSpan(r.state);
+            const bool hiddenCurrentSpan=!r.state.visible &&
+                (coherentCurrentSpan(r.state) || coherentCorrectionSpan(r.state));
             if (retainedHiddenHeartbeat) {
                 if(q.type==State) traceDetail("retain",DetailReason::HiddenHeartbeat);
                 latestSnapshot_=r.state;
@@ -135,6 +136,9 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         return;
     }
     if (q.internal && resetChecking_ && (q.type==State || (resetCancel_ && q.type==Key))) {
+        // Quarantine notices are advisory, including for an internal exact
+        // Escape used to cancel reset state.
+        if (r.type==InputQuarantined) return;
         if (r.type==Snapshot) {
             if (resetSawState_ || !r.state.focused) {
                 client_.abort("reset requires one focused LE snapshot"); return;
@@ -282,7 +286,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                         }
                         if(detailDisplay_.displayed || !detailBridge_ || !detailBridge_->enabled() ||
                            !(coherentDetailCandidate(keyActionSnapshot_,true) ||
-                             (!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)))) continue;
+                              (!keyActionSnapshot_.visible && (coherentCurrentSpan(keyActionSnapshot_) ||
+                               coherentCorrectionSpan(keyActionSnapshot_))))) continue;
                         if(showRequested) {
                             if(!action.selectedDictionaryId.empty()) detailDisplay_.preferredDictionary=action.selectedDictionaryId;
                             requestDetailSelection(action.family,action.selectedDictionaryId,keyActionSnapshot_);
@@ -292,7 +297,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                         detailDisplay_.preferredDictionary=action.selectedDictionaryId;
                         latestSnapshot_=keyActionSnapshot_; latestSnapshotValid_=true;
                         detailFetch_.immediateRequested=true;
-                        if(!keyActionSnapshot_.visible && coherentCurrentSpan(keyActionSnapshot_)) {
+                        if(!keyActionSnapshot_.visible && (coherentCurrentSpan(keyActionSnapshot_) ||
+                           coherentCorrectionSpan(keyActionSnapshot_))) {
                             const SnapshotData authenticatedSpan=keyActionSnapshot_;
                             clearDetailFetch(); latestSnapshot_=authenticatedSpan; latestSnapshotValid_=true;
                             detailFetch_.currentSpanPending=true; detailFetch_.spanSnapshotSeen=false; detailFetch_.spanReplySeen=false;
@@ -300,7 +306,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                             detailFetch_.spanExpectedCaret=latestSnapshot_.cursor;
                             detailFetch_.spanInputGeneration=dictionaryAvailability_.inputGeneration;
                             detailFetch_.ticket=++compositionGeneration_; detailDisplay_.contextGeneration=epoch_;
-                            Request span{QueryCurrentSpan,session_,integers({1}),epoch_}; span.auxTag=detailFetch_.ticket;
+                            const auto type=coherentCorrectionSpan(latestSnapshot_)?QueryCurrentSpanCache:QueryCurrentSpan;
+                            Request span{type,session_,integers({1}),epoch_}; span.auxTag=detailFetch_.ticket;
                             if(!client_.enqueue(std::move(span))) clearDetailFetch();
                         } else {
                             if(!detailFetch_.queryPending) scheduleDetailRetry();

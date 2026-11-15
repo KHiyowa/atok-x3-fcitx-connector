@@ -77,6 +77,7 @@ ATOK Homeの校正解説（ExplainView）は、KEY transactionのdispatch中に�
 - `EXPLAIN_REPLY=113`: 要求25への応答として**ちょうど1回**、既存の全存続session SNAPSHOTと
   DONEより前に送る。request ID／session IDは通常どおり要求をechoする。25以外の要求や
   非要求時に113を送ることはない（unsolicited禁止は従来どおり）。
+  旧FEは25を送らないため、新workerが113をunsolicited送信することはない。
 
   ```text
   schema:u32=1, revision_hi:u32, revision_lo:u32, visible:u32, count:u32,
@@ -135,7 +136,44 @@ FE実装契約（2026-10-28実装）:
    COMMIT／FORWARDを生成せず、FEも113を根拠に文字列を確定しない。解説表示のON/OFF・遅延は
    LEの0x87発送自体が決めるため、FEの同音語用例settingsを流用しない。
 6. 旧workerは25を`E_REQUEST`で拒否する。FEは解説だけを無効化して通常入力を継続する。
-   旧FEは25を送らないため、新workerが113をunsolicited送信することはない。
+
+### 校正対象spanの電子辞典cache参照（26／114、schema 1）
+
+- `QUERY_CURRENT_SPAN_CACHE=26` のschema 1 payloadは4 bytesのみで、通常入力role専用。
+  schema 2は将来の複数辞典復元と115隔離通知に明示opt-inするcapabilityだが、
+  現在のFEは未opt-inのためschema 1だけを送信する。workerもschema 2未実装のため、
+  productionではschema 2の通知capabilityは未接続。隔離中にschema 2を送ると
+  generic quarantine filterにより`E_STATE`で拒否し、selectも通知も行わない
+  （隔離外では未対応schemaとして`E_REQUEST`）。
+  直前の成功したKEY transaction内に、電子辞典metadata・本文・SHOWの全てが有効形式で
+  到着した場合だけ1回使用できる。同じsessionの読み取り専用GET_DETAIL／QUERY_EXPLAIN／STATEは
+  grantを保持する。有効形式の26要求自身も保持対象だが、schema／payload形状不正の26は
+  他の不正要求と同様にgrantを失効させる。その他の要求（この3種と有効な26以外）、
+  別session、preedit変更／DONE／COMMIT、focus離脱、hide、cache revision／選択辞典の変更で
+  失効する。検索・選択・ensure・AUX再送は行わない。
+- 対象はfocused、候補一覧なし、page/ordinal/totalが0、preeditが2 UTF-16 unit以上で、
+  先頭に1 unit以上のreverse feedbackがあり、その直後から末尾までunderline feedbackが続く形。
+  feedback境界とUTF-16 surrogate
+  pairを検査し、辞典通知のlookup prefixがpreedit先頭に一致することを要求する。
+- 未接続のhost captureは、prefixが空の場合に限り、非空headingがreverse span内のpreedit先頭に一致することを代わりに要求する。schema1の114は従来どおり非空prefixを要求する。
+- 現在選択中のraw-enabled辞典1件だけを返す。公開IDは設定順のpath identityへ結び付け、
+  LEのraw selected indexをそのまま公開IDにしない。表示名が空の場合は固定read-only DRT header
+  の正式name fieldを復元する。
+- `CURRENT_SPAN_CACHE_REPLY=114`: `schema:u32=1, title:text, count:u32=1,
+  id:text, name:text, body:text, resource_count:u32, resources[]`。titleはreverse feedback範囲の
+  preedit echo、IDは `electronic:N`。問い合わせはcacheの読み取りのみで、LE／辞書状態を変更しない。
+- 辞典資源は本文に現れる既知の埋め込み参照を、既存の固定rawdic read-only経路で取得する。
+  type 4 BASE key 0を必須とし、現在選択中の辞典pathだけを認可する。AUX要求は8件以下に分割し、
+  BASEを含む追加batchは7件以下とし、重複した資源は一度だけ返す。画像・音声の取得中も本文、
+  入力状態、metadata/body revision、選択辞典、KEY generationの一致を再確認する。
+  取得異常時は部分114を送信せず辞典表示だけを失敗させる。COMMIT/FORWARDは生成しない。
+  各resource itemはschema 2の108/109と同形式。scopeはQUERY_CURRENT_SPAN_CACHE処理中だけ有効で、
+  既存の通常辞典要求の認可は維持する。
+- schema／payload形状不正は`E_REQUEST`、role・freshness・状態不整合は`E_STATE`。
+  旧workerはtype 26を`E_REQUEST`で拒否する。type 26を送らないclientに114は送らない。
+- 識別済み電子辞典本文通知のmalformed／欠落は辞典本文・見出し・prefix cacheだけを失効し、
+  callbackをhandledとして通常入力を続ける。辞典cache-only queryのgrantは成立しない。
+  未知命令、callback構造破損、必須入力通知の失敗は従来どおりfatal境界を維持する。
 
 ### 2026-10-24 追加: 音声の分割応答
 
@@ -190,6 +228,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
 | 25 | QUERY_EXPLAIN | 通常role専用、`schema:u32=1` のみ。adapterが保持する校正解説cacheを読み取る。LE呼出し・AUX送信・COMMIT生成なし |
+| 26 | QUERY_CURRENT_SPAN_CACHE | 通常role専用、`schema:u32=1` のみ。成功KEYで新鮮性を得た校正対象spanの選択中電子辞典cacheを読む。LE呼出し・資源取得なし |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -216,6 +255,22 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 107 | DETAIL_REPLY | GET_DETAILだけへの構造化した応答。下記 |
 | 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
 | 113 | EXPLAIN_REPLY | QUERY_EXPLAINだけへの構造化応答。上記schema 1 |
+| 114 | CURRENT_SPAN_CACHE_REPLY | QUERY_CURRENT_SPAN_CACHEだけへの選択中辞典・テキスト限定応答。上記schema 1 |
+| 115 | INPUT_QUARANTINED | session capabilityに対応する個人情報なしbest-effort通知（production経路は未接続） |
+
+115 payloadは `schema:u32=1, reason:u32`（reason 1=入力隔離開始、2=Esc復旧成功）。
+現workerのtest-only fixtureが送るのは、隔離capabilityを保持する同一sessionからの正確なEsc KEY
+`(27,0xff1b,0)` による復旧成功通知（reason 2）のみ。任意KEYへの通知や、別sessionの
+要求への通知は行わない。ERROR応答にはsnapshotを続けず、`ERROR→DONE`を維持する。
+復旧Escが失敗条件を満たさない場合は隔離を維持し、現状では通常の成功応答となるため、
+このworker通知だけを根拠にUIで復旧成功と表示してはならない。安全な失敗通知・UI表現は
+FE統合時まで未規定であり、隔離機能自体もproduction経路からは発動しない。
+schema 2のtype 26が通知capabilityの開始候補となる。正確なEsc KEYは、同一sessionが既に隔離capabilityを
+保持している場合に限り復旧通知を受ける。未対応workerのschema 2 `E_REQUEST`はそのoptional queryだけの失敗として
+扱い、通常入力を継続する。通知は要求IDと非zero source sessionを検証し、request sessionと異なる
+source sessionは通知に保持する。厳密な2整数payload以外は通知単体を破棄して
+ERROR／SNAPSHOT／DONE処理を継続する。
+入力隔離や複数辞典selectはこの記述だけでは有効化されない。
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや

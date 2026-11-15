@@ -44,7 +44,18 @@ int main(void)
         assert(commits==i && s->ui.focused);
         free(head->next);free(head);fields[i].char_length=1;
     }
+    /* A malformed recognized electronic-body notification is optional detail
+       data: consume it, invalidate the body cache, and keep required callback
+       handling from taking the complete LE host down. */
+    int malformed_body[]={7,3,(int)0x8c100004u,0,0,0,0};
+    IMAuxDrawCallbackStruct body={"jp.co.justsystem.atokx3.BasicAux",1,7,
+                                  malformed_body,0,NULL};
+    iml_inst *head=instruction(IMM_AUX_DRAW_2|IMM_CB_RESULT_REQUIRED,&body,sizeof(body));
+    head->next=instruction(IMM_COMMIT,&commit,sizeof(commit));
+    assert(iml_execute_iml_wrapper(&s->le,&head)==NULL);
+    assert(commits==5&&s->ui.electronic_body.length==0);
+    free(head->next);free(head);
     atok_adapter_destroy(&s->ui);
-    puts("PASS empty dictionary metadata does not terminate host; subsequent commit survives");
+    puts("PASS malformed optional dictionary callbacks do not terminate host; commit survives");
     return 0;
 }

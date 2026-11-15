@@ -473,6 +473,228 @@ void malformedOptionalDoneTest() {
     check(!failed && faults==1 && optionalDone==1 && keyDone==1,"malformed optional DONE must drain transaction and preserve ordinary input");
     std::cout << "PASS malformed optional DONE disables only explanation and drains to ordinary KEY\n";
 }
+void malformedCorrectionCacheTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache,"correction cache request");
+        writeBytes(fd,response(q,CurrentSpanCacheReply,integers({1})));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"ordinary KEY follows malformed cache reply");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after ordinary KEY");
+    });
+    fcitx::EventLoop loop;unsigned faults=0,keyDone=0;bool failed=false;std::string failure;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
+    },[&](const std::string &message){failed=true;failure=message;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t type) {
+        check(type==QueryCurrentSpanCache,"correction cache fault type");++faults;
+    });
+    check(client.connect(mock.path),"correction cache fault connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue cache");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue key");
+    run(loop);client.close();mock.wait();
+    if (failed) throw std::runtime_error("malformed cache client failure: "+failure);
+    check(faults==1,"malformed cache must notify optional fault once");
+    check(keyDone==1,"malformed cache must drain and continue to KEY");
+}
+void miscorrelatedCorrectionCacheMustFailClosedTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache,"correction cache request");
+        auto malformed=response(q,CurrentSpanCacheReply,integers({1}));
+        malformed[15]^=1; // Wrong request ID: malformed optional payload is not safely attributable.
+        writeBytes(fd,malformed);
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"KEY must not follow miscorrelated cache reply");
+    });
+    fcitx::EventLoop loop;unsigned failures=0,faults=0,keyDone=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==Key&&r.type==Done)++keyDone;
+    },[&](const std::string &){++failures;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t){++faults;});
+    check(client.connect(mock.path),"miscorrelated correction cache connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue cache");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue following key");
+    run(loop);mock.wait();
+    check(failures==1&&faults==0&&keyDone==0&&!client.alive(),
+          "miscorrelated correction cache reply must remain fatal");
+}
+void currentSpanCacheNormalThenKeyTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache,"current-span cache request");
+        Bytes payload=integers({1});
+        auto title=text({0x3042});
+        payload.insert(payload.end(),title.begin(),title.end());
+        auto count=integers({0});payload.insert(payload.end(),count.begin(),count.end());
+        writeBytes(fd,response(q,CurrentSpanCacheReply,payload));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);check(u32(q.data()+8)==Key,"KEY follows valid current-span cache transaction");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after current-span cache and KEY");
+    });
+    fcitx::EventLoop loop;unsigned cacheReplies=0,cacheDone=0,keyDone=0,faults=0,failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QueryCurrentSpanCache&&r.type==CurrentSpanCacheReply)++cacheReplies;
+        if(q.type==QueryCurrentSpanCache&&r.type==Done)++cacheDone;
+        if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
+    },[&](const std::string &){++failures;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t){++faults;});
+    check(client.connect(mock.path),"current-span cache normal connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue current-span cache");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue KEY after current-span cache");
+    run(loop);client.close();mock.wait();
+    check(!failures&&cacheReplies==1&&cacheDone==1&&keyDone==1&&faults==0,
+          "valid current-span cache reply and later KEY must preserve transaction");
+}
+void quarantineNoticeIsCorrelatedAndBestEffortTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache &&
+              u32(q.data()+20)==2,"schema-2 quarantine-capable q26 request");
+        writeBytes(fd,response(q,Error,integers({3})));
+        writeBytes(fd,responseSession(q,InputQuarantined,91,integers({1,1})));
+        // Invalid reason is notice-local: it must not discard the later
+        // transaction boundary or tear down the connection.
+        writeBytes(fd,response(q,InputQuarantined,integers({1,9})));
+        writeBytes(fd,response(q,Done,integers({3})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after notice transaction");
+    });
+    fcitx::EventLoop loop;
+    unsigned notices=0,done=0,failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type!=QueryCurrentSpanCache)return;
+        if(r.type==InputQuarantined) {
+            ++notices;
+            check(r.session==91 && r.session!=q.session &&
+                  r.noticeSchema==1 && r.noticeReason==1,
+                  "notice is request-correlated while retaining its source session");
+        }
+        if(r.type==Done){++done;loop.exit();}
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"quarantine notice connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2})}),"enqueue schema2 q26");
+    run(loop);client.close();mock.wait();
+    if (failures||notices!=1||done!=1)
+        std::cerr<<"quarantine notice counts failures="<<failures<<" notices="<<notices<<" done="<<done<<"\n";
+    check(!failures&&notices==1&&done==1,
+          "valid notice is delivered and malformed notice is discarded locally");
+}
+void schema2UnsupportedWorkerErrorIsLocalTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache && u32(q.data()+20)==2,
+              "schema-2 capability request");
+        writeBytes(fd,response(q,Error,integers({1})));
+        writeBytes(fd,response(q,Done,integers({1})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"old worker rejection must drain before next KEY");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after localized rejection");
+    });
+    fcitx::EventLoop loop;unsigned errors=0,keyDone=0,failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QueryCurrentSpanCache&&r.type==Error) {
+            ++errors;check(r.code==1,"old worker rejects unsupported schema as E_REQUEST");
+        }
+        if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"schema-2 compatibility connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2})}),"enqueue schema2 capability");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue ordinary key");
+    run(loop);client.close();mock.wait();
+    check(!failures&&errors==1&&keyDone==1,
+          "unsupported schema-2 q26 must not poison ordinary input transaction");
+}
+void escapeQuarantineNoticeIsBestEffortTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
+              u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
+              "Escape uses IIIMF keyCode/keyChar/modifier wire triple");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,2})));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"ordinary key after Escape notice");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after Escape test");
+    });
+    fcitx::EventLoop loop;unsigned notices=0,done=0,failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==Key && r.type==InputQuarantined) {
+            ++notices;
+            check(q.payload==integers({27,0xff1b,0}) && r.noticeReason==2,
+                  "reason-2 notice is accepted only for actual Escape triple");
+        }
+        if(q.type==Key && r.type==Done && ++done==2)loop.exit();
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"Escape notice connect");
+    check(client.enqueue({Key,7,integers({27,0xff1b,0})}),"enqueue actual Escape");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue following ordinary key");
+    run(loop);client.close();mock.wait();
+    check(!failures&&notices==1&&done==2,
+          "Escape recovery notice preserves DONE and following KEY");
+}
+void malformedCorrectionMustNotSwallowInputRepliesTest() {
+    for (uint32_t wireType : {static_cast<uint32_t>(Commit),
+                              static_cast<uint32_t>(Forward),999u}) {
+        Mock mock([wireType](int fd) {
+            auto q=readFrame(fd);check(u32(q.data()+8)==QueryCurrentSpanCache,"current-span request before non-optional reply");
+            writeBytes(fd,response(q,wireType,integers({1})));
+            uint8_t probe;check(recv(fd,&probe,1,0)==0,"KEY must not follow malformed required/unknown reply");
+        });
+        fcitx::EventLoop loop;unsigned failures=0,faults=0,keyDone=0;
+        AsyncClient client(loop,[&](const Request &q,const Reply &r){if(q.type==Key&&r.type==Done)++keyDone;},
+            [&](const std::string &){++failures;loop.exit();});
+        client.setOptionalFaultHandler([&](uint32_t){++faults;});
+        check(client.connect(mock.path),"non-optional cache reply connect");
+        check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue current-span query");
+        check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue following KEY");
+        run(loop);mock.wait();
+        check(failures==1&&faults==0&&keyDone==0&&!client.alive(),
+              "malformed COMMIT/FORWARD/unknown reply must not be localized as optional");
+    }
+}
+void currentSpanCacheTypeMismatchMustFailTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);check(u32(q.data()+8)==Key,"ordinary KEY request");
+        Bytes payload=integers({1});
+        auto title=text({0x3042});
+        payload.insert(payload.end(),title.begin(),title.end());
+        auto count=integers({0});payload.insert(payload.end(),count.begin(),count.end());
+        writeBytes(fd,response(q,CurrentSpanCacheReply,payload));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"mismatched cache reply must close connection");
+    });
+    fcitx::EventLoop loop;unsigned failures=0,faults=0;
+    AsyncClient client(loop,[](const Request &,const Reply &){},
+        [&](const std::string &){++failures;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t){++faults;});
+    check(client.connect(mock.path),"mismatched cache type connect");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue ordinary KEY");
+    run(loop);mock.wait();
+    check(failures==1&&faults==0&&!client.alive(),
+          "valid CURRENT_SPAN_CACHE_REPLY for KEY must remain a fatal type mismatch");
+}
+void malformedCurrentSpanDoneMustRemainFatalTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);check(u32(q.data()+8)==QueryCurrentSpanCache,"current-span cache request");
+        auto malformed=response(q,Done,integers({0}));
+        malformed[23]=6;
+        writeBytes(fd,malformed);
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"KEY must not follow malformed transaction terminator");
+    });
+    fcitx::EventLoop loop;unsigned failures=0,faults=0;
+    AsyncClient client(loop,[](const Request &,const Reply &){},
+        [&](const std::string &){++failures;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t){++faults;});
+    check(client.connect(mock.path),"malformed current-span DONE connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue current-span cache");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue KEY after malformed DONE");
+    run(loop);mock.wait();
+    check(failures==1&&faults==0&&!client.alive(),
+          "malformed DONE is a required transaction boundary, not optional cache data");
+}
 void queueTest() {
     Mock mock([](int fd) { uint8_t b; while (recv(fd,&b,1,0)>0) {} });
     fcitx::EventLoop loop; unsigned failures=0;
@@ -576,8 +798,12 @@ void emptyResetTest(int mode) {
         }
         if (mode!=0 && mode!=2) {
             auto q=readFrame(fd);
-            check(u32(q.data()+8)==Key && u32(q.data()+20)==27,"one internal Escape after STATE");
+            check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
+                  u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
+                  "one exact internal Escape after STATE");
             Bytes replies;
+            if (mode==8)
+                replies=response(q,InputQuarantined,integers({1,2}));
             if (mode==3) replies=response(q,Forward,integers({27,0xff1b,0}));
             else if (mode==4) replies=response(q,Commit,text({0x3042}));
             auto snapshot=response(q,Snapshot,mode==5 ? state() : integers({1,0,0,0,0,0,0,0,0,0}));
@@ -586,10 +812,16 @@ void emptyResetTest(int mode) {
             auto done=response(q,Done,integers({0})); replies.insert(replies.end(),done.begin(),done.end());
             writeBytes(fd,replies);
         }
-        if (mode==0 || mode==1) {
+        if (mode==0 || mode==1 || mode==8) {
             auto focus=readFrame(fd); check(u32(focus.data()+8)==Focus,"reset completion focus");
             writeBytes(fd,response(focus,Done,integers({0})));
-            auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input must continue after empty reset");
+            auto q=readFrame(fd);
+            while (u32(q.data()+8)==AuxGet || u32(q.data()+8)==QueryPrediction) {
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+                q=readFrame(fd);
+            }
+            check(u32(q.data()+8)==Key,"input must continue after empty reset");
             writeBytes(fd,response(q,Snapshot,state()));
             writeBytes(fd,response(q,Done,integers({0})));
         }
@@ -610,9 +842,10 @@ void emptyResetTest(int mode) {
                     if (stage==0) { engine.reset(entry,event); engine.reset(entry,event); stage=1; }
                     else if (stage==1) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
-                        check(key.accepted()==(mode==0 || mode==1),"only confirmed empty reset retains connection");
+                        check(key.accepted()==(mode==0 || mode==1 || mode==8),
+                              "only confirmed empty reset retains connection");
                         stage=2;
-                        if (mode!=0 && mode!=1) {
+                        if (mode!=0 && mode!=1 && mode!=8) {
                             check(ic.commits.empty() && ic.forwards.empty(),"internal output must never reach application");
                             instance.eventLoop().exit();
                         }
@@ -3515,6 +3748,15 @@ int main(int argc, char **argv) {
             }
             std::cout << "PASS custom kana file compiled read-only\n"; return 0;
         }
+        if (argc==2 && std::string(argv[1])=="--schema2-115-tests") {
+            quarantineNoticeIsCorrelatedAndBestEffortTest();
+            schema2UnsupportedWorkerErrorIsLocalTest();
+            escapeQuarantineNoticeIsBestEffortTest();
+            return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--reset-escape-quarantine") {
+            emptyResetTest(8); return 0;
+        }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-homonym-cases") { realHomonymCasesTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-reset") { realResetTest(argv[2]); return 0; }
@@ -3538,11 +3780,20 @@ int main(int argc, char **argv) {
         contextHandoffKeepsVerifiedModeTest();
         unsolicitedAfterDoneTest();
         malformedOptionalDoneTest();
+        malformedCorrectionCacheTest();
+        miscorrelatedCorrectionCacheMustFailClosedTest();
+        currentSpanCacheNormalThenKeyTest();
+        quarantineNoticeIsCorrelatedAndBestEffortTest();
+        schema2UnsupportedWorkerErrorIsLocalTest();
+        escapeQuarantineNoticeIsBestEffortTest();
+        malformedCorrectionMustNotSwallowInputRepliesTest();
+        currentSpanCacheTypeMismatchMustFailTest();
+        malformedCurrentSpanDoneMustRemainFatalTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
         kanaStartupTest(false,true); kanaStartupTest(true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
         queueTest(); cancelQueuedAuxTest(); coreLifecycleTest();
-        for (int mode=0;mode<=7;++mode) emptyResetTest(mode);
+        for (int mode=0;mode<=8;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
         destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();

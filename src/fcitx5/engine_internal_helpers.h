@@ -63,6 +63,20 @@ inline bool measuredCorrectionFeedback(const std::vector<uint32_t> &feedback) {
     for (;i<feedback.size();++i) if (feedback[i]!=2) return false;
     return true;
 }
+inline bool coherentCorrectionSpan(const SnapshotData &state) {
+    return state.focused && !state.visible && !state.total && !state.ordinal &&
+        !state.pageOrdinal && !state.pageStart && state.candidates.empty() &&
+        !state.preedit.utf8.empty() && state.feedback.size()+1==state.preedit.offsets.size() &&
+        measuredCorrectionFeedback(state.feedback);
+}
+inline std::string correctionLookupPrefix(const SnapshotData &state) {
+    if (!coherentCorrectionSpan(state)) return {};
+    size_t units=0;
+    while (units<state.feedback.size() && state.feedback[units]==1) ++units;
+    const int begin=state.preedit.offsets.front(), end=state.preedit.offsets[units];
+    if (begin<0 || end<begin || static_cast<size_t>(end)>state.preedit.utf8.size()) return {};
+    return state.preedit.utf8.substr(static_cast<size_t>(begin),static_cast<size_t>(end-begin));
+}
 inline bool sameDisplayedDetailIdentity(const SnapshotData &shown, const SnapshotData &heartbeat, bool currentSpan) {
     // Hidden heartbeat STATE snapshots may repeat the conversion behind an
     // explicitly requested detail window. The caller permits retention only
@@ -73,7 +87,9 @@ inline bool sameDisplayedDetailIdentity(const SnapshotData &shown, const Snapsho
     const bool sameCandidate=sameCommon && coherentDetailCandidate(shown,true) &&
         coherentDetailCandidate(heartbeat,true) && shown.ordinal==heartbeat.ordinal &&
         snapshotPageKey(shown)==snapshotPageKey(heartbeat);
-    const bool sameSpan=sameCommon && coherentCurrentSpan(shown) && coherentCurrentSpan(heartbeat);
+    const bool sameSpan=sameCommon &&
+        ((coherentCurrentSpan(shown) && coherentCurrentSpan(heartbeat)) ||
+         (coherentCorrectionSpan(shown) && coherentCorrectionSpan(heartbeat)));
     return currentSpan ? sameSpan : sameCandidate;
 }
 inline bool sameSnapshotIdentity(const SnapshotData &a,const SnapshotData &b) {
