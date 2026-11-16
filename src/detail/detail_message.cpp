@@ -282,7 +282,7 @@ bool parseDetailMessage(const QJsonObject &message, DetailMessage &out)
     if (action == QStringLiteral("audio-chunk")) {
         out.action = MessageAction::AudioChunk;
         if (!boundedString(message.value("dictionaryId"), 256, 256, out.outerDictionaryId) ||
-            !QRegularExpression(QStringLiteral("^electronic:(0|[1-9][0-9]*)$"))
+             !QRegularExpression(QStringLiteral("^(electronic:[0-9]|span-only:[0-9])$"))
                  .match(out.outerDictionaryId).hasMatch()) return false;
         return true;
     }

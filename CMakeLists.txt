@@ -276,6 +276,10 @@ if(BUILD_TESTING)
     target_include_directories(test_dictionary_resources_protocol PRIVATE src/fcitx5)
     target_compile_options(test_dictionary_resources_protocol PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME dictionary_resources_protocol COMMAND test_dictionary_resources_protocol)
+    add_executable(test_span_audio_protocol tests/fcitx5/test_span_audio_protocol_red.cpp src/fcitx5/protocol.cpp)
+    target_include_directories(test_span_audio_protocol PRIVATE src/fcitx5)
+    target_compile_options(test_span_audio_protocol PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME span_audio_protocol COMMAND test_span_audio_protocol)
     add_executable(test_rawdic_data tests/unit/test_rawdic_data.c src/ipc/rawdic_data.c)
     target_include_directories(test_rawdic_data PRIVATE src/ipc)
     target_compile_options(test_rawdic_data PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -302,6 +306,12 @@ if(BUILD_TESTING)
     target_compile_options(test_trace_flags_diagnostic PRIVATE -Wall -Wextra -Werror)
     add_test(NAME trace_flags_diagnostic COMMAND test_trace_flags_diagnostic --diagnostic)
     if(ATOK_BUILD_DETAIL_VIEWER)
+        atok_add_detail_test(test_detail_span_audio
+            SOURCES tests/unit/test_detail_span_audio_red.cpp src/detail/detail_message.cpp
+            INCLUDES src/detail
+            UNDEBUG)
+        add_test(NAME detail_span_audio COMMAND test_detail_span_audio)
+        set_tests_properties(detail_span_audio PROPERTIES TIMEOUT 15)
         atok_add_detail_test(test_detail_tables
             SOURCES tests/unit/test_detail_tables.cpp
             INCLUDES src/detail
@@ -531,6 +541,101 @@ if(BUILD_TESTING)
         target_link_options(test_correction_capture_contract PRIVATE
             -Wl,--gc-sections ${ATOK_PREDICTION_M32})
         add_test(NAME correction_capture_contract COMMAND test_correction_capture_contract)
+        add_executable(test_type26_schema2_tx
+            tests/unit/test_type26_schema2_tx.c
+            src/worker/worker_dictionary.c src/host/atok_adapter.c)
+        target_include_directories(test_type26_schema2_tx PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
+        target_compile_definitions(test_type26_schema2_tx PRIVATE WORKER_DICTIONARY_TESTING)
+        target_compile_options(test_type26_schema2_tx PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_type26_schema2_tx PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        foreach(type26_tx_mode order empty-prefix empty-prefix-becomes-nonempty empty-prefix-input-change rotate identity-gap identity-partial dup-path
+                select-fail restore-fail input-drift body-alias output-seen
+                invalid-body owned-result schema2-wire schema2-bad-id
+                schema2-duplicate-id schema2-empty-name schema2-empty-body
+                schema2-invalid-utf16 schema2-resource-state schema2-path
+                schema2-duplicate-path
+                schema2-empty-title schema2-title-limit schema2-entry-limit
+                schema2-selected-index schema2-capacity render-schema1 single-cached unset-rotate
+                missing-profile missing-utf8 restore-priority heading-drift
+                output-restore-fail detail-only request-flags profile-read-fail)
+            string(REPLACE "-" "_" type26_tx_test_name "${type26_tx_mode}")
+            add_test(NAME type26_schema2_tx_${type26_tx_test_name}
+                COMMAND test_type26_schema2_tx ${type26_tx_mode})
+        endforeach()
+        add_executable(test_type26_schema2_tx_host
+            tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c
+            src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c
+            src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
+            src/ipc/kana_baseline.c)
+        target_include_directories(test_type26_schema2_tx_host PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
+        target_compile_definitions(test_type26_schema2_tx_host PRIVATE WORKER_DICTIONARY_TESTING)
+        target_compile_options(test_type26_schema2_tx_host PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_type26_schema2_tx_host PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_type26_schema2_tx_host PRIVATE ${CMAKE_DL_LIBS})
+        foreach(type26_host_mode h-order h-empty-prefix h-empty-prefix-output-sticky h-empty-prefix-becomes-nonempty h-empty-prefix-input-change h-duplicate-path h-rotate-during-select h-rotate-prefix-republish h-select-bad-body h-input-mutate h-input-safe-restore-refused h-output-raw h-output-commit h-output-input-mutate dispatch-schema2 dispatch-schema2-input-drift dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key)
+            string(REPLACE "-" "_" type26_host_test_name "${type26_host_mode}")
+            add_test(NAME type26_schema2_tx_host_${type26_host_test_name}
+                COMMAND test_type26_schema2_tx_host ${type26_host_mode})
+        endforeach()
+        add_executable(test_type26_schema2_audio
+            tests/unit/test_type26_schema2_audio_red.c
+            src/worker/worker_dictionary.c src/host/atok_adapter.c
+            src/host/electronic_title.c src/ipc/aux_wire.c
+            src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
+            src/ipc/kana_baseline.c)
+        target_include_directories(test_type26_schema2_audio PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
+        target_compile_definitions(test_type26_schema2_audio PRIVATE
+            WORKER_DICTIONARY_TESTING)
+        target_compile_options(test_type26_schema2_audio PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections
+            ${ATOK_PREDICTION_M32})
+        target_link_options(test_type26_schema2_audio PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_type26_schema2_audio PRIVATE ${CMAKE_DL_LIBS})
+        foreach(type26_audio_mode
+                selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift
+                dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key
+                dispatch-schema2-resources dispatch-schema2-audio-fail
+                dispatch-schema2-audio-partial dispatch-schema2-audio-same-key
+                dispatch-schema2-images-eight dispatch-schema2-images-limit-split
+                dispatch-schema2-image-sound-real-image
+                dispatch-schema2-image-sound-real-image-limit-split
+                dispatch-schema2-entry-budgets dispatch-schema2-base-missing
+                dispatch-schema2-shared-budget dispatch-schema2-resource-input-drift
+                dispatch-schema2-resource-output dispatch-schema2-image-format-zero
+                dispatch-schema2-image-empty dispatch-schema2-image-audio-format
+                dispatch-schema2-image-sound-collision renderer-regressions
+                render-over-8m send-audio-declaration-mismatch send-audio-over-8m
+                h-order h-duplicate-path h-rotate-during-select
+                h-rotate-prefix-republish h-select-bad-body h-input-mutate
+                h-input-safe-restore-refused h-output-raw h-output-commit
+                h-output-input-mutate)
+            string(REPLACE "-" "_" type26_audio_test_name "${type26_audio_mode}")
+            add_test(NAME type26_schema2_audio_${type26_audio_test_name}
+                COMMAND test_type26_schema2_audio ${type26_audio_mode})
+            set_tests_properties(type26_schema2_audio_${type26_audio_test_name}
+                PROPERTIES TIMEOUT 20)
+        endforeach()
+        add_executable(test_host_republish_probe
+            tests/unit/test_host_republish_probe.c src/host/atok_adapter.c
+            src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c
+            src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
+            src/ipc/kana_baseline.c)
+        target_include_directories(test_host_republish_probe PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/ipc)
+        target_compile_options(test_host_republish_probe PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_host_republish_probe PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_host_republish_probe PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME host_republish_probe COMMAND test_host_republish_probe)
     endif()
     add_executable(test_native_save_policy tests/unit/test_native_save_policy.c src/ipc/native_save_policy.c)
     target_include_directories(test_native_save_policy PRIVATE src/ipc)
@@ -652,6 +757,9 @@ if(BUILD_TESTING)
         EXTRA_SOURCES tests/fcitx5/test_detail_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
         SELF_DETAIL_VIEWER)
+    # Keep schema2 span-cache requests behind an explicit fixture-only opt-in
+    # until the worker dispatch is connected.
+    target_compile_definitions(test_detail_engine PRIVATE ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1)
     atok_add_engine_test(test_detail_save_engine
         EXTRA_SOURCES tests/fcitx5/test_detail_save_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
@@ -713,6 +821,8 @@ if(BUILD_TESTING)
     endforeach()
     add_test(NAME detail_engine_end_hidden_span COMMAND test_detail_engine --end-hidden-span)
     add_test(NAME detail_engine_end_hidden_span_correction COMMAND test_detail_engine --end-hidden-span-correction)
+    add_test(NAME detail_engine_end_hidden_span_correction_schema2
+        COMMAND test_detail_engine --end-hidden-span-correction-schema2)
     add_test(NAME detail_engine_end_hidden_span_correction_resources
         COMMAND test_detail_engine --end-hidden-span-correction-resources)
     add_test(NAME detail_engine_end_hidden_span_correction_audio
@@ -736,6 +846,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_end_hidden_span_correction_focus COMMAND test_detail_engine --end-hidden-span-correction-focus)
     set_tests_properties(detail_engine_end_hidden_span_correction
         detail_engine_end_hidden_span_correction_resources detail_engine_end_hidden_span_correction_audio
+        detail_engine_end_hidden_span_correction_schema2
         detail_engine_end_hidden_span_correction_audio_missing
         detail_engine_end_hidden_span_correction_audio_other_id
         detail_engine_end_hidden_span_correction_audio_malformed

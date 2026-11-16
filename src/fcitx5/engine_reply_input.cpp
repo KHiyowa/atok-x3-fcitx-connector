@@ -307,7 +307,12 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                             detailFetch_.spanInputGeneration=dictionaryAvailability_.inputGeneration;
                             detailFetch_.ticket=++compositionGeneration_; detailDisplay_.contextGeneration=epoch_;
                             const auto type=coherentCorrectionSpan(latestSnapshot_)?QueryCurrentSpanCache:QueryCurrentSpan;
-                            Request span{type,session_,integers({1}),epoch_}; span.auxTag=detailFetch_.ticket;
+                            std::uint32_t spanSchema=1;
+#ifdef ATOK_TEST_SCHEMA2_SPAN_OPT_IN
+                            if(type==QueryCurrentSpanCache && std::getenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN"))
+                                spanSchema=2;
+#endif
+                            Request span{type,session_,integers({spanSchema}),epoch_}; span.auxTag=detailFetch_.ticket;
                             if(!client_.enqueue(std::move(span))) clearDetailFetch();
                         } else {
                             if(!detailFetch_.queryPending) scheduleDetailRetry();

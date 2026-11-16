@@ -280,6 +280,43 @@ int host_correction_restore(host_session *s,host_correction_capture *c,uint32_t 
     if(!c||!c->active)return -1;
     return correction_move(s,c,seq,&c->original_path,1);
 }
+int host_correction_republish(host_session *s,host_correction_capture *c,
+                              uint32_t ordinal,uint32_t seq)
+{
+    if(!s||!c||!c->active||!seq||host_find(s->id)!=s||
+       s->id!=c->session_id||!correction_input_equal(s,c)||
+       !c->original_prefix.length||!c->original_prefix.data||
+       !correction_body_valid(&c->original_prefix))return -1;
+    atok_adapter *a=&s->ui;
+    if(a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
+       !a->electronic_raw_enabled[a->electronic_selected]||
+       !correction_same(&a->electronic_paths[a->electronic_selected],&c->original_path)||
+       !correction_same(&a->electronic_heading,&c->original_heading)||
+       !correction_same(&a->electronic_body,&c->original_body)||
+       a->electronic_metadata_revision==c->metadata_revision||
+       a->electronic_body_revision==c->body_revision||
+       a->electronic_key_generation!=c->key_generation||
+       a->electronic_key_selected!=c->key_selected)return -1;
+    unsigned metadata=a->electronic_metadata_revision,body=a->electronic_body_revision;
+    size_t mark=atok_adapter_window_action_mark(a);
+    unsigned old_origin=a->window_action_origin;
+    a->window_action_origin=3;
+    int rc=host_basic_dictionary_prepare(s->id,ordinal,seq);
+    int ok=rc==0&&correction_input_equal(s,c)&&
+       a->electronic_metadata_revision!=metadata&&a->electronic_body_revision!=body&&
+       a->electronic_key_generation==c->key_generation&&
+       a->electronic_key_selected==c->key_selected&&
+       a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&
+       a->electronic_raw_enabled[a->electronic_selected]&&
+       correction_same(&a->electronic_paths[a->electronic_selected],&c->original_path)&&
+       correction_same(&a->electronic_heading,&c->original_heading)&&
+       correction_same(&a->electronic_body,&c->original_body)&&
+       a->electronic_lookup_prefix.length>0&&correction_body_valid(&a->electronic_lookup_prefix)&&
+       correction_action_only(a,mark);
+    if(atok_adapter_window_actions_truncate(a,mark)<0)ok=0;
+    a->window_action_origin=old_origin;
+    return ok?0:-1;
+}
 void host_correction_abort(host_session *s,host_correction_capture *c)
 { (void)s; host_correction_clear(c); }
 

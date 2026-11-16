@@ -955,7 +955,11 @@ static uint32_t dictionary_request_id(void)
 {
     return request_id;
 }
+#ifdef WORKER_DICTIONARY_TESTING
+static worker_dictionary_ops dictionary_ops={
+#else
 static const worker_dictionary_ops dictionary_ops={
+#endif
     ordinary_session,
     hidden_detail_ensure_current,
     detail_state_hash,
@@ -1017,6 +1021,59 @@ static int current_span_reply(host_session *s)
 static int current_span_cache_reply(host_session *s)
 {
     return worker_dictionary_current_span_cache_reply(s,&dictionary_ops);
+}
+static int correction_span_reply(host_session *s,uint32_t request_flags)
+{
+    host_correction_capture capture={0};
+    worker_q26_tx_result result={0};
+    unsigned char payload[WIRE_MAX-16];
+    size_t payload_length=0;
+    int rc=host_correction_capture_begin(s,&capture);
+    if(rc<0) {
+        /* A well-formed cache query is one-shot even if capture validation or
+         * allocation fails; do not leave a stale KEY grant for a retry. */
+        s->ui.electronic_key_granted=0;
+        atok_adapter_key_transaction_finish(&s->ui,0);
+        return E_STATE;
+    }
+    rc=worker_dictionary_correction_transaction_collect(s,&capture,request_flags,&dictionary_ops,&result);
+    host_correction_abort(s,&capture);
+    if(rc==WORKER_Q26_TX_UNPROVEN) {
+        worker_test_set_input_quarantine(s->id,1,
+            (request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE)!=0);
+        if(request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE) {
+            unsigned char notice[8];
+            wire_put(notice,1); wire_put(notice+4,1u);
+            send_message(W_INPUT_QUARANTINED,s->id,notice,sizeof notice);
+        }
+        return E_STATE;
+    }
+    if(rc!=WORKER_Q26_TX_OK) {
+        worker_dictionary_correction_result_free(&result);
+        switch(rc) {
+        case WORKER_Q26_TX_STALE:
+        case WORKER_Q26_TX_OUTPUT_SEEN:
+        case WORKER_Q26_TX_SELECT_FAILED:
+        case WORKER_Q26_TX_RESTORE_FAILED:
+        case WORKER_Q26_TX_DETAIL_ONLY:
+        case WORKER_Q26_TX_UNPROVEN:
+            return E_STATE;
+        default:
+            return E_ENGINE;
+        }
+    }
+    if(worker_dictionary_correction_render_schema2(&result,payload,
+            sizeof payload,&payload_length)<0) {
+        worker_dictionary_correction_result_free(&result);
+        return E_ENGINE;
+    }
+    if(worker_dictionary_correction_send_audio(s,&result,&dictionary_ops)<0) {
+        worker_dictionary_correction_result_free(&result);
+        return E_ENGINE;
+    }
+    send_message(W_CURRENT_SPAN_CACHE_REPLY,s->id,payload,(uint32_t)payload_length);
+    worker_dictionary_correction_result_free(&result);
+    return 0;
 }
 static int parse_electronic_id(const char *id,int *index)
 {
@@ -1672,7 +1729,11 @@ static int dispatch(const wire_message *m)
         (m->type==W_QUERY_EXPLAIN&&n==4&&p&&wire_u32(p)==1) ||
         (m->type==W_GET_DETAIL&&n==4&&p&&
             (wire_u32(p)==1||wire_u32(p)==2)) ||
-        (m->type==W_QUERY_CURRENT_SPAN_CACHE&&n==4&&p&&wire_u32(p)==1);
+        (m->type==W_QUERY_CURRENT_SPAN_CACHE&&
+            ((n==4&&p&&wire_u32(p)==1) ||
+             (ordinary_session(m->session)&&
+              ((n==4&&p&&wire_u32(p)==2)||
+               (n==8&&p&&wire_u32(p)==2&&!(wire_u32(p+4)&~1u))))));
     for(int i=0;i<HOST_SESSIONS;i++) {
         host_session *item=host_slot(i);
         if(item&&item->id!=m->session) atok_adapter_key_transaction_finish(&item->ui,0);
@@ -1804,9 +1865,15 @@ static int dispatch(const wire_message *m)
         else if (explain_reply(s)<0) err=E_ENGINE;
         break;
     case W_QUERY_CURRENT_SPAN_CACHE:
-        if(n!=4||wire_u32(p)!=1) err=E_REQUEST;
-        else if(!atok_adapter_current_span_cache_fresh(&s->ui,0)) err=E_STATE;
-        else if(current_span_cache_reply(s)<0) err=E_STATE;
+        if(n==4&&wire_u32(p)==1) {
+            if(!atok_adapter_current_span_cache_fresh(&s->ui,0)) err=E_STATE;
+            else if(current_span_cache_reply(s)<0) err=E_STATE;
+        }
+        else if((n==4||n==8)&&wire_u32(p)==2&&
+                (n==4||!(wire_u32(p+4)&~1u))) {
+            err=correction_span_reply(s,n==8?wire_u32(p+4):0);
+        }
+        else err=E_REQUEST;
         break;
     case W_QUERY_PREDICTION:
         if(n!=4||wire_u32(p)!=2) err=E_REQUEST;

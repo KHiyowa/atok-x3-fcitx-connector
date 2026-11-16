@@ -5,6 +5,14 @@
 #include <set>
 
 namespace atok {
+namespace {
+bool audio_source_id(const std::string &value) {
+    return (value.size()==12 && value.compare(0,11,"electronic:")==0 &&
+            value[11]>='0' && value[11]<='9') ||
+           (value.size()==11 && value.compare(0,10,"span-only:")==0 &&
+            value[10]>='0' && value[10]<='9');
+}
+}
 uint32_t u32(const uint8_t *p) {
     return uint32_t(p[0])<<24 | uint32_t(p[1])<<16 | uint32_t(p[2])<<8 | p[3];
 }
@@ -19,8 +27,7 @@ Bytes integers(std::initializer_list<uint32_t> values) {
 void AudioAssembly::clear() { parts_.clear(); totalBytes_=0; failed_=false; }
 bool AudioAssembly::append(const AudioChunkData &chunk) {
     auto fail=[this]() { clear(); failed_=true; return false; };
-    if (failed_ || chunk.dictionaryId.size()!=12 || chunk.dictionaryId.compare(0,11,"electronic:")!=0 ||
-        chunk.dictionaryId[11]<'0' || chunk.dictionaryId[11]>'9' || (chunk.format!=16 && chunk.format!=17) ||
+    if (failed_ || !audio_source_id(chunk.dictionaryId) || (chunk.format!=16 && chunk.format!=17) ||
         chunk.total<1 || chunk.total>4194304 || chunk.data.empty() || chunk.data.size()>65536 ||
         chunk.offset>chunk.total || chunk.data.size()>chunk.total-chunk.offset) return fail();
     auto key=std::make_pair(chunk.dictionaryId,chunk.key);
@@ -113,8 +120,11 @@ Bytes encode(const Request &r, uint32_t id) {
         u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
     if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
         throw std::runtime_error("invalid current-span request");
-    if (r.type==QueryCurrentSpanCache && (!r.session || r.payload.size()!=4 ||
-        (u32(r.payload.data())!=1 && u32(r.payload.data())!=2)))
+    if (r.type==QueryCurrentSpanCache && (!r.session ||
+        (r.payload.size()!=4&&r.payload.size()!=8) ||
+        (u32(r.payload.data())!=1 && u32(r.payload.data())!=2) ||
+        (r.payload.size()==8 &&
+         (u32(r.payload.data())!=2 || (u32(r.payload.data()+4)&~1u)))))
         throw std::runtime_error("invalid current-span cache request");
     if ((r.type==QueryPrediction && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=2)) ||
         (r.type==SelectPrediction && (!r.session || r.payload.size()!=16 || u32(r.payload.data())!=2 ||
@@ -278,12 +288,68 @@ Reply decode(const Bytes &frame) {
             throw std::runtime_error("invalid current-span cache session");
         const auto schema=in.word();
         const bool span=r.type==CurrentSpanReply || r.type==CurrentSpanCacheReply;
+        r.dictionaries.schema=schema;
         r.dictionaries.ordinal=span ? 0 : in.word();
-        if ((span ? schema!=1 : (schema!=1&&schema!=2)) ||
+        if ((r.type==CurrentSpanReply && schema!=1) ||
+            (r.type==CurrentSpanCacheReply && schema!=1 && schema!=2) ||
+            (r.type==DictionariesReply && schema!=1&&schema!=2) ||
             (!span && (!r.dictionaries.ordinal || r.dictionaries.ordinal>65535)))
             throw std::runtime_error("invalid dictionaries header");
         r.dictionaries.title=in.text();
         if (r.dictionaries.title.utf8.empty()) throw std::runtime_error("empty dictionaries title");
+        if (r.type==CurrentSpanCacheReply && schema==2) {
+            r.dictionaries.selectedIndex=in.word();
+            const auto count=in.word();
+            if (!count || count>10 || r.dictionaries.selectedIndex>=count)
+                throw std::runtime_error("invalid schema-2 current-span selection");
+            std::unordered_set<std::string> ids;
+            for (uint32_t i=0;i<count;++i) {
+                DictionaryEntry entry;
+                entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
+                const std::string expected="span-only:"+std::to_string(i);
+                if (entry.id.utf8!=expected || entry.name.utf8.empty() ||
+                    entry.body.utf8.empty() || !ids.insert(entry.id.utf8).second)
+                    throw std::runtime_error("invalid schema-2 current-span entry");
+                const auto state=in.word(), resourceCount=in.word(), omitted=in.word();
+                if (state>2 || (state==0 && (resourceCount || omitted)) ||
+                    (state==1 && omitted) || (state==2 && !omitted))
+                    throw std::runtime_error("invalid schema-2 current-span resource state");
+                r.dictionaries.resourceStates.push_back(state);
+                r.dictionaries.resourceCounts.push_back(resourceCount);
+                r.dictionaries.omittedCounts.push_back(omitted);
+                if (resourceCount>(frame.size()-in.pos)/20)
+                    throw std::runtime_error("too many schema-2 current-span resources");
+                std::set<std::pair<uint32_t,uint32_t>> keys;
+                bool hasBase=false;
+                for (uint32_t j=0;j<resourceCount;++j) {
+                    DictionaryResource x;
+                    x.type=in.word(); x.key=in.word(); x.format=in.word();
+                    if (!((x.type==1&&x.key<=255)||(x.type==2&&x.key>=1&&x.key<=3)||
+                          x.type==3||(x.type==4&&x.key==0)) ||
+                        !keys.emplace(x.type,x.key).second)
+                        throw std::runtime_error("invalid schema-2 current-span resource key");
+                    if (x.type==4 && x.key==0) hasBase=true;
+                    x.text=in.text();
+                    const auto n=in.word();
+                    if (n>frame.size()-in.pos) throw std::runtime_error("invalid schema-2 resource blob");
+                    x.data.assign(frame.begin()+in.pos,frame.begin()+in.pos+n); in.pos+=n;
+                    const bool audio=x.type==3 && (x.format==16 || x.format==17);
+                    const bool textResource=x.type==1 || x.type==2 || x.type==4;
+                    if ((textResource && (x.format!=0 || !x.data.empty())) ||
+                        (x.type==3 && (x.format==0 || !x.text.utf8.empty() ||
+                                      (audio ? !x.data.empty() : x.data.empty()))))
+                        throw std::runtime_error("invalid schema-2 current-span resource format");
+                    entry.resources.push_back(std::move(x));
+                }
+                if ((state==0 && resourceCount!=0) || (state==1 && resourceCount==0))
+                    throw std::runtime_error("invalid schema-2 current-span resource count");
+                if (state==1 && !hasBase)
+                    throw std::runtime_error("complete schema-2 current-span resources lack BASE");
+                r.dictionaries.entries.push_back(std::move(entry));
+            }
+            if (in.pos!=frame.size()) throw std::runtime_error("trailing schema-2 current-span bytes");
+            break;
+        }
         const auto count=in.word();
         if (count>10) throw std::runtime_error("too many dictionaries");
         std::unordered_set<std::string> ids;
@@ -349,7 +415,7 @@ Reply decode(const Bytes &frame) {
         r.audioChunk.dictionaryId=std::move(id.utf8);
         r.audioChunk.key=in.word(); r.audioChunk.format=in.word(); r.audioChunk.total=in.word();
         r.audioChunk.offset=in.word(); const auto count=in.word();
-        if (schema!=1 || !dictionary_source_id(r.audioChunk.dictionaryId) ||
+        if (schema!=1 || !audio_source_id(r.audioChunk.dictionaryId) ||
             (r.audioChunk.format!=16 && r.audioChunk.format!=17) || r.audioChunk.total<1 || r.audioChunk.total>4194304 ||
             count<1 || count>65536 || r.audioChunk.offset>r.audioChunk.total || count>r.audioChunk.total-r.audioChunk.offset ||
             count!=frame.size()-in.pos) throw std::runtime_error("invalid audio chunk");

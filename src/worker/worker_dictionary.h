@@ -42,6 +42,61 @@ typedef struct worker_dictionary_ops {
                              const unsigned char *data, size_t length);
 } worker_dictionary_ops;
 
+/* Read-only stage-1 transaction used by the opt-in schema-2 path.  The
+ * caller owns the capture and must abort it after the transaction. */
+#define WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE 0x1u
+enum worker_q26_tx_result {
+    WORKER_Q26_TX_OK = 0,
+    WORKER_Q26_TX_STALE = -1,
+    WORKER_Q26_TX_UNPROVEN = -2,
+    WORKER_Q26_TX_OUTPUT_SEEN = -3,
+    WORKER_Q26_TX_SELECT_FAILED = -4,
+    WORKER_Q26_TX_RESTORE_FAILED = -5,
+    WORKER_Q26_TX_DETAIL_ONLY = -6,
+    WORKER_Q26_TX_INTERNAL = -7
+};
+typedef struct worker_q26_tx_entry {
+    /* Display-only identity; deliberately not an electronic:N link identity. */
+    char public_id[32];
+    atok_text owned_path;
+    atok_text name;
+    atok_text body;
+    uint32_t resource_count;
+    size_t resources_size;
+    unsigned char *resources;
+    uint32_t audio_count;
+    struct worker_q26_tx_audio *audio;
+} worker_q26_tx_entry;
+typedef struct worker_q26_tx_audio {
+    uint32_t key;
+    uint32_t format;
+    size_t length;
+    unsigned char *data;
+} worker_q26_tx_audio;
+typedef struct worker_q26_tx_result_struct {
+    uint32_t origin; /* 1 = schema-2 current-span display-only transaction */
+    atok_text title;
+    uint32_t selected_index; /* response-local entry index */
+    uint32_t entry_count;
+    worker_q26_tx_entry entries[HOST_CORRECTION_MAX_DICTS];
+    uint32_t reserved_omissions;
+} worker_q26_tx_result;
+
+int worker_dictionary_correction_transaction(host_session *session,
+    host_correction_capture *capture, uint32_t request_flags,
+    const worker_dictionary_ops *ops, worker_q26_tx_result *result);
+int worker_dictionary_correction_transaction_collect(host_session *session,
+    host_correction_capture *capture, uint32_t request_flags,
+    const worker_dictionary_ops *ops, worker_q26_tx_result *result);
+int worker_dictionary_correction_send_audio(const host_session *session,
+    const worker_q26_tx_result *result, const worker_dictionary_ops *ops);
+void worker_dictionary_correction_result_free(worker_q26_tx_result *result);
+int worker_dictionary_correction_render(const worker_q26_tx_result *result,
+    unsigned char *payload, size_t cap, size_t *out);
+int worker_dictionary_correction_render_schema2(
+    const worker_q26_tx_result *result, unsigned char *payload,
+    size_t cap, size_t *out);
+
 /* Dictionary response construction. schema is validated strictly here; the
  * ordinary_session/state guards are re-applied before any LE interaction. */
 int worker_dictionary_reply_version(host_session *session, uint32_t ordinal,

@@ -195,3 +195,117 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fda
     tests/unit/test_correction_select_restore_host.c src/host/atok_adapter.c \
     -o build/unit/test_correction_select_restore_host_asan
 build/unit/test_correction_select_restore_host_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_tx.c src/worker/worker_dictionary.c src/host/atok_adapter.c \
+    -o build/unit/test_type26_schema2_tx
+for mode in order empty-prefix empty-prefix-becomes-nonempty empty-prefix-input-change rotate identity-gap identity-partial dup-path select-fail restore-fail \
+    input-drift body-alias output-seen invalid-body owned-result schema2-wire \
+    schema2-bad-id schema2-duplicate-id schema2-empty-name schema2-empty-body \
+    schema2-invalid-utf16 schema2-resource-state schema2-path schema2-duplicate-path \
+    schema2-empty-title schema2-title-limit schema2-entry-limit schema2-selected-index \
+    schema2-capacity render-schema1 \
+    single-cached unset-rotate missing-profile missing-utf8 restore-priority \
+    heading-drift output-restore-fail detail-only request-flags profile-read-fail; do
+    build/unit/test_type26_schema2_tx "$mode"
+done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_host_republish_probe.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c src/ipc/kana_save_policy.c \
+    src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_host_republish_probe
+build/unit/test_host_republish_probe
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -fsanitize=address,undefined -g -fno-pie -no-pie \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    tests/unit/test_host_republish_probe.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c src/ipc/kana_save_policy.c \
+    src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_host_republish_probe_asan
+ASAN_OPTIONS=detect_leaks=0 build/unit/test_host_republish_probe_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_tx.c src/worker/worker_dictionary.c src/host/atok_adapter.c \
+    -o build/unit/test_type26_schema2_tx_asan
+for mode in order empty-prefix empty-prefix-becomes-nonempty empty-prefix-input-change rotate identity-gap identity-partial dup-path select-fail restore-fail \
+    input-drift body-alias output-seen invalid-body owned-result schema2-wire \
+    schema2-bad-id schema2-duplicate-id schema2-empty-name schema2-empty-body \
+    schema2-invalid-utf16 schema2-resource-state schema2-path schema2-duplicate-path \
+    schema2-empty-title schema2-title-limit schema2-entry-limit schema2-selected-index \
+    schema2-capacity render-schema1 \
+    single-cached unset-rotate missing-profile missing-utf8 restore-priority \
+    heading-drift output-restore-fail detail-only request-flags profile-read-fail; do
+    ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_tx_asan "$mode"
+done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_tx_host
+for mode in h-order h-empty-prefix h-empty-prefix-output-sticky h-empty-prefix-becomes-nonempty h-empty-prefix-input-change h-duplicate-path h-rotate-during-select h-rotate-prefix-republish h-select-bad-body h-input-mutate h-input-safe-restore-refused h-output-raw h-output-commit h-output-input-mutate dispatch-schema2 dispatch-schema2-input-drift dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key; do
+    build/unit/test_type26_schema2_tx_host "$mode"
+done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_tx_host_asan
+for mode in h-order h-empty-prefix h-empty-prefix-output-sticky h-empty-prefix-becomes-nonempty h-empty-prefix-input-change h-duplicate-path h-rotate-during-select h-rotate-prefix-republish h-select-bad-body h-input-mutate h-input-safe-restore-refused h-output-raw h-output-commit h-output-input-mutate dispatch-schema2 dispatch-schema2-input-drift dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key; do
+    ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_tx_host_asan "$mode"
+done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio
+for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
+    dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
+    dispatch-schema2-resources dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
+    dispatch-schema2-audio-same-key dispatch-schema2-images-eight \
+    dispatch-schema2-images-limit-split dispatch-schema2-image-sound-real-image \
+    dispatch-schema2-image-sound-real-image-limit-split dispatch-schema2-entry-budgets \
+    dispatch-schema2-base-missing dispatch-schema2-shared-budget \
+    dispatch-schema2-resource-input-drift dispatch-schema2-resource-output \
+    dispatch-schema2-image-format-zero dispatch-schema2-image-empty \
+    dispatch-schema2-image-audio-format dispatch-schema2-image-sound-collision \
+    renderer-regressions render-over-8m send-audio-declaration-mismatch send-audio-over-8m \
+    h-order h-duplicate-path h-rotate-during-select h-rotate-prefix-republish \
+    h-select-bad-body h-input-mutate h-input-safe-restore-refused \
+    h-output-raw h-output-commit h-output-input-mutate; do
+    build/unit/test_type26_schema2_audio "$mode"
+done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
+    -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_asan
+for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
+    dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
+    dispatch-schema2-resources dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
+    dispatch-schema2-audio-same-key dispatch-schema2-images-eight \
+    dispatch-schema2-images-limit-split dispatch-schema2-image-sound-real-image \
+    dispatch-schema2-image-sound-real-image-limit-split dispatch-schema2-entry-budgets \
+    dispatch-schema2-base-missing dispatch-schema2-shared-budget \
+    dispatch-schema2-resource-input-drift dispatch-schema2-resource-output \
+    dispatch-schema2-image-format-zero dispatch-schema2-image-empty \
+    dispatch-schema2-image-audio-format dispatch-schema2-image-sound-collision \
+    renderer-regressions render-over-8m send-audio-declaration-mismatch send-audio-over-8m \
+    h-order h-duplicate-path h-rotate-during-select h-rotate-prefix-republish \
+    h-select-bad-body h-input-mutate h-input-safe-restore-refused \
+    h-output-raw h-output-commit h-output-input-mutate; do
+    ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_asan "$mode"
+done

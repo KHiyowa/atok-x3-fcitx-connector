@@ -427,6 +427,9 @@ bool canonicalElectronicDictionaryId(const std::string &id) {
     const char digit=id.back();
     return digit>='0' && digit<='9';
 }
+bool canonicalSpanOnlyDictionaryId(const std::string &id) {
+    return id.size()==11 && id.compare(0,10,"span-only:")==0 && id[10]>='0' && id[10]<='9';
+}
 bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
     if (root.type!=JsonValue::Type::Object) return false;
     const auto *version=root.find("version");
@@ -446,7 +449,8 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
         !jsonInteger(*identity,"compositionGeneration",exactJsonIntegerMax,generation) ||
         !jsonInteger(*identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return false;
     if (!jsonStringField(*identity,"dictionaryId",1024,out.dictionaryId) || out.dictionaryId.empty()) return false;
-    if (!canonicalElectronicDictionaryId(out.dictionaryId)) return false;
+    const bool spanOnly=canonicalSpanOnlyDictionaryId(out.dictionaryId);
+    if (!spanOnly && !canonicalElectronicDictionaryId(out.dictionaryId)) return false;
     // A zero session or an out-of-range ordinal cannot address a real displayed
     // candidate. Ordinal 0 is the legitimate identity of a current-span page,
     // so it must parse without disabling the helper; the dispatcher answers it
@@ -712,7 +716,7 @@ struct DetailBridge::Impl {
             // internal anchors. It does not address a navigable candidate, so
             // answer the waiting viewer with a cancel rather than disabling
             // the optional helper or forwarding an invalid candidate click.
-            if (action.ordinal==0) {
+            if (action.ordinal==0 || canonicalSpanOnlyDictionaryId(action.dictionaryId)) {
                 DetailNavigationResult cancel;
                 cancel.token=action.token;
                 cancel.requestToken=action.requestToken;
@@ -737,7 +741,9 @@ struct DetailBridge::Impl {
         const auto word=jsonString(result.word), dictionaryId=jsonString(result.dictionaryId);
         const auto id=jsonString(result.id), name=jsonString(result.name), body=jsonString(result.body);
         if (token.empty() || request.empty() || word.empty() || dictionaryId.empty() ||
-            id.empty() || name.empty() || body.empty()) { traceBridge("frame","invalid"); return false; }
+            (!result.cancel && (id.empty() || name.empty() || body.empty()))) {
+            traceBridge("frame","invalid"); return false;
+        }
         auto makeJson=[&](bool omitBinary) {
         auto resources=resourceJson(result.resources,omitBinary);
         if(resources.empty()) resources="[]";

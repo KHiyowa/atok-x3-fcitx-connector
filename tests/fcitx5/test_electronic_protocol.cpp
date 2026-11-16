@@ -68,6 +68,7 @@ int main() {
     auto brokenSearch=search;brokenSearch.push_back(0);assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,0});text(brokenSearch,"electronic:0");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,7});text(brokenSearch,"file:/bad");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
+    brokenSearch=integers({1,7});text(brokenSearch,"span-only:0");text(brokenSearch,"word");assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,"");assert(rejectSearch(1,brokenSearch));
     brokenSearch=integers({1,7});text(brokenSearch,"electronic:0");text(brokenSearch,std::string(257,'x').c_str());assert(rejectSearch(1,brokenSearch));
     for(auto invalid:{"file:/bad","control\n","back\\slash","tab\tword"}) {

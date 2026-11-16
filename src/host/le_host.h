@@ -53,6 +53,10 @@ typedef struct host_session {
 int host_correction_capture_begin(host_session *, host_correction_capture *);
 int host_correction_select(host_session *, host_correction_capture *, uint32_t, const IMText *);
 int host_correction_restore(host_session *, host_correction_capture *, uint32_t);
+/* Re-run the fixed page-0 BasicAux prepare inside both current-span scopes;
+ * succeeds only when the captured provider/input/body identity is preserved. */
+int host_correction_republish(host_session *, host_correction_capture *, uint32_t,
+                              uint32_t);
 host_correction_result host_correction_verify(const host_session *, const host_correction_capture *, int);
 void host_correction_clear(host_correction_capture *);
 void host_correction_abort(host_session *, host_correction_capture *);

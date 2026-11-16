@@ -52,8 +52,9 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
             if (detailFetch_.spanReplySeen || !r.request) { clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return; }
             if (correction && (r.dictionaries.ordinal!=0 ||
                 r.dictionaries.title.utf8!=correctionLookupPrefix(latestSnapshot_) ||
-                r.dictionaries.entries.size()!=1 ||
-                (!detailDisplay_.preferredDictionary.empty() &&
+                r.dictionaries.entries.empty() ||
+                (r.dictionaries.schema==1 && r.dictionaries.entries.size()!=1) ||
+                (r.dictionaries.schema==1 && !detailDisplay_.preferredDictionary.empty() &&
                  r.dictionaries.entries.front().id.utf8!=detailDisplay_.preferredDictionary))) {
                 clearDetailFetch(); detailDisplay_.preferredDictionary.clear(); return;
             }
@@ -73,14 +74,20 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
                 (correction ? detailFetch_.dictionaries.title.utf8==correctionLookupPrefix(latestSnapshot_)
                             : detailFetch_.dictionaries.title.utf8==detailFetch_.spanExpectedPreedit) &&
                 !detailFetch_.dictionaries.entries.empty() &&
-                (!correction || detailFetch_.dictionaries.entries.size()==1);
+                (!correction || detailFetch_.dictionaries.schema==2 ||
+                 detailFetch_.dictionaries.entries.size()==1);
             if (displayable) {
                 const SnapshotData authenticatedSpan=latestSnapshot_;
                 auto selected=std::find_if(detailFetch_.dictionaries.entries.begin(),detailFetch_.dictionaries.entries.end(),
                     [&](const auto &entry){return entry.id.utf8==detailDisplay_.preferredDictionary;});
-                const auto displayDictionary=selected!=detailFetch_.dictionaries.entries.end()
-                    ? detailDisplay_.preferredDictionary : detailFetch_.dictionaries.entries.front().id.utf8;
-                const auto preferred=detailDisplay_.preferredDictionary;
+                const auto schema2Selected=detailFetch_.dictionaries.schema==2
+                    ? detailFetch_.dictionaries.selectedIndex : 0u;
+                const auto displayDictionary=detailFetch_.dictionaries.schema==2
+                    ? detailFetch_.dictionaries.entries[schema2Selected].id.utf8
+                    : selected!=detailFetch_.dictionaries.entries.end()
+                        ? detailDisplay_.preferredDictionary : detailFetch_.dictionaries.entries.front().id.utf8;
+                const auto preferred=detailFetch_.dictionaries.schema==2
+                    ? displayDictionary : detailDisplay_.preferredDictionary;
                 detailBridge_->display(session_,detailDisplay_.contextGeneration,detailFetch_.ticket,0,
                     detailFetch_.dictionaries.title.utf8,{},detailFetch_.dictionaries.entries,false,{},true,preferred);
                 detailDisplay_.displayed=true; detailDisplay_.currentSpan=true; detailDisplay_.generation=detailFetch_.ticket;

@@ -140,11 +140,15 @@ FE実装契約（2026-10-28実装）:
 ### 校正対象spanの電子辞典cache参照（26／114、schema 1）
 
 - `QUERY_CURRENT_SPAN_CACHE=26` のschema 1 payloadは4 bytesのみで、通常入力role専用。
-  schema 2は将来の複数辞典復元と115隔離通知に明示opt-inするcapabilityだが、
-  現在のFEは未opt-inのためschema 1だけを送信する。workerもschema 2未実装のため、
-  productionではschema 2の通知capabilityは未接続。隔離中にschema 2を送ると
-  generic quarantine filterにより`E_STATE`で拒否し、selectも通知も行わない
-  （隔離外では未対応schemaとして`E_REQUEST`）。
+  schema 2はworkerが明示的に対応する場合だけ使う。payloadは4 bytes
+  (`schema=2`, flags既定値0)、または8 bytes
+  (`schema=2, capability_flags:u32`)。bit 0は入力隔離通知115を受け取るopt-inで、
+  他bitは`E_REQUEST`。4-byte形式およびflags=0は115にopt-inしない。
+  現在のFEはschema 1だけを送信し、schema 2表示は未接続。
+  115 opt-in時、transaction後も入力状態が証明できない場合に限って対象sessionを隔離し、
+  115(reason=1)をERROR/DONEより先に送る。114は送らない。入力復元を検証できた局所失敗は
+  `E_STATE`で後続KEYを許可し、隔離通知を送らない。別sessionは継続する。
+  output sticky自体は結果を失敗させるが、入力未証明を隠さないよう独立検証する。
   直前の成功したKEY transaction内に、電子辞典metadata・本文・SHOWの全てが有効形式で
   到着した場合だけ1回使用できる。同じsessionの読み取り専用GET_DETAIL／QUERY_EXPLAIN／STATEは
   grantを保持する。有効形式の26要求自身も保持対象だが、schema／payload形状不正の26は
@@ -162,13 +166,47 @@ FE実装契約（2026-10-28実装）:
 - `CURRENT_SPAN_CACHE_REPLY=114`: `schema:u32=1, title:text, count:u32=1,
   id:text, name:text, body:text, resource_count:u32, resources[]`。titleはreverse feedback範囲の
   preedit echo、IDは `electronic:N`。問い合わせはcacheの読み取りのみで、LE／辞書状態を変更しない。
+- schema 2 transactionは複数辞典の選択・復元とowned result、本文が参照する既知資源の収集を扱い、worker dispatchに接続済み。
+  表示用IDは`span-only:N`名前空間で、通常q19/link用`electronic:N`およびpublished identityとは別物。
+  内部resultは表示用IDとowned path bindingを保持するが、製品path・原文をwireへ出さない。
+  `span-only:N`はその応答内の表示位置を表すだけで、取得対象集合が変われば同じpathでも番号が変わり得る。
+  初回spanでも設定順、未設定は決定的path順で取得する。capture時は重複pathをdedupし、その後transactionの
+  provider set gateで曖昧なpath解決を拒否する。link要求へ表示用IDを渡しても
+  q19 identityとして認可されない。既存schema1の114 rendererはこのresultを拒否し、FEの本番要求はschema1のまま。
+  現行114の単一entry・資源取得経路は従来どおり。
+  schema1形式の`resource_count=0`では未取得と資源なしを区別できないため、schema2では資源状態を明示する。
+- **schema2 114 renderer契約（worker dispatch接続済み、FE本番要求未接続）**: 専用rendererは
+  `schema=2, title:text, selected_index:u32, entry_count:u32, entries[]` を出力する。
+  各entryは `id:text, name:text, body:text, resource_state:u32,
+  resource_count:u32, omitted_count:u32, resources[]` の順。IDは応答内位置の
+  `span-only:0..9`。resource stateは`NOT_FETCHED=0`、`COMPLETE=1`、`PARTIAL=2`。
+  `NOT_FETCHED`はcount/omittedとも0、`COMPLETE`は少なくとも1 itemかつomitted=0、
+  `PARTIAL`はomitted>0を表す。`resource_count`は後続item数と一致する。
+  `selected_index`は捕捉時の選択pathとowned entry pathの一致で決める。対応がない／曖昧なら
+  renderer向けresultを成功扱いにせず、raw LE slotやselected indexから推測しない。
+  IDの位置・一意性、非空の厳密UTF-16 title/name/body、owned path binding、
+  resource blobと音声宣言/stagingの対応、`selected_index < entry_count`、payload容量と`WIRE_MAX-16`
+  を全て事前検査する。拒否時はpayloadを部分出力せず、出力長も更新しない。
+  owned pathは内部bindingに限り、wireには含めない。schema1 rendererと通常の114経路は不変。
+  `NOT_FETCHED`は資源未取得を示し、空資源の確認済み状態とは区別する。
 - 辞典資源は本文に現れる既知の埋め込み参照を、既存の固定rawdic read-only経路で取得する。
-  type 4 BASE key 0を必須とし、現在選択中の辞典pathだけを認可する。AUX要求は8件以下に分割し、
-  BASEを含む追加batchは7件以下とし、重複した資源は一度だけ返す。画像・音声の取得中も本文、
-  入力状態、metadata/body revision、選択辞典、KEY generationの一致を再確認する。
-  取得異常時は部分114を送信せず辞典表示だけを失敗させる。COMMIT/FORWARDは生成しない。
-  各resource itemはschema 2の108/109と同形式。scopeはQUERY_CURRENT_SPAN_CACHE処理中だけ有効で、
-  既存の通常辞典要求の認可は維持する。
+  type 4 BASE key 0を毎回のAUX要求に含め、現在選択中の辞典pathだけを認可する。1要求はBASEを
+  含め最大8 key（BASE以外は最大7 key）。decode LIMIT時はkey単位へ分割して再試行する。
+  AUX発行回数上限64は一entry／一batchではなく、transaction内の全entry・画像・音声で共有する。
+  画像・音声を含む各entryのresource blob予算は96 KiBで、entry間では借用しない。
+  音声dataは宣言blobと別stagingに保持し、1 item最大4 MiB、transaction合計最大8 MiB。
+  これらの上限超過、decode LIMITの単独key、未対応形式・空データ・本文との形式不一致は
+  当該entryのomittedへ計上し、`PARTIAL`として他entryを維持する。BASEを含むAUX応答の破損、
+  scope／状態検証失敗、入力identity変化、COMMIT/FORWARD観測などtransaction全体の異常では114を出さない。
+  各resource itemはschema 2の108/109と同形式。画像type3は非空dataの対応形式のみinlineにし、
+  音声type3 format16/17は空dataの宣言だけを114に載せる。
+  scopeはQUERY_CURRENT_SPAN_CACHE処理中だけ有効で、既存の通常辞典要求の認可は維持する。
+- 送信順序は、全114 payloadのrender検証完了後、宣言対象の音声を`AUDIO_CHUNK=111`ですべて送信し、
+  全送信成功後に114を送る。途中の111 transport失敗では`E_ENGINE`扱いとし、部分111がすでに
+  届いていても114は送らない。FEはDONE(error)等で未完了assemblyを破棄し、表示へattachしない。
+- `span-only:N`は応答内の表示・音声相関専用IDであり、辞典リンク／検索sourceの認可には使わない。
+  q19の`electronic:N` identity認可とリンク経路は変更しない。schema 2のFE decoderはtest opt-in対象だが、
+  現行production requestはschema 1のままである。
 - schema／payload形状不正は`E_REQUEST`、role・freshness・状態不整合は`E_STATE`。
   旧workerはtype 26を`E_REQUEST`で拒否する。type 26を送らないclientに114は送らない。
 - 識別済み電子辞典本文通知のmalformed／欠落は辞典本文・見出し・prefix cacheだけを失効し、
@@ -256,21 +294,24 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
 | 113 | EXPLAIN_REPLY | QUERY_EXPLAINだけへの構造化応答。上記schema 1 |
 | 114 | CURRENT_SPAN_CACHE_REPLY | QUERY_CURRENT_SPAN_CACHEだけへの選択中辞典・テキスト限定応答。上記schema 1 |
-| 115 | INPUT_QUARANTINED | session capabilityに対応する個人情報なしbest-effort通知（production経路は未接続） |
+| 115 | INPUT_QUARANTINED | schema2 type26の明示capabilityまたはEsc復旧に対応する個人情報なし通知 |
 
 115 payloadは `schema:u32=1, reason:u32`（reason 1=入力隔離開始、2=Esc復旧成功）。
-現workerのtest-only fixtureが送るのは、隔離capabilityを保持する同一sessionからの正確なEsc KEY
-`(27,0xff1b,0)` による復旧成功通知（reason 2）のみ。任意KEYへの通知や、別sessionの
-要求への通知は行わない。ERROR応答にはsnapshotを続けず、`ERROR→DONE`を維持する。
+schema2 type26のflag opt-inがある場合に限り、reason 1は同一要求のERROR/DONEより先に送る。
+隔離後のreason 2は、そのcapabilityを保持する同一sessionからの正確なEsc KEY
+`(27,0xff1b,0)` による復旧成功通知。任意KEYへの通知や、別sessionの要求への通知は行わない。
+quarantineを伴うERROR応答にはsnapshotを続けず、`115→ERROR→DONE`を維持する。
 復旧Escが失敗条件を満たさない場合は隔離を維持し、現状では通常の成功応答となるため、
 このworker通知だけを根拠にUIで復旧成功と表示してはならない。安全な失敗通知・UI表現は
-FE統合時まで未規定であり、隔離機能自体もproduction経路からは発動しない。
-schema 2のtype 26が通知capabilityの開始候補となる。正確なEsc KEYは、同一sessionが既に隔離capabilityを
+FE統合時まで未規定。現行FEはschema 2を送らないため、通常production入力経路からは発動しない。
+正確なEsc KEYは、同一sessionが既に隔離capabilityを
 保持している場合に限り復旧通知を受ける。未対応workerのschema 2 `E_REQUEST`はそのoptional queryだけの失敗として
 扱い、通常入力を継続する。通知は要求IDと非zero source sessionを検証し、request sessionと異なる
 source sessionは通知に保持する。厳密な2整数payload以外は通知単体を破棄して
 ERROR／SNAPSHOT／DONE処理を継続する。
-入力隔離や複数辞典selectはこの記述だけでは有効化されない。
+入力隔離や複数辞典selectはschema2要求によってのみ有効になる。
+
+schema2 type26 dispatchでは、hostの選択／復元後の可視入力状態が検証できた`SELECT_FAILED`は局所的な`E_STATE`として扱い、隔離せず通常KEYを継続できる。`RESTORE_FAILED`と入力証明済みの組合せは現行host検証経路では到達不能であり、選択path不一致等で証明できない場合は`INPUT_UNPROVEN`としてsessionを隔離する。これはLE内部状態の完全証明ではなく、adapterが観測できる状態の比較である。flags=0時の115なし隔離とdispatch後のKEY継続は合成LEの統合fixtureで確認済み。実LEでは未検証。
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや

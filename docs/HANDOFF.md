@@ -1,5 +1,23 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-16 schema2 dispatch safety review（初回停止時点）
+
+- Workerのschema2 type26 dispatch案と115 capabilityを追加し、出力stickyの後も実host verifyで入力状態を検査。入力未証明だけsession隔離、確認済み入力の選択／restore局所失敗は`E_STATE`。schema1は保持。flag bit 0 opt-in時の通知順は115→ERROR→DONEで、114は出さない。
+- Docker C32 readonly FOP full＋ASan/UBSan/LSan成功。実`le_host.c`＋synthetic fake LE transaction、schema2 transaction分類、およびclient `fcitx_ipc`も成功。証跡は[`evidence/REPORT.md`](evidence/REPORT.md)の2026-11-16節。
+- この節は統合fixture作成前の停止時点を記録する。後続の再開・fixture・検証状況は直下の再開節を参照。
+
+## 2026-11-16 dispatch統合再開（受入未完了）
+
+- 独立レビュー `/tmp/opencode/review-q26-dispatch-20261116-01/REVIEW.md` を受け、`test_readonly_fop.sh` のhost fixture linkから重複定義元 `wire.c` を外し、実dispatch依存の`electronic_title.c`／`aux_wire.c`等を加えた。後続の独立レビュー `/tmp/opencode/review-q26-dispatch-20261116-02/REVIEW.md` でDocker C32 readonly FOP全体 plain・ASan/UBSan/LSan成功を確認した。
+- reviewで確認された到達性: `SELECT_FAILED`は入力状態が可視検証された場合に維持され得る。通常の実host経路では`RESTORE_FAILED`と入力証明済みの組合せは到達不能で、restore不一致は`INPUT_UNPROVEN`へ分類され隔離される。従って「restore失敗後に通常KEY継続」は保証しない。`INPUT_UNPROVEN`後はsession隔離し、通知はcapability opt-in時のみ。
+- 受入fixtureのflags=0 driftとSELECT_FAILED後KEY継続は2回目レビュー指摘で修正し、FOP plain/ASan両loopおよびCMake/CTestへ登録。今回のC32 readonly FOP全体はPASS。隔離table満杯fail-openは通常session lifetimeでは到達不能とのレビュー結論を維持し、実装変更は行わない。`RESTORE_FAILED`を入力証明済みとして記録しない。実LE・実GUI・実home未使用、commit／stageなし。`D AGENTS.md`と旧未追跡REDを保持。
+
+## 2026-11-16 schema2 current-span renderer Stage A
+
+- HEAD `7b2040d` の専用schema2 rendererを追加。transaction resultの選択entryは捕捉時のowned path一致から確定し、wireには `schema=2, title, selected_index, entry_count` と `span-only:N` の各name/body、`resource_state=NOT_FETCHED, resource_count=0, omitted_count=0` を出す。owned pathは非公開。
+- 既存schema1 renderer・type26 dispatch・FE・通常経路は未接続／不変更。Stage A wire契約は `docs/ipc-v1.md` §「校正対象spanの電子辞典cache参照」。
+- C32 Docker（network none、UID 1000、IIIMF source read-only）でtransaction/host関連44件、ASan/UBSan同44件がPASS。実LE・GUI・実homeは未使用。renderer単体のdispatch/FE統合は未実施。
+
 ## 2026-11-05 現在の参照先（文書整理後の案内）
 
 - 現行機能・互換維持範囲・安全境界・確認済み／未確認の要約は [`current-spec.md`](current-spec.md)。

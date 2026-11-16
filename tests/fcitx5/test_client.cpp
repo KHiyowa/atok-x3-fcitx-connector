@@ -548,11 +548,124 @@ void currentSpanCacheNormalThenKeyTest() {
     check(!failures&&cacheReplies==1&&cacheDone==1&&keyDone==1&&faults==0,
           "valid current-span cache reply and later KEY must preserve transaction");
 }
+void currentSpanCacheSchema2ThenKeyTest() {
+    auto schema2Payload=[](uint32_t selected, const std::string &id,
+                           uint32_t resourceState=0, uint32_t resourceCount=0,
+                           uint32_t omitted=0) {
+        Bytes payload=integers({2});
+        auto append=[&](const Bytes &b){payload.insert(payload.end(),b.begin(),b.end());};
+        append(text({0x3042}));
+        append(integers({selected,1}));
+        put(payload,static_cast<uint32_t>(id.size()));
+        for (unsigned char c:id) { payload.push_back(0); payload.push_back(c); }
+        append(text({'D'})); append(text({'B'}));
+        append(integers({resourceState,resourceCount,omitted}));
+        return payload;
+    };
+    auto parserRequest=encode({QueryCurrentSpanCache,7,integers({2})},42);
+    auto parsed=decode(response(parserRequest,CurrentSpanCacheReply,
+                                schema2Payload(0,"span-only:0")));
+    check(parsed.dictionaries.schema==2 && parsed.dictionaries.selectedIndex==0 &&
+          parsed.dictionaries.entries.size()==1 &&
+          parsed.dictionaries.entries[0].id.utf8=="span-only:0" &&
+          parsed.dictionaries.resourceStates==std::vector<uint32_t>{0} &&
+          parsed.dictionaries.resourceCounts==std::vector<uint32_t>{0} &&
+          parsed.dictionaries.omittedCounts==std::vector<uint32_t>{0},
+          "schema2 current-span parser retains validated data");
+    auto rejects=[&](Bytes payload) {
+        bool rejected=false;
+        try { (void)decode(response(parserRequest,CurrentSpanCacheReply,payload)); }
+        catch(const std::exception &) { rejected=true; }
+        return rejected;
+    };
+    check(rejects(schema2Payload(1,"span-only:0")),"selected index must be in range");
+    check(rejects(schema2Payload(0,"span-only:1")),"span-only id must be response-position sequential");
+    check(rejects(schema2Payload(0,"electronic:0")),"schema2 must reject normal electronic identity");
+    check(rejects(schema2Payload(0,"span-only:0",0,1,0)),
+          "NOT_FETCHED cannot claim resources");
+    check(rejects(schema2Payload(0,"span-only:0",0,0,1)),
+          "NOT_FETCHED cannot claim omitted resources");
+    check(rejects(schema2Payload(0,"span-only:0",1,0,0)),
+          "Stage A parser must reject unfetched schema2 resources");
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache,"schema2 current-span request");
+        Bytes payload=integers({2});
+        auto append=[&](const Bytes &b){payload.insert(payload.end(),b.begin(),b.end());};
+        append(text({0x3042}));
+        append(integers({0,1}));
+        append(text({'s','p','a','n','-','o','n','l','y',':','0'}));
+        append(text({'D'}));
+        append(text({'B'}));
+        append(integers({0,0,0}));
+        writeBytes(fd,response(q,CurrentSpanCacheReply,payload));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"KEY follows schema2 current-span transaction");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,
+                            "unexpected request after schema2 current-span and KEY");
+    });
+    fcitx::EventLoop loop;unsigned replies=0,keyDone=0,failures=0;std::string failureText;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QueryCurrentSpanCache&&r.type==CurrentSpanCacheReply) {
+            check(r.dictionaries.schema==2&&r.dictionaries.selectedIndex==0&&
+                  r.dictionaries.entries.size()==1&&
+                  r.dictionaries.entries[0].id.utf8=="span-only:0",
+                  "validated schema2 reply reaches client callback");
+            ++replies;
+        }
+        if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
+    },[&](const std::string &message){++failures;failureText=message;loop.exit();});
+    check(client.connect(mock.path),"schema2 current-span connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2})}),"enqueue schema2 current-span");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue KEY after schema2");
+    run(loop);client.close();mock.wait();
+    if (failures || replies!=1 || keyDone!=1)
+        throw std::runtime_error("schema2 q26 result replies="+std::to_string(replies)+
+                                 " keyDone="+std::to_string(keyDone)+
+                                 " failures="+std::to_string(failures)+
+                                 " error="+failureText);
+}
+void currentSpanCacheSchemaMismatchThenKeyTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache&&u32(q.data()+20)==1,
+              "schema1 q26 request for mismatch test");
+        Bytes payload=integers({2});
+        auto append=[&](const Bytes &b){payload.insert(payload.end(),b.begin(),b.end());};
+        append(text({0x3042})); append(integers({0,1}));
+        append(text({'s','p','a','n','-','o','n','l','y',':','0'}));
+        append(text({'D'})); append(text({'B'})); append(integers({0,0,0}));
+        writeBytes(fd,response(q,CurrentSpanCacheReply,payload));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"ordinary KEY follows schema mismatch");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after schema mismatch");
+    });
+    fcitx::EventLoop loop; unsigned faults=0,cacheDone=0,keyDone=0,failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QueryCurrentSpanCache&&r.type==Done)++cacheDone;
+        if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
+    },[&](const std::string &){++failures;loop.exit();});
+    client.setOptionalFaultHandler([&](uint32_t type) {
+        check(type==QueryCurrentSpanCache,"schema mismatch is q26-local");
+        ++faults;
+    });
+    check(client.connect(mock.path),"schema mismatch connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({1})}),"enqueue schema1 mismatch request");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue KEY after schema mismatch");
+    run(loop);client.close();mock.wait();
+    check(!failures&&faults==1&&cacheDone==1&&keyDone==1,
+          "schema mismatch is rejected locally and ordinary KEY drains");
+}
 void quarantineNoticeIsCorrelatedAndBestEffortTest() {
     Mock mock([](int fd) {
         auto q=readFrame(fd);
         check(u32(q.data()+8)==QueryCurrentSpanCache &&
-              u32(q.data()+20)==2,"schema-2 quarantine-capable q26 request");
+              u32(q.data()+20)==2 && u32(q.data()+24)==1,
+              "schema-2 quarantine-capable q26 request");
         writeBytes(fd,response(q,Error,integers({3})));
         writeBytes(fd,responseSession(q,InputQuarantined,91,integers({1,1})));
         // Invalid reason is notice-local: it must not discard the later
@@ -574,7 +687,7 @@ void quarantineNoticeIsCorrelatedAndBestEffortTest() {
         if(r.type==Done){++done;loop.exit();}
     },[&](const std::string &){++failures;loop.exit();});
     check(client.connect(mock.path),"quarantine notice connect");
-    check(client.enqueue({QueryCurrentSpanCache,7,integers({2})}),"enqueue schema2 q26");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2,1})}),"enqueue schema2 q26");
     run(loop);client.close();mock.wait();
     if (failures||notices!=1||done!=1)
         std::cerr<<"quarantine notice counts failures="<<failures<<" notices="<<notices<<" done="<<done<<"\n";
@@ -584,7 +697,8 @@ void quarantineNoticeIsCorrelatedAndBestEffortTest() {
 void schema2UnsupportedWorkerErrorIsLocalTest() {
     Mock mock([](int fd) {
         auto q=readFrame(fd);
-        check(u32(q.data()+8)==QueryCurrentSpanCache && u32(q.data()+20)==2,
+        check(u32(q.data()+8)==QueryCurrentSpanCache && u32(q.data()+20)==2 &&
+              u32(q.data()+24)==1,
               "schema-2 capability request");
         writeBytes(fd,response(q,Error,integers({1})));
         writeBytes(fd,response(q,Done,integers({1})));
@@ -601,7 +715,7 @@ void schema2UnsupportedWorkerErrorIsLocalTest() {
         if(q.type==Key&&r.type==Done){++keyDone;loop.exit();}
     },[&](const std::string &){++failures;loop.exit();});
     check(client.connect(mock.path),"schema-2 compatibility connect");
-    check(client.enqueue({QueryCurrentSpanCache,7,integers({2})}),"enqueue schema2 capability");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2,1})}),"enqueue schema2 capability");
     check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue ordinary key");
     run(loop);client.close();mock.wait();
     check(!failures&&errors==1&&keyDone==1,
@@ -3783,6 +3897,8 @@ int main(int argc, char **argv) {
         malformedCorrectionCacheTest();
         miscorrelatedCorrectionCacheMustFailClosedTest();
         currentSpanCacheNormalThenKeyTest();
+        currentSpanCacheSchema2ThenKeyTest();
+        currentSpanCacheSchemaMismatchThenKeyTest();
         quarantineNoticeIsCorrelatedAndBestEffortTest();
         schema2UnsupportedWorkerErrorIsLocalTest();
         escapeQuarantineNoticeIsBestEffortTest();

@@ -62,6 +62,18 @@ int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
 }
 void host_current_span_scope(uint32_t id,int active) { (void)id; (void)active; }
 void host_current_span_resource_scope(uint32_t id,const IMText *path,int active) { (void)id;(void)path;(void)active; }
+int host_correction_capture_begin(host_session *s,host_correction_capture *c)
+{ (void)s;(void)c;return -1; }
+int host_correction_select(host_session *s,host_correction_capture *c,uint32_t seq,const IMText *path)
+{ (void)s;(void)c;(void)seq;(void)path;return -1; }
+int host_correction_restore(host_session *s,host_correction_capture *c,uint32_t seq)
+{ (void)s;(void)c;(void)seq;return -1; }
+int host_correction_republish(host_session *s,host_correction_capture *c,uint32_t ordinal,uint32_t seq)
+{ (void)s;(void)c;(void)ordinal;(void)seq;return 0; }
+host_correction_result host_correction_verify(const host_session *s,const host_correction_capture *c,int output_seen)
+{ (void)s;(void)c;(void)output_seen;return HOST_CORRECTION_ERROR; }
+void host_correction_abort(host_session *s,host_correction_capture *c)
+{ (void)s;(void)c; }
 void host_aux_get_done(uint32_t id) { (void)id; }
 int host_aux_set(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings)

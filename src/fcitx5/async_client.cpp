@@ -217,7 +217,9 @@ void AsyncClient::frames() {
         const auto wireType=u32(frame.data()+8), wireRequest=u32(frame.data()+12), wireSession=u32(frame.data()+16);
         const bool quarantineCapableRequest=current_ &&
              ((current_->type==QueryCurrentSpanCache &&
-               current_->payload.size()==4 && u32(current_->payload.data())==2) ||
+                current_->payload.size()==8 && u32(current_->payload.data())==2 &&
+                (u32(current_->payload.data()+4)&1u) &&
+                !(u32(current_->payload.data()+4)&~1u)) ||
               (current_->type==Key && current_->payload.size()==12 &&
                u32(current_->payload.data())==27 &&
                u32(current_->payload.data()+4)==0xff1b &&
@@ -231,6 +233,13 @@ void AsyncClient::frames() {
         try {
             r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
                 ? decodeDetailSettingsAuxReply(frame) : decode(frame);
+            if (current_->type==QueryCurrentSpanCache &&
+                wireType==CurrentSpanCacheReply &&
+                ((current_->payload.size()!=4&&current_->payload.size()!=8) ||
+                 (current_->payload.size()==8&&
+                  (u32(current_->payload.data()+4)&~1u)) ||
+                 u32(current_->payload.data())!=r.dictionaries.schema))
+                throw std::runtime_error("current-span cache schema mismatch");
         } catch (const std::exception &) {
             // The quarantine notice is advisory. A malformed notice must not
             // invalidate the query or its ERROR/SNAPSHOT/DONE transaction.

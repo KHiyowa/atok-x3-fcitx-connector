@@ -1,5 +1,36 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-17 schema 2 資源・音声の独立最終レビュー追記
+
+- 独立レビュー `/tmp/opencode/atok-q26-rereview-20261117-02/REPORT.md` は、レビュー対象の開始・終了時点のsnapshot一致を確認。実画像とSOUNDが同一keyの場合、通常取得とLIMIT再分割で画像を保持し、114 payloadがバイト単位で一致すること、およびrenderer単体がtransaction音声合計8 MiB超を拒否することを再確認した。
+- 最新worker fixtureは36 modeを64-bit plain、32-bit plain、64-bit ASan/UBSan、32-bit ASan/UBSanの各構成で実行し、それぞれ36/36 PASS。FE protocol 18ケースはplain/ASan+UBSanで成功し、worker dispatch生成114をFE decoderで復号するcross-decodeも成功。新規登録CTestは38/38 PASS。既存の関連transaction/resource/audio試験もPASS。
+- **この最新結果と過去の検証記録を区別すること**: 直前の記録にある33 mode plain/ASanおよびschema2 transaction/host/audio CTest 94/94は、その時点での実行結果として維持する。今回の独立レビュー時点では36 mode／関連CTest 38/38へ更新されており、異なるfixture・登録時点の数値である。
+- 独立レビューのフルCTestは、同報告記載のDocker環境（`atok-x3-fcitx5:resolute` / `atok-x3-fcitx5-m32:resolute`、network無効、UID 1000、repoとIIIMF trunkはread-only mount）で349件中72件が環境依存で失敗。`detail_*` 58件と`window_*` 14件はinstalled detail viewer unavailable/unsafeによるabortであり、変更対象を含む関連97件はPASS。これは独立報告の実行条件下の結果で、全CTestが無条件にPASSしたという意味ではない。
+- 実LE、実Fcitx5、native Wayland、XWaylandおよび実GUIでの入力・表示・音声再生は未検証。今回の成功はcontainer内のunit／dispatch／FE decoder等の検証結果である。
+
+## 2026-11-17 schema 2 資源・音声仕様の再確認
+
+- schema 2 transactionではAUX発行64回を全entry・画像・音声間で共有し、各entryの資源blob上限は96 KiB。各AUX要求にはtype 4 BASE key 0を含める。音声は1件4 MiB以下、transaction合計8 MiB以下とし、全114のrender検証後に111を送信、すべて成功した場合だけ114を送る。途中失敗時は114を送らず、DONE(error)等で部分assemblyを破棄する。
+- 未対応形式、空データ、本文との不一致等は該当entryで省略・`PARTIAL`扱い。`span-only:N`は応答内表示用であり、q19辞典リンク／検索sourceの認可には使わない。production request/表示経路はschema 1のままで、実LE・実GUI入力は未検証。
+- schema 2 transaction/host/audio CTestは94/94 PASS。IMG/SOUND同一keyの実画像（通常・LIMIT分割）、renderer/sendの8 MiB超過を含む直近対象CTestは5/5 PASS。追加fixtureのplain/ASan各33モードもPASS。
+- 直近の32-bit readonly FOP全体は親実行でexit 0。UID 1000（passwd/group entryあり）、IIIMF source read-only、network none、writable/exec `/tmp` の条件でplainおよび各ASan loopを実施。host probeは`ASAN_OPTIONS=detect_leaks=0`（host probe単体のLSanは無効）。
+
+## 2026-11-17 空prefix→非空prefix時のrepublish guard回帰
+
+- worker fake transactionの`empty-prefix-becomes-nonempty`は`DETAIL_ONLY`・entryなし・query scope終了を確認し、preedit変更variantは`UNPROVEN`・LE未操作・entryなしを確認する。実`le_host.c`＋synthetic LEの同名variantも分類と部分結果なしを確認する。通常空prefix transactionは辞典順／本文・IDを検証するが、one-shot grant状態までは検証していなかった。sticky outputは通常prefixの実host fixtureで確認済みだった。
+- 実host fixtureへ`h-empty-prefix-output-sticky`を追加し、空prefix transaction中の出力で`OUTPUT_SEEN`、部分結果なし、sticky保持、capture済みKEY grantの再armなし・generation/selected不変・span cache消費を確認する。空prefix drift fixtureも実host callbackのprepare送信数を数え、0であることを確認。独立host probeには、空prefixのcaptureを実際に作り、republish拒否・prepare未送信・output/actionなし・verify `DETAIL_ONLY`を検査するcaseを追加した。
+- host guard除去mutantで直接probeの空→非空caseはREDとなり、prepare=1・`revisions_advanced=1`を観測（rc=-1）。当初はprefix driftだけだとrevision一致検査で先に拒否されていたため、fixtureでsynthetic LE通知を模してmetadata/body revisionも進めるよう修正した。`correction_input_equal()`はlookup prefixを比較しない。worker側`original_prefix` guard除去mutantではfake transactionの同caseがREDとなり、republish call counter=1を観測（`rc=DETAIL_ONLY`）。実host fixtureでのworker-only mutantは新設host empty-prefix guardがprepare前に拒否して`prepare_events=0`となりworker guardを覆い隠す（`RESTORE_FAILED`分類の不一致も観測）。この層間の違いを別々のassertionで検出し、専用call seamは不要。mutant logs: `/tmp/opencode/relaxed-first/unit/review-run/host-mutant.log`, `worker-mutant.log`。
+- 32bit Docker readonly FOP全体（plain＋ASan/UBSan/LSan）を実行し、終了成功、GREEN 116・RED 0。ログ `/tmp/opencode/relaxed-first/unit/review-run/readonly-fop.log`。条件: `atok-x3-test:bookworm`、`--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=1000:1000`、repo入力はreadonly・build overlayはscratch、IIIMF `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk` read-only。`/tmp`は書込み・exec可能なtmpfs（`--tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=1777`。readonly FOPの`mkstemp`と実行用）、UID 1000のpasswd/group entryもmount（`host_account_name()`用）。direct host probeのASan/UBSanは`ASAN_OPTIONS=detect_leaks=0`であり、host probe単体ではLSan検出off。
+- 実製品LE・実home・GUIは不使用。実LE／native Wayland／XWayland／GUIでの再現は未実施。既存の未commit production変更は維持し、stage／commitなし。
+
+## 2026-11-17 空prefix transactionテストの補強
+
+- 独立レビュー `/tmp/opencode/review-empty-prefix-20261117/REPORT.md` の非blocking指摘を反映。実hostの空prefix one-shotテストでgrant状態・generation・selected・span cache消費を確認し、辞典順 `[D2,D0,D1,D3]` の各entryのpublic ID/name/bodyも検査する。fake transaction側でも同じ順序とentry内容を確認する。
+- empty-prefix capture後のprefix非空化は `WORKER_Q26_TX_DETAIL_ONLY`、preedit変更は `WORKER_Q26_TX_UNPROVEN` とし、部分結果がないことをfake/実host経路それぞれで検査する。prefix変化はselect後の最終確認で拒否され、preedit変化はLE操作前に拒否される。
+- fake captureに実 `le_host.c` と同じ `feedback_count > SIZE_MAX / sizeof(*feedback)` overflow guardを追加。
+- 32bit Docker readonly FOP suite全体を再実行し成功（通常・ASan/UBSan/LSanを含む）。条件: `atok-x3-test:bookworm`, `--network=none`, `--read-only`, `--cap-drop=ALL`, `--user=1000:1000`、IIIMF sourceはread-only mount。ソース/buildは `/tmp/opencode/review-empty-prefix-20261117/snap-current` で実施。製品LE・実home・GUIは使用していない。
+- 独立レビューはfake mirrorとHEADの実 `le_host.c` の9シナリオで挙動一致を確認し、fakeのoverflow guard欠落のみ差分として指摘していた。今回の変更はテスト補強とguard parityであり、production実装は変更していない。実LE/GUIでの確認は未実施。
+
 ## 2026-11-17 空prefixのhost capture条件
 
 - 空prefixの場合は非空heading/bodyとheadingのreverse span先頭一致を要求し、空値の所有コピー・比較を安全に扱う。非空prefixとschema1の条件は維持。host captureはこの時点では本番dispatch未接続。
@@ -10,6 +41,66 @@
 - 実LEで正当な本文通知にも空prefixがあるため、同一KEY中のmetadata・SHOW・body通知に基づくgrantでは、bodyのheadingと本文を必須としたままprefix非空のみを外した。schema1の表示側条件は変更していない。
 - 実callbackを通す合成REDは修正前に失敗、修正後にDocker 32bitで成功。UID 1000・passwd/groupと外部IIIMF read-only・network noneのreadonly FOP全体も成功。
 - 空prefixと現在の校正対象の対応、複数辞典のselect／restoreや実GUIはこの段階では未検証。実LE調査は管理外 `investigation/atok-schema2-prefix-gate-20261117-01/FINDINGS.md`。
+
+## 2026-11-16 schema2 prefix republish probe の独立レビュー追補
+
+- `/tmp/opencode/verify-schema2-fixtures-20261116/FINDINGS.md` の blocking 指摘を反映。先行記録（次節）は当時の測定・記載として保持するが、revision不変の非vacuous検証とreadonly suite完走の主張には誤りがあった。
+- `test_host_republish_probe.c` の `P_NOREP` はprepare後のrevisionを変えず、prefixを `"a"` に戻し、正常なactionも発生させる。これにより「prefix非空」だけでは失敗しないfixtureとなり、現行hostは `no-revision` をGREEN（拒否）にする一方、revision比較だけを削除したmutantはREDになる必要がある。
+- scope fixtureも両scope欠落だけでなく、current-span scopeのみ／resource scopeのみをそれぞれ与える片側欠落を追加。各々prepare送信前に拒否されることを検査し、片側のscope要件を外すmutationを検出する。
+- 独立レビューの先行証跡ではDocker 32bit readonly FOP全体が `readonly_fop rc=0` ではなくwire link errorで未完了だった。後続のwire修正後のsuite成功とは区別する。今回のfixture修正後の実行結果は再検証完了後に追記する。
+- 実LE・実home・GUIは未使用。既存 `D AGENTS.md` と未追跡の旧RED fixtureは保持し、stage／commitなし。
+
+### 修正後の再検証
+
+- `run_focused.sh`: C32 plainとASan/UBSanでhost republish probe **13/13 GREEN**。追加のcurrent-span-only／resource-only scope欠落も、LE prepare送信前拒否を確認。path rotation／dispatch focused casesもplain・ASan/UBSanで成功。
+- `mutation/run_norev_isolated.sh`: 修正後probeで現行実装は`GREEN no-revision`、revision比較だけを削除したmutantは`RED no-revision`（probe rc=1）。prefixは非空かつactionを発生させるため、revision検査の退行を非vacuously検出する。
+- `run_units.sh`: Docker 32bit readonly FOP全体 `readonly_fop rc=0`、212行、GREEN 104／RED 0（独立再集計で訂正）。これはwire.c runner修正後かつ今回のfixture修正を含む再実行結果であり、先行の未完了runとは別。
+- `run_cmake.sh`: 対象CTest **3/3 PASS**（rotation中select、prefix republish、host republish probe）。
+- 条件: `atok-x3-test:bookworm`、UID/GID 1000（passwd read-only）、`--network none --read-only --cap-drop ALL --security-opt no-new-privileges`、repoと`/home/khiyowa/ATOK for Linux X3/investigation/source/trunk`をread-only、build outputは`/tmp/opencode/verify-schema2-fixtures-20261116/`。製品LE・実home・GUI不使用。後続の独立レビュー `/tmp/opencode/review-schema2-fixtures-20261116-r2/FINDINGS.md` ではscope片側ずつを落とすmutationも検出した。
+
+## 2026-11-16 schema2 multi-provider prefix republish 独立probeのrepo登録
+
+- 独立レビュー `investigation/atok-schema2-prefix-multiprovider-review-20261116-02/FINDINGS.md` §6の所見を受け、別実装のhost probeを `tests/unit/test_host_republish_probe.c` としてrepo fixtureへ追加し、readonly FOP runnerとCMake/CTestへ登録した。prepare成功の非vacuous controlに加え、prepare後のrevision不変、body不一致、空prefix、preedit変化、action overflowでの失敗、scope不足時にLEへprepareを送らないこと、action mark/truncateで先行actionを保持すること、capture one-shot、別session拒否を確認する。
+- 実LE隔離測定では2〜3辞典の複数entry応答（2〜3件）、storeのq26差分なし、COMMIT/FORWARD/quarantineなしを確認。比較はIPCで観測したname/body長/hash等に限られ、LE内部の選択やGUI上の可視表示を完全証明しない。`selected_index > 0` の実LEケースは未測定。GUI/native Wayland/XWaylandも未確認。条件・個別語・hashはレビューFINDINGS §5を参照。
+
+## 2026-11-16 schema2 dispatch fixture修正・再検証
+
+- 2回目の独立レビュー `/tmp/opencode/review-q26-dispatch-20261116-02/REVIEW.md` の指摘を反映。`dispatch-schema2-unknown-no-notice` は出力後入力mutationを起こす`B_OUTPUT_INPUT_MUTATE`を注入し、flags=0で隔離・115なし・`ERROR(E_STATE)→DONE(E_STATE)`を確認する。`dispatch-schema2-select-failed-key` は意味的不正の仕様どおり`ERROR→DONE`（SNAPSHOTなし）を期待し、その後のKEY配送を検査する。両modeを`test_readonly_fop.sh`のplain/ASan loopおよびCMake/CTestへ登録した。
+- Docker `atok-x3-fcitx5-m32:resolute`、UID/GID 1000（合成passwd/groupをread-only bind）、`--network=none --cap-drop=ALL --security-opt=no-new-privileges --ulimit=core=0`、IIIMF `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk` read-onlyでreadonly FOP全体を再実行し、**FOP_RC=0**。新2 modeを含むhost fixtureはplainとASan/UBSan/LSanの双方で成功。ログ `/tmp/opencode/q26-dispatch-verify-20261116/logs/readonly-fop.log`。Docker build scratchはレビュー用repo外コピー内、製品LE・実home・GUIは不使用。
+- CMakeは`atok-x3-fcitx5:detail-layer-qt6`で同一の外部IIIMF read-only、UID/GID 1000、network none条件でconfigure/build後、該当2 CTestを実行し **2/2 PASS**（tests #69–70）。ログ `/tmp/opencode/q26-dispatch-verify-20261116/logs/cmake-targeted.log`。
+- `test_detail_dispatch.c` の「production path has no setter caller」コメントも、現行main dispatchからのproduction setter呼出しを反映する表現へ訂正した。table飽和はレビューで通常session lifetimeでは到達不能と評価されており、今回 fail-open 実装やtable容量は変更していない。実LE安全、schema2 transaction/restore/Esc/COMMITおよび実GUIは未検証。既存 `D AGENTS.md`・旧未追跡REDを保持、commit/stageなし。
+
+## 2026-11-16 schema2 dispatch runner修正（初回再開時点・再実行前）
+
+- 独立レビュー `/tmp/opencode/review-q26-dispatch-20261116-01/REVIEW.md` のblocking指摘に基づき、readonly host fixtureのrunner linkからfixture内実装と競合する`src/ipc/wire.c`を除外し、実dispatchから参照される`electronic_title.c`、`aux_wire.c`、rawdic/kana/native-save policy、dicset profileを加えた。plainおよびASan/UBSanのmode loopに`dispatch-schema2`／`dispatch-schema2-input-drift`を登録。
+- この追記は2回目レビュー前、Docker runner再実行前の時点記録。link修正・suite全体の結果は直上の最新追記を参照し、この時点の未確認事項を現在の状態とは扱わない。
+- 当時レビュー確認された境界: 実host経路で`RESTORE_FAILED`かつ入力証明済みは到達不能であり、restore path不一致は`INPUT_UNPROVEN`となる。`SELECT_FAILED`かつ入力証明済みはworker dispatchで局所`E_STATE`となり得る。flags=0でのdispatch隔離・115なし、dispatch後KEY継続は未検証。隔離table飽和時のfail-openは未解決。後続のfixture検証結果は直上の最新追記を参照。実LE／実GUI／実homeは未使用。
+
+## 2026-11-16 schema2 dispatch safety review（実host fake LEまで、dispatch統合は未確認）
+
+- `worker_dictionary_correction_transaction`のsticky output後も、実`host_correction_verify(..., 0)`で入力・選択provider状態を独立検証するよう変更。EXACT／DETAIL_ONLY以外は入力未証明として扱い、outputやrestore失敗分類で隠さない。検証済み入力の選択／restore局所失敗はworker dispatchで`E_STATE`に分類し、後続KEYを許す。
+- type 26 schema 2は4-byte schema-only（通知capabilityなし）または8-byte flagsを許可し、flag bit 0を115 opt-inとする。未知bitは`E_REQUEST`。入力未証明の時だけ対象sessionを隔離し、opt-in時は115(reason 1)→ERROR→DONE、114／途中結果なし。捕捉失敗時もone-shot grantを消費。FEのencode／受信相関も8-byte capabilityへ対応したが、現行FEはschema 1送信のままでschema2表示機能は未接続。
+- Docker `atok-x3-fcitx5-m32:resolute`、`--network=none`、capability drop、UID/GID 1000（合成passwd/group read-only bind）、repoとIIIMF `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk` read-only、build overlay分離で`tests/unit/test_readonly_fop.sh`全体がexit 0。32-bit readonly FOP suite、全type26 transaction mode、実`le_host.c`＋synthetic `if_SendEvent` fake LEのhost modeが通常およびASan/UBSan/LSanで成功。追加fake modeはoutput stickyとpreedit mutationを同時発生させ、UNPROVENが優先されることを確認。CMake `test_fcitx_ipc` 1/1 PASS。`git diff --check`成功。
+- **停止点**: real `main.c` dispatchのschema2→実`le_host.c` fake LEを一体化した自動試験は未作成。現状のmain dispatch fixtureはhost correction boundaryをstubし、real-host fixtureはtransaction単体を駆動するため、115 opt-in/off、session isolation、115/ERROR/SNAPSHOT/DONE順、Esc回復、dispatch横断のgrant消費を一つの統合経路では証明していない。実LE・実home・GUIは未使用。従ってschema2本番接続完成とは扱わず、FEはschema1のまま。commit／stageなし。既存`D AGENTS.md`と旧未追跡REDは保持。
+
+## 2026-11-16 schema2 renderer review指摘1・2対応
+
+- `test_readonly_fop.sh` の通常／ASan両loopへschema2 renderer wire modeとreject modeを追加。各reject fixtureはmutation前に同じテスト内で妥当なschema2 control resultのrender成功・非空出力を確認し、その後に対象mutation／小容量を適用して拒否、出力全体の不変、`out`不変を検査する。renderer未実装時のweak stubが常にrejectするだけではcontrol成功条件でREDとなる。
+- Docker `atok-x3-fcitx5-m32:resolute`、UID/GID 1000（合成passwd/group read-only bind）、`--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges`、repo入力とIIIMF `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk` read-only、buildはcontainer内tmpfsへコピーして`tests/unit/test_readonly_fop.sh`全体を実行しexit 0。新規tx schema2 modeは通常・ASan/UBSan/LSanで全GREEN。
+- 同条件のDocker内で対象CMake buildとCTestを実行。tx／hostのCMake対象 **44/44 PASS**。`git diff --check`成功。既存の`D AGENTS.md`、変更済みファイル、未追跡旧REDは保持。dispatch／FE接続、実LE・実home・GUIは未実施。commit／stageなし。
+
+## 2026-11-16 schema2 multi-dictionary restore追加試験
+
+- 最新未commit差分を対象に、Docker `atok-x3-test:bookworm`、UID/GID 1000（合成passwd/groupをread-only bind）、`--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges`で`tests/unit/test_readonly_fop.sh`全体を実行しexit 0。通常の32-bit readonly FOP suite、schema2 transaction全23 mode、host transaction全7 modeの通常／ASan・UBSan経路が成功した。追加した`output-restore-fail`、`detail-only`、`request-flags`、`profile-read-fail`も通常・sanitizer双方でGREEN。
+- 別Docker runner（`atok-x3-fcitx5:resolute`、同UID・合成passwd/group、network none、readonly root、IIIMF read-only）で対象CMake/CTestも実行。DebugとASan/UBSanの各構成で`test_type26_schema2_tx`／`test_type26_schema2_tx_host`をbuildし、schema2関連CTest **30/30 PASS**。CTestログは`/tmp/opencode/atok-schema2-cmake{,-asan}/Testing/Temporary/LastTest.log`。このFcitx imageには-m32 libc開発環境がなく、CMake側は`ATOK_HOST_M32_SUPPORT`不成立のためhost architectureでの試験（32-bit確認は上記readonly FOP runnerが担当）。
+- IIIMFは`/home/khiyowa/ATOK for Linux X3/investigation/source/trunk`をread-only mount。実製品LE、実home、GUIは使用していない。`git diff --check`成功。既存変更は保持し、commit／stageなし。
+
+## 2026-11-16 correction capture 重複pathのdedupとschema2 stale gate
+
+- `host_correction_capture_begin()` はraw-enabled pathを一意集合へ集約する。選択／復元時は従来どおり対象pathの一意解決を要求し、schema2 transactionもcaptured set全体が現在metadataへ1:1解決できない場合、LE操作前に`WORKER_Q26_TX_STALE`で終了する。
+- 新規`test_type26_schema2_tx_host h-duplicate-path`をcapture失敗期待から契約テストへ変更。重複を含む4 slotからcapture成功・`allowed_count==3`を確認し、transaction後もcapture active、STALE、LE event／cleanup／outputなし、query scope非active、metadata/body revision・選択辞典・preedit/body不変、結果空を検査する。既存fixtureの期待は変更していない。
+- Docker `atok-x3-test:bookworm`、UID/GID 1000、合成passwd/group read-only bind、`--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges`で32-bit readonly FOP suite全体を実行しexit 0。関連する既存resource/correction重複path fixture、schema2 worker全mode、host fixture plain/ASan/UBSanが成功。host fixtureのASan `h-duplicate-path`も個別に再実行しPASS（LSan有効）。
+- リポジトリはrepo外隔離コピーをread-only mount、IIIMF `/home/khiyowa/ATOK for Linux X3/investigation/source/trunk`もread-only mount。build出力だけprivate scratchへ分離。suiteログ `/tmp/opencode/dup-path-verify-20261116/suite.log`。実製品LE、実home、GUIは使用していない。commit・stageなし。
 
 ## 2026-11-16 dictionary nested scope 最終レビュー追補
 
@@ -8084,3 +8175,33 @@ Ctrl+C以外の個別キーについては未確認。エージェントによ�
 - 回帰を追加した。`tests/unit/test_dictionary_nested_scope.c` はdepth 3での出力発生、内側cleanup後のactive／output_seen保持、通常の連続scope、endなしbeginや余剰endの不正balanceを検査する。`tests/unit/test_detail_dispatch.c` は実`main.c`の`output()`と同じTUで検査し、nested scope中のCOMMIT／FORWARD抑止、内側end後も抑止継続、最外end後の解除、次のbeginでのresult resetを確認する。両fixtureと親REDを`tests/unit/test_readonly_fop.sh`へ登録した。
 - Docker `atok-x3-test:bookworm`、`-m32`、network none、capability全削除、`--no-new-privileges`、UID/GID 1000、最小passwd/groupのread-only bind、外部IIIMF read-only mount、repo外の書込み可能copyで`tests/unit/test_readonly_fop.sh`を実行し、**全件成功**。新規nested fixtureの通常32bitとASan／UBSan 32bitも成功した（`ASAN_OPTIONS=detect_leaks=0`。LSan成功とは扱わない）。本番`tools/build_worker.sh`も同条件で32-bit workerをビルドできた。ログ: `/tmp/opencode/dict-nested-green-20261116/out/readonly-fop-full-final.log`（SHA-256 `f1ea0f1dc0abbd66cb80c0b2e4a080ced113fd4f5d9524124e95a5f1921f5de0`）、`target.log`、`dispatch-targets.log`、`worker-build.log`。
 - 変更は`src/worker/worker_dictionary.c`、`tests/unit/test_dictionary_nested_scope.c`（新規）、`tests/unit/test_detail_dispatch.c`、`tests/unit/test_readonly_fop.sh`、`docs/evidence/REPORT.md`。既存の`D AGENTS.md`、REPORT既存差分、`tests/unit/test_type26_resource_host.c`、未追跡`tests/unit/test_type26_multidict_restore_red.c`は保持した。commitはしていない。schema 2、多辞典、隔離動作には接続していない。実LE、実GUI、実入力は未検証。
+# schema2 span transaction: independent non-blocking coverage follow-up (2026-11-16)
+
+独立レビュー `/tmp/opencode/review-schema2-independent-20261116/REPORT.md` の非blocking指摘を受け、
+worker fixtureへ `WORKER_Q26_TX_DETAIL_ONLY`、`request_flags!=0`、profile読取失敗時の全path順fallbackを追加し、
+実 `le_host.c`＋synthetic LE fixtureへ「入力状態は無傷だがrestoreのみ拒否」のケースを追加した。
+profile読取失敗では、設定順が利用できないためfull path順へ倒れることを確認する。
+非zero flagsはLE操作前に`STALE`拒否。detail-onlyは結果を空にして拒否する。
+restore拒否も入力bytesが保持されていても成功扱いせず、部分結果を返さない。
+
+Docker検証: `atok-x3-test:bookworm`、32-bit、`--network=none`、read-only root、
+UID 1000と合成passwd/group、IIIMF source read-only。追加した4 modeを通常版および
+ASan/UBSan（`detect_leaks=1`）で全件実行し、すべてGREEN。
+独立レビューが記録したreadonly suite全体の先行成功結果は同レポート参照。
+今回も製品LE・実home・GUIは使わず、本番dispatch接続・commitは行っていない。
+
+schema2 display-only ID `span-only:N` は応答内位置であり、取得集合の変化で同一pathの番号も変わり得る。
+capture時のpath dedupとtransaction側の曖昧provider解決拒否は別段階として`docs/ipc-v1.md`に明記した。
+`le_host.c`の意味不変な書き換えはHEADの形に戻した。既存の未追跡RED fixtureおよび削除済み`AGENTS.md`は保持。
+
+### 2026-11-16 schema2 current-span FE decoder
+
+- schema2の114をFEで検証・保持し、要求と応答のschema、selected index、表示専用ID、資源状態を照合する。通常辞典のリンクsourceにはspan-only IDを使わない。FE要求・viewer・worker dispatchへの本番接続はまだ行っていない。
+- 独立レビュー `/tmp/opencode/atok-schema2-fe-review-20261116-01/REVIEW.md` では、実worker rendererから実FE decoderへの受け渡し、wire matrix 39/39、async probe 81検査、protocol probe 74検査、worker readonly FOP全体が成功。full FE CTestは変更前後とも246/247で、同一の `fcitx_installed_help_menu_missing` が失敗した。表示関連48/48は変更前後とも成功。
+- 製品LE内部・実home・実GUI・native Wayland／XWaylandは未検証。試験環境のディレクトリ権限による初期失敗は適切な権限で再実行して区別した。
+
+### 2026-11-16 schema2 current-span FE表示基盤
+
+- schema2の複数entryはselected indexを初期タブに使い、span-only IDのリンク操作は検索せず取消す。schema1のpreferred dictionaryと通常リンクは維持する。schema2要求はテスト専用opt-inに限定し、本番dispatchは未接続。
+- 独立レビュー `/tmp/opencode/schema2-fe-review-20261116/REVIEW.md`: Docker Fcitx5全CTestはDebug・ASan/UBSanとも248/248、worker 32-bit readonly FOP全体も成功。合成Engineとhelperで2辞典、選択index 1、リンク取消、worker検索なし、helper維持を確認した。
+- 実Qt viewerでのspan-only複数タブ操作、実LE schema2 end-to-end、実GUI・実homeは未検証。

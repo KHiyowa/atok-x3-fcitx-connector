@@ -74,6 +74,18 @@ int host_prediction_select(uint32_t id,uint32_t selection) { (void)id;(void)sele
 static int ensure_calls, ensure_result=0, ensure_ordinal, ensure_fault;
 void host_current_span_scope(uint32_t id,int active)
 { assert(id==7);assert(active==0||active==1); }
+int host_correction_capture_begin(host_session *s,host_correction_capture *c)
+{ (void)s;(void)c;return -1; }
+int host_correction_select(host_session *s,host_correction_capture *c,uint32_t seq,const IMText *path)
+{ (void)s;(void)c;(void)seq;(void)path;return -1; }
+int host_correction_restore(host_session *s,host_correction_capture *c,uint32_t seq)
+{ (void)s;(void)c;(void)seq;return -1; }
+int host_correction_republish(host_session *s,host_correction_capture *c,uint32_t ordinal,uint32_t seq)
+{ (void)s;(void)c;(void)ordinal;(void)seq;return 0; }
+host_correction_result host_correction_verify(const host_session *s,const host_correction_capture *c,int output_seen)
+{ (void)s;(void)c;(void)output_seen;return HOST_CORRECTION_ERROR; }
+void host_correction_abort(host_session *s,host_correction_capture *c)
+{ (void)s;(void)c; }
 int host_ensure_detail(uint32_t id,uint32_t ordinal)
 {
     (void)id; ++ensure_calls; ensure_ordinal=(int)ordinal;
@@ -277,8 +289,8 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     assert(!input_is_quarantined(7));
     quarantine_test_destroy=0;
     reset();
-    /* The fixed table never accepts a seventeenth session and releases all
-     * entries when asked; the production path has no setter caller. */
+    /* Test-only synthetic IDs exercise the fixed table's capacity boundary;
+     * production insertion is reached through correction_span_reply. */
     for(uint32_t id=1000;id<1000+HOST_SESSIONS;++id)
         worker_test_set_input_quarantine(id,1,1);
     for(uint32_t id=1000;id<1000+HOST_SESSIONS;++id)
@@ -316,7 +328,30 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
     for(unsigned i=0;i<count;i++) assert(types[i]!=W_COMMIT&&types[i]!=W_FORWARD);
     reset();
-    unsigned char bad_cache_schema[4]={0,0,0,2};
+    unsigned char schema2_cache[4]={0,0,0,2};
+    cache.data=schema2_cache;
+    assert(dispatch(&cache)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+    reset();
+    session.ui.electronic_key_granted=1;
+    session.ui.electronic_key_active=0;
+    unsigned char schema2_quarantine_capability[8]={0,0,0,2,0,0,0,1};
+    cache.data=schema2_quarantine_capability;cache.length=8;
+    assert(dispatch(&cache)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_STATE);
+    assert(!session.ui.electronic_key_granted);
+    for(unsigned i=0;i<count;i++)
+        assert(types[i]!=W_CURRENT_SPAN_CACHE_REPLY&&types[i]!=W_INPUT_QUARANTINED);
+    reset();
+    cache.data=schema2_cache;cache.length=4;
+    unsigned char invalid_schema2_capability[8]={0,0,0,2,0,0,0,2};
+    cache.data=invalid_schema2_capability;cache.length=sizeof invalid_schema2_capability;
+    assert(dispatch(&cache)==0);
+    assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
+    for(unsigned i=0;i<count;i++)
+        assert(types[i]!=W_CURRENT_SPAN_CACHE_REPLY&&types[i]!=W_INPUT_QUARANTINED);
+    reset();cache.data=schema2_cache;cache.length=4;
+    unsigned char bad_cache_schema[4]={0,0,0,3};
     cache.data=bad_cache_schema;
     assert(dispatch(&cache)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_REQUEST);
