@@ -10,9 +10,19 @@ typedef enum {
     HOST_CORRECTION_DETAIL_ONLY=1, HOST_CORRECTION_INPUT_UNPROVEN=2,
     HOST_CORRECTION_OUTPUT_SEEN=3
 } host_correction_result;
+typedef enum {
+    HOST_SPAN_LINK_RESTORE_FAILED=-4,
+    HOST_SPAN_LINK_SEARCH_FAILED=-3,
+    HOST_SPAN_LINK_OUTPUT_SEEN=-2,
+    HOST_SPAN_LINK_ERROR=-1,
+    HOST_SPAN_LINK_EXACT=0,
+    HOST_SPAN_LINK_NORMALIZED=1
+} host_span_link_result;
 typedef struct host_correction_capture {
     int active;
     uint32_t session_id;
+    uint32_t span_link_sequence_high_water;
+    int span_link_sequence_valid;
     uint64_t key_generation;
     int key_selected;
     unsigned metadata_revision, body_revision;
@@ -25,9 +35,37 @@ typedef struct host_correction_capture {
     size_t feedback_count;
     int caret, focused;
     uint64_t display_hash;
+    uint64_t link_page_generation;
+    uint32_t link_page_index;
+    int link_page_is_root;
 } host_correction_capture;
+typedef struct {
+    /* Deliberate first stage: one owned root slot per host_session, no
+     * READY/IN_USE page table and no non-root page records. */
+    host_correction_capture snapshot;
+    uint64_t generation;
+    unsigned metadata_revision, body_revision;
+    uint64_t display_hash;
+    int valid;
+} host_span_link_root;
+/* This is a caller self-attestation, not a capability: its fixed magic and
+ * booleans are not bound to session/request/capture and can be reused. It
+ * cannot prove that rc, render/audio, or send actually succeeded. Production
+ * integration must validate those raw results at correction_span_reply's
+ * single caller before constructing it. */
+#define HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC UINT32_C(0x5132364c)
+enum { HOST_SPAN_LINK_Q26_STATUS_OK = 0 };
+typedef struct {
+    uint32_t magic;
+    int q26_status;
+    int render_succeeded;
+    int audio_succeeded;
+    int reply_succeeded;
+} host_span_link_publish_token;
 typedef struct host_session {
     uint32_t id;
+    uint64_t output_sequence;
+    int output_sequence_overflow;
     int triggered;
     uint64_t availability_signature;
     uint64_t availability_page_revision;
@@ -43,6 +81,8 @@ typedef struct host_session {
     int prediction_advertised, prediction_consumed;
     iml_session_t le;
     atok_adapter ui;
+    host_span_link_root span_link_root;
+    uint64_t span_link_generation;
 } host_session;
 /* These APIs report and mutate only adapter-visible state; they cannot prove
  * LE-internal state or that no callback occurred between observations.
@@ -57,9 +97,60 @@ int host_correction_restore(host_session *, host_correction_capture *, uint32_t)
  * succeeds only when the captured provider/input/body identity is preserved. */
 int host_correction_republish(host_session *, host_correction_capture *, uint32_t,
                               uint32_t);
+/* Hidden page-0 link lookup and one-shot restoration of the captured root.
+ * ERROR includes invalid arguments and unproven input/display state; callers
+ * must not continue the operation as if state were safe. After SEARCH_FAILED,
+ * caller must attempt root restoration; if that cannot be proven, abort the
+ * capture and quarantine the operation/session from further LE actions.
+ * Search expected_path is the captured original provider path (not the href
+ * target). Search succeeds only after
+ * finding word as an href in the current body and verifying the echoed
+ * heading, new nonempty body, selected path, revisions, input and actions.
+ * Its only LE frame is BasicAux index 1 SET
+ * [5,1,0x8c000003,seq,2] plus the word. Search seq is nonzero, strictly greater
+ * than every sequence already consumed by this capture, and <= INT_MAX-2:
+ * the two remaining values are reserved for restore seq and its prepare.
+ * Restore selects the captured path with
+ * [5,1,0x8c000002,seq,target] plus path when needed, then sends fixed prepare
+ * [6,0,0x81001001,seq+1,17,0] only if selection succeeded. Restore seq is
+ * nonzero, greater than the capture high-water mark, and <= INT_MAX-1 so
+ * seq+1 is representable as a positive signed int. Successful search leaves
+ * capture active with a valid restore sequence available.
+ * output_seen is the caller's sticky transaction flag; output observed during
+ * either operation is also reported. A sticky output_seen argument returns
+ * OUTPUT_SEEN without clearing capture; caller must abort. A session output
+ * sequence overflow clears capture before returning OUTPUT_SEEN, so no retry
+ * is possible. After SEARCH_FAILED, the call may have
+ * changed LE display state: caller must restore root, then abort/quarantine if
+ * restoration fails. OUTPUT_SEEN means do not send further LE actions; abort.
+ * RESTORE_FAILED is terminal for this capture (it is cleared); do not retry.
+ * These APIs inspect only adapter-visible state and do not prove LE internals.
+ * They are host-only and intentionally have no production dispatch caller. */
+host_span_link_result host_span_link_search(host_session *, host_correction_capture *,
+                                             uint32_t, const IMText *word,
+                                             const IMText *expected_path,
+                                             int output_seen);
+host_span_link_result host_span_link_restore_root(host_session *,
+                                                   host_correction_capture *,
+                                                   uint32_t, int output_seen);
 host_correction_result host_correction_verify(const host_session *, const host_correction_capture *, int);
 void host_correction_clear(host_correction_capture *);
 void host_correction_abort(host_session *, host_correction_capture *);
+/* Publish only after q26 OK, render/audio success, and successful 114 send.
+ * A future production caller must keep the q26 capture alive through send,
+ * validate raw results at correction_span_reply, then publish. If publish
+ * fails after 114 was sent, do not emit a later ERROR: preserve the already
+ * delivered display and leave link unavailable. Call host_span_link_invalidate
+ * on every accepted q26 failure, unproven/quarantine, and other terminal path
+ * which does not publish. Any publish failure invalidates the prior root.
+ * This API has no production caller yet. */
+int host_span_link_publish_root(host_session *, const host_correction_capture *,
+                                const host_span_link_publish_token *);
+/* Explicitly revoke this session's root, including q26 failure/quarantine. */
+void host_span_link_invalidate(host_session *);
+/* One-shot root provenance consumption. dst must be zero-initialized or
+ * cleared; successful output is independently owned and caller-cleared. */
+int host_span_link_capture_root(host_session *, host_correction_capture *);
 /* Single-threaded prototype. Output callback's user is a host_session pointer. */
 int host_open(const char *module, atok_output_fn output);
 host_session *host_find(uint32_t id);

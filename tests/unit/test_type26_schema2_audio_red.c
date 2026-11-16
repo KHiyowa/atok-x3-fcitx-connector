@@ -51,10 +51,26 @@
  *   send-audio-*        staged chunks must match declarations and stay <=8 MiB.
  */
 #define _GNU_SOURCE
+#define host_correction_abort host_correction_abort_real
 #include "le_host.c"
+#undef host_correction_abort
+#include "worker_dictionary.h"
+
+static unsigned tracked_abort_calls;
+static unsigned tracked_abort_active_calls;
+static unsigned tracked_abort_owned_mask;
+static int force_schema2_render_failure;
+static void tracked_host_correction_abort(host_session *, host_correction_capture *);
+static int tracked_schema2_render(const worker_q26_tx_result *,
+                                  unsigned char *, size_t, size_t *);
+
 #define main worker_process_entry
 #define output worker_dispatch_output
+#define host_correction_abort tracked_host_correction_abort
+#define worker_dictionary_correction_render_schema2 tracked_schema2_render
 #include "../../src/worker/main.c"
+#undef worker_dictionary_correction_render_schema2
+#undef host_correction_abort
 #undef output
 #undef main
 #define dicset_profile_free dicset_profile_free_unused
@@ -65,7 +81,6 @@
 #define rawdic_result_free rawdic_result_free_unused
 #include "../../src/ipc/rawdic_data.c"
 #undef rawdic_result_free
-#include "worker_dictionary.h"
 #include "native_store.h"
 
 #include <assert.h>
@@ -73,6 +88,34 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Fixture-only seam: count the production caller's abort call and prove it
+ * was given a still-owned capture before delegating to the real host abort.
+ * This makes missing aborts observable in plain builds, not just via LSan. */
+static void tracked_host_correction_abort(host_session *session,
+                                          host_correction_capture *capture)
+{
+    ++tracked_abort_calls;
+    if (capture && capture->active) {
+        ++tracked_abort_active_calls;
+        if (capture->original_path.data) tracked_abort_owned_mask |= 1u;
+        if (capture->original_body.data) tracked_abort_owned_mask |= 2u;
+        if (capture->original_prefix.data) tracked_abort_owned_mask |= 4u;
+        if (capture->feedback) tracked_abort_owned_mask |= 8u;
+    }
+    host_correction_abort_real(session, capture);
+}
+
+/* Fault injection is local to this synthetic dispatch fixture.  Production
+ * rendering remains untouched; the wrapper otherwise calls the real renderer. */
+static int tracked_schema2_render(const worker_q26_tx_result *result,
+                                  unsigned char *payload, size_t capacity,
+                                  size_t *length)
+{
+    if (force_schema2_render_failure) return -1;
+    return worker_dictionary_correction_render_schema2(result, payload,
+                                                        capacity, length);
+}
 
 /* Backends that normally live in local_fop.c / native_store.c. */
 iml_methods_t _iml_methods;
@@ -194,6 +237,15 @@ static int audio_fail_at; /* 1-based audio-send call to reject; 0 = success */
 static char audio_id[8][32];
 static uint32_t audio_key[8], audio_format[8];
 static size_t audio_length[8];
+
+/* Root-provenance observation at the three dispatch milestones.  These only
+ * read host state; they do not consume or invalidate the root. */
+static int trace_publish_proof;
+static int proof_at_audio;
+static int proof_at_114;
+static int proof_at_snapshot;
+static int wire_114_seen;
+static int publish_fail_after_114;
 
 static void make_cmw(UTFCHAR *units, const unsigned char *bytes, size_t n)
 {
@@ -484,6 +536,7 @@ static int op_send_audio(uint32_t s, const char *d, uint32_t k, uint32_t f,
         audio_key[call] = k; audio_format[call] = f; audio_length[call] = n;
     }
     log_event("audio:%s:%u:%u:%zu", d, k, f, n);
+    if (trace_publish_proof && S && S->span_link_root.valid) proof_at_audio = 1;
     if (audio_fail_at && (int)audio_calls >= audio_fail_at) return -1;
     return 0;
 }
@@ -504,10 +557,20 @@ int wire_send(int fd, uint32_t type, uint32_t req, uint32_t sid,
     (void)fd;
     assert(wire_count < 16 && n <= sizeof wire_payloads[0]);
     log_event("wire:%u", type);
+    if (trace_publish_proof && type == W_CURRENT_SPAN_CACHE_REPLY) {
+        wire_114_seen = 1;
+        if (S && S->span_link_root.valid) proof_at_114 = 1;
+    }
+    if (trace_publish_proof && type == W_SNAPSHOT &&
+        S && S->span_link_root.valid) proof_at_snapshot = 1;
     wire_types[wire_count]=type; wire_requests[wire_count]=req;
     wire_sessions[wire_count]=sid; wire_lengths[wire_count]=n;
     if (n) memcpy(wire_payloads[wire_count],data,n);
     ++wire_count;
+    /* Test-only injection: make the post-114 publish fail while the wire
+     * frame above has already been accepted. */
+    if (publish_fail_after_114 && type == W_CURRENT_SPAN_CACHE_REPLY && S)
+        S->output_sequence_overflow = 1;
     return 0;
 }
 static char *op_utf8(const UTFCHAR *s, size_t n)
@@ -547,6 +610,13 @@ static void setup(int count, const int *slot_order, int selected_provider)
     memset(audio_key, 0, sizeof audio_key);
     memset(audio_format, 0, sizeof audio_format);
     memset(audio_length, 0, sizeof audio_length);
+    trace_publish_proof = 0;
+    proof_at_audio = proof_at_114 = proof_at_snapshot = 0;
+    wire_114_seen = 0;
+    publish_fail_after_114 = 0;
+    tracked_abort_calls = tracked_abort_active_calls = 0;
+    tracked_abort_owned_mask = 0;
+    force_schema2_render_failure = 0;
     owned_count = 0;
     behavior = B_NORMAL;
     commit_at_event = 1;
@@ -666,6 +736,37 @@ static const char markup_images_audio[] =
     "<IMG source=5 /><IMG source=6 /><SOUND source=17 type=MP3 />";
 static const char markup_audio17[] = "<SOUND source=17 type=MP3 />";
 
+static const host_span_link_publish_token publish_ok_token = {
+    HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC, HOST_SPAN_LINK_Q26_STATUS_OK, 1, 1, 1
+};
+
+/* Seed one provenance root for the current fixture session.  Capture begin
+ * consumes the KEY grant, so publish is the only remaining caller. */
+static int seed_link_root(void)
+{
+    host_correction_capture proof = {0};
+    if (host_correction_capture_begin(S, &proof) < 0) return -1;
+    int rc = host_span_link_publish_root(S, &proof, &publish_ok_token);
+    host_correction_clear(&proof);
+    return rc;
+}
+
+static void regrant_span(void)
+{
+    atok_adapter_key_transaction_begin(&S->ui);
+    S->ui.electronic_key_observed = 7;
+    atok_adapter_key_transaction_finish(&S->ui, 1);
+}
+
+static int run_cache2_dispatch(uint32_t request_id_value, uint32_t flags)
+{
+    unsigned char payload[8] = {0,0,0,2,0,0,0,0};
+    payload[7] = (unsigned char)flags;
+    wire_message request = {W_QUERY_CURRENT_SPAN_CACHE, request_id_value, 7, 8,
+                            payload};
+    return dispatch(&request);
+}
+
 /* One shared driver.  want_114<0 means "must not be sent"; want_114>=0 is
  * the expected number of entries in the 114. */
 static int dispatch_audio_case(const char *name, const char *body0,
@@ -680,6 +781,10 @@ static int dispatch_audio_case(const char *name, const char *body0,
     S->ui.output = worker_dispatch_output; S->ui.user = S;
     resource_mode = 3; audio_fail_at = fail_audio;
     peer = 1; request_id = 101; gui_role[0] = ROLE_NORMAL; wire_count = 0;
+    trace_publish_proof = !strcmp(name, "dispatch-schema2-publish-success") ||
+                          !strcmp(name, "dispatch-schema2-publish-fail-after-114");
+    publish_fail_after_114 =
+        !strcmp(name, "dispatch-schema2-publish-fail-after-114");
     unsigned char payload[8] = {0,0,0,2,0,0,0,0};
     wire_message request = {W_QUERY_CURRENT_SPAN_CACHE,101,7,8,payload};
     int rc = dispatch(&request);
@@ -779,6 +884,76 @@ static int dispatch_audio_case(const char *name, const char *body0,
             ok = 0;
         }
     }
+    if (!strcmp(name, "dispatch-schema2-publish-success") ||
+        !strcmp(name, "dispatch-schema2-publish-fail-after-114")) {
+        int inject_failure =
+            !strcmp(name, "dispatch-schema2-publish-fail-after-114");
+        int error_count = 0;
+        for (unsigned i = 0; i < wire_count; ++i)
+            if (wire_types[i] == W_ERROR) ++error_count;
+        int timing = !proof_at_audio && !proof_at_114 && wire_114_seen &&
+                     reply_count == 1 && error_count == 0;
+        host_correction_capture link = {0};
+        if (inject_failure) {
+            /* The wire 114 is already accepted; only the link publication
+             * fails.  The caller must not turn that into a later ERROR. */
+            int published = S->span_link_root.valid;
+            int captured = host_span_link_capture_root(S, &link) == 0 &&
+                           link.active;
+            int ok_case = timing && !published && !captured;
+            if (!ok_case)
+                fprintf(stderr, "RED %s: delivered 114 changed by publish "
+                        "failure timing=%d published=%d captured=%d\n",
+                        name, timing, published, captured);
+            ok = ok && ok_case;
+            S->output_sequence_overflow = 0;
+        } else {
+            int published = S->span_link_root.valid;
+            int snapshot_proof = proof_at_snapshot;
+            host_correction_capture other_link = {0};
+            host_session *other = &sessions[1];
+            memset(other, 0, sizeof *other);
+            other->id = 8;
+            int isolated =
+                host_span_link_capture_root(other, &other_link) < 0 &&
+                !other_link.active;
+            memset(other, 0, sizeof *other);
+            int captured = published &&
+                           host_span_link_capture_root(S, &link) == 0 &&
+                           link.active;
+            host_correction_capture second = {0};
+            int one_shot = host_span_link_capture_root(S, &second) < 0 &&
+                           !S->span_link_root.valid;
+            /* An aborted capture is not a proof and cannot publish. */
+            regrant_span();
+            host_correction_capture aborted = {0};
+            int began = host_correction_capture_begin(S, &aborted) == 0;
+            host_correction_abort_real(S, &aborted);
+            int aborted_reject = began && !aborted.active &&
+                host_span_link_publish_root(S, &aborted,
+                                            &publish_ok_token) < 0;
+            int ok_case = timing && published && snapshot_proof && isolated &&
+                          captured && one_shot && aborted_reject;
+            if (!ok_case) {
+                fprintf(stderr, "RED %s: root publication contract failed "
+                        "timing=%d published=%d snapshot=%d isolated=%d "
+                        "captured=%d one_shot=%d abort_reject=%d\n",
+                        name, timing, published, snapshot_proof, isolated,
+                        captured, one_shot, aborted_reject);
+            }
+            ok = ok && ok_case;
+            host_correction_clear(&link);
+            host_correction_clear(&second);
+        }
+    }
+    int abort_contract = tracked_abort_calls == 1 &&
+        tracked_abort_active_calls == 1 &&
+        (tracked_abort_owned_mask & 0x0fu) == 0x0fu;
+    if (!abort_contract)
+        fprintf(stderr, "RED %s: capture abort not observed in plain fixture "
+                "calls=%u active=%u owned=0x%x\n", name, tracked_abort_calls,
+                tracked_abort_active_calls, tracked_abort_owned_mask);
+    ok = ok && abort_contract;
     if (!ok) fprintf(stderr, "RED %s: contract failed\n", name);
     teardown(NULL);
     return ok ? 0 : 1;
@@ -787,6 +962,175 @@ static int dispatch_audio_case(const char *name, const char *body0,
 static int dispatch_schema2_resources(void)
 { return dispatch_audio_case("dispatch-schema2-resources", "B0",
                              markup_images_audio, 0, 1, 2); }
+static int dispatch_schema2_publish_success(void)
+{ return dispatch_audio_case("dispatch-schema2-publish-success", "B0",
+                             markup_images_audio, 0, 1, 2); }
+static int dispatch_schema2_publish_fail_after_114(void)
+{ return dispatch_audio_case("dispatch-schema2-publish-fail-after-114", "B0",
+                             markup_images_audio, 0, 1, 2); }
+
+enum publish_invalidate_kind {
+    PI_GRANT_CONSUMED, PI_CAPTURE_DRIFT, PI_RENDER, PI_AUDIO, PI_SELECT,
+    PI_INPUT, PI_OUTPUT, PI_REPLACE
+};
+
+/* Seed a previous root, then run one q26 query.  The grant-consumed case
+ * deliberately does not re-arm the one-shot KEY grant; capture-drift instead
+ * re-arms it and then makes capture reject real adapter drift.  Every
+ * non-replacement case must leave the old root invalid; replacement must
+ * expose the old root to neither audio nor 114 and publish only the new one. */
+static int publish_invalidate_case(enum publish_invalidate_kind kind,
+                                   const char *label)
+{
+    int ord[4] = {0, 1, 2, 3};
+    const char *body = "B1";
+    if (kind == PI_AUDIO || kind == PI_RENDER) body = markup_images_audio;
+    else if (kind == PI_INPUT || kind == PI_OUTPUT || kind == PI_REPLACE)
+        body = markup_audio17;
+    setup_body[0] = "B0"; setup_body[1] = body;
+    setup(2, ord, 1);
+    setup_body[0] = setup_body[1] = NULL;
+    dictionary_ops = g_ops;
+    S->ui.output = worker_dispatch_output; S->ui.user = S;
+    peer = 1; gui_role[0] = ROLE_NORMAL; wire_count = 0;
+    resource_mode = (kind == PI_INPUT || kind == PI_OUTPUT || kind == PI_REPLACE)
+        ? 2 : ((kind == PI_AUDIO || kind == PI_RENDER) ? 3 : 0);
+    if (kind == PI_AUDIO) audio_fail_at = 1;
+    else if (kind == PI_SELECT) behavior = B_SELECT_BAD;
+    else if (kind == PI_OUTPUT) behavior = B_RESOURCE_OUTPUT;
+    trace_publish_proof = kind == PI_AUDIO || kind == PI_REPLACE;
+    int seeded = seed_link_root();
+    uint64_t old_generation = S->span_link_generation;
+    if (kind == PI_CAPTURE_DRIFT) {
+        regrant_span();
+        S->ui.caret = -1;
+    } else if (kind != PI_GRANT_CONSUMED) {
+        regrant_span();
+    }
+    if (kind == PI_RENDER) force_schema2_render_failure = 1;
+    if (kind == PI_INPUT) behavior = B_RESOURCE_INPUT_MUTATE;
+    if (kind == PI_OUTPUT) {
+        /* Trigger output at the select operation, before any resource work. */
+        behavior = B_OUTPUT_RAW;
+        commit_at_event = 1;
+        S->ui.output = worker_dispatch_output;
+    }
+    int rc = run_cache2_dispatch(210u + (unsigned)kind, 0);
+    force_schema2_render_failure = 0;
+    unsigned replies = 0, errors = 0, wire114 = 0;
+    for (unsigned i = 0; i < wire_count; ++i) {
+        if (wire_types[i] == W_CURRENT_SPAN_CACHE_REPLY) {
+            ++replies; wire114 = 1;
+        }
+        if (wire_types[i] == W_ERROR) ++errors;
+    }
+    int root_valid = S->span_link_root.valid;
+    int ok = rc == 0 && seeded == 0 && old_generation != 0;
+    unsigned expected_aborts =
+        kind == PI_GRANT_CONSUMED || kind == PI_CAPTURE_DRIFT ? 0u : 1u;
+    int abort_contract = tracked_abort_calls == expected_aborts &&
+        tracked_abort_active_calls == expected_aborts &&
+        (expected_aborts == 0 || (tracked_abort_owned_mask & 0x0fu) == 0x0fu);
+    ok = ok && abort_contract;
+    if (!abort_contract)
+        fprintf(stderr, "RED dispatch-schema2-publish[%s]: abort calls=%u "
+                "active=%u owned=0x%x expected=%u\n", label,
+                tracked_abort_calls, tracked_abort_active_calls,
+                tracked_abort_owned_mask, expected_aborts);
+    if (kind == PI_REPLACE) {
+        int exposed = proof_at_audio || proof_at_114;
+        ok = ok && errors == 0 && replies == 1 && wire114 &&
+             root_valid && S->span_link_generation == old_generation + 1 &&
+             text_matches(&S->span_link_root.snapshot.original_body,
+                          markup_audio17) &&
+             !exposed && proof_at_snapshot;
+        if (!ok)
+            fprintf(stderr, "RED dispatch-schema2-publish-invalidate[%s]: "
+                    "replacement rc=%d replies=%u errors=%u root=%d gen=%llu/%llu "
+                    "exposed=%d snapshot=%d\n", label, rc, replies, errors,
+                    root_valid, (unsigned long long)S->span_link_generation,
+                    (unsigned long long)old_generation, exposed,
+                    proof_at_snapshot);
+    } else {
+        ok = ok && errors == 1 && replies == 0 && !wire114 && !root_valid;
+        if (kind == PI_AUDIO)
+            ok = ok && audio_calls == 1 && !proof_at_audio;
+        if (kind == PI_RENDER)
+            ok = ok && audio_calls == 0;
+        if (!ok)
+            fprintf(stderr, "RED dispatch-schema2-publish-invalidate[%s]: "
+                    "old root survived rc=%d replies=%u errors=%u wire114=%d "
+                    "root=%d audio=%u exposed=%d\n", label, rc, replies, errors,
+                    wire114, root_valid, audio_calls, proof_at_audio);
+    }
+    if (kind == PI_OUTPUT) worker_test_set_input_quarantine(7, 0, 0);
+    teardown(NULL);
+    return ok ? 0 : 1;
+}
+
+static int dispatch_schema2_publish_invalidate(const char *which)
+{
+    if (!strcmp(which,"dispatch-schema2-publish-grant-consumed"))
+        return publish_invalidate_case(PI_GRANT_CONSUMED, "grant-consumed");
+    if (!strcmp(which,"dispatch-schema2-publish-capture-drift"))
+        return publish_invalidate_case(PI_CAPTURE_DRIFT, "capture-drift");
+    if (!strcmp(which,"dispatch-schema2-publish-render-failed"))
+        return publish_invalidate_case(PI_RENDER, "render-failed");
+    if (!strcmp(which,"dispatch-schema2-publish-audio-failed"))
+        return publish_invalidate_case(PI_AUDIO, "audio-failed");
+    if (!strcmp(which,"dispatch-schema2-publish-select-failed"))
+        return publish_invalidate_case(PI_SELECT, "select-failed");
+    if (!strcmp(which,"dispatch-schema2-publish-input-drift"))
+        return publish_invalidate_case(PI_INPUT, "input-drift");
+    if (!strcmp(which,"dispatch-schema2-publish-output-seen"))
+        return publish_invalidate_case(PI_OUTPUT, "output-seen");
+    if (!strcmp(which,"dispatch-schema2-publish-replaces-old-root"))
+        return publish_invalidate_case(PI_REPLACE, "successful-B1");
+    return 2;
+}
+
+static int dispatch_schema2_publish_empty_prefix(void)
+{
+    int ord[4] = {0, 1, 2, 3};
+    setup_body[0] = "B0"; setup_body[1] = "B1";
+    setup(2, ord, 1);
+    setup_body[0] = setup_body[1] = NULL;
+    /* Initial empty-prefix provenance: the heading is the reverse span. */
+    S->ui.electronic_heading.length = 1; /* setup text is "ax" -> "a" */
+    free(S->ui.electronic_lookup_prefix.data);
+    S->ui.electronic_lookup_prefix = (atok_text){0};
+    dictionary_ops = g_ops;
+    S->ui.output = worker_dispatch_output; S->ui.user = S;
+    peer = 1; gui_role[0] = ROLE_NORMAL; wire_count = 0;
+    resource_mode = 0;
+    trace_publish_proof = 1;
+    int rc = run_cache2_dispatch(230, 0);
+    unsigned replies = 0, errors = 0, wire114 = 0;
+    for (unsigned i = 0; i < wire_count; ++i) {
+        if (wire_types[i] == W_CURRENT_SPAN_CACHE_REPLY) {
+            ++replies; wire114 = 1;
+        }
+        if (wire_types[i] == W_ERROR) ++errors;
+    }
+    int published = S->span_link_root.valid;
+    host_correction_capture link = {0};
+    int captured = published &&
+                   host_span_link_capture_root(S, &link) == 0 && link.active;
+    int empty = captured && !link.original_prefix.length &&
+                !link.original_prefix.data;
+    int timing = !proof_at_audio && !proof_at_114 && proof_at_snapshot &&
+                 wire114;
+    int ok = rc == 0 && errors == 0 && replies == 1 && timing && published &&
+             captured && empty;
+    if (!ok)
+        fprintf(stderr, "RED dispatch-schema2-publish-empty-prefix: rc=%d "
+                "replies=%u errors=%u wire114=%d timing=%d published=%d "
+                "captured=%d empty=%d\n", rc, replies, errors, wire114, timing,
+                published, captured, empty);
+    host_correction_clear(&link);
+    teardown(NULL);
+    return ok ? 0 : 1;
+}
 static int dispatch_schema2_audio_fail(void)
 { return dispatch_audio_case("dispatch-schema2-audio-fail", "B0",
                              markup_images_audio, 1, 1, -1); }
@@ -1303,6 +1647,7 @@ static int dispatch_schema2_select_failed_key(void)
 static void teardown(host_correction_capture *c)
 {
     if (c) host_correction_clear(c);
+    host_span_link_invalidate(S);
     atok_adapter *a = &S->ui;
     /* The fixture hands malloc'd texts to the adapter, so the adapter frees
      * each one exactly once (including the ones clear_electronic() already
@@ -1491,7 +1836,7 @@ static int h_input_safe_restore_refused(void)
     int ok=captured&&rc!=WORKER_Q26_TX_OK&&r.entry_count==0&&input_intact&&
         event_calls==4&&S->ui.electronic_selected!=2&&!worker_dictionary_query_active();
     worker_dictionary_correction_result_free(&r);
-    host_correction_abort(S,&c);
+    host_correction_abort_real(S,&c);
     dictionary_ops=g_ops;
     S->ui.output=worker_dispatch_output; S->ui.user=S;
     peer=1; request_id=95; gui_role[0]=ROLE_NORMAL; wire_count=0;
@@ -1563,6 +1908,14 @@ int main(int argc, char **argv)
     if (!strcmp(mode,"dispatch-schema2-unknown-no-notice")) return dispatch_schema2_unknown_no_notice();
     if (!strcmp(mode,"dispatch-schema2-select-failed-key")) return dispatch_schema2_select_failed_key();
     if (!strcmp(mode,"dispatch-schema2-resources")) return dispatch_schema2_resources();
+    if (!strcmp(mode,"dispatch-schema2-publish-success")) return dispatch_schema2_publish_success();
+    if (!strcmp(mode,"dispatch-schema2-publish-fail-after-114")) return dispatch_schema2_publish_fail_after_114();
+    if (!strncmp(mode,"dispatch-schema2-publish-",25) &&
+        strcmp(mode,"dispatch-schema2-publish-success") &&
+        strcmp(mode,"dispatch-schema2-publish-fail-after-114") &&
+        strcmp(mode,"dispatch-schema2-publish-empty-prefix"))
+        return dispatch_schema2_publish_invalidate(mode);
+    if (!strcmp(mode,"dispatch-schema2-publish-empty-prefix")) return dispatch_schema2_publish_empty_prefix();
     if (!strcmp(mode,"dispatch-schema2-audio-fail")) return dispatch_schema2_audio_fail();
     if (!strcmp(mode,"dispatch-schema2-audio-partial")) return dispatch_schema2_audio_partial();
     if (!strcmp(mode,"dispatch-schema2-audio-same-key")) return dispatch_schema2_audio_same_key();

@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-17 q26 root publication caller接続（未commit）
+
+- `correction_span_reply` でaccepted schema2 queryの入口から旧rootを失効させ、captureをtransaction/render/audio/114送信まで保持し、送信成功後の単一地点でrootをpublishする接続を実装済み。publish後のlink capture/search/restoreを呼ぶFEまたはworker production経路は未接続。rootはhost_sessionあたり単一snapshot slotで、page table・non-root entry・body hashは未実装。
+- transaction/render/audioなどの各失敗ではcaptureをabortし、既存のUNPROVEN quarantine分類は維持。publish失敗は既送114をERRORへ変えずrootを利用不可のままにする。fixtureではgrant消費後の再query失敗と、grant再arm後に実driftでcaptureを拒否するcaseを区別し、plainでもabort call/active capture/owned fieldを計数検証する。
+- tokenは固定magicとcaller自己申告で、session/request/captureに結び付かず再利用可能。成功を機械的に証明するものではない。production側では生のtransaction rcとrender/audio/send結果を同一callerで確認してからのみ設定する。
+- 独立レビュー `/tmp/opencode/review-q26-root-publish-20261117-01/REVIEW.md` は、当時の差分をDocker32 plain・ASan/UBSan/LSan・FOP・CMakeで確認。関連CTestの22失敗名はHEAD baselineと完全一致（detail helper/一時領域前提の既存環境失敗）。追修正ではgrant消費と実drift capture失敗を別fixtureにし、render/audio/transaction/output失敗のabortをplainでactive/owned state込みで数えるtest-only seamを追加した。
+- 追修正後のDocker32 readonly FOP全体はplain＋ASan/UBSan/LSanでRC=0。追加11 modeのplain/sanitizer実行、mutantによるplain abort検出と「114後publish失敗をERROR化」の感度確認、CMake全target build、schema2 transaction/host/audio CTest 105/105 PASSを確認した。詳細と独立レビューのbaseline差分は `docs/evidence/REPORT.md` 末尾。
+- 実LE・実home/store・実GUI（native Wayland／XWayland含む）未使用。Docker合成fake-LEの成功を実環境の入力・リンク動作成功とは扱わない。未commit・未stage。
+
 ## 2026-11-16 schema2 dispatch safety review（初回停止時点）
 
 - Workerのschema2 type26 dispatch案と115 capabilityを追加し、出力stickyの後も実host verifyで入力状態を検査。入力未証明だけsession隔離、確認済み入力の選択／restore局所失敗は`E_STATE`。schema1は保持。flag bit 0 opt-in時の通知順は115→ERROR→DONEで、114は出さない。

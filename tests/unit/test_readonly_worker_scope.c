@@ -56,6 +56,10 @@ host_correction_result host_correction_verify(const host_session *s,const host_c
 { (void)s;(void)c;(void)output_seen;return HOST_CORRECTION_ERROR; }
 void host_correction_abort(host_session *s,host_correction_capture *c)
 { (void)s;(void)c; }
+void host_span_link_invalidate(host_session *s) { (void)s; }
+int host_span_link_publish_root(host_session *s,const host_correction_capture *c,
+                                const host_span_link_publish_token *token)
+{ (void)s;(void)c;(void)token;return -1; }
 void host_aux_get_done(uint32_t id)
 {
     (void)id;

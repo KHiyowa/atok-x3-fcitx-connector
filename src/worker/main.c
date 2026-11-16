@@ -1028,6 +1028,10 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
     worker_q26_tx_result result={0};
     unsigned char payload[WIRE_MAX-16];
     size_t payload_length=0;
+    /* An accepted schema-2 query supersedes any earlier link root before any
+     * validation or LE work.  Every failure below therefore leaves the link
+     * unavailable instead of retaining a proof for a different query. */
+    host_span_link_invalidate(s);
     int rc=host_correction_capture_begin(s,&capture);
     if(rc<0) {
         /* A well-formed cache query is one-shot even if capture validation or
@@ -1037,8 +1041,10 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
         return E_STATE;
     }
     rc=worker_dictionary_correction_transaction_collect(s,&capture,request_flags,&dictionary_ops,&result);
-    host_correction_abort(s,&capture);
+    /* The capture must stay alive through render, audio and the 114 send: it
+     * is the only proof that the published root matches the delivered 114. */
     if(rc==WORKER_Q26_TX_UNPROVEN) {
+        host_correction_abort(s,&capture);
         worker_test_set_input_quarantine(s->id,1,
             (request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE)!=0);
         if(request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE) {
@@ -1049,6 +1055,7 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
         return E_STATE;
     }
     if(rc!=WORKER_Q26_TX_OK) {
+        host_correction_abort(s,&capture);
         worker_dictionary_correction_result_free(&result);
         switch(rc) {
         case WORKER_Q26_TX_STALE:
@@ -1064,14 +1071,32 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
     }
     if(worker_dictionary_correction_render_schema2(&result,payload,
             sizeof payload,&payload_length)<0) {
+        host_correction_abort(s,&capture);
         worker_dictionary_correction_result_free(&result);
         return E_ENGINE;
     }
     if(worker_dictionary_correction_send_audio(s,&result,&dictionary_ops)<0) {
+        host_correction_abort(s,&capture);
         worker_dictionary_correction_result_free(&result);
         return E_ENGINE;
     }
     send_message(W_CURRENT_SPAN_CACHE_REPLY,s->id,payload,(uint32_t)payload_length);
+    /* The send above returned, so the wire 114 was actually delivered.  This
+     * is the single production publish point: the token only repeats the raw
+     * results established here, and host_span_link_publish_root re-verifies
+     * the still-live capture.  A publish failure must not turn the delivered
+     * 114 into a later ERROR; it only leaves the link unavailable. */
+    {
+        const host_span_link_publish_token token={
+            HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC,
+            HOST_SPAN_LINK_Q26_STATUS_OK,
+            1, /* schema-2 render returned success */
+            1, /* every audio chunk returned success */
+            1  /* the 114 send returned */
+        };
+        (void)host_span_link_publish_root(s,&capture,&token);
+    }
+    host_correction_abort(s,&capture);
     worker_dictionary_correction_result_free(&result);
     return 0;
 }

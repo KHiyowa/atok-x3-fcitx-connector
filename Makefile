@@ -1,5 +1,5 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle
-test: test-kana-baseline test-dicset-profile nativeunit
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile test-span-link-anchor check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle
+test: test-kana-baseline test-dicset-profile test-span-link-anchor nativeunit
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
 	mkdir -p build/unit
@@ -31,6 +31,8 @@ test-dicset-profile:
 	mkdir -p build/unit
 	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isrc/ipc tests/unit/test_dicset_profile.c src/ipc/dicset_profile.c -o build/unit/test_dicset_profile
 	build/unit/test_dicset_profile
+test-span-link-anchor:
+	sh tests/unit/test_span_link_anchor.sh
 probe:
 	sh tools/probe/build_probe.sh
 check-probe:

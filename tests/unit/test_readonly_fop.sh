@@ -13,7 +13,7 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror \
     -o build/unit/test_readonly_guard_failures
 build/unit/test_readonly_guard_failures
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
     tests/unit/test_readonly_worker_scope.c src/worker/worker_dictionary.c src/host/local_fop.c src/host/native_store.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/rawdic_data.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/dicset_profile.c \
     -o build/unit/test_readonly_worker_scope
@@ -124,7 +124,7 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -I
     tests/unit/test_electronic_diagnostics.c src/host/atok_adapter.c -o build/unit/test_electronic_diagnostics
 build/unit/test_electronic_diagnostics
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
     tests/unit/test_electronic_empty_host.c src/host/atok_adapter.c \
     -o build/unit/test_electronic_empty_host
 build/unit/test_electronic_empty_host
@@ -156,11 +156,11 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -I "$IIIMF_SOURCE_DIR/include" -I
     tests/unit/test_homonym_layout.c src/host/atok_adapter.c -o build/unit/test_homonym_layout
 build/unit/test_homonym_layout
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
     tests/unit/test_homonym_host.c src/host/atok_adapter.c -o build/unit/test_homonym_host
 build/unit/test_homonym_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
     tests/unit/test_rawdic_host.c src/host/atok_adapter.c \
     -o build/unit/test_rawdic_host
 build/unit/test_rawdic_host
@@ -180,20 +180,27 @@ build/unit/test_type26_resource_host_asan
 build/unit/test_type26_resource_host_asan nested-resource-prebegin-failure
 build/unit/test_type26_resource_host_asan fixture-lifetime
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
     tests/unit/test_correction_capture_contract.c src/host/le_host.c \
     src/host/atok_adapter.c -ldl -o build/unit/test_correction_capture_contract
 build/unit/test_correction_capture_contract
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
+    tests/unit/test_span_link_host_contract_red.c src/host/le_host.c \
+    src/host/atok_adapter.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_host_contract
+build/unit/test_span_link_host_contract
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections \
-    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
     tests/unit/test_correction_select_restore_host.c src/host/atok_adapter.c \
-    -o build/unit/test_correction_select_restore_host
+    src/worker/span_link_anchor.c -o build/unit/test_correction_select_restore_host
 build/unit/test_correction_select_restore_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
-    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker \
     tests/unit/test_correction_select_restore_host.c src/host/atok_adapter.c \
-    -o build/unit/test_correction_select_restore_host_asan
+    src/worker/span_link_anchor.c -o build/unit/test_correction_select_restore_host_asan
 build/unit/test_correction_select_restore_host_asan
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
@@ -211,20 +218,54 @@ for mode in order empty-prefix empty-prefix-becomes-nonempty empty-prefix-input-
     build/unit/test_type26_schema2_tx "$mode"
 done
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
-    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
     tests/unit/test_host_republish_probe.c src/host/atok_adapter.c \
     src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c src/ipc/kana_save_policy.c \
-    src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    src/ipc/native_save_policy.c src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
     -o build/unit/test_host_republish_probe
 build/unit/test_host_republish_probe
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -fsanitize=address,undefined -g -fno-pie -no-pie \
-    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
     tests/unit/test_host_republish_probe.c src/host/atok_adapter.c \
     src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c src/ipc/kana_save_policy.c \
-    src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    src/ipc/native_save_policy.c src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
     -o build/unit/test_host_republish_probe_asan
 ASAN_OPTIONS=detect_leaks=0 build/unit/test_host_republish_probe_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_host.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl -o build/unit/test_span_link_host
+build/unit/test_span_link_host
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_provenance_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_provenance
+build/unit/test_span_link_provenance
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-pie -no-pie \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_provenance_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_provenance_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_provenance_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_host.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl -o build/unit/test_span_link_host_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_host_asan
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
@@ -271,7 +312,18 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -o build/unit/test_type26_schema2_audio
 for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
-    dispatch-schema2-resources dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
+    dispatch-schema2-resources dispatch-schema2-publish-success \
+    dispatch-schema2-publish-fail-after-114 \
+    dispatch-schema2-publish-grant-consumed \
+    dispatch-schema2-publish-capture-drift \
+    dispatch-schema2-publish-render-failed \
+    dispatch-schema2-publish-audio-failed \
+    dispatch-schema2-publish-select-failed \
+    dispatch-schema2-publish-input-drift \
+    dispatch-schema2-publish-output-seen \
+    dispatch-schema2-publish-replaces-old-root \
+    dispatch-schema2-publish-empty-prefix \
+    dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
     dispatch-schema2-audio-same-key dispatch-schema2-images-eight \
     dispatch-schema2-images-limit-split dispatch-schema2-image-sound-real-image \
     dispatch-schema2-image-sound-real-image-limit-split dispatch-schema2-entry-budgets \
@@ -295,7 +347,18 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -o build/unit/test_type26_schema2_audio_asan
 for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
-    dispatch-schema2-resources dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
+    dispatch-schema2-resources dispatch-schema2-publish-success \
+    dispatch-schema2-publish-fail-after-114 \
+    dispatch-schema2-publish-grant-consumed \
+    dispatch-schema2-publish-capture-drift \
+    dispatch-schema2-publish-render-failed \
+    dispatch-schema2-publish-audio-failed \
+    dispatch-schema2-publish-select-failed \
+    dispatch-schema2-publish-input-drift \
+    dispatch-schema2-publish-output-seen \
+    dispatch-schema2-publish-replaces-old-root \
+    dispatch-schema2-publish-empty-prefix \
+    dispatch-schema2-audio-fail dispatch-schema2-audio-partial \
     dispatch-schema2-audio-same-key dispatch-schema2-images-eight \
     dispatch-schema2-images-limit-split dispatch-schema2-image-sound-real-image \
     dispatch-schema2-image-sound-real-image-limit-split dispatch-schema2-entry-budgets \

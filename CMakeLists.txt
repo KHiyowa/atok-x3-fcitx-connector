@@ -284,6 +284,20 @@ if(BUILD_TESTING)
     target_include_directories(test_rawdic_data PRIVATE src/ipc)
     target_compile_options(test_rawdic_data PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME rawdic_data COMMAND test_rawdic_data)
+    add_executable(test_span_link_anchor tests/unit/test_span_link_anchor_red.c
+        src/worker/span_link_anchor.c)
+    target_include_directories(test_span_link_anchor PRIVATE src/worker)
+    target_compile_options(test_span_link_anchor PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME span_link_anchor COMMAND test_span_link_anchor)
+    add_executable(test_span_link_anchor_differential
+        tests/unit/test_span_link_anchor_differential.cpp
+        src/worker/span_link_anchor.c src/detail/detail_model.cpp)
+    target_include_directories(test_span_link_anchor_differential PRIVATE
+        src/worker src/detail)
+    target_compile_options(test_span_link_anchor_differential PRIVATE
+        -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME span_link_anchor_differential
+        COMMAND test_span_link_anchor_differential)
     add_executable(test_detail_navigation_parser tests/fcitx5/test_detail_navigation_parser.cpp)
     target_link_libraries(test_detail_navigation_parser PRIVATE Fcitx5::Core)
     target_compile_options(test_detail_navigation_parser PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -535,12 +549,48 @@ if(BUILD_TESTING)
             tests/unit/test_correction_capture_contract.c
             src/host/le_host.c src/host/atok_adapter.c)
         target_include_directories(test_correction_capture_contract PRIVATE
-            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host)
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker)
         target_compile_options(test_correction_capture_contract PRIVATE
             -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
         target_link_options(test_correction_capture_contract PRIVATE
             -Wl,--gc-sections ${ATOK_PREDICTION_M32})
         add_test(NAME correction_capture_contract COMMAND test_correction_capture_contract)
+        add_executable(test_span_link_host_contract
+            tests/unit/test_span_link_host_contract_red.c
+            src/host/le_host.c src/host/atok_adapter.c src/worker/span_link_anchor.c)
+        target_include_directories(test_span_link_host_contract PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker)
+        target_compile_options(test_span_link_host_contract PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_span_link_host_contract PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_span_link_host_contract PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME span_link_host_contract COMMAND test_span_link_host_contract)
+        add_executable(test_span_link_provenance
+            tests/unit/test_span_link_provenance_red.c src/host/atok_adapter.c
+            src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c
+            src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
+            src/ipc/kana_baseline.c src/worker/span_link_anchor.c)
+        target_include_directories(test_span_link_provenance PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/ipc src/worker)
+        target_compile_options(test_span_link_provenance PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG ${ATOK_PREDICTION_M32})
+        target_link_options(test_span_link_provenance PRIVATE ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_span_link_provenance PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME span_link_provenance COMMAND test_span_link_provenance)
+        add_executable(test_span_link_host
+            tests/unit/test_span_link_host.c src/host/atok_adapter.c
+            src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c
+            src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
+            src/ipc/kana_baseline.c src/worker/span_link_anchor.c)
+        target_include_directories(test_span_link_host PRIVATE
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/ipc src/worker)
+        target_compile_options(test_span_link_host PRIVATE
+            -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
+        target_link_options(test_span_link_host PRIVATE
+            -Wl,--gc-sections ${ATOK_PREDICTION_M32})
+        target_link_libraries(test_span_link_host PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME span_link_host COMMAND test_span_link_host)
         add_executable(test_type26_schema2_tx
             tests/unit/test_type26_schema2_tx.c
             src/worker/worker_dictionary.c src/host/atok_adapter.c)
@@ -602,7 +652,18 @@ if(BUILD_TESTING)
         foreach(type26_audio_mode
                 selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift
                 dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key
-                dispatch-schema2-resources dispatch-schema2-audio-fail
+                dispatch-schema2-resources dispatch-schema2-publish-success
+                dispatch-schema2-publish-fail-after-114
+                dispatch-schema2-publish-grant-consumed
+                dispatch-schema2-publish-capture-drift
+                dispatch-schema2-publish-render-failed
+                dispatch-schema2-publish-audio-failed
+                dispatch-schema2-publish-select-failed
+                dispatch-schema2-publish-input-drift
+                dispatch-schema2-publish-output-seen
+                dispatch-schema2-publish-replaces-old-root
+                dispatch-schema2-publish-empty-prefix
+                dispatch-schema2-audio-fail
                 dispatch-schema2-audio-partial dispatch-schema2-audio-same-key
                 dispatch-schema2-images-eight dispatch-schema2-images-limit-split
                 dispatch-schema2-image-sound-real-image
@@ -627,9 +688,9 @@ if(BUILD_TESTING)
             tests/unit/test_host_republish_probe.c src/host/atok_adapter.c
             src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c)
+            src/ipc/kana_baseline.c src/worker/span_link_anchor.c)
         target_include_directories(test_host_republish_probe PRIVATE
-            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/ipc)
+            "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/ipc src/worker)
         target_compile_options(test_host_republish_probe PRIVATE
             -Wall -Wextra -Werror -UNDEBUG -ffunction-sections -fdata-sections ${ATOK_PREDICTION_M32})
         target_link_options(test_host_republish_probe PRIVATE

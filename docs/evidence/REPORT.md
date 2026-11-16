@@ -1,5 +1,15 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-17 host span-link 試作 round 1–4 追補
+
+- host限定の `host_span_link_search()`／`host_span_link_restore_root()` とfake LE fixtureを整備。searchはcapture済みprovider pathとhref anchorを要求し、前後のheading/body/revision/provider/input/action状態を検査する。restoreはcaptured pathへ戻し、失敗後の再試行を抑止する。APIはproduction workerから未接続であり、worker dispatch/call siteは追加していない。
+- round 2独立再監査でCMakeの `test_host_republish_probe` に不足していた `src/worker` include／`span_link_anchor.c` 依存と、capture寿命内sequenceの記憶不足を発見。CMake依存を補い、high-water markによる単調増加・重複拒否、wire signed-int境界、失敗後のsequence消費を実装・fixture化した。呼出前入力drift、searchの事前／事後条件、restore sticky output／select actionも回帰fixtureとmutation probeで確認した。
+- round 3でsearch seqの上限を `INT_MAX-2` 以下へ制限し、successful search後もrestore可能なsequenceを残す。restoreは `INT_MAX-1` を許可し、prepareのsequence `INT_MAX` まで検証する。sessionのoutput-sequence overflowはcaptureをclearして `OUTPUT_SEEN` を返す。呼出側sticky `output_seen` はcaptureを残す仕様を維持し、callerのabort責務をheaderに記載した。
+- round 4では `restore(INT_MAX)` の拒否fixtureが欠けていたため、同一captureで `restore(INT_MAX)` がERROR／イベント0／capture active、その後 `restore(INT_MAX-1)` とprepare `INT_MAX` が成功する検査を追加。Docker32 ASan/UBSanでfixtureを実行し、`restore_reserve_0`（INT_MAXを許可）と `restore_reserve_2`（INT_MAX-1を拒否）の両mutationを検出した。
+- 検証範囲: Docker32 plain／ASan・UBSan・LSan fixture、readonly FOP runner、CMakeフルビルド、関連CTestを実施。round 2の全CTestは335件中259 PASS・76 FAIL。失敗はFcitx/detail helper応答期限切れ・worker disconnect・hang等を含むが、全件の環境起因性を個別に確定できていないため「未分類の失敗」として扱い、全CTest成功とはしない。後続round 3／4のフルCTestは未実行で、独立reportにある一部の環境失敗も本変更のPASS/FAILに数えない。
+- **未対応・未検証**: B1 provenance-B（q26 provider回転後にprefixが消えた形）のcapture条件は緩和していない。production caller／quarantineのend-to-endは未実装。実LE、fresh storeでの本API実行、実GUI／Fcitx5／Waylandは未検証。Docker fake LE成功を実LE・実GUI成功とは扱わない。
+- 独立監査報告とログ: `/tmp/opencode/audit-span-link-20261117-01/`〜`-04/`。この追補は既存証跡を保持するための追記であり、commitしていない。
+
 ## 2026-11-17 schema 2 資源・音声の独立最終レビュー追記
 
 - 独立レビュー `/tmp/opencode/atok-q26-rereview-20261117-02/REPORT.md` は、レビュー対象の開始・終了時点のsnapshot一致を確認。実画像とSOUNDが同一keyの場合、通常取得とLIMIT再分割で画像を保持し、114 payloadがバイト単位で一致すること、およびrenderer単体がtransaction音声合計8 MiB超を拒否することを再確認した。
@@ -8205,3 +8215,51 @@ capture時のpath dedupとtransaction側の曖昧provider解決拒否は別段�
 - schema2の複数entryはselected indexを初期タブに使い、span-only IDのリンク操作は検索せず取消す。schema1のpreferred dictionaryと通常リンクは維持する。schema2要求はテスト専用opt-inに限定し、本番dispatchは未接続。
 - 独立レビュー `/tmp/opencode/schema2-fe-review-20261116/REVIEW.md`: Docker Fcitx5全CTestはDebug・ASan/UBSanとも248/248、worker 32-bit readonly FOP全体も成功。合成Engineとhelperで2辞典、選択index 1、リンク取消、worker検索なし、helper維持を確認した。
 - 実Qt viewerでのspan-only複数タブ操作、実LE schema2 end-to-end、実GUI・実homeは未検証。
+
+## 2026-11-17 span link anchorのviewerパリティ再監査
+
+- `span_link_anchor_contains` は表示本文中の辞書リンクだけを検索許可するhelperとして実装した。viewerの実 `src/detail/detail_model.cpp::renderMarkup` と突き合わせた独立レビューで、初回は引用符を考慮しないタグ終端・commentの独自スキップ・複数空白の扱いにより5件のfalse positiveが見つかった。タグ終端をviewer同様quote-awareにし、commentを特別扱いせず、tag name直後の空白規則を合わせて5件を修正した。その後の再監査で `<a/href=...>`、`<A/href=...>`、単引用の3件が追加で見つかったため、tag nameの終端を`/`ではなくviewer同様whitespaceだけに修正し、regressionとdifferentialへ登録した。各段階の独立報告は `/tmp/opencode/review-span-link-anchor-20261117-01/REPORT.md`、`/tmp/opencode/review-span-link-anchor-recheck-20261117-01/REPORT.md`、`/tmp/opencode/review-span-link-anchor-recheck2-20261117-01/REPORT.md` に保存されている。既存の報告・証跡は変更していない。
+- 最終独立再監査は実viewer parserと46ケースを比較し、45一致・false positive 0・over-reject 1（後述の257文字語）を報告した。さらに229,637件の組合せmatrix、59,016件の単一文字mutate、50,000 body×8語のrandom differential fuzzでいずれもfalse positive 0を確認した。slash偽タグを含むfuzzの前回結果も50,000×8比較でfalse positive 0。worker helperの32-bit Docker normal/ASan・UBSan test、境界probe、CMake span-link CTestも通過した。これらは合成markupと実viewer parserの比較であり、製品データを使った確認ではない。
+- lone high/low surrogateを有効anchorの後ろに置くnegativeを追加し、UTF-16 validatorを無効化するmutantがrepo redで検出されることを確認した。`MAX_BODY`を超えた長さのfixtureは早期gateの回帰検出に有効だが、参照領域を意図的に小さくしているため、gate削除mutantはplain実行では必ずしも失敗せず、ASan/UBSan実行でout-of-boundsとして検出される。したがってこの境界回帰の検出保証はsanitizer runnerに依存する。
+- helperの`MAX_WORD=256`制限は維持しているため、257文字の語は拒否する一方、viewerはその語をリンク表示する。これは独立corpusで確認された唯一のover-rejectであり、helper側の明示的な安全上限である。body全体の不正UTF-16拒否もfail-closedであり、viewerの置換表示とは入力次第で差があり得る。
+- **未接続・未検証範囲**: helperはproduction worker経路から未接続で、実際のLE本文・実ATOK・実home/store・実GUIでは試験していない。実LE、Fcitx5 GUI、native Wayland/XWayland、KWin上での入力・表示も未検証。今回の結果をproductionのリンク認可成功や実環境動作の証明として扱わない。変更は未commit。
+
+## 2026-11-17 q26 link root provenance API / audit follow-up
+
+- 独立監査 `/tmp/opencode/review-q26-link-root-provenance-20261117-01/REVIEW.md` のA–H／GCを受け、publishにq26 status OK・render・audio・reply成功を全て明示するcaller tokenを必須化。publish失敗は旧rootをinvalidateし、q26 failure/unproven/quarantineでは公開 `host_span_link_invalidate` を呼ぶ契約にした。publish/capture双方でoutput-sequence overflowを拒否し、root capture時はprovider pathの重複を一意解決拒否する。
+- rootは `host_session` あたり単一スロットのまま。READY/IN_USE等のpage table、non-root entry、body hashは未実装と明記。成功copy先はゼロ初期化またはclear済みの所有captureとし、copy開始時に既存所有分をclearする。root capture後に既存search/restoreを実fake-LE fixtureで実行し、EXACT search→NORMALIZED restoreとone-shotを確認した。
+- 実host fixtureで、q26 source解放後のdeep copy、other session拒否、空／非空prefix、B1非空→空拒否、preedit/feedback/caret/key/revision/display/path/provider/heading/body/prefix drift、duplicate provider、overflow、publish drift／失敗後invalidate、KEY/focus/lookup/invalidate、destroy・同ID再作成を確認。q26の既存capture/verify/republish条件、worker/main.c、FE接続は変更していない。
+- Docker32 `atok-x3-test:bookworm` のreadonly FOP全体をplainおよびASan/UBSan/LSan（`detect_leaks=1`）で実行し、exit 0。追加provenance fixtureも両構成で成功。条件はnetwork無効、read-only root、capability全削除、no-new-privileges、core無効、UID/GID 1000、synthetic passwd/group、IIIMF read-only、exec可能な一時scratch。CMake `atok-x3-fcitx5:resolute` 全target buildは100%成功、`span_link_provenance` CTest 1/1。
+- mutation 10種（publish success token、one-shot、explicit invalidate、invalidate free、KEY/focus/destroy hook、unique path、overflow、failed publish時旧root保持）を実行し全て検出。ASan/LSanを含む。gcなしlinkでも `span_link_anchor.c` 明示依存を含めbuild/CTest成功。
+- 実LE、製品資産、実home/store、GUI未使用。production caller未接続、commit/stageなし。
+
+## 2026-11-17 q26 schema2 dispatch root publication
+
+- `correction_span_reply` は受理済みschema2 queryの入口で既存root proofをinvalidateし、captureをtransaction後に破棄せずrender・audio・114送信まで保持する。capture/transaction/render/audioの失敗ではcaptureをabortし、入力未証明時の既存quarantine分類と通知を変えていない。
+- render成功・全audio成功・114送信関数の正常復帰を直接確認した後、単一箇所でcapture rootをpublishする。publish失敗後にERRORへ変更せず、すでに送った114を維持する。publish tokenはcallerの生戻り値に基づく自己申告であり、session/request/captureへ結び付く証明ではない。
+- fake-LE dispatch fixtureはaudio時点と114送信時点ではroot未公開、次のSNAPSHOT時点では公開済みを確認する。加えて114後publish拒否でも114成功・ERRORなし・rootなし、既存rootの置換、capture/audio/select/output失敗時の旧root失効、空prefixの成功、session分離、one-shot、abort capture拒否を追加した。CMakeとreadonly FOPのplain／ASan/UBSan/LSan実行一覧へ登録。
+- Docker `atok-x3-fcitx5-m32:resolute`、network none、UID/GID 1000、合成passwd/group、IIIMF read-onlyでreadonly FOP全体がexit 0。追加9 modeは32-bit plainとASan/UBSan/LSan（`detect_leaks=1`）で全成功。CMake全target buildは `atok-x3-fcitx5:resolute` 内で100%成功し、最終schema2 transaction/host/audio CTestは103/103 PASS。ログは `/tmp/opencode/q26-publish-20261117-01/{fop-final.log,cmake-build.log,ctest-final.log}`。
+- 実LE、製品資産、実home/store、実GUIは未使用。commitなし。
+
+## 2026-11-17 q26 link root provenance 2nd review follow-up
+
+- 独立レビュー `/tmp/opencode/review-q26-link-root-provenance-20261117-02/REVIEW.md` の未固定gateをfixture化: token magic拒否、publish時output overflow拒否、copy `dst==src`拒否、capture root snapshotのallowed-count健全性拒否、link captureをq26 rootとして再publishする拒否。非空prefix `a` のroot capture→EXACT search→EXACT restoreもfake-LE統合fixtureに追加。
+- 明示success tokenは固定magicとcaller自己申告のstatus/booleanであり、session/request/captureに結び付かず再利用可能。rc/render/audio/sendの実成功を証明する機能ではない。header・HANDOFF・本記録に限界を明記。将来のproduction callerは `correction_span_reply` の単一箇所に閉じ、生q26 rcとrender/audio/send戻り値を直接検証し、114送信後にpublishする。114送信後のpublish失敗では後続ERRORを送らず、既送114を維持しlinkだけ無効とする。各失敗・quarantine・publish未実施経路では明示invalidateが必要。worker/main.c・FEへの接続はしない。
+- `reply_succeeded`は成功したsend関数から戻った後にだけtokenへ設定する契約で、現在のsend失敗はworker終了となるため、production callerでの値は実質常に1。token自体は安全性証明ではなく、呼出順序・生戻り値の検証を置き換えない。
+- Docker32 `atok-x3-test:bookworm` のreadonly FOP全体を再実行し、plainおよびASan/UBSan/LSan（`detect_leaks=1`）ともexit 0。追加fixture単体も両構成で成功。5 gate mutant（magic、publish overflow、self-copy、snapshot generation健全性、link capture再publish）と、非空prefixの不一致受理 mutantを実行し、6/6を検出。CMake targetはgcなしlinkでbuildし、関連CTestは2/2 PASS。
+
+## 2026-11-17 root publication dispatch 独立レビュー追修正
+
+- 独立レビュー `/tmp/opencode/review-q26-root-publish-20261117-01/REVIEW.md` は当時の差分8ファイルをrepo外copyで確認した。レビュー実行時の関連CTestは133件中22件失敗だったが、未commit差分なしのHEAD baselineでも失敗22件の名前集合が完全一致し、今回差分による増加は0件。全22件はdetail helper/隔離一時領域に関する `FAIL mkdtemp` であり、全体CTest成功とは扱わない。レビュー時のFOPは32bit plain＋ASan/UBSan/LSanでRC=0、CMake全target buildもRC=0。独立証跡は保持し、上書きしていない。
+- capture失敗fixtureの名称をgrant消費後の再queryに合わせ、実際にKEY grantを再armした後、負caret driftでcapture拒否を確認する別modeを追加。さらにrender、audio、transaction select、入力drift、outputを含む失敗経路で、test-only abort wrapperが呼出数・capture active状態・owned path/body/prefix/feedbackを計数し、plainでも明示的abort欠落を検出する。productionのLE認可や安全条件には変更なし。
+- 感度確認: audio failure経路のabort呼出を削除するmutantはplain fixtureでabort count不一致として検出。114送信後のpublish失敗を `E_ENGINE` に変えるmutantも `dispatch-schema2-publish-fail-after-114` のplain fixtureで検出し、114後のERROR不発契約がテストされていることを確認した。最新ログは `/tmp/opencode/q26-publish-review-fix-20261117-01/{fop-final.log,modes2.log,cmake-test-final.log,mutant-abort-final.log,mutant-publish-final.log}`。
+- tokenは依然固定magicとstatus/booleanの自己申告でありsession/request/captureにbindされない。publish先host APIのlive verifyとcallerの順序・生戻り値確認が実際のgateで、token自体を証明・認証機構とは扱わない。
+- 実LE、製品資産、実home/store、実GUI/native Wayland/XWaylandは未検証。fake-LE、Docker FOP、CMake/CTest結果を実入力・実リンク動作の証明とは扱わない。変更は未commit。
+
+### 2026-11-17 q26 root publication review fixes: final verification
+
+- capture失敗modeを `grant-consumed` と命名し、既存KEY grantをcaptureが消費した後の再queryで拒否される実態をfixtureコメントにも明記した。別 `capture-drift` modeはKEY grantを再armしたうえでcaret driftを起こし、captureが拒否され旧rootも失効することを確認する。
+- `test_type26_schema2_audio_red.c` 内だけのtest seamでworker callerの `host_correction_abort` 呼出数、abort時のcapture active、owned path/body/prefix/feedbackを計数。render/audio失敗、transaction select/input/output失敗をplainでも識別し、capture begin拒否ではcaller abortが不要なことを別assertで検査する。production実装の認可・capture条件・LE安全検査は変更していない。
+- 追加11 modeをDocker32 plainおよびASan/UBSan/LSan（`detect_leaks=1`）で成功。audio failure時のabortを除去したplain mutantはabort計数不一致で検出。114後のpublish失敗を `E_ENGINE` 化するplain mutantは、114送信済み・後続ERRORなしのassertionで検出した。最終readonly FOP全体もexit 0。
+- 最新CMake全target build成功、関連CTest 105/105 PASS。条件はnetwork無効、read-only root、capability全削除、no-new-privileges、core無効、UID/GID 1000、合成passwd/group、IIIMF read-only、build/logはrepo外scratch。ログ `/tmp/opencode/q26-publish-review-fix-20261117-01/{fop-final.log,modes2.log,cmake-test-final.log,mutant-abort-final.log,mutant-publish-final.log}`。
+- 独立レビュー時点の22 CTest失敗は未commit差分なしHEAD baselineでも完全同一。これは既存 `FAIL mkdtemp` 環境失敗であり、後続の新CTest 105件対象試験とは範囲が異なる。tokenは固定magicと自己申告でsession/request/captureに結び付かず、証明・認証機構ではない。実LE、製品資産、実home/store、実GUI/native Wayland/XWaylandは未検証。commitなし。
