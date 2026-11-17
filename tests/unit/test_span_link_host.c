@@ -17,6 +17,8 @@ static host_session *S;
 static if_methods_t fake_methods;
 static unsigned events, deletes, output_calls, search_calls, select_calls, prepare_calls;
 static unsigned bad_frame, event_mode;
+static int nonroot_select_fixture;
+static int nonroot_display_drift;
 static unsigned prep_mode;
 static uint32_t expected_seq;
 static int disable_raw_on_select,select_output,bad_select_action;
@@ -73,12 +75,13 @@ static void fake_event(iml_session le,IMInputEvent *e)
     const int *v=a->integer_values;
     if(a->count_integer_values==5&&(uint32_t)v[2]==0x8c000003u) {
         ++search_calls;
-        if(v[0]!=5||v[1]!=1||(uint32_t)v[3]!=expected_seq||v[4]!=2||
+        if(v[0]!=5||v[1]!=1||(uint32_t)v[3]!=expected_seq+(nonroot_select_fixture?1u:0u)||v[4]!=2||
            a->count_string_values!=1||!a->string_values||
            a->string_values[0].encoding!=UTF16_CODESET||
            a->string_values[0].char_length!=4||
            memcmp(a->string_values[0].text.utf_chars,
                   (UTFCHAR[]){'w','o','r','d'},4*sizeof(UTFCHAR)))++bad_frame;
+        if(nonroot_display_drift==2) S->ui.page_start++;
         if(event_mode==1||event_mode==9)S->ui.preedit.data[0]='z';
         if(event_mode==2)host_output_observed(S,ATOK_COMMIT,NULL);
         if(event_mode==3)bad_action();
@@ -110,15 +113,17 @@ static void fake_event(iml_session le,IMInputEvent *e)
     }
     if(a->count_integer_values==5&&(uint32_t)v[2]==0x8c000002u) {
         ++select_calls;
-        if(v[0]!=5||v[1]!=1||(uint32_t)v[3]!=expected_seq||v[4]!=root_slot||
+        int expected_slot=nonroot_select_fixture?1:root_slot;
+        if(v[0]!=5||v[1]!=1||(uint32_t)v[3]!=expected_seq||v[4]!=expected_slot||
            a->count_string_values!=1||
            !a->string_values||a->string_values[0].encoding!=UTF16_CODESET||
            a->string_values[0].char_length!=3||v[4]<0||v[4]>=S->ui.electronic_count||
            memcmp(a->string_values[0].text.utf_chars,
-                  paths[root_slot].data,3*sizeof(UTFCHAR)))++bad_frame;
+                   paths[expected_slot].data,3*sizeof(UTFCHAR)))++bad_frame;
         if(v[4]<0||v[4]>=S->ui.electronic_count){++bad_frame;return;}
         S->ui.electronic_selected=v[4];
         S->ui.electronic_body=bodies[v[4]];
+        if(nonroot_display_drift==1) S->ui.page_start++;
         if(disable_raw_on_select)S->ui.electronic_raw_enabled[v[4]]=0;
         if(select_output)host_output_observed(S,ATOK_COMMIT,NULL);
         if(bad_select_action)bad_action();else action();
@@ -197,6 +202,8 @@ static void setup(void)
     events=deletes=output_calls=search_calls=select_calls=prepare_calls=bad_frame=0;
     event_mode=prep_mode=0;expected_seq=0;disable_raw_on_select=0;
     select_output=bad_select_action=0;root_slot=0;
+    nonroot_select_fixture=0;
+    nonroot_display_drift=0;
 }
 static void done(host_correction_capture *c)
 {
@@ -274,7 +281,7 @@ static int search_rejects(void)
     int heading_recovery=wrong_heading&&heading_recovered==HOST_SPAN_LINK_EXACT;
     done(&c);
     setup();if(!capture(&c))return 1;
-    w=word();UTFCHAR slash_word[]={'w','/','d'};w.text.utf_chars=slash_word;w.char_length=3;
+    p=path0();w=word();UTFCHAR slash_word[]={'w','/','d'};w.text.utf_chars=slash_word;w.char_length=3;
     int slash=host_span_link_search(S,&c,52,&w,&p,0)==HOST_SPAN_LINK_ERROR&&events==0;
     w=word();UTFCHAR backslash_word[]={'w','\\','d'};w.text.utf_chars=backslash_word;w.char_length=3;
     int backslash=host_span_link_search(S,&c,52,&w,&p,0)==HOST_SPAN_LINK_ERROR&&events==0;
@@ -526,7 +533,7 @@ static int input_drift_contract(void)
 static int search_preconditions_contract(void)
 {
     int fail=0;
-    for(int field=0;field<3;field++) {
+    for(int field=0;field<4;field++) {
         host_correction_capture c={0};setup();if(!capture(&c))return 1;
         IMText w=word(),p=path0();
         if(field==0)S->ui.electronic_heading=text("changed");
@@ -535,8 +542,9 @@ static int search_preconditions_contract(void)
             p.encoding=UTF16_CODESET;p.char_length=3;
             p.text.utf_chars=alternate_expected_path;
         }
+        if(field==3) p.text.utf_chars=paths[1].data;
         int rejected=host_span_link_search(S,&c,100u+(unsigned)field,&w,&p,0)==
-            HOST_SPAN_LINK_ERROR&&events==0;
+            HOST_SPAN_LINK_ERROR&&events==0&&select_calls==0&&c.active;
         if(!rejected)fprintf(stderr,"search precondition field=%d rc/events mismatch\n",field);
         fail|=!rejected;done(&c);
     }

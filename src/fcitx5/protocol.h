@@ -13,10 +13,11 @@ enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGe
                        CreateNativeDicut=16,
                         GetDetail=17, EnsureDetail=18, QueryDictionaries=19, QueryDictionaryAvailability=20,
                          SearchDictionary=21, QueryCurrentSpan=22, QueryPrediction=23, SelectPrediction=24,
-                          QueryExplain=25, QueryCurrentSpanCache=26,
+                           QueryExplain=25, QueryCurrentSpanCache=26, QuerySpanLink=27,
                         Snapshot=101, Commit, Forward, Error, Done, AuxReply=106, DetailReply=107, DictionariesReply=108,
                            DictionarySearchReply=109, CurrentSpanReply=110, AudioChunk=111, PredictionReply=112,
-                            ExplainReply=113, CurrentSpanCacheReply=114,
+                             ExplainReply=113, CurrentSpanCacheReply=114,
+                             SpanLinkReply=116,
                             InputQuarantined=115 };
 using Bytes = std::vector<uint8_t>;
 constexpr uint32_t MaxFrame = 1048576;
@@ -55,6 +56,12 @@ struct DictionariesData {
 // Explicit internal-link traversal. The headword is the request word echoed
 // verbatim; a miss carries empty id/name/body, never a manufactured entry.
 struct DictionarySearchData { uint32_t ordinal=0; Text headword; DictionaryEntry entry; };
+struct SpanLinkData {
+    uint32_t originRequest=0;
+    uint32_t sourceIndex=0;
+    Text word;
+    DictionaryEntry entry;
+};
 struct AudioChunkData { std::string dictionaryId; uint32_t key=0,format=0,total=0,offset=0; Bytes data; };
 struct PredictionData { uint32_t revisionHi=0, revisionLo=0, count=0, cursor=0, kind=0; bool visible=false; std::vector<Text> candidates; };
 // One proofreading-explanation line. `type` is the observed ATOK kind
@@ -99,6 +106,7 @@ struct Reply {
     DetailData detail;
     DictionariesData dictionaries;
     DictionarySearchData dictionarySearch;
+    SpanLinkData spanLink;
     AudioChunkData audioChunk;
     PredictionData prediction;
     ExplainData explain;
@@ -111,6 +119,7 @@ void put(Bytes &out, uint32_t value);
 Bytes integers(std::initializer_list<uint32_t> values);
 Bytes encode(const Request &request, uint32_t id);
 Reply decode(const Bytes &frame);
+bool spanLinkReplyMatches(const Reply &reply, const Request &request, uint32_t requestId);
 // Used only for the optional detail-settings readback. It validates the IPC
 // frame envelope but leaves the AUX payload opaque for the engine's strict,
 // feature-local validator, so a malformed setting cannot tear down input.

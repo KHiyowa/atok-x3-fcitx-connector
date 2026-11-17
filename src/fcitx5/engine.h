@@ -138,8 +138,11 @@ private:
     // the only trigger; an obsolete/stale action is ignored without disabling
     // the optional detail feature.
     void navigationAction(const DetailNavigationAction &);
+    void navigationApplied(const DetailNavigationApplied &);
     void clearDictionarySearch();
     void sendNavigationCancel();
+    void sendNavigationCancel(const DetailNavigationAction &);
+    void clearSpanLinkLedger();
     void retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries, bool includeHomonym);
     void syncDetailFeature();
     bool ensureDetailBridge();
@@ -253,6 +256,27 @@ private:
         std::vector<std::string> dictionaryIds;
         uint64_t contextGeneration=1;
         std::string preferredDictionary;
+        // Provenance from the q26 correction-span root. It is discarded when
+        // input/display identity changes and after a result whose viewer-side
+        // consumption cannot be acknowledged.
+        uint32_t spanLinkOriginRequest=0;
+        uint32_t spanLinkRootSourceIndex=0;
+        uint64_t spanLinkInputGeneration=0;
+        uint64_t spanLinkEpoch=0;
+        struct AppliedPage {
+            std::string pageToken;
+            std::string displayToken;
+            std::string requestToken;
+            std::string dictionaryId;
+            std::string expectedDictionaryId;
+            uint64_t revision=0;
+            uint64_t epoch=0;
+            uint32_t originRequest=0, sourceIndex=0;
+            std::vector<std::string> words;
+            std::string acknowledgedWord;
+            bool applied=false;
+        };
+        std::vector<AppliedPage> appliedPages;
     };
     struct DetailSelectionState {
         bool pending=false;
@@ -282,10 +306,17 @@ private:
     // command) and is issued only from a viewer click.
     struct DictionarySearchState {
         bool pending=false;
+        bool spanLink=false;
+        bool requiresApplyAck=false;
         uint64_t ticket=0, epoch=0, contextGeneration=0, generation=0;
         uint32_t session=0, ordinal=0, requestId=0, replyOrdinal=0;
         bool replySeen=false, miss=false;
+        uint32_t spanOriginRequest=0, spanRootSourceIndex=0;
+        uint64_t spanLinkInputGeneration=0;
         std::string word, sourceId;
+        std::string sourcePageToken;
+        uint64_t sourcePageRevision=0;
+        std::vector<std::string> chainWords;
         std::string token, requestToken;
         DictionaryEntry entry;
         Text headword;

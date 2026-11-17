@@ -306,6 +306,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                             detailFetch_.spanExpectedCaret=latestSnapshot_.cursor;
                             detailFetch_.spanInputGeneration=dictionaryAvailability_.inputGeneration;
                             detailFetch_.ticket=++compositionGeneration_; detailDisplay_.contextGeneration=epoch_;
+                            clearSpanLinkLedger();
                             const auto type=coherentCorrectionSpan(latestSnapshot_)?QueryCurrentSpanCache:QueryCurrentSpan;
                             std::uint32_t spanSchema=1;
 #ifdef ATOK_TEST_SCHEMA2_SPAN_OPT_IN

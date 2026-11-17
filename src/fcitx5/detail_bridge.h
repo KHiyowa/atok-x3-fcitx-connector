@@ -22,6 +22,15 @@ struct DetailNavigationAction {
     uint32_t ordinal=0;
     std::string dictionaryId; // source dictionary selected in the viewer
     std::string word;
+    std::string pageToken;
+    std::uint64_t revision=0;
+};
+
+struct DetailNavigationApplied {
+    std::string token, requestToken, pageToken;
+    std::uint32_t session=0, ordinal=0;
+    std::uint64_t contextGeneration=0, compositionGeneration=0, revision=0;
+    std::string dictionaryId, word;
 };
 
 // The engine's answer to one navigation action. For a miss the resolved
@@ -35,6 +44,8 @@ struct DetailNavigationResult {
     uint32_t ordinal=0;
     std::string dictionaryId; // original source identity, echoed verbatim
     std::string word;         // echoed target, verbatim
+    std::string pageToken;
+    std::uint64_t revision=0;
     bool miss=false;
     // An engine-side rejection (worker error, stale identity at completion) is
     // not a miss: the viewer clears its pending action and keeps prior content.
@@ -47,6 +58,7 @@ struct DetailNavigationResult {
 class DetailBridge {
 public:
     using NavigationHandler = std::function<void(const DetailNavigationAction &)>;
+    using NavigationAppliedHandler = std::function<void(const DetailNavigationApplied &)>;
     explicit DetailBridge(fcitx::EventLoop &loop);
     ~DetailBridge();
     DetailBridge(const DetailBridge &) = delete;
@@ -56,6 +68,8 @@ public:
     // Install the handler that receives validated viewer navigation actions.
     // It runs on the Fcitx event-loop thread and must not block.
     void setNavigationHandler(NavigationHandler handler);
+    // Separate receipt for a visible page actually applied by the viewer.
+    void setNavigationAppliedHandler(NavigationAppliedHandler handler);
     // Send the result of the outstanding traversal back to the viewer. Writes
     // only to the private helper socket, never to the process stdout.
     bool navigationResult(const DetailNavigationResult &result);

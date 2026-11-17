@@ -88,21 +88,19 @@ int main() {
         int pair[2];assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)==0);
         nav.impl_->fd=pair[0];
         int handled=0;
+        unsigned lastOrdinal=999;
         nav.setNavigationHandler([&](const atok::DetailNavigationAction &action) {
-            assert(action.ordinal==1);++handled;
+            lastOrdinal=action.ordinal;++handled;
         });
         const std::string prefix="{\"action\":\"navigate\",\"identity\":{\"compositionGeneration\":7,"
             "\"contextGeneration\":5,\"dictionaryId\":\"electronic:0\",\"ordinal\":";
         const std::string suffix=",\"session\":1},\"requestToken\":\"nav-1\",\"token\":\"7\","
             "\"version\":1,\"word\":\"target\"}";
         feedNavigation(*nav.impl_,prefix+"0"+suffix);
-        assert(nav.enabled()&&handled==0);
-        const auto cancelFrame=drain(pair[1]);
-        assert(cancelFrame.find("\"action\":\"navigation\"")!=std::string::npos);
-        assert(cancelFrame.find("\"cancel\":true")!=std::string::npos);
-        assert(cancelFrame.find("\"requestToken\":\"nav-1\"")!=std::string::npos);
+        assert(nav.enabled()&&handled==1&&lastOrdinal==0);
+        assert(drain(pair[1]).find("\"action\":\"navigation\"")==std::string::npos);
         feedNavigation(*nav.impl_,prefix+"1"+suffix);
-        assert(nav.enabled()&&handled==1);
+        assert(nav.enabled()&&handled==2&&lastOrdinal==1);
         std::string invalid=prefix+"0"+suffix;
         invalid.replace(invalid.find("electronic:0"),12,"electronic:10");
         feedNavigation(*nav.impl_,invalid);

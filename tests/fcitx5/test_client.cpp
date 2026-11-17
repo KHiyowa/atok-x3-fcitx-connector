@@ -34,6 +34,35 @@
 #define ATOK_DEFAULT_HELP_OPENER "/tmp/opencode/atokx3-help-opener"
 #endif
 
+// Helper execution is covered by the production path safety checks. Keep the
+// self-capturing test binary under a private directory below sticky /tmp,
+// rather than exposing it through a group-writable build directory.
+static std::vector<std::string> privateHelperDirectories;
+static void cleanupPrivateTestHelpers()
+{
+    for (const auto &directory : privateHelperDirectories) {
+        (void)std::filesystem::remove_all(directory);
+    }
+}
+[[maybe_unused]] static std::string privateTestHelper()
+{
+    char directory[] = "/var/tmp/atok-test-helper-XXXXXX";
+    char *created = mkdtemp(directory);
+    if (!created) return {};
+    char self[4096];
+    const auto length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (length <= 0) return {};
+    self[length] = 0;
+    const std::string target = std::string(created) + "/helper";
+    std::error_code error;
+    std::filesystem::copy_file(self, target, error);
+    if (error || chmod(target.c_str(), 0700) < 0) return {};
+    privateHelperDirectories.emplace_back(created);
+    static const bool cleanupRegistered = std::atexit(cleanupPrivateTestHelpers) == 0;
+    (void)cleanupRegistered;
+    return target;
+}
+
 using namespace atok;
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 bool allowPredictionRequests=false;

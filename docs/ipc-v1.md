@@ -148,6 +148,8 @@ FE実装契約（2026-10-28実装）:
   115 opt-in時、transaction後も入力状態が証明できない場合に限って対象sessionを隔離し、
   115(reason=1)をERROR/DONEより先に送る。114は送らない。入力復元を検証できた局所失敗は
   `E_STATE`で後続KEYを許可し、隔離通知を送らない。別sessionは継続する。
+  ただし、`E_STATE`というerror codeだけから隔離の有無や復元可否を判定することはできない。
+  115を受け取らないclientは、別の状態根拠なしに「隔離されていない」と推測してはならない。
   output sticky自体は結果を失敗させるが、入力未証明を隠さないよう独立検証する。
   直前の成功したKEY transaction内に、電子辞典metadata・本文・SHOWの全てが有効形式で
   到着した場合だけ1回使用できる。同じsessionの読み取り専用GET_DETAIL／QUERY_EXPLAIN／STATEは
@@ -212,6 +214,120 @@ FE実装契約（2026-10-28実装）:
 - 識別済み電子辞典本文通知のmalformed／欠落は辞典本文・見出し・prefix cacheだけを失効し、
   callbackをhandledとして通常入力を続ける。辞典cache-only queryのgrantは成立しない。
   未知命令、callback構造破損、必須入力通知の失敗は従来どおりfatal境界を維持する。
+
+### 校正対象語からの辞典リンク参照（27／116、schema 1/2、root lease）
+
+- `QUERY_SPAN_LINK=27` は表示検索21とは別type。要求payloadは
+  `schema:u32=1, origin_request:u32, root_source_index:u32, word_units:u32, word_utf16be[]`。
+  `origin_request`は起点となったtype 26のrequest ID。type 27自体は新しい通常wire request IDを使い、
+  envelope IDと起点IDを混同しない。
+- この要求形式(schema 1)はq26 rootから表示source位置を指定する一段参照を表す。`root_source_index` 0..9はq26の応答内の
+  source表示位置であり、選択sourceに限定されず非選択sourceも指定できる。これは辞典の認可情報でもpathでもない。
+  数値以外のsource namespace、`span-only:N`など別source種別はこのcodecでは表現しない。
+  リンク先を新たなrootとする連続リンク、別ページを起点とする連鎖リンク、過去ページの再開は未実装。
+  現行rootはsession当たり1件のsnapshot slotで、page表を持たない。
+- 要求schema 2（同一root起点の連鎖）: payloadは
+  `schema:u32=2, origin_request:u32, root_source_index:u32, chain_count:u32(2..4),
+  (word_units:u32 1..256, word_utf16be[])*chain_count`。各語はschema 1と同一の文字policyを検査される。
+  schema 2の要求処理はworkerに接続済みであり、`chain_count` が0・1・5以上、
+  語の欠落・切詰め・余分byte・不正文字をdecode段で拒否しLE操作を行わないこと、hop深さ上限4
+  （`HOST_SPAN_LINK_MAX_HOP_DEPTH`）はcodec／host側の実装済み範囲である。
+  q26 rootを起点にhop iの語をhop i−1の本文anchorとして現LE表示上で検証し、
+  116の`word`に最終語をechoして最終ページの情報を返す。中間ページの資源・音声は送らない。
+  LE出力を観測した後は、表示を戻す操作を含む追加LE操作を一切行わない。出力が観測されない失敗時に限り、
+  安全性を確認できる方法でrootへの復元を試みる。復元が証明できない場合は対象sessionを隔離する。
+- 語はUTF-16BE 1..256 code units、正しいsurrogate pairに限る。NUL/U+0001..U+001F/U+007Fと
+  ASCII `\ / : * ? " < > |`は拒否し、それ以外のunitは許可する。したがってU+0020 space、
+  U+0080..U+009F、`; & %`等は現実装で許可される。これはhost/visible-word契約と同一との主張ではなく、
+  C／C++ codecが共有する明示的なpolicyである。不正surrogate、payloadの切詰め・余分なbyte、
+  固定schema以外も拒否する。
+- `SPAN_LINK_REPLY=116` はtype 27への応答のみ。payloadは
+  `schema:u32(1|2), origin_request:u32, root_source_index:u32, result:u32(0|1), word:text,
+  id:text, name:text, body:text[, resource_count:u32, resources[]]`。
+  `origin_request`は元のtype 26 IDをechoし、envelope request IDはtype 27要求の相関IDとして独立に照合する。
+  type 27のenvelope request IDとorigin IDの一致は拒否する（ID再利用による起点／今回要求の混同防止）。
+  source indexとwordも要求echoに一致する。
+  miss(result=0)はid/name/bodyが全て空で、hit(result=1)は全て非空、IDは`electronic:0..9`。
+  wordは1..256 UTF-16 unitsで、要求と同じ文字policyを適用する。schema 2のresource列は108／109の
+  辞典応答と同じkey／format／blob／frame上限検査を受ける（114 schema 2のresource-state／BASE必須条件は
+  適用しない）。余分なbyte・切れたfield・不正UTF-16・部分identityは拒否する。
+  `root_source_index`は応答内の表示位置であり、認可・辞典選択・pathとして使用しない。
+  type 21のwire契約・検索動作は変更しない。
+- worker dispatchはq26 schema2の成功応答で公開されたrootから、指定されたsource位置への取得に接続済み。
+  FEはviewerからのページ適用ack（表示identity、page token、revision、対象語）を照合し、
+  ack済みの可視ページだけをtype 27のsourceとして受け付ける。連鎖はroot source indexを維持して
+  語列をschema 2で再生する（最大4語）。ackのない旧viewerでは一段目とrootページの再クリックまでで、
+  連鎖は拒否される。ページ台帳上限は16件で、同一IDタブの置換は旧tokenを退役させる。
+  q26 schema 2のFE要求はtest opt-inで、本番既定では有効化していない。test buildでのopt-inは
+  `ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`。この試験用環境変数を製品利用者向け設定として案内しない。
+  type 27を送らないclientに116は送らない。
+  旧workerはtype 27を`E_REQUEST`で拒否する。
+- 起点rootはq26で公開されたentryであり、type 27の`root_source_index`でq26の応答における表示source位置を指定する。
+  q26の表示順indexと取得元sourceは同一であるとは限らず、type 27は公開済みrootとsourceのowned path対応を使う。
+  非選択sourceへの参照と、viewer適用を確認した同一root内の連鎖処理は対応済み。リンク先を新たなrootとする連鎖、
+  過去ページの再開は未実装。連鎖処理ではlink先の辞典資源を
+  出力前にstageし、出力が始まった後は復元を含むLE操作を行わない。
+- **同一q26 rootに対する複数回のtype 27（lease基盤、隔離実LEで限定確認）**: q26 schema2の成功によりrootが公開されると、
+  workerはそのrootにsession内で1件のleaseを取得する。leaseはwireに現れないworker内部の所有ハンドルであり、
+  クライアントはハンドル、nonce、captureを受け取らない。rootごとに所有者は1つで、同じrootに2件目のleaseを
+  取得できない。別sessionや旧generation・旧nonceのハンドルは、より新しいrootを失効させたり所有権を
+  取り戻したりできない。
+  leaseが有効な間は、同じ`origin_request`（q26のrequest ID）に対しsource index・wordを指定するtype 27を
+  複数回送れる。各回でsource位置や語を変えてよいが、要求は新しいenvelope request IDを使い、
+  q26 IDをenvelopeへ流用しない。
+   one-shot rootを前提とした「2回目は必ず`E_STATE`」という旧記述は現契約ではない。失効済み・未取得のlease、
+   非anchor語、stale role／入力状態、起点と一致しないoriginは`E_STATE`として拒否する。
+- 2026-11-18の隔離実LE試験では、同一q26 rootに対するtype 27を連続2回実行する2試行が成功した。各回116は1件、
+  DONE 0、ERRORなし、type27に伴う111なしで、type27後snapshotはq26直後と一致し、続くSPACEも成功した。
+  試行L01はsource 2「笛[3]」→source 2「適[3]」、L02はsource 2「笛[3]」→source 1「敵」。
+  fresh storeでの隔離CLI実LE結果であり、worker SHA-256は
+  `b339ec1d1986b7579e168f208142a97974798cba7573bdaa342fa6bbc49e6442`。
+  これは同一q26 rootから2回取得した結果で、二段以上のリンク先を起点にさらにたどる連鎖リンクとは異なる。
+  sequence／lease内部値、安全設定の独立測定、type27音声、実LE失敗系、実GUIは未確認。今回store操作差分は記録していない。
+  詳細証跡: `/tmp/opencode/spanlink-lease-r5-20261118/evidence/FINDINGS.md` と `r5-summary.json`。
+- **schema 2 二語連鎖（R7、実LE一試行）**: `/tmp/opencode/spanlink-chain-r7-20261118/evidence/r7-summary.json`
+  を根拠とする。q26 request 15でselected index 0のrootを公開し、非選択source 2を指定したschema 2要求1回に
+  「的[4]→的[2]」の2語を含めた。116は1件でschema 2、result=1、最終語「的[2]」、資源7件、DONE 0、
+  ERRORなし。q26後と連鎖後のsnapshotは一致し、続くSPACEもDONE 0、115なし、ERRORなしで成功した。
+  ただし実LEでの二段以上のリンク先を起点とするchain replayの実証はこの一試行に限る。
+  worker SHA-256は `4f1dbdb4d09cbe0fe424cd4a7977b8d30a981c9d4b889213f5a127a3273e3a59`。
+  networkなし、rootfs read-only、capability全削除、no-new-privileges、UID/GID 1000、製品runtime読取専用、
+  fresh store、実home・GUI不使用はrunner設定記録であり独立測定ではない。store_changed_count=3。
+  実GUI、実LE失敗系、type 27音声111は未確認。R6は同一rootへの別々の一段要求2回であり、
+  二段連鎖成功ではない。FE page ledgerは対象外。
+- 各type 27はLE操作の前にlease全体を再検証する。sessionの生存、publish generation／nonce／所有者の一致、
+  rootのowned path対応と、raw有効辞典path集合の重複なし完全一致、publish時のverified metadata／body
+  revision、表示hash、入力identity、未使用のKEY grant、output sequenceの不変と非overflow、空prefixの
+  正常化規則を確認する。成功した復元の後のみverified revisionを更新する。
+  nonceはhostがpublish時に採番する単調カウンターであり、client入力でもwire値でもない。publish時点の世代の
+  同一性のみを束縛し、q26のrender／音声／114送信が実際に成功したことまでは証明しない。この点は既存publish
+  tokenがcallerの自己申告である制約と同じで、leaseを認証機構として扱わない。
+- 同一rootから複数回取得しても、BasicAuxのsequenceを再利用しない。search／restoreで消費したsequenceの
+  最大値をrootとcaptureへ引き継ぎ、後続captureはそれより大きい値だけを使う。one-shot captureが
+  leaseのsequence履歴を継承する場合も同じで、古いsequenceのcaptureを受理しない。
+- 失効条件: 受理されたq26 schema2要求はLE操作の前に旧leaseを解放し旧rootを失効させる。q26失敗・入力未証明の
+  隔離経路でも解放する。有効なKEYと`FOCUS=0`はleaseを解放し、DESTROY（session破棄）はlease解放とroot失効の
+  両方を行う。outputの観測、output sequenceの変化・overflow、該当rootのgeneration／nonce／所有者の不一致、
+  revision・表示・path・prefixのずれでも失効する。古い世代の失効はその世代だけに限定する。
+- 現行の一段およびschema 2連鎖取得では、116は検索・必要なroot復元の成功後にだけ送る。LE出力を観測した後は
+  復元を含む追加LE操作をせず、116を送らない。出力が観測されない失敗時のみ安全なroot復元を試み、
+  復元を証明できなければ対象sessionを隔離する。type 27自体は115通知capabilityを持たないため、
+  この隔離は追加通知を伴わない。115のreason通知とEscape復旧はschema2 type26のcapability opt-inがある
+  sessionに限る。FEが`E_STATE`だけを根拠に自動Escapeを送る動作はない。
+- host側のone-shot capture API（`host_span_link_capture_root`）はwireにもworkerのtype 27経路にも公開しない。
+  workerはleaseのacquire／revalidate／capture／releaseとローカルなclearだけを使い、既存capture APIを直接呼ばない。
+  workerは機能検出のためweak symbolの存在だけを確認する。ハンドルのclearはローカル破棄だけで所有権を
+  解放せず、解放にはsession／generation／nonce／所有者が一致するreleaseを使う。host内部でone-shot captureを
+  使った場合はrootを消費し、そのcaptureは次のpublishまでだけ有効で、以後のlease再検証は成功しない。
+  clientが指定できるのはq26 originのrequest ID、source表示位置、語だけである。
+  type 21のwire契約・検索動作は変更しない。
+- 非祖先branch `bee3140`ではtype 27を`W_OPEN_DICTIONARY_LINK`として使用していた。今回のtype 27とは
+  payload形式が異なり、双方のstrict parserは相手側payloadを拒否する。異なるbranch間でworker/clientを
+  混在させないこと。type 21は変更しない。
+- 要求中でないtype 116は局所的に破棄し、入力IPC接続は落とさない。reply handlerは
+  `spanLinkReplyMatches`でrequest ID、session、origin、source index、wordを必ず照合する。
+  codecはoriginが現在のleaseに属するかを証明できないため、worker側で直近に受理したq26 schema2のrootと
+  leaseのgeneration／nonce／所有者を照合する。この照合と、上記のLE操作前再検証は別の検査である。
 
 ### 2026-10-24 追加: 音声の分割応答
 
@@ -312,6 +428,7 @@ ERROR／SNAPSHOT／DONE処理を継続する。
 入力隔離や複数辞典selectはschema2要求によってのみ有効になる。
 
 schema2 type26 dispatchでは、hostの選択／復元後の可視入力状態が検証できた`SELECT_FAILED`は局所的な`E_STATE`として扱い、隔離せず通常KEYを継続できる。`RESTORE_FAILED`と入力証明済みの組合せは現行host検証経路では到達不能であり、選択path不一致等で証明できない場合は`INPUT_UNPROVEN`としてsessionを隔離する。これはLE内部状態の完全証明ではなく、adapterが観測できる状態の比較である。flags=0時の115なし隔離とdispatch後のKEY継続は合成LEの統合fixtureで確認済み。実LEでは未検証。
+この節の分類はworker内部の契約であり、クライアントに返る`E_STATE`単独では局所失敗とsession隔離を見分けられない。115通知は8 byte payloadの`capability_flags` bit 0を明示した場合だけ有効であり、schema 2の4 byte形式・flags=0はopt-inしない。type 27の隔離には115通知がなく、出力観測によるtype 27の`E_STATE`は隔離を行わず入力を保持する。FEが`E_STATE`だけを根拠に自動Escapeを送ることはない。
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや

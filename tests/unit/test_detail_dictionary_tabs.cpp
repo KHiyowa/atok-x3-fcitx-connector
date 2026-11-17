@@ -288,6 +288,230 @@ int main(int argc,char **argv)
     assert(missVisible&&internal.windowTitle()==QStringLiteral("Kanji"));
     auto internalHide=linkedHide;assert(internal.message(internalHide));
     assert(internal.message(navigationResult)&&!internal.isVisible()); // stale success cannot reopen
+    // Current-span pages require an explicit receipt only after the complete
+    // display/navigation result has been applied to a visible tab.
+    std::vector<QJsonObject> spanReverse;
+    Viewer spanViewer({},[&](const QJsonObject &request){spanReverse.push_back(request);return true;});
+    const QJsonObject spanIdentity{{"session",7},{"contextGeneration",3},
+        {"compositionGeneration",12},{"ordinal",0},{"dictionaryId","span-only:0"},
+        {"targetKind","span"}};
+    QJsonObject spanDisplay{{"version",1},{"action","display"},{"scope","detail"},
+        {"token","12"},{"identity",spanIdentity},{"applyAck",true},
+        {"pageToken","span-page-7-3-12"},{"revision",12},{"format","atok"},
+        {"kind","Current span"},{"heading","root"},
+        {"dictionaries",QJsonArray{QJsonObject{{"id","span-only:0"},{"name","Root"},
+            {"format","atok"},{"body","<A href=\"first\">First link</A>"}},
+            QJsonObject{{"id","span-only:1"},{"name","Other source"},
+            {"format","atok"},{"body","<A href=\"other\">Other link</A>"}}}}};
+    auto malformedSpanDisplay=spanDisplay;
+    malformedSpanDisplay.remove("revision");
+    Viewer malformedSpan;
+    assert(!malformedSpan.message(malformedSpanDisplay));
+    malformedSpan.close();
+    assert(spanViewer.message(spanDisplay)&&spanViewer.isVisible());
+    assert(spanReverse.size()==1&&spanReverse.back()["action"]=="navigation-applied"&&
+        spanReverse.back()["requestToken"]=="root"&&
+        spanReverse.back()["pageToken"]=="span-page-7-3-12:span-only:0"&&
+        spanReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:0");
+    auto *spanTabs=spanViewer.findChild<QTabBar*>();assert(spanTabs&&spanTabs->count()==2);
+    spanTabs->setCurrentIndex(1);
+    assert(spanReverse.size()==2&&spanReverse.back()["action"]=="navigation-applied"&&
+        spanReverse.back()["pageToken"]=="span-page-7-3-12:span-only:1"&&
+        spanReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:1");
+    auto *spanBrowser=spanViewer.findChild<QTextBrowser*>();assert(spanBrowser);
+    auto spanOtherCursor=spanBrowser->document()->find(QStringLiteral("Other link"));assert(!spanOtherCursor.isNull());
+    auto otherHandle=QUrl(spanOtherCursor.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(spanBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,otherHandle)));
+    assert(spanReverse.size()==3&&spanReverse.back()["action"]=="navigate"&&
+        spanReverse.back()["pageToken"]=="span-page-7-3-12:span-only:1"&&
+        spanReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:1");
+    const auto otherAction=spanReverse.back();
+    auto otherCancel=QJsonObject{{"version",1},{"action","navigation"},{"token",otherAction["token"]},
+        {"requestToken",otherAction["requestToken"]},{"identity",otherAction["identity"]},
+        {"word",otherAction["word"]},{"miss",false},{"cancel",true}};
+    assert(spanViewer.message(otherCancel));
+    spanTabs->setCurrentIndex(0);
+    assert(spanReverse.size()==4&&spanReverse.back()["pageToken"]=="span-page-7-3-12:span-only:0");
+    auto spanCursor=spanBrowser->document()->find(QStringLiteral("First link"));assert(!spanCursor.isNull());
+    auto spanHandle=QUrl(spanCursor.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(spanBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,spanHandle)));
+    assert(spanReverse.size()==5&&spanReverse.back()["action"]=="navigate"&&
+        spanReverse.back()["pageToken"]=="span-page-7-3-12:span-only:0"&&spanReverse.back()["revision"]==12);
+    const auto spanAction=spanReverse.back();
+    QJsonObject spanResult{{"version",1},{"action","navigation"},{"token",spanAction["token"]},
+        {"requestToken",spanAction["requestToken"]},{"identity",spanAction["identity"]},
+        {"word",spanAction["word"]},{"miss",false},{"pageToken","opaque-new-page"},
+        {"revision",29},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Linked"},
+            {"format","atok"},{"body","<A href=\"second\">Second link</A>"}}}};
+    auto badSpanResult=spanResult;badSpanResult.remove("applyAck");
+    assert(spanViewer.message(badSpanResult));
+    assert(spanBrowser->toPlainText().contains(QStringLiteral("First link")));
+    assert(spanViewer.message(spanResult));
+    assert(spanReverse.size()==6&&spanReverse.back()["action"]=="navigation-applied"&&
+        spanReverse.back()["pageToken"]=="opaque-new-page"&&spanReverse.back()["revision"]==29&&
+        spanReverse.back()["word"]==spanAction["word"]);
+    auto secondCursor=spanBrowser->document()->find(QStringLiteral("Second link"));assert(!secondCursor.isNull());
+    auto secondHandle=QUrl(secondCursor.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(spanBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,secondHandle)));
+    assert(spanReverse.size()==7&&spanReverse.back()["action"]=="navigate"&&
+        spanReverse.back()["pageToken"]=="opaque-new-page"&&spanReverse.back()["revision"]==29);
+    spanViewer.close();
+    // A pre-negotiation engine omits page receipts. Keep its historical
+    // one-result display and root-click request shape; do not require or emit
+    // apply acknowledgments until the initial span display opts in.
+    std::vector<QJsonObject> legacyReverse;
+    Viewer legacySpan({},[&](const QJsonObject &request){legacyReverse.push_back(request);return true;});
+    auto legacyDisplay=spanDisplay;
+    legacyDisplay.remove("applyAck"); legacyDisplay.remove("pageToken"); legacyDisplay.remove("revision");
+    assert(legacySpan.message(legacyDisplay)&&legacySpan.isVisible()&&legacyReverse.empty());
+    auto *legacyBrowser=legacySpan.findChild<QTextBrowser*>();assert(legacyBrowser);
+    auto legacyCursor=legacyBrowser->document()->find(QStringLiteral("First link"));assert(!legacyCursor.isNull());
+    auto legacyHandle=QUrl(legacyCursor.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(legacyBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,legacyHandle)));
+    assert(legacyReverse.size()==1&&legacyReverse.back()["action"]=="navigate"&&
+        legacyReverse.back().value("pageToken").isUndefined()&&legacyReverse.back().value("revision").isUndefined());
+    auto legacyAction=legacyReverse.back();
+    QJsonObject legacyResult{{"version",1},{"action","navigation"},{"token",legacyAction["token"]},
+        {"requestToken",legacyAction["requestToken"]},{"identity",legacyAction["identity"]},
+        {"word",legacyAction["word"]},{"miss",false},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Old engine result"},
+            {"format","atok"},{"body","<A href=\"legacy-next\">Legacy next</A>"}}}};
+    assert(legacySpan.message(legacyResult)&&legacyBrowser->toPlainText().contains("Legacy next"));
+    assert(legacyReverse.size()==1); // no unnegotiated apply receipt
+    auto legacyNext=legacyBrowser->document()->find(QStringLiteral("Legacy next"));assert(!legacyNext.isNull());
+    assert(QMetaObject::invokeMethod(legacyBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(legacyNext.charFormat().anchorHref()))));
+    assert(legacyReverse.size()==2&&legacyReverse.back().value("pageToken").isUndefined()&&
+        legacyReverse.back().value("revision").isUndefined());
+    legacySpan.close();
+    // Refreshing a span snapshot can preserve a user-selected non-identity
+    // source. Its fresh root receipt must name the actual visible source,
+    // not the identity.dictionaryId selected by the engine.
+    std::vector<QJsonObject> refreshReverse;
+    Viewer refreshViewer({},[&](const QJsonObject &request){refreshReverse.push_back(request);return true;});
+    auto refreshDisplay=spanDisplay;
+    refreshDisplay["token"]="70";
+    auto refreshIdentity=spanIdentity;
+    refreshIdentity["compositionGeneration"]=70;
+    refreshDisplay["identity"]=refreshIdentity;
+    refreshDisplay["pageToken"]="span-page-7-3-70";
+    assert(refreshViewer.message(refreshDisplay)&&refreshReverse.size()==1);
+    refreshReverse.clear();
+    auto refreshIdentity2=refreshIdentity;
+    refreshIdentity2["compositionGeneration"]=71;
+    refreshIdentity2["dictionaryId"]="span-only:1";
+    refreshDisplay["token"]="71";
+    refreshDisplay["identity"]=refreshIdentity2;
+    refreshDisplay["pageToken"]="span-page-7-3-71";
+    refreshDisplay["revision"]=71;
+    assert(refreshViewer.message(refreshDisplay));
+    assert(refreshReverse.size()==1&&refreshReverse.back()["action"]=="navigation-applied"&&
+        refreshReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:0"&&
+        refreshReverse.back()["pageToken"]=="span-page-7-3-71:span-only:0"&&
+        refreshReverse.back()["revision"]==71);
+    auto *refreshTabs=refreshViewer.findChild<QTabBar*>();assert(refreshTabs&&refreshTabs->currentIndex()==0);
+    auto *refreshBrowser=refreshViewer.findChild<QTextBrowser*>();assert(refreshBrowser);
+    auto refreshedCursor=refreshBrowser->document()->find(QStringLiteral("First link"));
+    assert(!refreshedCursor.isNull());
+    assert(QMetaObject::invokeMethod(refreshBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(refreshedCursor.charFormat().anchorHref()))));
+    assert(refreshReverse.size()==2&&refreshReverse.back()["action"]=="navigate"&&
+        refreshReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:0"&&
+        refreshReverse.back()["pageToken"]=="span-page-7-3-71:span-only:0");
+    refreshViewer.close();
+    // In the shared detail/explain tab bar, explanation slots have no span
+    // receipt. Removing an explain tab must keep page tokens aligned with the
+    // remaining link-result tab so its next click uses that page's token.
+    std::vector<QJsonObject> explainLinkReverse;
+    Viewer explainLinkViewer({},[&](const QJsonObject &request){explainLinkReverse.push_back(request);return true;});
+    auto explainLinkDisplay=spanDisplay;
+    explainLinkDisplay["token"]="80";
+    auto explainLinkIdentity=spanIdentity;
+    explainLinkIdentity["compositionGeneration"]=80;
+    explainLinkDisplay["identity"]=explainLinkIdentity;
+    explainLinkDisplay["pageToken"]="span-page-7-3-80";
+    explainLinkDisplay["revision"]=80;
+    assert(explainLinkViewer.message(explainLinkDisplay));
+    const QJsonObject explainIdentity{{"session",7},{"contextGeneration",3},
+        {"compositionGeneration",80},{"ordinal",0},{"dictionaryId","explain"},
+        {"targetKind","explain"}};
+    QJsonObject explainDisplay{{"version",1},{"action","display"},{"scope","explain"},
+        {"token","explain-80"},{"identity",explainIdentity},{"format","explain"},
+        {"kind","Correction explanation"},{"heading","Explanation"},
+        {"dictionaries",QJsonArray{QJsonObject{{"id","explain"},{"name","Explanation"},
+            {"format","explain"},{"body","title\nbody\nexample\nnote"},
+            {"lines",QJsonArray{
+                QJsonObject{{"type",2},{"text","Ti"},{"spans","00"}},
+                QJsonObject{{"type",0},{"text","Explanation body"},{"spans","0000000000000000"}},
+                QJsonObject{{"type",3},{"text","Ex"},{"spans","00"}},
+                QJsonObject{{"type",4},{"text","Nt"},{"spans","00"}}}}}}}};
+    assert(explainLinkViewer.message(explainDisplay));
+    auto *explainLinkTabs=explainLinkViewer.findChild<QTabBar*>();assert(explainLinkTabs&&explainLinkTabs->count()==3);
+    explainLinkTabs->setCurrentIndex(0);
+    auto *explainLinkBrowser=explainLinkViewer.findChild<QTextBrowser*>();assert(explainLinkBrowser);
+    auto linkZero=explainLinkBrowser->document()->find(QStringLiteral("First link"));assert(!linkZero.isNull());
+    assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(linkZero.charFormat().anchorHref()))));
+    assert(explainLinkReverse.back()["action"]=="navigate");
+    auto linkZeroAction=explainLinkReverse.back();
+    QJsonObject linkZeroResult{{"version",1},{"action","navigation"},{"token",linkZeroAction["token"]},
+        {"requestToken",linkZeroAction["requestToken"]},{"identity",linkZeroAction["identity"]},
+        {"word",linkZeroAction["word"]},{"miss",false},{"pageToken","linked-page-80"},
+        {"revision",81},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Linked page"},
+            {"format","atok"},{"body","<A href=\"next-word\">Next link</A>"}}}};
+    assert(explainLinkViewer.message(linkZeroResult));
+    auto explainHide=QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
+        {"identity",explainIdentity}};
+    assert(explainLinkViewer.message(explainHide));
+    assert(explainLinkTabs->count()==3);
+    assert(explainLinkTabs->currentIndex()==2);
+    auto nextCursor=explainLinkBrowser->document()->find(QStringLiteral("Next link"));assert(!nextCursor.isNull());
+    assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(nextCursor.charFormat().anchorHref()))));
+    assert(explainLinkReverse.back()["action"]=="navigate"&&
+        explainLinkReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0"&&
+        explainLinkReverse.back()["pageToken"]=="linked-page-80"&&
+        explainLinkReverse.back()["revision"]==81);
+    explainLinkViewer.close();
+    // Removing several scoped tabs and crossing an input context must retire
+    // every tab's prior page token before Qt emits any currentChanged signal.
+    std::vector<QJsonObject> lifecycleReverse;
+    Viewer lifecycle({},[&](const QJsonObject &request){lifecycleReverse.push_back(request);return true;});
+    auto lifecycleDisplay=spanDisplay;
+    lifecycleDisplay["token"]="40";
+    lifecycleDisplay["identity"]=QJsonObject{{"session",7},{"contextGeneration",3},
+        {"compositionGeneration",40},{"ordinal",0},{"dictionaryId","span-only:0"},
+        {"targetKind","span"}};
+    lifecycleDisplay["pageToken"]="span-page-7-3-40";
+    assert(lifecycle.message(lifecycleDisplay)&&lifecycleReverse.size()==1);
+    auto detailHide=QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},
+        {"identity",lifecycleDisplay["identity"]}};
+    assert(lifecycle.message(detailHide)&&!lifecycle.isVisible());
+    auto redisplay=lifecycleDisplay;
+    redisplay["token"]="41";
+    auto redisplayIdentity=redisplay["identity"].toObject();
+    redisplayIdentity["compositionGeneration"]=41;
+    redisplay["identity"]=redisplayIdentity;
+    redisplay["pageToken"]="span-page-7-3-41";
+    assert(lifecycle.message(redisplay)&&lifecycleReverse.size()==2&&
+        lifecycleReverse.back()["pageToken"]=="span-page-7-3-41:span-only:0");
+    auto *lifecycleTabs=lifecycle.findChild<QTabBar*>();assert(lifecycleTabs&&lifecycleTabs->count()==2);
+    lifecycleTabs->setCurrentIndex(1);
+    assert(lifecycleReverse.size()==3&&
+        lifecycleReverse.back()["pageToken"]=="span-page-7-3-41:span-only:1"&&
+        lifecycleReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:1");
+    auto contextDisplay=redisplay;
+    contextDisplay["token"]="2";
+    auto contextIdentity=contextDisplay["identity"].toObject();
+    contextIdentity["contextGeneration"]=4; contextIdentity["compositionGeneration"]=2;
+    contextDisplay["identity"]=contextIdentity;
+    contextDisplay["pageToken"]="span-page-7-4-2";
+    assert(lifecycle.message(contextDisplay)&&lifecycleReverse.size()==4&&
+        lifecycleReverse.back()["pageToken"]=="span-page-7-4-2:span-only:0"&&
+        lifecycleReverse.back()["identity"].toObject()["contextGeneration"]==4);
+    lifecycle.close();
     // English multi-word references retain literal spaces through the viewer
     // action, and must never be dispatched to the external URL opener.
     std::vector<QJsonObject> phraseActions;

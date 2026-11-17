@@ -223,8 +223,9 @@ Rendering never changes the clipboard. Unknown copy-control values remain
 conservatively restricted and visibly diagnosed.
 
 SOUND renders a non-autoplay audio indicator for supplied MP3 (format 17,
-including bounded ID3v2-prefixed payloads) and RIFF/WAVE (format 16) resources; it
-does not invoke an external player. Missing/unsupported resources retain their
+including bounded ID3v2-prefixed payloads) and RIFF/WAVE (format 16) resources.
+Playback starts only after an explicit click, through the separate
+`/usr/bin/ffplay` process described above. Missing/unsupported resources retain their
 `subst` text and a visible diagnostic. Unproven image transformations and
 unsupported binary formats are not treated as fully implemented merely because
 the tag name is recognized. The bridge preserves body/style text and omits
@@ -247,24 +248,31 @@ launch is separate from resource loading, which remains blocked.
 For `A` anchors, the viewer sends:
 
 ```json
-{"version":1,"action":"navigate","token":"display-token",
- "requestToken":"unique-click-token",
- "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
-             "ordinal":2,"dictionaryId":"electronic:0"},"word":"参照語　"}
+ {"version":1,"action":"navigate","token":"display-token",
+  "requestToken":"unique-click-token",
+  "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+              "ordinal":2,"dictionaryId":"electronic:0"},"word":"参照語　"}
 ```
 
 The identity names the currently selected source tab. `token` is the original
-display token; `requestToken` binds the result to one explicit action. The word
-is 1..256 UTF-16 units and is preserved verbatim, including U+3000. It is not a
-relative URL or file path. Engine checks the current display and input identity
-before issuing worker request 21 and again after a matching successful DONE.
+display token; `requestToken` binds the result to one explicit action.
+For current-span pages, the viewer additionally sends `pageToken` and `revision`
+to identify the exact visible tab revision from which the anchor was rendered;
+the engine accepts a click only if that page revision has a matching
+`navigation-applied` receipt. The word is 1..256 UTF-16 units and is preserved
+verbatim, including U+3000. It is not a relative URL or file path. For ordinary
+candidate dictionary navigation, Engine checks the current display and input
+identity before issuing worker request 21 and again after a matching successful
+DONE. Current-span navigation instead uses the separately gated type 27
+span-link request; schema 2 remains test opt-in and is not enabled by the
+production FE.
 
 ```json
-{"version":1,"action":"navigation","token":"display-token",
- "requestToken":"unique-click-token",
- "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
-             "ordinal":2,"dictionaryId":"electronic:0"},
- "word":"参照語　","miss":false,
+ {"version":1,"action":"navigation","token":"display-token",
+  "requestToken":"unique-click-token",
+  "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+              "ordinal":2,"dictionaryId":"electronic:0"},
+  "word":"参照語　","miss":false,
  "dictionary":{"id":"electronic:1","name":"提供辞典の正式名",
                "format":"atok","body":"restricted ATOK markup"}}
 ```
@@ -275,6 +283,34 @@ updates/selects that provider's tab without rebuilding literal homonym sections
 or changing the selected candidate. At most ten electronic-dictionary tabs are
 kept alongside the optional homonym tab. A miss has `miss:true` and empty id,
 name and body, and is reported nonmodally rather than as a stale successful body.
+For a successful current-span hit, the viewer sends a separate
+`{"version":1,"action":"navigation-applied",...}` reverse frame only after the
+result's complete resources are validated, rendered, selected in the visible
+window, and applied to the tab. It echoes the request/display identity, target
+word, `pageToken`, and `revision`; only that receipt makes the new page a valid
+source for a later link. Sending the reply is not proof that it was applied.
+The engine retains a bounded set of acknowledged pages (at most 16) and replays
+the exact root-source word chain, capped at four words. Missing, stale, duplicate,
+or mismatched receipts never authorize a link. Older viewers that omit receipts
+retain one-result/root-click behavior but cannot continue a chain.
+The acknowledgment shape is:
+
+```json
+{"version":1,"action":"navigation-applied","token":"display-token",
+ "requestToken":"unique-click-token","pageToken":"new-page-token","revision":18,
+ "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+             "ordinal":0,"dictionaryId":"electronic:1"},
+ "word":"参照語　"}
+```
+The initial current-span display's `applyAck:true` flag is the capability
+negotiation. When present, the viewer requires valid `pageToken`/`revision` on
+successful span-navigation results and acknowledges only fully applied pages.
+If the initial display omits this flag (an older engine), the newer viewer
+keeps the legacy one-result display and sends legacy root-only navigation
+requests without page receipts; it does not require or emit acknowledgments.
+Initial multi-source span tabs share the page revision but use source-specific
+tokens formed from the page token and canonical tab ID. The echoed identity
+still binds each receipt to its exact source tab.
 Unmatched, superseded or hidden-window responses are ignored. New display/hide,
 close and input lifetime boundaries invalidate pending actions. Rendered handles
 also change when a record is replaced within the same tab and sender generation.

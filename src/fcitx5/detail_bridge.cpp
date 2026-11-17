@@ -396,8 +396,8 @@ bool jsonStringField(const JsonValue &object,const char *key,std::size_t maxByte
     out=member->text; return true;
 }
 // The target is the href payload verbatim: 1..256 UTF-16 code units, no trim,
-// but no C0 ASCII, space, DEL, backslash, colon or slash (the same narrowed
-// constraints already applied to internal dictionary anchors).
+// but no C0 ASCII, DEL, backslash, colon or slash. ASCII space and trailing
+// U+3000 are preserved.
 bool navigationWord(const std::string &word,std::uint32_t &units) {
     units=0;
     for (std::size_t i=0;i<word.size();) {
@@ -438,6 +438,11 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
     if (!action || action->type!=JsonValue::Type::String || action->text!="navigate") return false;
     if (!jsonStringField(root,"token",1024,out.token) || out.token.empty()) return false;
     if (!jsonStringField(root,"requestToken",1024,out.requestToken) || out.requestToken.empty()) return false;
+    const bool hasPageToken=root.find("pageToken")!=nullptr;
+    const bool hasRevision=root.find("revision")!=nullptr;
+    if(hasPageToken!=hasRevision) return false;
+    if(hasPageToken && (!jsonStringField(root,"pageToken",1024,out.pageToken) ||
+                       out.pageToken.empty())) return false;
     if (!jsonStringField(root,"word",16384,out.word) || out.word.empty()) return false;
     std::uint32_t units=0;
     if (!navigationWord(out.word,units)) return false;
@@ -449,6 +454,11 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
         !jsonInteger(*identity,"compositionGeneration",exactJsonIntegerMax,generation) ||
         !jsonInteger(*identity,"ordinal",std::numeric_limits<std::uint32_t>::max(),ordinal)) return false;
     if (!jsonStringField(*identity,"dictionaryId",1024,out.dictionaryId) || out.dictionaryId.empty()) return false;
+    if(hasRevision) {
+        std::uint64_t revision=0;
+        if (!jsonInteger(root,"revision",exactJsonIntegerMax,revision) || !revision) return false;
+        out.revision=revision;
+    }
     const bool spanOnly=canonicalSpanOnlyDictionaryId(out.dictionaryId);
     if (!spanOnly && !canonicalElectronicDictionaryId(out.dictionaryId)) return false;
     // A zero session or an out-of-range ordinal cannot address a real displayed
@@ -460,6 +470,35 @@ bool decodeNavigation(const JsonValue &root,DetailNavigationAction &out) {
     out.contextGeneration=static_cast<std::uint64_t>(context);
     out.compositionGeneration=static_cast<std::uint64_t>(generation);
     out.ordinal=static_cast<std::uint32_t>(ordinal);
+    return true;
+}
+bool decodeNavigationApplied(const JsonValue &root,DetailNavigationApplied &out) {
+    if (root.type!=JsonValue::Type::Object) return false;
+    const auto *version=root.find("version"), *action=root.find("action");
+    if (!version || version->type!=JsonValue::Type::Number || version->number!=1 ||
+        !action || action->type!=JsonValue::Type::String || action->text!="navigation-applied") return false;
+    if (!jsonStringField(root,"token",1024,out.token) || out.token.empty() ||
+        !jsonStringField(root,"requestToken",1024,out.requestToken) || out.requestToken.empty() ||
+        !jsonStringField(root,"pageToken",1024,out.pageToken) || out.pageToken.empty() ||
+        !jsonStringField(root,"word",16384,out.word)) return false;
+    if(out.word.empty() && out.requestToken!="root") return false;
+    std::uint64_t revision=0;
+    if (!jsonInteger(root,"revision",exactJsonIntegerMax,revision) || !revision) return false;
+    out.revision=revision;
+    const auto *identity=root.find("identity");
+    if (!identity || identity->type!=JsonValue::Type::Object) return false;
+    std::uint64_t session=0,context=0,generation=0,ordinal=0;
+    if (!jsonInteger(*identity,"session",UINT32_MAX,session) ||
+        !jsonInteger(*identity,"contextGeneration",exactJsonIntegerMax,context) ||
+        !jsonInteger(*identity,"compositionGeneration",exactJsonIntegerMax,generation) ||
+        !jsonInteger(*identity,"ordinal",UINT32_MAX,ordinal) ||
+        !jsonStringField(*identity,"dictionaryId",1024,out.dictionaryId) || out.dictionaryId.empty() ||
+        !session || ordinal>65535) return false;
+    out.session=static_cast<uint32_t>(session); out.contextGeneration=context;
+    out.compositionGeneration=generation; out.ordinal=static_cast<uint32_t>(ordinal);
+    if (!ordinal && !canonicalSpanOnlyDictionaryId(out.dictionaryId) &&
+        !canonicalElectronicDictionaryId(out.dictionaryId)) return false;
+    if (ordinal && !canonicalElectronicDictionaryId(out.dictionaryId)) return false;
     return true;
 }
 }
@@ -476,6 +515,7 @@ struct DetailBridge::Impl {
     std::optional<AudioIdentity> activeAudioDisplay;
     std::string readPending;
     NavigationHandler navigationHandler;
+    NavigationAppliedHandler navigationAppliedHandler;
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
     bool start(const std::string &path,const std::string &pane={}) {
@@ -710,26 +750,20 @@ struct DetailBridge::Impl {
             JsonValue root;
             JsonParser parser(payload);
             if (!parser.parse(root)) { disable("read_json"); return false; }
-            DetailNavigationAction action;
-            if (!decodeNavigation(root,action)) { disable("read_schema"); return false; }
-            // A current-span page displays ordinal 0 and can still expose
-            // internal anchors. It does not address a navigable candidate, so
-            // answer the waiting viewer with a cancel rather than disabling
-            // the optional helper or forwarding an invalid candidate click.
-            if (action.ordinal==0 || canonicalSpanOnlyDictionaryId(action.dictionaryId)) {
-                DetailNavigationResult cancel;
-                cancel.token=action.token;
-                cancel.requestToken=action.requestToken;
-                cancel.session=action.session;
-                cancel.contextGeneration=action.contextGeneration;
-                cancel.compositionGeneration=action.compositionGeneration;
-                cancel.ordinal=action.ordinal;
-                cancel.dictionaryId=action.dictionaryId;
-                cancel.word=action.word;
-                cancel.cancel=true;
-                if (!navigationResult(cancel)) return false;
-                continue;
-            }
+             const auto *actionValue=root.find("action");
+             if(actionValue && actionValue->type==JsonValue::Type::String &&
+                actionValue->text=="navigation-applied") {
+                 DetailNavigationApplied applied;
+                 if(!decodeNavigationApplied(root,applied)) { disable("read_schema"); return false; }
+                 if(navigationAppliedHandler) navigationAppliedHandler(applied);
+                 if(fd<0) return false;
+                 continue;
+             }
+             DetailNavigationAction action;
+             if (!decodeNavigation(root,action)) { disable("read_schema"); return false; }
+            // Current-span links are admitted to the Engine's provenance gate.
+            // The viewer supersedes pending request tokens locally; the Engine
+            // must mirror cancellation and reject replies for abandoned tokens.
             if (navigationHandler) navigationHandler(action);
             if (fd<0) return false;
         }
@@ -753,6 +787,8 @@ struct DetailBridge::Impl {
             ",\"compositionGeneration\":"+std::to_string(result.compositionGeneration)+
             ",\"ordinal\":"+std::to_string(result.ordinal)+",\"dictionaryId\":"+dictionaryId+
             "},\"word\":"+word+",\"miss\":"+(result.miss ? "true" : "false")+
+            (result.pageToken.empty() ? "" : ",\"pageToken\":"+jsonString(result.pageToken)+
+             ",\"revision\":"+std::to_string(result.revision)+",\"applyAck\":true")+
             (result.cancel ? ",\"cancel\":true" : "")+
             ",\"dictionary\":{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+body+",\"resources\":"+resources+"}}";
         };
@@ -827,12 +863,17 @@ struct DetailBridge::Impl {
              list+="{\"id\":"+id+",\"name\":"+name+",\"format\":\"atok\",\"body\":"+text+",\"resources\":"+resources+"}";
         }
         list+="]";
+        const std::string pageToken="span-page-"+std::to_string(session)+"-"+std::to_string(cg)+"-"+
+            std::to_string(gen);
         return std::string("{\"version\":1,\"action\":\"display\",\"scope\":\"detail\",\"token\":\"")+std::to_string(gen)+
             "\",\"identity\":{\"session\":"+std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+
             ",\"compositionGeneration\":"+std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+
               ",\"dictionaryId\":"+jsonString(displayId)+
-             (currentSpan?",\"targetKind\":\"span\"":"")+
-            "},\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
+              (currentSpan?",\"targetKind\":\"span\"":"")+
+            "}"+
+            (currentSpan?",\"applyAck\":true,\"pageToken\":"+jsonString(pageToken)+
+             ",\"revision\":"+std::to_string(gen):"")+
+            ",\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
             ",\"dictionaries\":"+list+"}";
         };
         auto json=makeJson(false); auto framed=frame(json);
@@ -943,6 +984,7 @@ DetailBridge::~DetailBridge()=default;
 bool DetailBridge::start(const std::string &path,const std::string &pane) { return impl_->start(path,pane); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
 void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navigationHandler=std::move(handler); }
+void DetailBridge::setNavigationAppliedHandler(NavigationAppliedHandler handler) { impl_->navigationAppliedHandler=std::move(handler); }
 bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }

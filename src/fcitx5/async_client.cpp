@@ -215,6 +215,9 @@ void AsyncClient::frames() {
         // QueryExplain treats a bounded malformed DONE as its transaction
         // boundary. Other queries keep strict DONE decoding.
         const auto wireType=u32(frame.data()+8), wireRequest=u32(frame.data()+12), wireSession=u32(frame.data()+16);
+        // type 116 is optional to older/other transactions. Discard an
+        // unsolicited instance locally rather than tearing down input IPC.
+        if (wireType==SpanLinkReply && current_->type!=QuerySpanLink) continue;
         const bool quarantineCapableRequest=current_ &&
              ((current_->type==QueryCurrentSpanCache &&
                 current_->payload.size()==8 && u32(current_->payload.data())==2 &&
@@ -250,7 +253,7 @@ void AsyncClient::frames() {
             // QueryExplain localizes malformed reply frames as before. The
             // current-span cache query localizes only its designated reply
             // type; malformed transaction-control/state/input frames stay fatal.
-            if (((current_->type==QueryExplain) ||
+            if (((current_->type==QueryExplain || current_->type==QuerySpanLink) ||
                  (current_->type==QueryCurrentSpanCache &&
                   wireType==CurrentSpanCacheReply) ||
                  (quarantineCapableRequest && wireType==InputQuarantined)) && optionalFault_) {
@@ -271,7 +274,8 @@ void AsyncClient::frames() {
         if ((r.type==InputQuarantined && !quarantineCapableRequest) ||
             (r.type==ExplainReply && current_->type!=QueryExplain) ||
             (r.type==CurrentSpanCacheReply &&
-             current_->type!=QueryCurrentSpanCache))
+             current_->type!=QueryCurrentSpanCache) ||
+            (r.type==SpanLinkReply && current_->type!=QuerySpanLink))
             throw std::runtime_error("unsolicited optional reply");
         if (r.type==Error) {
             if (error_) throw std::runtime_error("duplicate ERROR");

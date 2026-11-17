@@ -416,6 +416,15 @@ public:
             if(pendingNavigation_ && !selectingTab_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
             if(index>=0 && static_cast<std::size_t>(index)<contents_.size()) {
                 setTabContent(static_cast<std::size_t>(index));
+                if(displayTargetKind_==QStringLiteral("span") && !applyingDisplay_ &&
+                   static_cast<std::size_t>(index)<tabPageTokens_.size() &&
+                   tabPageTokens_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-page-")) &&
+                   static_cast<std::size_t>(index)<tabPageRevisions_.size() &&
+                   (ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-only:")) ||
+                    ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("electronic:"))))
+                    sendPageApplied(tabPageTokens_[static_cast<std::size_t>(index)],
+                        tabPageRevisions_[static_cast<std::size_t>(index)],
+                        ids_[static_cast<std::size_t>(index)],{});
                 if(index<fullTitles_.size()) {
                     setWindowTitle(fullTitles_[static_cast<std::size_t>(index)]);
                     kind_->setText(fullTitles_[static_cast<std::size_t>(index)]);
@@ -517,13 +526,17 @@ private:
                 pendingNavigation_=false;
                 disarmNavigationTimeout();
                 cancelNavigationAudio();
+                spanApplyAckNegotiated_=false;
                 // A detail snapshot may contain several tabs (for example
                 // homonym plus electronic dictionaries). Remove the whole
                 // scope, not just its identity tab, while leaving explain
                 // tabs and their selected content intact.
                 const auto ids=detailTabs_.ids;
                 detailTabs_={};
-                for(auto it=ids.crbegin();it!=ids.crend();++it) clearScopedTab(*it);
+                {
+                    QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
+                    for(auto it=ids.crbegin();it!=ids.crend();++it) clearScopedTab(*it);
+                }
                 return true;
             }
             // Remove only the explanation group's tabs. The detail group
@@ -533,23 +546,30 @@ private:
             const auto index=static_cast<std::size_t>(explanation-ids_.begin());
             if (index>=contents_.size() || index>=static_cast<std::size_t>(fullTitles_.size()) || index>=tabRevisions_.size() ||
                 index>=sounds_.size() || index>=links_.size() || index>=images_.size() || index>=copyRegions_.size()) return true;
-            ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
-            explainTabs_={};
-            contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(index));
-            fullTitles_.removeAt(static_cast<qsizetype>(index));
-            tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
-            sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(index));
-            links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(index));
-            images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(index));
-            copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(index));
-            tabs_->removeTab(static_cast<int>(index));
-            tabs_->setVisible(ids_.size()>1);
-            if (ids_.empty()) { hide(); return true; }
-            const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
-            tabs_->setCurrentIndex(selected);
-            kind_->setText(fullTitles_[selected]);
-            setWindowTitle(fullTitles_[selected]);
-            setTabContent(static_cast<std::size_t>(selected));
+            {
+                QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
+                ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
+                explainTabs_={};
+                contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(index));
+                fullTitles_.removeAt(static_cast<qsizetype>(index));
+                tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
+                if(index<tabPageTokens_.size())
+                    tabPageTokens_.erase(tabPageTokens_.begin()+static_cast<std::ptrdiff_t>(index));
+                if(index<tabPageRevisions_.size())
+                    tabPageRevisions_.erase(tabPageRevisions_.begin()+static_cast<std::ptrdiff_t>(index));
+                sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(index));
+                links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(index));
+                images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(index));
+                copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(index));
+                tabs_->removeTab(static_cast<int>(index));
+                tabs_->setVisible(ids_.size()>1);
+                if (ids_.empty()) { hide(); return true; }
+                const int selected=std::clamp(tabs_->currentIndex(),0,tabs_->count()-1);
+                tabs_->setCurrentIndex(selected);
+                kind_->setText(fullTitles_[selected]);
+                setWindowTitle(fullTitles_[selected]);
+                setTabContent(static_cast<std::size_t>(selected));
+            }
             return true;
         }
         if (identity.compositionGeneration>=generation_) {
@@ -805,11 +825,24 @@ private:
             snapshot.images=std::move(prepared.images); snapshot.copyRegions=std::move(prepared.copyRegions);
             snapshot.sounds=std::move(prepared.sounds); snapshot.revisions=std::move(prepared.revisions);
             snapshot.heading=message.heading; snapshot.kind=message.kind;
-            if(message.scope==QStringLiteral("detail")) detailTabs_=std::move(snapshot);
-            else explainTabs_=std::move(snapshot);
+            if(message.scope==QStringLiteral("detail")) {
+                const bool ack=identity.targetKind==QStringLiteral("span") && message.applyAck;
+                snapshot.pageTokens.reserve(snapshot.ids.size());
+                snapshot.pageRevisions.reserve(snapshot.ids.size());
+                for(const auto &id:snapshot.ids) {
+                    snapshot.pageTokens.push_back(ack ? sourcePageToken(message.pageToken,id) : QString());
+                    snapshot.pageRevisions.push_back(ack ? message.pageRevision : 0);
+                }
+                detailTabs_=std::move(snapshot);
+            } else {
+                snapshot.pageTokens.resize(snapshot.ids.size());
+                snapshot.pageRevisions.resize(snapshot.ids.size(),0);
+                explainTabs_=std::move(snapshot);
+            }
             const auto &groups={detailTabs_,explainTabs_};
             ids_.clear(); fullTitles_.clear(); contents_.clear(); links_.clear(); images_.clear();
             copyRegions_.clear(); sounds_.clear(); tabRevisions_.clear();
+            tabPageTokens_.clear(); tabPageRevisions_.clear();
             for(const auto &group:groups) {
                 ids_.insert(ids_.end(),group.ids.begin(),group.ids.end());
                 fullTitles_.append(group.titles);
@@ -819,6 +852,8 @@ private:
                 copyRegions_.insert(copyRegions_.end(),group.copyRegions.begin(),group.copyRegions.end());
                 sounds_.insert(sounds_.end(),group.sounds.begin(),group.sounds.end());
                 tabRevisions_.insert(tabRevisions_.end(),group.revisions.begin(),group.revisions.end());
+                tabPageTokens_.insert(tabPageTokens_.end(),group.pageTokens.begin(),group.pageTokens.end());
+                tabPageRevisions_.insert(tabPageRevisions_.end(),group.pageRevisions.begin(),group.pageRevisions.end());
             }
             prepared.names=fullTitles_;
         } else {
@@ -839,23 +874,33 @@ private:
             tabRevisions_=std::move(prepared.revisions); contents_=std::move(prepared.contents);
             sounds_=std::move(prepared.sounds); links_=std::move(prepared.links); images_=std::move(prepared.images);
             copyRegions_=std::move(prepared.copyRegions); fullTitles_=prepared.names; ids_=prepared.ids;
+            const bool ack=identity.targetKind==QStringLiteral("span") && message.applyAck;
+            tabPageTokens_.clear(); tabPageRevisions_.clear();
+            for(const auto &id:ids_) {
+                tabPageTokens_.push_back(ack ? sourcePageToken(message.pageToken,id) : QString());
+                tabPageRevisions_.push_back(ack ? message.pageRevision : 0);
+            }
         }
-        while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
-        for (const auto &name : prepared.names) {
-            const int tab=tabs_->addTab(name);
-            tabs_->setTabToolTip(tab,name);
-        }
-        static_cast<CompactTabBar *>(tabs_)->setFullTitles(prepared.names);
         auto selected=std::find(ids_.begin(),ids_.end(),selectedId);
         const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
             static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin());
-        tabs_->setCurrentIndex(identityIndex);
+        {
+            QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
+            while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
+            for (const auto &name : prepared.names) {
+                const int tab=tabs_->addTab(name);
+                tabs_->setTabToolTip(tab,name);
+            }
+            static_cast<CompactTabBar *>(tabs_)->setFullTitles(prepared.names);
+            tabs_->setCurrentIndex(identityIndex);
+        }
         tabs_->setVisible(prepared.names.size()>1);
         if(!scoped || message.scope==QStringLiteral("detail")) {
             displaySession_=identity.session; displayContext_=identity.contextGeneration;
             displayGeneration_=identity.compositionGeneration;
             displayOrdinal_=identity.ordinal; displayDictionary_=identity.dictionaryId;
             displayTargetKind_=identity.targetKind;
+            spanApplyAckNegotiated_=identity.targetKind==QStringLiteral("span") && message.applyAck;
             displayToken_=message.token;
             pendingNavigation_=false;
             disarmNavigationTimeout();
@@ -899,6 +944,18 @@ private:
         traceIdentity("display","displayable",identity.session,identity.contextGeneration,
                       identity.compositionGeneration,identity.ordinal,wasVisible?1:0,
                       (!wasVisible && isVisible())?1:0);
+        if(message.applyAck && isVisible()) {
+            const int current=tabs_->currentIndex();
+            if(current>=0 && static_cast<std::size_t>(current)<ids_.size() &&
+               static_cast<std::size_t>(current)<tabPageTokens_.size() &&
+               static_cast<std::size_t>(current)<tabPageRevisions_.size()) {
+                const auto index=static_cast<std::size_t>(current);
+                const auto &sourceId=ids_[index];
+                if(sourceId.startsWith(QStringLiteral("span-only:")) ||
+                   sourceId.startsWith(QStringLiteral("electronic:")))
+                    sendPageApplied(tabPageTokens_[index],tabPageRevisions_[index],sourceId,{});
+            }
+        }
         return true;
     }
     bool firstShowShouldGate() const {
@@ -933,6 +990,16 @@ private:
         if(firstShowGate_.takeReady(static_cast<std::uint64_t>(firstShowClock_.elapsed()),placed)) {
             firstShowTimer_->stop();
             show();
+            const auto index=tabs_->currentIndex();
+            if(displayTargetKind_==QStringLiteral("span") && index>=0 &&
+               static_cast<std::size_t>(index)<ids_.size() &&
+               static_cast<std::size_t>(index)<tabPageTokens_.size() &&
+               static_cast<std::size_t>(index)<tabPageRevisions_.size() &&
+               tabPageTokens_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-page-")) &&
+               ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-only:")))
+                sendPageApplied(tabPageTokens_[static_cast<std::size_t>(index)],
+                    tabPageRevisions_[static_cast<std::size_t>(index)],
+                    ids_[static_cast<std::size_t>(index)],{});
         } else if(firstShowGate_.pending() && firstShowTimer_ && !firstShowTimer_->isActive()) {
             const auto remaining=firstShowGate_.remaining(static_cast<std::uint64_t>(firstShowClock_.elapsed()));
             firstShowTimer_->start(static_cast<int>(std::max<std::uint64_t>(1,remaining)));
@@ -1012,6 +1079,13 @@ private:
                 html.replace(anchor,QStringLiteral("<span>")+boundaryToken(region,edge)+QStringLiteral("</span>"));
             }
         }
+        // Cached HTML carries the tab index used when it was rendered. Scoped
+        // tab removal can shift a retained linked page; retarget its opaque
+        // handles when materializing the page at its new visible index.
+        const auto linkHandles=QRegularExpression(
+            QStringLiteral("href=\"atok-link:(\\d+)-(\\d+)-(\\d+)-(\\d+)\""));
+        html.replace(linkHandles,QStringLiteral("href=\"atok-link:\\1-\\2-%1-\\4\"")
+            .arg(static_cast<qulonglong>(index)));
         text_->setHtml(html);
         document->copyRegions.clear();
         const auto &regions=copyRegions_[index];
@@ -1141,8 +1215,17 @@ private:
             {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
             {"dictionaryId",ids_[static_cast<std::size_t>(current)]}};
         const auto requestToken=QStringLiteral("nav-%1").arg(++navigationSerial_);
-        const QJsonObject action{{"version",1},{"action",QStringLiteral("navigate")},{"token",displayToken_},
-            {"requestToken",requestToken},{"identity",identity},{"word",word}};
+        QJsonObject action{{"version",1},{"action",QStringLiteral("navigate")},{"token",displayToken_},
+            {"requestToken",requestToken},{"identity",identity},{"word",word},
+            };
+        if(spanApplyAckNegotiated_) {
+            if(current<0 || static_cast<std::size_t>(current)>=tabPageTokens_.size() ||
+               static_cast<std::size_t>(current)>=tabPageRevisions_.size() ||
+               tabPageTokens_[static_cast<std::size_t>(current)].isEmpty() ||
+               tabPageRevisions_[static_cast<std::size_t>(current)]<=0) return;
+            action.insert(QStringLiteral("pageToken"),tabPageTokens_[static_cast<std::size_t>(current)]);
+            action.insert(QStringLiteral("revision"),tabPageRevisions_[static_cast<std::size_t>(current)]);
+        }
         if (!navigationHandler_(action)) return;
         pendingNavigation_=true;
         navToken_=displayToken_; navRequestToken_=requestToken; navWord_=word;
@@ -1172,6 +1255,16 @@ private:
             !boundedString(o.value("word"),1024,1024,word)) return true;
         const auto missValue=o.value("miss");
         if (!missValue.isBool()) return true;
+        const auto cancelValue=o.value("cancel");
+        if(!cancelValue.isUndefined() && !cancelValue.isBool()) return true;
+        const bool cancelled=cancelValue.isBool() && cancelValue.toBool();
+        QString pageToken;
+        double pageRevision=0;
+        const bool requiresApplyAck=spanApplyAckNegotiated_;
+        if(requiresApplyAck && !cancelled && !missValue.toBool() &&
+           (!boundedString(o.value("pageToken"),1024,1024,pageToken) || pageToken.isEmpty() ||
+            !integerField(o,"revision",maxJsonInteger,pageRevision) || !pageRevision ||
+            !o.value("applyAck").isBool() || !o.value("applyAck").toBool())) return true;
         if (!pendingNavigation_ || !isVisible() || generation_!=navGeneration_ ||
             session!=navSession_ || context!=navContext_ || generation!=navGeneration_ || ordinal!=navOrdinal_ ||
             identityDictionary!=navDictionary_ || token!=navToken_ ||
@@ -1181,8 +1274,7 @@ private:
         // An engine-side cancellation (worker error or rejected traversal) is
         // deliberately not a miss: clear only the pending action and keep the
         // previously shown body/title untouched.
-        const auto cancelValue=o.value("cancel");
-        if (cancelValue.isBool() && cancelValue.toBool()) { cancelNavigationAudio(); return true; }
+        if (cancelled) { cancelNavigationAudio(); return true; }
         if (missValue.toBool()) { cancelNavigationAudio(); showMiss(); return true; }
         const auto dictionaryValue=o.value("dictionary");
         if (!dictionaryValue.isObject()) { cancelNavigationAudio(); return true; }
@@ -1237,28 +1329,33 @@ private:
             replaceBrokenImageTags(rendered.html,decodedImages,static_cast<std::uint64_t>(generation_),
                 revision,append?ids_.size():static_cast<std::size_t>(index));
         } catch (...) { cancelNavigationAudio(); return true; }
-        if (append) {
-            index=static_cast<int>(ids_.size());
-            ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back(); sounds_.emplace_back();
-            tabRevisions_.push_back(revision);
-            const int tab=tabs_->addTab(name);
-            tabs_->setTabToolTip(tab,name);
-        } else {
-            tabRevisions_[static_cast<std::size_t>(index)]=revision;
+        {
+            QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
+            if (append) {
+                index=static_cast<int>(ids_.size());
+                ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back(); sounds_.emplace_back();
+                tabRevisions_.push_back(revision);
+                const int tab=tabs_->addTab(name);
+                tabs_->setTabToolTip(tab,name);
+                tabPageTokens_.push_back({});
+                tabPageRevisions_.push_back(0);
+            } else {
+                tabRevisions_[static_cast<std::size_t>(index)]=revision;
+            }
+            audioPlayer_.stop();
+            contents_[static_cast<std::size_t>(index)]=rendered.html;
+            links_[static_cast<std::size_t>(index)]=std::move(rendered.links);
+            images_[static_cast<std::size_t>(index)]=std::move(decodedImages);
+            copyRegions_[static_cast<std::size_t>(index)]=std::move(rendered.copyRegions);
+            sounds_[static_cast<std::size_t>(index)]=std::move(rendered.sounds);
+            fullTitles_[static_cast<std::size_t>(index)]=name;
+            ids_[static_cast<std::size_t>(index)]=id;
+            tabs_->setTabText(index,name);
+            tabs_->setTabToolTip(index,name);
+            static_cast<CompactTabBar *>(tabs_)->setFullTitles(fullTitles_);
+            tabs_->setVisible(fullTitles_.size()>1);
+            tabs_->setCurrentIndex(index);
         }
-        audioPlayer_.stop();
-        contents_[static_cast<std::size_t>(index)]=rendered.html;
-        links_[static_cast<std::size_t>(index)]=std::move(rendered.links);
-        images_[static_cast<std::size_t>(index)]=std::move(decodedImages);
-        copyRegions_[static_cast<std::size_t>(index)]=std::move(rendered.copyRegions);
-        sounds_[static_cast<std::size_t>(index)]=std::move(rendered.sounds);
-        fullTitles_[static_cast<std::size_t>(index)]=name;
-        ids_[static_cast<std::size_t>(index)]=id;
-        tabs_->setTabText(index,name);
-        tabs_->setTabToolTip(index,name);
-        static_cast<CompactTabBar *>(tabs_)->setFullTitles(fullTitles_);
-        tabs_->setVisible(fullTitles_.size()>1);
-        tabs_->setCurrentIndex(index);
         // Only the resolved dictionary identity changes; the candidate
         // heading, homonym sections and window geometry stay untouched.
         displayDictionary_=id;
@@ -1266,7 +1363,33 @@ private:
         setTabContent(static_cast<std::size_t>(index));
         setWindowTitle(name);
         clearMiss();
+        if(static_cast<std::size_t>(index)>=tabPageTokens_.size()) {
+            tabPageTokens_.resize(static_cast<std::size_t>(index)+1);
+            tabPageRevisions_.resize(static_cast<std::size_t>(index)+1);
+        }
+        if(requiresApplyAck && isVisible()) {
+            tabPageTokens_[static_cast<std::size_t>(index)]=pageToken;
+            tabPageRevisions_[static_cast<std::size_t>(index)]=pageRevision;
+            sendPageApplied(pageToken,pageRevision,id,word);
+        } else { tabPageTokens_[static_cast<std::size_t>(index)].clear();
+                 tabPageRevisions_[static_cast<std::size_t>(index)]=0; }
         return true;
+    }
+    void sendPageApplied(const QString &pageToken,double revision,const QString &dictionaryId,
+                         const QString &word) {
+        if(!navigationHandler_ || !isVisible() || pageToken.isEmpty() || revision<=0) return;
+        const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
+            {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
+            {"dictionaryId",dictionaryId}};
+        const QJsonObject applied{{"version",1},{"action",QStringLiteral("navigation-applied")},
+            {"token",displayToken_},{"requestToken",word.isEmpty()
+                ? QStringLiteral("root") : navRequestToken_},
+            {"pageToken",pageToken},{"revision",revision},{"identity",identity},{"word",word}};
+        navigationHandler_(applied);
+    }
+    static QString sourcePageToken(const QString &base,const QString &dictionaryId) {
+        if(base.isEmpty() || dictionaryId.isEmpty()) return {};
+        return base+QStringLiteral(":")+dictionaryId;
     }
     // A bounded timeout keeps one unanswered traversal from permanently
     // disabling the navigation feature. The viewer never retries by itself.
@@ -1379,12 +1502,14 @@ protected:
 private:
     struct ScopedTabs {
         std::vector<QString> ids,contents;
+        std::vector<QString> pageTokens;
         QStringList titles;
         std::vector<std::vector<atok::detail::Link>> links;
         std::vector<QVector<DecodedImage>> images;
         std::vector<std::vector<atok::detail::CopyRegion>> copyRegions;
         std::vector<std::vector<atok::detail::Sound>> sounds;
         std::vector<std::uint64_t> revisions;
+        std::vector<double> pageRevisions;
         QString heading,kind;
     };
     void clearScopedTab(const QString &id) {
@@ -1393,6 +1518,8 @@ private:
         const auto i=static_cast<std::size_t>(found-ids_.begin());
         ids_.erase(found); contents_.erase(contents_.begin()+static_cast<std::ptrdiff_t>(i));
         fullTitles_.removeAt(static_cast<qsizetype>(i)); tabRevisions_.erase(tabRevisions_.begin()+static_cast<std::ptrdiff_t>(i));
+        if(i<tabPageTokens_.size()) tabPageTokens_.erase(tabPageTokens_.begin()+static_cast<std::ptrdiff_t>(i));
+        if(i<tabPageRevisions_.size()) tabPageRevisions_.erase(tabPageRevisions_.begin()+static_cast<std::ptrdiff_t>(i));
         sounds_.erase(sounds_.begin()+static_cast<std::ptrdiff_t>(i)); links_.erase(links_.begin()+static_cast<std::ptrdiff_t>(i));
         images_.erase(images_.begin()+static_cast<std::ptrdiff_t>(i)); copyRegions_.erase(copyRegions_.begin()+static_cast<std::ptrdiff_t>(i));
         tabs_->removeTab(static_cast<int>(i)); tabs_->setVisible(ids_.size()>1);
@@ -1403,6 +1530,7 @@ private:
     void clearContentForContext() {
         detailTabs_={}; explainTabs_={};
         ids_.clear(); contents_.clear(); fullTitles_.clear(); tabRevisions_.clear(); sounds_.clear(); links_.clear(); images_.clear(); copyRegions_.clear();
+        tabPageTokens_.clear(); tabPageRevisions_.clear(); spanApplyAckNegotiated_=false;
         while(tabs_->count()) tabs_->removeTab(tabs_->count()-1);
         tabs_->hide(); hide();
     }
@@ -1477,10 +1605,14 @@ private:
     std::vector<std::uint64_t> tabRevisions_;
     std::uint64_t navigationSerial_=0;
     bool pendingNavigation_=false;
+    bool spanApplyAckNegotiated_=false;
+    bool applyingDisplay_=false;
     // Set while a notification-driven tab select is applied, so the
     // currentChanged handler does not treat it as a user navigation boundary.
     bool selectingTab_=false;
     QString displayToken_,navToken_,navRequestToken_,navWord_,navDictionary_;
+    std::vector<QString> tabPageTokens_;
+    std::vector<double> tabPageRevisions_;
     double navSession_=0,navContext_=0,navGeneration_=0,navOrdinal_=0;
     QLabel *miss_=nullptr;
     QTimer *navigationTimer_=nullptr;

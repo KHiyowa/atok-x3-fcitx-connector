@@ -2,6 +2,17 @@
 set -eu
 : "${IIIMF_SOURCE_DIR:?Set IIIMF_SOURCE_DIR to an external IIIMF source tree}"
 mkdir -p build/unit
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/ipc \
+    tests/unit/test_span_link_wire_red.c src/ipc/span_link_wire.c src/ipc/wire.c \
+    -o build/unit/test_span_link_wire
+build/unit/test_span_link_wire
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-pie -no-pie \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/ipc \
+    tests/unit/test_span_link_wire_red.c src/ipc/span_link_wire.c src/ipc/wire.c \
+    -o build/unit/test_span_link_wire_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_wire_asan
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host \
     src/host/local_fop.c src/host/native_store.c tests/unit/test_readonly_fop.c \
@@ -241,6 +252,15 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl -o build/unit/test_span_link_host
 build/unit/test_span_link_host
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_restore_r3_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_restore_r3
+build/unit/test_span_link_restore_r3
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
     tests/unit/test_span_link_provenance_red.c src/host/atok_adapter.c \
     src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
@@ -267,6 +287,54 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl -o build/unit/test_span_link_host_asan
 ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_host_asan
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_restore_r3_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_restore_r3_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_restore_r3_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_lease_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_lease
+build/unit/test_span_link_lease
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_lease_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_lease_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_lease_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_chain_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_chain
+build/unit/test_span_link_chain
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_span_link_chain_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_span_link_chain_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_span_link_chain_asan
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
@@ -286,7 +354,7 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
     tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c \
-    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
     src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_tx_host
 for mode in h-order h-empty-prefix h-empty-prefix-output-sticky h-empty-prefix-becomes-nonempty h-empty-prefix-input-change h-duplicate-path h-rotate-during-select h-rotate-prefix-republish h-select-bad-body h-input-mutate h-input-safe-restore-refused h-output-raw h-output-commit h-output-input-mutate dispatch-schema2 dispatch-schema2-input-drift dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key; do
@@ -297,7 +365,7 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
     tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c \
-    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
     src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_tx_host_asan
 for mode in h-order h-empty-prefix h-empty-prefix-output-sticky h-empty-prefix-becomes-nonempty h-empty-prefix-input-change h-duplicate-path h-rotate-during-select h-rotate-prefix-republish h-select-bad-body h-input-mutate h-input-safe-restore-refused h-output-raw h-output-commit h-output-input-mutate dispatch-schema2 dispatch-schema2-input-drift dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key; do
@@ -307,10 +375,19 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
     tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
-    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
-    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_audio
-for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
+for mode in dispatch-span-link-restore-failed dispatch-span-link-published-map \
+     dispatch-span-link-nonroot dispatch-span-link-nonroot-resources \
+     dispatch-span-link-nonroot-restore-failure dispatch-span-link-nonroot-resource-output \
+     dispatch-span-link-nonroot-ordered \
+     dispatch-span-link-resource-input-drift \
+     dispatch-span-link-resource-output dispatch-span-link-lease-reuse \
+     dispatch-span-link-chain-two dispatch-span-link-chain-mid-fail \
+     dispatch-span-link-chain-depth dispatch-span-link-chain-output-mid \
+     span-link-stage-audio span-link-send-staged-audio \
+     selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
     dispatch-schema2-resources dispatch-schema2-publish-success \
     dispatch-schema2-publish-fail-after-114 \
@@ -338,14 +415,50 @@ for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     build/unit/test_type26_schema2_audio "$mode"
 done
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DTEST_MISSING_SPAN_CAPTURE \
+    -DWORKER_DICTIONARY_TESTING -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_missing_span_capture
+build/unit/test_type26_schema2_audio_missing_span_capture dispatch-missing-span-capture
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DTEST_MISSING_ORDERED_RESTORE \
+    -DWORKER_DICTIONARY_TESTING -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_missing_ordered_restore
+build/unit/test_type26_schema2_audio_missing_ordered_restore dispatch-missing-ordered-restore
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DTEST_MISSING_SEARCH_NEXT \
+    -DWORKER_DICTIONARY_TESTING -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_missing_search_next
+build/unit/test_type26_schema2_audio_missing_search_next dispatch-missing-search-next
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
     tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
-    src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c \
-    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_audio_asan
-for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
+for mode in dispatch-span-link-restore-failed dispatch-span-link-published-map \
+     dispatch-span-link-nonroot dispatch-span-link-nonroot-resources \
+     dispatch-span-link-nonroot-restore-failure dispatch-span-link-nonroot-resource-output \
+     dispatch-span-link-nonroot-ordered \
+     dispatch-span-link-resource-input-drift \
+     dispatch-span-link-resource-output dispatch-span-link-lease-reuse \
+     dispatch-span-link-chain-two dispatch-span-link-chain-mid-fail \
+     dispatch-span-link-chain-depth dispatch-span-link-chain-output-mid \
+     span-link-stage-audio span-link-send-staged-audio \
+     selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     dispatch-schema2-unknown-no-notice dispatch-schema2-select-failed-key \
     dispatch-schema2-resources dispatch-schema2-publish-success \
     dispatch-schema2-publish-fail-after-114 \
@@ -372,3 +485,25 @@ for mode in selfcheck-rawdic dispatch-schema2 dispatch-schema2-input-drift \
     h-output-raw h-output-commit h-output-input-mutate; do
     ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_asan "$mode"
 done
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DTEST_MISSING_SPAN_CAPTURE \
+    -DWORKER_DICTIONARY_TESTING \
+    -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_missing_span_capture_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_missing_span_capture_asan \
+    dispatch-missing-span-capture
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -DTEST_MISSING_ORDERED_RESTORE \
+    -DWORKER_DICTIONARY_TESTING \
+    -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
+    tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
+    src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
+    src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
+    -o build/unit/test_type26_schema2_audio_missing_ordered_restore_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_missing_ordered_restore_asan \
+    dispatch-missing-ordered-restore

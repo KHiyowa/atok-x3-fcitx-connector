@@ -125,11 +125,11 @@ int main(int argc,char **argv) {
         },25u);
         const auto capture=mock.directory+"/capture",auxPath=mock.directory+"/aux.sock";
         {std::ofstream out(capture);}
-        char executable[4096];auto length=readlink("/proc/self/exe",executable,sizeof(executable)-1);
-        check(length>0,"save helper executable");executable[length]=0;
+        const std::string executable=privateTestHelper();
+        check(!executable.empty(),"create private save helper");
         setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
         setenv("ATOK_AUX_SOCKET",auxPath.c_str(),1);setenv("ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE","1",1);
-        setenv("ATOK_FCITX_DETAIL_HELPER",executable,1);setenv("ATOK_SAVE_DETAIL_CAPTURE",capture.c_str(),1);
+        setenv("ATOK_FCITX_DETAIL_HELPER",executable.c_str(),1);setenv("ATOK_SAVE_DETAIL_CAPTURE",capture.c_str(),1);
         setenv("ATOK_FCITX_TRACE_DETAIL","1",1);
         const auto tracePath=mock.directory+"/engine-diagnostics.log";
         struct TraceCapture {

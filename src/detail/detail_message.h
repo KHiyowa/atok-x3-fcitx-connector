@@ -75,6 +75,9 @@ struct DetailMessage {
 
     // display
     QString token;
+    QString pageToken;
+    double pageRevision = 0;
+    bool applyAck = false;
     QString format;
     QString kind;
     QString heading;

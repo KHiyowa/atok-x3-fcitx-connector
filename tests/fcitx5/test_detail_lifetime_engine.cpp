@@ -207,12 +207,11 @@ int main(int argc, char **argv)
         std::string capture = mock.directory + "/capture.bin";
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
-        char executable[4096];
-        auto size = readlink("/proc/self/exe", executable, sizeof(executable)-1);
-        check(size > 0, "resolve fixture executable"); executable[size] = 0;
+        const std::string executable = privateTestHelper();
+        check(!executable.empty(), "create private fixture helper");
         setenv("ATOK_FCITX_SOCKET", mock.path.c_str(), 1);
         setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
-        setenv("ATOK_FCITX_DETAIL_HELPER", executable, 1);
+        setenv("ATOK_FCITX_DETAIL_HELPER", executable.c_str(), 1);
         std::string configHome=mock.directory+"/config";
         std::filesystem::create_directory(configHome);
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);

@@ -68,7 +68,25 @@ static int tracked_schema2_render(const worker_q26_tx_result *,
 #define output worker_dispatch_output
 #define host_correction_abort tracked_host_correction_abort
 #define worker_dictionary_correction_render_schema2 tracked_schema2_render
+#ifdef TEST_MISSING_SPAN_CAPTURE
+#define host_span_link_capture_root missing_span_capture_root
+#endif
+#ifdef TEST_MISSING_SEARCH_NEXT
+#define host_span_link_search_next missing_span_search_next
+#endif
+#ifdef TEST_MISSING_ORDERED_RESTORE
+#define host_span_link_restore_root_ordered missing_span_ordered_restore
+#endif
 #include "../../src/worker/main.c"
+#ifdef TEST_MISSING_ORDERED_RESTORE
+#undef host_span_link_restore_root_ordered
+#endif
+#ifdef TEST_MISSING_SPAN_CAPTURE
+#undef host_span_link_capture_root
+#endif
+#ifdef TEST_MISSING_SEARCH_NEXT
+#undef host_span_link_search_next
+#endif
 #undef worker_dictionary_correction_render_schema2
 #undef host_correction_abort
 #undef output
@@ -158,6 +176,19 @@ void rawdic_result_free(rawdic_result *r)
 static host_session *S;
 static unsigned event_calls, cleanup_calls, output_events;
 static unsigned key_events;
+static int fake_link_resources;
+static int fake_link_restore_bad;
+static unsigned injected_resource_output;
+static unsigned events_at_resource_output;
+static int fake_link_nonroot;
+static int fake_link_ordered;
+static uint32_t ordered_seq[5];
+#define CHAIN_SEQ_MAX 24
+static int fake_link_chain,fake_link_chain_refuse,fake_link_chain_output;
+static uint32_t chain_seq_log[CHAIN_SEQ_MAX];
+static unsigned chain_seq_count;
+static unsigned events_at_chain_output;
+static int nonroot_resource_wrong_path;
 static if_methods_t fake_methods;
 static const UTFCHAR *expected_event_path;
 
@@ -187,6 +218,14 @@ static atok_text ascii_text(const char *ascii)
 {
     atok_text t = {make_text(ascii), strlen(ascii)};
     return t;
+}
+static atok_text fixture_replace_text(atok_text *field,const char *ascii)
+{
+    if(field->data) {
+        assert(owned_count<sizeof owned/sizeof owned[0]);
+        owned[owned_count++]=field->data;
+    }
+    return ascii_text(ascii);
 }
 static int text_matches(const atok_text *t, const char *ascii)
 {
@@ -246,6 +285,7 @@ static int proof_at_114;
 static int proof_at_snapshot;
 static int wire_114_seen;
 static int publish_fail_after_114;
+static int fake_link_target_active;
 
 static void make_cmw(UTFCHAR *units, const unsigned char *bytes, size_t n)
 {
@@ -270,6 +310,13 @@ static void fake_aux_get(IMInputEvent *event)
     IMAuxDrawCallbackStruct *req = event->auxget.fromaux;
     assert(req && req->aux_index == 1 && req->count_integer_values >= 7);
     assert(req->count_string_values == 1 && req->string_values);
+    if(fake_link_nonroot) {
+        static const UTFCHAR expected[]={'/','D','1','.','D','R','T'};
+        const IMText *path=&req->string_values[0];
+        if(path->encoding!=UTF16_CODESET || path->char_length!=7 ||
+           !path->text.utf_chars || memcmp(path->text.utf_chars,expected,sizeof expected))
+            nonroot_resource_wrong_path=1;
+    }
     const int *in = req->integer_values;
     assert((uint32_t)in[2] == 0x8c200011u && in[3] != 0 && in[4] >= 1);
     int count = in[4];
@@ -341,6 +388,8 @@ static void fake_aux_get(IMInputEvent *event)
     if (behavior == B_RESOURCE_INPUT_MUTATE && S->ui.preedit.data)
         S->ui.preedit.data[0] = 'z';
     if (behavior == B_RESOURCE_OUTPUT) {
+        ++injected_resource_output;
+        events_at_resource_output=event_calls;
         static UTFCHAR units[1] = {'x'};
         IMText commit = {.encoding=UTF16_CODESET,.char_length=1};
         commit.text.utf_chars = units;
@@ -395,11 +444,98 @@ static void fake_send_event(iml_session session, IMInputEvent *event)
         return;
     }
     ++event_calls;
+    if(fake_link_nonroot && event && event->aux.aux && event->aux.aux->integer_values &&
+       event->aux.aux->count_integer_values==5 &&
+       (uint32_t)event->aux.aux->integer_values[2]==0x8c000002u) {
+        IMAuxDrawCallbackStruct *aux=event->aux.aux;
+        assert(session==&S->le && aux->count_string_values==1);
+        int target=aux->integer_values[4];
+        assert(target>=0 && target<S->ui.electronic_count);
+        if(fake_link_chain&&chain_seq_count<CHAIN_SEQ_MAX)
+            chain_seq_log[chain_seq_count++]=(uint32_t)aux->integer_values[3];
+        if(fake_link_ordered)
+            ordered_seq[target==0?3:0]=(uint32_t)aux->integer_values[3];
+        S->ui.electronic_selected=target;
+        S->ui.electronic_heading=fixture_replace_text(&S->ui.electronic_heading,"ax");
+        S->ui.electronic_body=fixture_replace_text(&S->ui.electronic_body,
+            fake_link_ordered && target==0 ? "B0" : "<a href=\"word\">link</a>");
+        ++S->ui.electronic_metadata_revision;
+        ++S->ui.electronic_body_revision;
+        emit_window_action();
+        return;
+    }
+    if(event && event->aux.aux && event->aux.aux->integer_values &&
+       event->aux.aux->count_integer_values==5 &&
+       (uint32_t)event->aux.aux->integer_values[2]==0x8c000003u) {
+        IMAuxDrawCallbackStruct *aux=event->aux.aux;
+        assert(session==&S->le && aux->integer_values[4]==2 &&
+               aux->count_string_values==1 &&
+               aux->string_values[0].char_length==4);
+        const UTFCHAR *w=aux->string_values[0].text.utf_chars;
+        int chain_word1=0,chain_word2=0;
+        if(fake_link_chain) {
+            chain_word1=w&&w[0]=='w'&&w[1]=='o'&&w[2]=='r'&&w[3]=='d';
+            chain_word2=w&&w[0]=='n'&&w[1]=='e'&&w[2]=='x'&&w[3]=='t';
+            assert(chain_word1||chain_word2);
+            if(chain_seq_count<CHAIN_SEQ_MAX)
+                chain_seq_log[chain_seq_count++]=(uint32_t)aux->integer_values[3];
+            if(chain_word2&&fake_link_chain_refuse) return; /* frame consumed, state unchanged */
+        } else {
+            assert(w && w[0]=='w' && w[1]=='o' && w[2]=='r' && w[3]=='d');
+        }
+        S->ui.electronic_heading=fixture_replace_text(&S->ui.electronic_heading,
+            chain_word2?"next":"word");
+        S->ui.electronic_body=fixture_replace_text(&S->ui.electronic_body,
+            fake_link_chain ?
+                (chain_word2?"<IMG source=5 /><SOUND source=16 type=MP3 />":
+                              "linked <a href=\"next\">next</a>") :
+            (fake_link_resources ? "<IMG source=5 /><SOUND source=16 type=MP3 />" :
+                                   "Destination body"));
+        ++S->ui.electronic_metadata_revision;
+        ++S->ui.electronic_body_revision;
+        fake_link_target_active=1;
+        if(fake_link_ordered) {
+            ordered_seq[1]=(uint32_t)aux->integer_values[3];
+            S->ui.electronic_raw_enabled[0]=0;
+        }
+        if(fake_link_chain&&chain_word2&&fake_link_chain_output) {
+            static UTFCHAR chain_commit_units[2]={'C','X'};
+            IMText chain_commit={.encoding=UTF16_CODESET,.char_length=2};
+            chain_commit.text.utf_chars=chain_commit_units;
+            events_at_chain_output=event_calls;
+            S->ui.output(S->ui.user,ATOK_COMMIT,&chain_commit);
+        }
+        emit_window_action();
+        return;
+    }
     if(event && event->aux.aux && event->aux.aux->integer_values &&
        event->aux.aux->count_integer_values==6 &&
        (uint32_t)event->aux.aux->integer_values[2]==0x81001001u) {
         IMAuxDrawCallbackStruct *prep=event->aux.aux;
         assert(session==&S->le&&prep->integer_values[4]==17);
+        if(fake_link_chain&&chain_seq_count<CHAIN_SEQ_MAX)
+            chain_seq_log[chain_seq_count++]=(uint32_t)prep->integer_values[3];
+        if(fake_link_ordered && S->ui.electronic_selected!=0) {
+            ordered_seq[2]=(uint32_t)prep->integer_values[3];
+            S->ui.electronic_raw_enabled[0]=1;
+            ++S->ui.electronic_metadata_revision;
+            ++S->ui.electronic_body_revision;
+            emit_window_action();
+            return;
+        }
+        if(fake_link_ordered)
+            ordered_seq[4]=(uint32_t)prep->integer_values[3];
+        if(fake_link_target_active) {
+            if (!fake_link_restore_bad) {
+                S->ui.electronic_heading=fixture_replace_text(&S->ui.electronic_heading,"ax");
+                S->ui.electronic_body=fixture_replace_text(&S->ui.electronic_body,
+                    fake_link_nonroot ? "B0" : "<a href=\"word\">link</a>");
+            }
+            ++S->ui.electronic_metadata_revision;
+            ++S->ui.electronic_body_revision;
+            fake_link_target_active=0;
+            emit_window_action();
+        }
         if(behavior==B_ROTATE_PREFIX) {
             S->ui.electronic_lookup_prefix.length=1;
             ++S->ui.electronic_metadata_revision;
@@ -598,6 +734,7 @@ static void setup(int count, const int *slot_order, int selected_provider)
     g_ops.request_id = op_request_id; g_ops.send_audio_chunks = op_send_audio;
     g_ops.send_message = op_send_message; g_ops.read_profile = op_read_profile;
     g_ops.utf8_from_units = op_utf8; g_ops.decode_rawdic = op_decode_rawdic;
+    g_ops.put_text = put_text;
     event_calls = cleanup_calls = output_events = observed_output = key_events = 0;
     event_log_count = 0;
     audio_calls = 0; audio_fail_at = 0; resource_mode = 0;
@@ -611,6 +748,7 @@ static void setup(int count, const int *slot_order, int selected_provider)
     memset(audio_format, 0, sizeof audio_format);
     memset(audio_length, 0, sizeof audio_length);
     trace_publish_proof = 0;
+    fake_link_target_active=0;
     proof_at_audio = proof_at_114 = proof_at_snapshot = 0;
     wire_114_seen = 0;
     publish_fail_after_114 = 0;
@@ -1899,9 +2037,666 @@ static int h_output_input_mutate(void)
     return ok ? 0 : 1;
 }
 
+static int span_link_stage_audio(int send)
+{
+    int ord[4]={0,1,2,3};
+    setup(2,ord,1);
+    dictionary_ops=g_ops; resource_mode=3;
+    atok_text body=ascii_text("<IMG source=5 /><SOUND source=16 type=MP3 />");
+    const atok_text *path=atok_adapter_electronic_path(&S->ui,S->ui.electronic_selected);
+    unsigned char out[65536]; size_t length=0;
+    worker_q26_tx_audio *audio=NULL; uint32_t count=0;
+    worker_dictionary_query_scope_begin();
+    int rc=worker_dictionary_span_link_resources_stage(S,path,&body,"electronic:1",
+                   out,sizeof out,&length,&audio,&count,&g_ops);
+    worker_dictionary_query_scope_end();
+    int ok=rc==0 && length>4 && aux_calls>0 && audio_calls==0 &&
+           count==1 && audio && audio[0].key==16 && audio[0].format==17 &&
+           audio[0].length==4 && audio[0].data &&
+           audio[0].data[0]==0xff && audio[0].data[1]==0xf3;
+    if(ok && send) {
+        rc=worker_dictionary_span_link_send_audio(S,"electronic:1",audio,count,&g_ops);
+        ok=rc==0 && audio_calls==1 && !strcmp(audio_id[0],"electronic:1") &&
+           audio_key[0]==16 && audio_format[0]==17;
+    }
+    worker_dictionary_span_link_audio_free(audio,count);
+    free(body.data);
+    if(!ok) fprintf(stderr,"RED staged span audio rc=%d length=%zu count=%u sent=%u\n",
+                    rc,length,count,audio_calls);
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int dispatch_nonroot_resource_output(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    fake_link_nonroot=1; fake_link_resources=1; resource_mode=3;
+    behavior=B_RESOURCE_OUTPUT; injected_resource_output=0;
+    events_at_resource_output=0; audio_calls=0; wire_count=0; request_id=102;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    int rc=dispatch(&request);
+    ok=ok && rc==0 && injected_resource_output>0 &&
+       event_calls==events_at_resource_output && input_is_quarantined(7) &&
+       audio_calls==0 && wire_count==2 && wire_types[0]==W_ERROR &&
+       wire_types[1]==W_DONE && wire_u32(wire_payloads[1])==E_STATE &&
+       !worker_dictionary_query_active();
+    if(!ok) fprintf(stderr,"RED nonroot output rc=%d events=%u at_output=%u quarantine=%d audio=%u wire=%u\n",
+                    rc,event_calls,events_at_resource_output,input_is_quarantined(7),audio_calls,wire_count);
+    fake_link_nonroot=fake_link_resources=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int dispatch_nonroot_resource_restore_failure(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    fake_link_nonroot=1; fake_link_resources=1; fake_link_restore_bad=1;
+    resource_mode=3; audio_calls=0; wire_count=0; request_id=102;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    int rc=dispatch(&request);
+    ok=ok && rc==0 && wire_count==2 && wire_types[0]==W_ERROR &&
+       wire_types[1]==W_DONE && wire_u32(wire_payloads[0])==E_STATE &&
+       wire_u32(wire_payloads[1])==E_STATE && input_is_quarantined(7) &&
+       audio_calls==0 && !worker_dictionary_query_active();
+    if(!ok) fprintf(stderr,"RED nonroot restore failure rc=%d wire=%u audio=%u quarantine=%d\n",
+                    rc,wire_count,audio_calls,input_is_quarantined(7));
+    fake_link_nonroot=fake_link_resources=fake_link_restore_bad=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int dispatch_span_link_published_map(void)
+{
+    int ord[4]={0,1,2,3};
+    setup(4,ord,3);
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int rc=dispatch(&initial);
+    host_span_link_root *r=&S->span_link_root;
+    const int expected[]={2,0,1,3};
+    int ok=rc==0 && r->valid && r->origin_request==101 &&
+           r->source_index==3 && r->slot_count==4;
+    for(int i=0;ok && i<4;i++) {
+        int j=r->slot_allowed[i];
+        char path[16]; snprintf(path,sizeof path,"/D%d.DRT",expected[i]);
+        ok=j>=0 && j<r->snapshot.allowed_count &&
+           text_matches(&r->snapshot.allowed_paths[j],path);
+    }
+    if(!ok) fprintf(stderr,"RED published display map rc=%d valid=%d count=%u source=%u\n",
+                    rc,r->valid,r->slot_count,r->source_index);
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int dispatch_span_link_failure(int kind)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,1);
+    setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    fake_link_restore_bad=kind==0;
+    fake_link_resources=kind!=0;
+    resource_mode=kind?3:0;
+    behavior=kind==1?B_RESOURCE_INPUT_MUTATE:kind==2?B_RESOURCE_OUTPUT:B_NORMAL;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_count=0; request_id=102;
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    int rc=dispatch(&request);
+    ok=ok && rc==0 && wire_count==2 && wire_types[0]==W_ERROR &&
+       wire_types[1]==W_DONE && wire_u32(wire_payloads[0])==E_STATE &&
+       wire_u32(wire_payloads[1])==E_STATE && !S->span_link_root.valid &&
+       input_is_quarantined(7)==(kind!=2);
+    if(kind==0) ok=ok && aux_calls==0 && text_matches(&S->ui.electronic_body,"Destination body");
+    if(kind==1) ok=ok && aux_calls>0 && S->ui.preedit.data[0]=='z';
+    if(kind==2) ok=ok && aux_calls>0 && injected_resource_output>0 &&
+                    worker_dictionary_query_output_seen();
+    if(kind!=0) ok=ok && text_matches(&S->ui.electronic_body,"<a href=\"word\">link</a>");
+    ok=ok && !worker_dictionary_query_active();
+    host_session *other=&sessions[1];
+    memset(other,0,sizeof *other); other->id=8;
+    atok_adapter_init(&other->ui,worker_dispatch_output,other);
+    other->ui.focused=1; gui_role[1]=ROLE_NORMAL;
+    unsigned before=key_events;
+    wire_count=0; request_id=103;
+    unsigned char key[]={0,0,0,1,0,0,0,0,0,0,0,0};
+    wire_message other_key={W_KEY,103,8,sizeof key,key};
+    rc=dispatch(&other_key);
+    ok=ok && rc==0 && key_events==before+1 && !input_is_quarantined(8) &&
+       input_is_quarantined(7)==(kind!=2);
+    atok_adapter_destroy(&other->ui); memset(other,0,sizeof *other);
+    if(kind==2) {
+        before=key_events; wire_count=0; request_id=104;
+        wire_message same_key={W_KEY,104,7,sizeof key,key};
+        rc=dispatch(&same_key);
+        ok=ok && rc==0 && key_events==before+1 && !input_is_quarantined(7);
+    } else {
+        before=key_events; wire_count=0; request_id=104;
+        wire_message blocked_key={W_KEY,104,7,sizeof key,key};
+        rc=dispatch(&blocked_key);
+        ok=ok && rc==0 && key_events==before && input_is_quarantined(7);
+        unsigned char escape[]={0,0,0,27,0,0,0xff,0x1b,0,0,0,0};
+        wire_count=0; request_id=105;
+        wire_message escape_key={W_KEY,105,7,sizeof escape,escape};
+        rc=dispatch(&escape_key);
+        ok=ok && rc==0 && !input_is_quarantined(7);
+    }
+    if(!ok) fprintf(stderr,"RED span-link failure kind=%d rc=%d quarantine=%d aux=%u output=%u wire=%u\n",
+                    kind,rc,input_is_quarantined(7),aux_calls,observed_output,wire_count);
+    fake_link_resources=0; fake_link_restore_bad=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered)
+{
+    int ord[4] = {0, 1, 2, 3};
+    setup_body[0] = "B0";
+    setup_body[1] = "<a href=\"word\">link</a>";
+    setup(2, ord, nonroot ? 0 : 1);
+    setup_body[0] = setup_body[1] = NULL;
+    dictionary_ops = g_ops;
+    S->ui.output = worker_dispatch_output; S->ui.user = S;
+    peer = 1; request_id = 101; gui_role[0] = ROLE_NORMAL; wire_count = 0;
+    unsigned char q26[] = {0,0,0,2,0,0,0,0};
+    wire_message initial = {W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok = dispatch(&initial) == 0 && S->span_link_root.valid;
+    fake_link_nonroot = nonroot;
+    fake_link_ordered = ordered;
+    memset(ordered_seq,0,sizeof ordered_seq);
+    nonroot_resource_wrong_path = 0;
+    fake_link_resources = resources;
+    resource_mode = resources ? 3 : 0;
+    unsigned char link[] = {0,0,0,1, 0,0,0,101, 0,0,0,1, 0,0,0,4,
+                            0,'w',0,'o',0,'r',0,'d'};
+    wire_count = 0;
+    request_id = 102;
+    wire_message request = {W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    ok = ok && dispatch(&request) == 0;
+    if(ordered) {
+        for(int i=0;i<5;i++)
+            ok=ok && ordered_seq[i]>0 && (i==0 || ordered_seq[i]==ordered_seq[i-1]+1);
+        ok=ok && !input_is_quarantined(7);
+    }
+    int reply = 0, error = 0;
+    unsigned reply_at=16;
+    for (unsigned i = 0; i < wire_count; ++i) {
+        if(wire_types[i] == W_SPAN_LINK_REPLY) {
+            ++reply;
+            reply_at=i;
+        }
+        error += wire_types[i] == W_ERROR;
+    }
+    ok = ok && reply == 1 && error == 0 && reply_at<wire_count &&
+         wire_requests[reply_at]==102 && wire_sessions[reply_at]==7 &&
+         wire_lengths[reply_at]>=16;
+    if(ok && resources) {
+        ok = wire_u32(wire_payloads[reply_at]) == 2 &&
+             audio_calls == 1 && !strcmp(audio_id[0],"electronic:1") &&
+             audio_key[0] == 16 && audio_format[0] == 17 &&
+             first_event("audio:") >= 0 &&
+             first_event("audio:") < first_event("wire:116") &&
+             (!nonroot || !nonroot_resource_wrong_path) &&
+             !fake_link_target_active &&
+             text_matches(&S->ui.electronic_body,nonroot ? "B0" : "<a href=\"word\">link</a>");
+        const unsigned char *p = wire_payloads[reply_at];
+        size_t n = wire_lengths[reply_at], off = 16;
+        char word[32], id[32], name[32], body[128], text[32];
+        ok = ok && read_text114(p,n,&off,word,sizeof word)==0 &&
+             read_text114(p,n,&off,id,sizeof id)==0 &&
+             read_text114(p,n,&off,name,sizeof name)==0 &&
+             read_text114(p,n,&off,body,sizeof body)==0 &&
+             !strcmp(word,"word") && !strcmp(id,"electronic:1") && off+4<=n;
+        uint32_t count = ok ? wire_u32(p+off) : 0;
+        off += 4;
+        int image = 0, sound = 0;
+        for (uint32_t i=0; ok && i<count; ++i) {
+            if (off+12>n) { ok=0; break; }
+            uint32_t type=wire_u32(p+off), key=wire_u32(p+off+4),
+                     format=wire_u32(p+off+8);
+            off+=12;
+            if (read_text114(p,n,&off,text,sizeof text)<0 || off+4>n) { ok=0; break; }
+            uint32_t bytes=wire_u32(p+off); off+=4;
+            if (bytes>n-off) { ok=0; break; }
+            if (type==3 && key==5 && format==1 && bytes==1 && p[off]==0x45) ++image;
+            if (type==3 && key==16 && format==17 && bytes==0) ++sound;
+            off+=bytes;
+        }
+        ok = ok && off==n && image==1 && sound==1;
+    } else if(ok) {
+        const unsigned char *p=wire_payloads[reply_at];
+        size_t n=wire_lengths[reply_at],off=0;
+        char word[32],id[32],name[32],body[64];
+        ok=wire_u32(p)==1 && wire_u32(p+4)==101 &&
+           wire_u32(p+8)==1 && wire_u32(p+12)==1;
+        off=16;
+        ok=ok&&read_text114(p,n,&off,word,sizeof word)==0&&
+            read_text114(p,n,&off,id,sizeof id)==0&&
+            read_text114(p,n,&off,name,sizeof name)==0&&
+            read_text114(p,n,&off,body,sizeof body)==0&&off==n&&
+            !strcmp(word,"word")&&!strcmp(id,"electronic:1")&&
+            !strcmp(name,"D1")&&!strcmp(body,"Destination body")&&
+            !fake_link_target_active&&
+             text_matches(&S->ui.electronic_body,nonroot ? "B0" : "<a href=\"word\">link</a>");
+    }
+    if (!ok) fprintf(stderr, "RED dispatch-span-link-one-hop: reply=%d error=%d root=%d origin=%u allowed=%d source1match=%d wire=%u events=%u fake_target=%d audio=%u aux=%u output=%u\n",
+        reply,error,S->span_link_root.valid,S->span_link_root.origin_request,
+        S->span_link_root.snapshot.allowed_count,
+        S->span_link_root.snapshot.allowed_count>1?
+            text_matches(&S->span_link_root.snapshot.allowed_paths[1],
+                         "/D1.DRT"):0,wire_count,event_calls,
+        fake_link_target_active,audio_calls,aux_calls,observed_output);
+    fake_link_resources = 0;
+    fake_link_nonroot = 0;
+    teardown(NULL);
+    return ok ? 0 : 1;
+}
+
+/* Reuse the delivered root, never republish it or mint another KEY grant. */
+static int dispatch_span_link_lease_reuse(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    uint64_t generation=S->span_link_root.generation;
+    uint64_t nonce=S->span_link_root.nonce;
+    fake_link_nonroot=fake_link_ordered=fake_link_resources=1;
+    nonroot_resource_wrong_path=0; resource_mode=3;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,
+                          0,'w',0,'o',0,'r',0,'d'};
+    uint32_t last_seq=0;
+    for(unsigned round=0;round<2;round++) {
+        memset(ordered_seq,0,sizeof ordered_seq);
+        unsigned before_audio=audio_calls;
+        wire_count=0; request_id=102+round;
+        wire_message request={W_QUERY_SPAN_LINK,102+round,7,sizeof link,link};
+        int rc=dispatch(&request);
+        unsigned replies=0,errors=0;
+        for(unsigned i=0;i<wire_count;i++) {
+            if(wire_types[i]==W_ERROR)errors++;
+            if(wire_types[i]!=W_SPAN_LINK_REPLY)continue;
+            replies++;
+            ok=ok && wire_requests[i]==102+round && wire_sessions[i]==7 &&
+               wire_lengths[i]>=16 && wire_u32(wire_payloads[i])==2 &&
+               wire_u32(wire_payloads[i]+4)==101 &&
+               wire_u32(wire_payloads[i]+8)==1 &&
+               wire_u32(wire_payloads[i]+12)==1;
+            size_t off=16;
+            char word[32],id[32],name[32],body[128];
+            ok=ok && read_text114(wire_payloads[i],wire_lengths[i],&off,word,sizeof word)==0 &&
+               read_text114(wire_payloads[i],wire_lengths[i],&off,id,sizeof id)==0 &&
+               read_text114(wire_payloads[i],wire_lengths[i],&off,name,sizeof name)==0 &&
+               read_text114(wire_payloads[i],wire_lengths[i],&off,body,sizeof body)==0 &&
+               !strcmp(word,"word") && !strcmp(id,"electronic:1") &&
+               !strcmp(name,"D1") &&
+               !strcmp(body,"<IMG source=5 /><SOUND source=16 type=MP3 />");
+        }
+        for(unsigned i=0;i<5;i++) {
+            ok=ok && ordered_seq[i]>last_seq;
+            last_seq=ordered_seq[i];
+        }
+        ok=ok && rc==0 && replies==1 && errors==0 &&
+           audio_calls==before_audio+1 && !nonroot_resource_wrong_path &&
+           !fake_link_target_active && !input_is_quarantined(7) &&
+           !worker_dictionary_query_active() &&
+           S->span_link_root.valid &&
+           S->span_link_root.generation==generation &&
+           S->span_link_root.nonce==nonce &&
+           S->span_link_root.origin_request==101 &&
+           S->ui.electronic_selected==0 &&
+           text_matches(&S->ui.electronic_body,"B0");
+        if(!ok)fprintf(stderr,"RED lease reuse round=%u rc=%d replies=%u errors=%u root=%d seq=%u audio=%u\n",
+                      round,rc,replies,errors,S->span_link_root.valid,last_seq,audio_calls);
+    }
+    fake_link_nonroot=fake_link_ordered=fake_link_resources=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+static int chain_seq_monotone(unsigned want)
+{
+    if(chain_seq_count!=want)return 0;
+    for(unsigned i=1;i<chain_seq_count;i++)
+        if(chain_seq_log[i]<=chain_seq_log[i-1])return 0;
+    return 1;
+}
+
+/* A schema-2 chain request must walk every word from the same root inside
+ * one transaction, stage resources only for the final page, echo the final
+ * word in 116, then restore the root exactly as in the one-hop case. */
+static int dispatch_span_link_chain_two(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    uint64_t generation=S->span_link_root.generation,nonce=S->span_link_root.nonce;
+    fake_link_nonroot=1; fake_link_ordered=1; fake_link_chain=1; resource_mode=3;
+    chain_seq_count=0;
+    unsigned before_audio=audio_calls; wire_count=0; request_id=102;
+    unsigned char chain[]={0,0,0,2,0,0,0,101,0,0,0,1,0,0,0,2,
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'n',0,'e',0,'x',0,'t'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof chain,chain};
+    int rc=dispatch(&request);
+    unsigned replies=0;
+    for(unsigned i=0;i<wire_count;i++) {
+        if(wire_types[i]!=W_SPAN_LINK_REPLY)continue;
+        replies++;
+        ok=ok && wire_requests[i]==102 && wire_sessions[i]==7 &&
+           wire_u32(wire_payloads[i])==2 &&
+           wire_u32(wire_payloads[i]+4)==101 &&
+           wire_u32(wire_payloads[i]+8)==1 &&
+           wire_u32(wire_payloads[i]+12)==1;
+        size_t off=16;
+        char word[32],id[32],name[32],body[128];
+        ok=ok && read_text114(wire_payloads[i],wire_lengths[i],&off,word,sizeof word)==0 &&
+           read_text114(wire_payloads[i],wire_lengths[i],&off,id,sizeof id)==0 &&
+           read_text114(wire_payloads[i],wire_lengths[i],&off,name,sizeof name)==0 &&
+           read_text114(wire_payloads[i],wire_lengths[i],&off,body,sizeof body)==0 &&
+           !strcmp(word,"next") && !strcmp(id,"electronic:1") &&
+           !strcmp(name,"D1") &&
+           !strcmp(body,"<IMG source=5 /><SOUND source=16 type=MP3 />");
+    }
+    ok=ok && rc==0 && replies==1 && audio_calls==before_audio+1 &&
+       chain_seq_monotone(6) &&
+       !fake_link_target_active && !input_is_quarantined(7) &&
+       !worker_dictionary_query_active() &&
+       S->span_link_root.valid &&
+       S->span_link_root.generation==generation &&
+       S->span_link_root.nonce==nonce &&
+       S->span_link_root.origin_request==101 &&
+       S->ui.electronic_selected==0 &&
+       text_matches(&S->ui.electronic_body,"B0");
+    if(!ok)fprintf(stderr,"RED chain two rc=%d replies=%u audio=%u/%u seq=%u quarantine=%d root=%d\n",
+                   rc,replies,audio_calls,before_audio,chain_seq_count,
+                   input_is_quarantined(7),S->span_link_root.valid);
+    fake_link_nonroot=fake_link_ordered=fake_link_chain=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+/* A refused intermediate hop must stop the chain without staging resources
+ * or audio, restore the root, reply E_STATE without 116, and keep the
+ * session usable (no quarantine, root and lease preserved). */
+static int dispatch_span_link_chain_mid_fail(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    uint64_t generation=S->span_link_root.generation,nonce=S->span_link_root.nonce;
+    fake_link_nonroot=1; fake_link_ordered=1; fake_link_chain=1;
+    fake_link_chain_refuse=1; resource_mode=3;
+    chain_seq_count=0;
+    unsigned before_audio=audio_calls; wire_count=0; request_id=102;
+    unsigned char chain[]={0,0,0,2,0,0,0,101,0,0,0,1,0,0,0,2,
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'n',0,'e',0,'x',0,'t'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof chain,chain};
+    int rc=dispatch(&request);
+    unsigned replies=0;
+    for(unsigned i=0;i<wire_count;i++)
+        if(wire_types[i]==W_SPAN_LINK_REPLY)replies++;
+    ok=ok && rc==0 && replies==0 && wire_count==2 &&
+       wire_types[0]==W_ERROR && wire_types[1]==W_DONE &&
+       wire_u32(wire_payloads[0])==E_STATE && wire_u32(wire_payloads[1])==E_STATE &&
+       audio_calls==before_audio && chain_seq_monotone(6) &&
+       !input_is_quarantined(7) && !fake_link_target_active &&
+       !worker_dictionary_query_active() &&
+       S->span_link_root.valid &&
+       S->span_link_root.generation==generation &&
+       S->span_link_root.nonce==nonce &&
+       S->ui.electronic_selected==0 &&
+       text_matches(&S->ui.electronic_body,"B0");
+    if(!ok)fprintf(stderr,"RED chain mid-fail rc=%d replies=%u wire=%u audio=%u/%u seq=%u quarantine=%d\n",
+                   rc,replies,wire_count,audio_calls,before_audio,chain_seq_count,
+                   input_is_quarantined(7));
+    fake_link_nonroot=fake_link_ordered=fake_link_chain=fake_link_chain_refuse=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+/* A chain longer than the codec limit must be rejected before any LE work. */
+static int dispatch_span_link_chain_depth(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    uint64_t generation=S->span_link_root.generation,nonce=S->span_link_root.nonce;
+    fake_link_nonroot=1; fake_link_ordered=1; fake_link_chain=1; resource_mode=3;
+    chain_seq_count=0;
+    unsigned before_events=event_calls; wire_count=0; request_id=102;
+    unsigned char chain[]={0,0,0,2,0,0,0,101,0,0,0,1,0,0,0,5,
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof chain,chain};
+    int rc=dispatch(&request);(void)rc;
+    unsigned replies=0;
+    for(unsigned i=0;i<wire_count;i++)
+        if(wire_types[i]==W_SPAN_LINK_REPLY)replies++;
+    ok=ok && replies==0 && event_calls==before_events && chain_seq_count==0 &&
+       !worker_dictionary_query_active() && !input_is_quarantined(7) &&
+       S->span_link_root.valid &&
+       S->span_link_root.generation==generation &&
+       S->span_link_root.nonce==nonce;
+    if(!ok)fprintf(stderr,"RED chain depth replies=%u events=%u/%u seq=%u root=%d\n",
+                   replies,event_calls,before_events,chain_seq_count,
+                   S->span_link_root.valid);
+    fake_link_nonroot=fake_link_ordered=fake_link_chain=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+/* Output observed while sending the final hop forbids every later LE action:
+ * no restore, no staging, no audio, no 116; this session is quarantined. */
+static int dispatch_span_link_chain_output_mid(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    fake_link_nonroot=1; fake_link_ordered=1; fake_link_chain=1;
+    fake_link_chain_output=1; resource_mode=3;
+    chain_seq_count=0; events_at_chain_output=0;
+    unsigned before_audio=audio_calls; wire_count=0; request_id=102;
+    unsigned char chain[]={0,0,0,2,0,0,0,101,0,0,0,1,0,0,0,2,
+        0,0,0,4,0,'w',0,'o',0,'r',0,'d',
+        0,0,0,4,0,'n',0,'e',0,'x',0,'t'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof chain,chain};
+    int rc=dispatch(&request);(void)rc;
+    unsigned replies=0;
+    for(unsigned i=0;i<wire_count;i++)
+        if(wire_types[i]==W_SPAN_LINK_REPLY)replies++;
+    ok=ok && replies==0 && audio_calls==before_audio &&
+       events_at_chain_output>0 && event_calls==events_at_chain_output &&
+       chain_seq_monotone(3) && wire_count>=2 &&
+       input_is_quarantined(7) && !S->span_link_root.valid &&
+       !worker_dictionary_query_active();
+    if(!ok)fprintf(stderr,"RED chain output-mid replies=%u events=%u/%u seq=%u audio=%u quarantine=%d root=%d\n",
+                   replies,event_calls,events_at_chain_output,chain_seq_count,
+                   audio_calls,input_is_quarantined(7),S->span_link_root.valid);
+    fake_link_nonroot=fake_link_ordered=fake_link_chain=fake_link_chain_output=0;
+    teardown(NULL);
+    return ok?0:1;
+}
+
+#ifdef TEST_MISSING_ORDERED_RESTORE
+static int dispatch_missing_ordered_restore(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    unsigned before=event_calls;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    int rc=span_link_reply(S,&request);
+    ok=ok && rc==E_STATE && event_calls==before && S->span_link_root.valid &&
+       !worker_dictionary_query_active() && !input_is_quarantined(7);
+    if(!ok)fprintf(stderr,"RED missing ordered restore rc=%d events=%u/%u\n",rc,event_calls,before);
+    teardown(NULL);return ok?0:1;
+}
+#endif
+
+#ifdef TEST_MISSING_SPAN_CAPTURE
+static int dispatch_missing_span_capture(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,0); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    unsigned before=event_calls;
+    unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,0,'w',0,'o',0,'r',0,'d'};
+    wire_message request={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+    int rc=span_link_reply(S,&request);
+    ok=ok && rc==E_STATE && event_calls==before && S->span_link_root.valid &&
+       !worker_dictionary_query_active() && !input_is_quarantined(7);
+    if(!ok) fprintf(stderr,"RED missing capture rc=%d events=%u/%u\n",rc,event_calls,before);
+    teardown(NULL);
+    return ok?0:1;
+}
+#endif
+
+#ifdef TEST_MISSING_SEARCH_NEXT
+static int dispatch_missing_search_next(void)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,1); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    unsigned char q26[]={0,0,0,2,0,0,0,0};
+    wire_message initial={W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
+    int ok=dispatch(&initial)==0 && S->span_link_root.valid;
+    unsigned char schema1[]={0,0,0,1, 0,0,0,101, 0,0,0,1, 0,0,0,4,
+                             0,'w',0,'o',0,'r',0,'d'};
+    wire_message single={W_QUERY_SPAN_LINK,102,7,sizeof schema1,schema1};
+    wire_count=0; request_id=102;
+    ok=ok && dispatch(&single)==0 && S->span_link_root.valid;
+    int single_reply=0;
+    for(unsigned i=0;i<wire_count;i++) single_reply+=wire_types[i]==W_SPAN_LINK_REPLY;
+    ok=ok && single_reply==1 && !input_is_quarantined(7);
+    teardown(NULL);
+
+    setup_body[0]="B0"; setup_body[1]="<a href=\"word\">link</a>";
+    setup(2,ord,1); setup_body[0]=setup_body[1]=NULL;
+    dictionary_ops=g_ops; S->ui.output=worker_dispatch_output; S->ui.user=S;
+    peer=1; request_id=101; gui_role[0]=ROLE_NORMAL; wire_count=0;
+    ok=ok && dispatch(&initial)==0 && S->span_link_root.valid;
+
+    const uint16_t first[]={'w','o','r','d'};
+    const uint16_t second[]={'l','i','n','k'};
+    const uint16_t *words[]={first,second};
+    const uint32_t units[]={4,4};
+    unsigned char chain[128]; size_t chain_len=0;
+    ok=ok && span_link_query_encode_chain(101,1,units,words,2,chain,
+                                           sizeof chain,&chain_len);
+    unsigned before_events=event_calls;
+    wire_message multi={W_QUERY_SPAN_LINK,103,7,(uint32_t)chain_len,chain};
+    wire_count=0; request_id=103;
+    int rc=dispatch(&multi);
+    int errors=0,replies=0;
+    for(unsigned i=0;i<wire_count;i++) {
+        errors+=wire_types[i]==W_ERROR;
+        replies+=wire_types[i]==W_SPAN_LINK_REPLY;
+    }
+    ok=ok && rc==0 && errors==1 && replies==0 &&
+       event_calls==before_events && S->span_link_root.valid &&
+       !input_is_quarantined(7) && !worker_dictionary_query_active();
+    if(!ok) fprintf(stderr,"RED missing search_next single=%u rc=%d errors=%d replies=%d events=%u/%u root=%d\n",
+                    single_reply,rc,errors,replies,event_calls,before_events,
+                    S->span_link_root.valid);
+    teardown(NULL);
+    return ok?0:1;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "h-order";
+#ifdef TEST_MISSING_ORDERED_RESTORE
+    if (!strcmp(mode,"dispatch-missing-ordered-restore")) return dispatch_missing_ordered_restore();
+#endif
+    if (!strcmp(mode,"dispatch-span-link-lease-reuse")) return dispatch_span_link_lease_reuse();
+    if (!strcmp(mode,"dispatch-span-link-chain-two")) return dispatch_span_link_chain_two();
+    if (!strcmp(mode,"dispatch-span-link-chain-mid-fail")) return dispatch_span_link_chain_mid_fail();
+    if (!strcmp(mode,"dispatch-span-link-chain-depth")) return dispatch_span_link_chain_depth();
+    if (!strcmp(mode,"dispatch-span-link-chain-output-mid")) return dispatch_span_link_chain_output_mid();
+#ifdef TEST_MISSING_SPAN_CAPTURE
+    if (!strcmp(mode,"dispatch-missing-span-capture")) return dispatch_missing_span_capture();
+#endif
+#ifdef TEST_MISSING_SEARCH_NEXT
+    if (!strcmp(mode,"dispatch-missing-search-next")) return dispatch_missing_search_next();
+#endif
+    if (!strcmp(mode,"dispatch-span-link-nonroot-resource-output")) return dispatch_nonroot_resource_output();
+    if (!strcmp(mode,"span-link-stage-audio")) return span_link_stage_audio(0);
+    if (!strcmp(mode,"span-link-send-staged-audio")) return span_link_stage_audio(1);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-restore-failure")) return dispatch_nonroot_resource_restore_failure();
+    if (!strcmp(mode,"dispatch-span-link-published-map")) return dispatch_span_link_published_map();
+    if (!strcmp(mode,"dispatch-span-link-restore-failed")) return dispatch_span_link_failure(0);
+    if (!strcmp(mode,"dispatch-span-link-resource-input-drift")) return dispatch_span_link_failure(1);
+    if (!strcmp(mode,"dispatch-span-link-resource-output")) return dispatch_span_link_failure(2);
+    if (!strcmp(mode,"dispatch-span-link-one-hop")) return dispatch_span_link_one_hop(0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-resources")) return dispatch_span_link_one_hop(1,0,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot")) return dispatch_span_link_one_hop(0,1,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-resources")) return dispatch_span_link_one_hop(1,1,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-ordered")) return dispatch_span_link_one_hop(1,1,1);
     if (!strcmp(mode,"dispatch-schema2")) return dispatch_schema2();
     if (!strcmp(mode,"selfcheck-rawdic")) return selfcheck_rawdic();
     if (!strcmp(mode,"dispatch-schema2-input-drift")) return dispatch_schema2_input_drift();

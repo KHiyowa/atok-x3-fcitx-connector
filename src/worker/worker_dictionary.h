@@ -111,6 +111,20 @@ int worker_dictionary_search_reply_version(host_session *session,
                                            const atok_text *word,
                                            uint32_t schema,
                                            const worker_dictionary_ops *ops);
+int worker_dictionary_span_link_resources(host_session *session,
+    const atok_text *owned_path,const atok_text *body,const char *dictionary_id,
+    unsigned char *out,size_t capacity,size_t *length,
+    const worker_dictionary_ops *ops);
+int worker_dictionary_span_link_resources_stage(host_session *session,
+    const atok_text *owned_path,const atok_text *body,const char *dictionary_id,
+    unsigned char *out,size_t capacity,size_t *length,
+    worker_q26_tx_audio **audio,uint32_t *audio_count,
+    const worker_dictionary_ops *ops);
+void worker_dictionary_span_link_audio_free(worker_q26_tx_audio *audio,
+                                             uint32_t count);
+int worker_dictionary_span_link_send_audio(host_session *session,
+    const char *dictionary_id,const worker_q26_tx_audio *audio,
+    uint32_t count,const worker_dictionary_ops *ops);
 
 /* Candidate-page availability query. Borrows the fixed BasicAux reply only
  * inside its readonly/output-suppressed transaction. */
@@ -137,6 +151,8 @@ int worker_dictionary_parse_electronic_id(const char *id, int *index);
 int worker_dictionary_query_active(void);
 int worker_dictionary_query_output_seen(void);
 void worker_dictionary_note_output(void);
+void worker_dictionary_query_scope_begin(void);
+void worker_dictionary_query_scope_end(void);
 
 /* Utility entry points kept independently testable. */
 int worker_dictionary_collect_resource_keys(const atok_text *body,

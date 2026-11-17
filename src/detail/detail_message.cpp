@@ -228,6 +228,16 @@ bool parseDisplay(const QJsonObject &message, DetailMessage &out)
     if (!message.value("token").isString()) return false;
     out.token = message.value("token").toString();
     if (out.token.isEmpty()) return false;
+    if(message.contains("applyAck") || message.contains("pageToken") || message.contains("revision")) {
+        double revision=0;
+        if(!currentSpan || !message.value("applyAck").isBool() ||
+           !message.value("applyAck").toBool() ||
+           !boundedString(message.value("pageToken"),1024,1024,out.pageToken) ||
+           out.pageToken.isEmpty() || !integerField(message,"revision",maxJsonInteger,revision) ||
+           !revision) return false;
+        out.pageRevision=revision;
+        out.applyAck=true;
+    }
     if (!message.value("format").isString()) return false;
     out.format = message.value("format").toString();
     if (out.format != QStringLiteral("plain") && out.format != QStringLiteral("atok") &&

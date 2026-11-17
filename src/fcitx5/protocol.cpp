@@ -70,6 +70,10 @@ namespace {
 bool dictionary_word_unit(uint32_t cp) {
     return cp>=0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
 }
+bool span_link_word_unit(uint32_t cp) {
+    return dictionary_word_unit(cp) && cp!='*' && cp!='?' && cp!='"' &&
+           cp!='<' && cp!='>' && cp!='|';
+}
 // Only the canonical electronic:N ids (N = single digit 0..9) cross this wire.
 bool dictionary_source_id(const std::string &value) {
     return value.size()==12 && value.compare(0,11,"electronic:")==0 &&
@@ -148,6 +152,22 @@ Bytes encode(const Request &r, uint32_t id) {
         if ((schema!=1&&schema!=2) || ordinal<1 || ordinal>65535 || in.pos!=r.payload.size() ||
             !dictionary_source_id(source.utf8) || units<1 || units>256)
             throw std::runtime_error("invalid search request");
+    }
+    if (r.type==QuerySpanLink) {
+        if (!r.session) throw std::runtime_error("invalid span-link request");
+        Reader in{r.payload,0};
+        const auto schema=in.word(), origin=in.word(), source=in.word();
+        if ((schema!=1 && schema!=2) || !origin || origin==id || source>9)
+            throw std::runtime_error("invalid span-link request");
+        const auto count=schema==1 ? 1u : in.word();
+        if ((schema==1 && count!=1) || (schema==2 && (count<2 || count>4)))
+            throw std::runtime_error("invalid span-link chain count");
+        for (uint32_t i=0;i<count;++i) {
+            uint32_t units=0;
+            (void)in.text(&units,span_link_word_unit);
+            if (units<1 || units>256) throw std::runtime_error("invalid span-link word");
+        }
+        if (in.pos!=r.payload.size()) throw std::runtime_error("invalid span-link framing");
     }
     Bytes out=integers({uint32_t(16+r.payload.size()), 3, r.type, id, r.session});
     out.insert(out.end(), r.payload.begin(), r.payload.end());
@@ -408,6 +428,48 @@ Reply decode(const Bytes &frame) {
         }
         break;
     }
+    case SpanLinkReply: {
+        const auto schema=in.word(), origin=in.word(), source=in.word(), result=in.word();
+        uint32_t wordUnits=0;
+        if ((schema!=1 && schema!=2) || !origin || origin==r.request || source>9 || result>1)
+            throw std::runtime_error("invalid span-link reply header");
+        r.spanLink.originRequest=origin;
+        r.spanLink.sourceIndex=source;
+        r.spanLink.word=in.text(&wordUnits,span_link_word_unit);
+        if (!wordUnits || wordUnits>256) throw std::runtime_error("invalid span-link word");
+        auto &entry=r.spanLink.entry;
+        entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
+        const bool empty=entry.id.utf8.empty() && entry.name.utf8.empty() && entry.body.utf8.empty();
+        const bool full=!entry.id.utf8.empty() && !entry.name.utf8.empty() && !entry.body.utf8.empty();
+        if ((result==0 && !empty) || (result==1 && !full) ||
+            (full && !dictionary_source_id(entry.id.utf8)))
+            throw std::runtime_error("invalid span-link result/identity");
+        if (schema==2) {
+            const auto count=in.word();
+            if (count>(frame.size()-in.pos)/20) throw std::runtime_error("too many span-link resources");
+            std::set<std::pair<uint32_t,uint32_t>> keys;
+            for (uint32_t j=0;j<count;++j) {
+                DictionaryResource x;
+                x.type=in.word(); x.key=in.word(); x.format=in.word();
+                if (!((x.type==1&&x.key<=255)||(x.type==2&&x.key>=1&&x.key<=3)||
+                      x.type==3||(x.type==4&&x.key==0)) ||
+                    !keys.emplace(x.type,x.key).second)
+                    throw std::runtime_error("invalid span-link resource key");
+                x.text=in.text();
+                const auto n=in.word();
+                if (n>frame.size()-in.pos) throw std::runtime_error("invalid span-link resource blob");
+                x.data.assign(frame.begin()+in.pos,frame.begin()+in.pos+n); in.pos+=n;
+                const bool textResource=x.type==1 || x.type==2 || x.type==4;
+                if ((textResource && (x.format!=0 || !x.data.empty())) ||
+                    (x.type==3 && (!x.text.utf8.empty() ||
+                                   (x.format==0 && !x.data.empty()))))
+                    throw std::runtime_error("invalid span-link resource format");
+                entry.resources.push_back(std::move(x));
+            }
+            if (!result && count) throw std::runtime_error("resources on span-link miss");
+        }
+        break;
+    }
     case AudioChunk: {
         if (!r.session) throw std::runtime_error("invalid audio session");
         const auto schema=in.word();
@@ -489,6 +551,36 @@ Reply decode(const Bytes &frame) {
     }
     if (in.pos!=frame.size()) throw std::runtime_error("trailing payload");
     return r;
+}
+
+bool spanLinkReplyMatches(const Reply &reply, const Request &request, uint32_t requestId) {
+    if (request.type!=QuerySpanLink || reply.type!=SpanLinkReply ||
+        !request.session || !requestId || reply.request!=requestId ||
+        reply.session!=request.session) return false;
+    try {
+        Reader in{request.payload,0};
+        const auto schema=in.word();
+        if (schema!=1 && schema!=2) return false;
+        const auto origin=in.word();
+        if (!origin || origin==requestId) return false;
+        const auto source=in.word();
+        if (source>9) return false;
+        const auto count=schema==1 ? 1u : in.word();
+        if ((schema==1 && count!=1) || (schema==2 && (count<2 || count>4))) return false;
+        Text word;
+        for (uint32_t i=0;i<count;++i) {
+            uint32_t units=0;
+            auto current=in.text(&units,span_link_word_unit);
+            if (units<1 || units>256) return false;
+            if (i+1==count) word=std::move(current);
+        }
+        if (in.pos!=request.payload.size()) return false;
+        return reply.spanLink.originRequest==origin &&
+               reply.spanLink.sourceIndex==source &&
+               reply.spanLink.word.utf8==word.utf8;
+    } catch (...) {
+        return false;
+    }
 }
 
 Reply decodeDetailSettingsAuxReply(const Bytes &frame) {

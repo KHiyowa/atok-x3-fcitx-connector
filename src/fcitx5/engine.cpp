@@ -91,9 +91,9 @@ constexpr uint64_t kNativeSelectionDelayUsec=1500000;
 // never by a self-perpetuating timer. The bound stops a permanently unusable
 // snapshot from keeping the one-shot reservation alive forever.
 constexpr uint32_t kPredictionDrainRetryLimit=16;
-// Verbatim internal-link target: 1..256 UTF-16 code units with no C0 ASCII,
-// space, DEL, backslash, colon or slash. A trailing U+3000 is data, not
-// padding, so nothing is trimmed or normalized.
+// Existing type-21 internal-link target: 1..256 UTF-16 units with no C0 ASCII,
+// DEL, backslash, colon or slash. ASCII space and trailing U+3000 remain data.
+// Span-link queries apply their stricter wire policy in spanLinkWordUnits.
 bool navigationWordUnits(const std::string &word,uint32_t &units) {
     units=0;
     for(std::size_t i=0;i<word.size();) {
@@ -114,6 +114,12 @@ bool navigationWordUnits(const std::string &word,uint32_t &units) {
         if(units>256) return false;
     }
     return units>=1;
+}
+bool spanLinkWordUnits(const std::string &word,uint32_t &units) {
+    if(!navigationWordUnits(word,units)) return false;
+    for(unsigned char c:word)
+        if(c=='*' || c=='?' || c=='"' || c=='<' || c=='>' || c=='|') return false;
+    return true;
 }
 bool appendUtf16Text(Bytes &out,const std::string &utf8) {
     std::vector<uint16_t> codeUnits;
@@ -276,6 +282,12 @@ Engine::Engine(fcitx::Instance *instance)
                         detailFetch_.requestId,0,detailFetch_.ticket,detailFetch_.ticket);
             clearDetailFetch();
             detailDisplay_.preferredDictionary.clear();
+        }
+        if (type==QuerySpanLink && dictionarySearch_.pending &&
+            dictionarySearch_.spanLink) {
+            sendNavigationCancel();
+            clearSpanLinkLedger();
+            clearDictionarySearch();
         }
     });
     client_.setLocalDrainHook([this] { retryPredictionLookup(); });
@@ -830,6 +842,7 @@ void Engine::clearDetailFetch() {
     detailFetch_.currentSpanPending=false; detailFetch_.spanSnapshotSeen=false; detailFetch_.spanReplySeen=false; detailFetch_.spanExpectedPreedit.clear();
     // Any accepted input/lookup/hide/focus boundary abandons an in-flight
     // traversal too. Its late reply must never resurrect or replace content.
+    if(dictionarySearch_.pending) sendNavigationCancel();
     clearDictionarySearch();
     detailFetch_.ensuring=false; detailFetch_.ensureSnapshotSeen=false;
     latestSnapshotValid_=false;
@@ -864,6 +877,7 @@ void Engine::hideDetail(DetailReason reason) {
     detailDisplay_.displayed=false; detailDisplay_.snapshot=SnapshotData{}; detailDisplay_.snapshotValid=false;
     detailDisplay_.generation=0; detailDisplay_.ordinal=0; detailDisplay_.dictionary="homonym"; detailDisplay_.currentSpan=false;
     detailDisplay_.dictionaryIds.clear();
+    clearSpanLinkLedger();
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
 #endif
@@ -920,6 +934,7 @@ void Engine::failDetailClosed(DetailReason reason) {
     detailDisplay_.displayed=false; detailDisplay_.snapshot=SnapshotData{}; detailDisplay_.snapshotValid=false;
     detailDisplay_.generation=0; detailDisplay_.ordinal=0; detailDisplay_.dictionary="homonym"; detailDisplay_.currentSpan=false;
     detailDisplay_.dictionaryIds.clear();
+    clearSpanLinkLedger();
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     if (waylandDetailAnchor_) waylandDetailAnchor_->clear();
 #endif
@@ -1042,6 +1057,7 @@ bool Engine::ensureDetailBridge() {
     }
     detailBridge_=std::move(bridge);
     detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
+    detailBridge_->setNavigationAppliedHandler([this](const DetailNavigationApplied &applied){ navigationApplied(applied); });
     traceDetail("helper",DetailReason::HelperStarted);
     return true;
 }
@@ -1261,6 +1277,7 @@ void Engine::requestDictionaryAvailability() {
 }
 void Engine::clearDictionarySearch() {
     dictionarySearch_.pending=false;
+    dictionarySearch_.spanLink=false;
     dictionarySearch_.ticket=0;
     dictionarySearch_.epoch=0;
     dictionarySearch_.contextGeneration=0;
@@ -1268,6 +1285,12 @@ void Engine::clearDictionarySearch() {
     dictionarySearch_.session=0;
     dictionarySearch_.ordinal=0;
     dictionarySearch_.requestId=0;
+    dictionarySearch_.spanOriginRequest=0;
+    dictionarySearch_.spanRootSourceIndex=0;
+    dictionarySearch_.spanLinkInputGeneration=0;
+    dictionarySearch_.sourcePageToken.clear();
+    dictionarySearch_.sourcePageRevision=0;
+    dictionarySearch_.chainWords.clear();
     dictionarySearch_.replyOrdinal=0;
     dictionarySearch_.replySeen=false;
     dictionarySearch_.miss=false;
@@ -1278,6 +1301,85 @@ void Engine::clearDictionarySearch() {
     dictionarySearch_.entry=DictionaryEntry{};
     dictionarySearch_.headword=Text{};
     detailFetch_.audio.clear(); detailFetch_.audioFailed=false; detailFetch_.audioRequestId=0;
+}
+void Engine::clearSpanLinkLedger() {
+    detailDisplay_.spanLinkOriginRequest=0;
+    detailDisplay_.spanLinkRootSourceIndex=0;
+    detailDisplay_.spanLinkInputGeneration=0;
+    detailDisplay_.spanLinkEpoch=0;
+    detailDisplay_.appliedPages.clear();
+}
+void Engine::navigationApplied(const DetailNavigationApplied &applied) {
+    if(!detailDisplay_.displayed || !detailDisplay_.currentSpan || !detailDisplay_.snapshotValid ||
+       applied.session!=session_ || applied.contextGeneration!=detailDisplay_.contextGeneration ||
+       applied.compositionGeneration!=detailDisplay_.generation || applied.ordinal!=0 ||
+        applied.pageToken.empty() || !applied.revision ||
+        applied.dictionaryId.empty() ||
+       !detailDisplay_.spanLinkOriginRequest ||
+       detailDisplay_.spanLinkInputGeneration!=dictionaryAvailability_.inputGeneration ||
+       detailDisplay_.spanLinkEpoch!=epoch_ ||
+       !context_.get() || !context_.get()->hasFocus()) return;
+    if(!latestSnapshotValid_ || !latestSnapshot_.focused ||
+       !coherentCorrectionSpan(latestSnapshot_) ||
+       latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8) return;
+    auto &pages=detailDisplay_.appliedPages;
+    if(applied.requestToken=="root" && applied.word.empty()) {
+        const std::string expected="span-page-"+std::to_string(session_)+"-"+
+            std::to_string(detailDisplay_.contextGeneration)+"-"+
+            std::to_string(detailDisplay_.generation)+":"+applied.dictionaryId;
+        if(applied.token!=std::to_string(detailDisplay_.generation) ||
+           applied.pageToken!=expected || applied.revision!=detailDisplay_.generation ||
+           applied.dictionaryId.size()!=11 ||
+           applied.dictionaryId.compare(0,10,"span-only:")!=0 ||
+           applied.dictionaryId.back()<'0' || applied.dictionaryId.back()>'9') return;
+        if(std::any_of(pages.begin(),pages.end(),[&](const auto &p) {
+            return p.pageToken==applied.pageToken && p.revision==applied.revision &&
+                   p.dictionaryId==applied.dictionaryId && p.applied;
+        })) return;
+        pages.erase(std::remove_if(pages.begin(),pages.end(),[&](const auto &p) {
+            return p.pageToken==applied.pageToken && p.dictionaryId==applied.dictionaryId;
+        }),pages.end());
+        DetailDisplayState::AppliedPage root;
+        root.pageToken=applied.pageToken; root.displayToken=applied.token;
+        root.requestToken="root";
+        root.dictionaryId=applied.dictionaryId;
+        root.expectedDictionaryId=applied.dictionaryId;
+        root.revision=applied.revision; root.originRequest=detailDisplay_.spanLinkOriginRequest;
+        root.epoch=detailDisplay_.spanLinkEpoch;
+        try {
+            root.sourceIndex=static_cast<uint32_t>(std::stoul(applied.dictionaryId.substr(10)));
+        } catch (...) { return; }
+        if(root.sourceIndex>9 || root.sourceIndex>=detailDisplay_.dictionaryIds.size() ||
+           detailDisplay_.dictionaryIds[root.sourceIndex]!=applied.dictionaryId) return;
+        root.applied=true;
+        if(pages.size()>=16) { clearSpanLinkLedger(); return; }
+        pages.push_back(std::move(root));
+        return;
+    }
+    if(applied.word.empty()) return;
+    if(applied.requestToken.empty()) return;
+    auto page=std::find_if(pages.begin(),pages.end(),[&](const auto &p) {
+        return p.pageToken==applied.pageToken && p.revision==applied.revision &&
+               p.requestToken==applied.requestToken &&
+               p.acknowledgedWord==applied.word &&
+               p.expectedDictionaryId==applied.dictionaryId && !p.applied;
+    });
+    if(page==pages.end() || applied.token!=page->displayToken) return;
+    if(page->epoch!=epoch_) return;
+    // Replacing the same viewer tab retires its prior page token. A stale
+    // token can no longer authorize a click against newly rendered content.
+    const auto targetId=applied.dictionaryId;
+    for(auto it=pages.begin();it!=pages.end();) {
+        if((it->pageToken!=applied.pageToken || it->revision!=applied.revision) &&
+           it->dictionaryId==targetId) it=pages.erase(it);
+        else ++it;
+    }
+    page=std::find_if(pages.begin(),pages.end(),[&](const auto &p) {
+        return p.pageToken==applied.pageToken && p.revision==applied.revision;
+    });
+    if(page==pages.end()) return;
+    page->dictionaryId=targetId;
+    page->applied=true;
 }
 void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
     detailDisplay_.dictionaryIds.clear();
@@ -1302,27 +1404,150 @@ void Engine::sendNavigationCancel() {
     if(!detailBridge_->navigationResult(result))
         traceDictionary("nav_cancel_write_failed",0,dictionarySearch_.ordinal,0,0,0,dictionarySearch_.ticket);
 }
+void Engine::sendNavigationCancel(const DetailNavigationAction &action) {
+    if(!detailBridge_ || !detailBridge_->enabled()) return;
+    DetailNavigationResult result;
+    result.token=action.token;
+    result.requestToken=action.requestToken;
+    result.session=action.session;
+    result.contextGeneration=action.contextGeneration;
+    result.compositionGeneration=action.compositionGeneration;
+    result.ordinal=action.ordinal;
+    result.dictionaryId=action.dictionaryId;
+    result.word=action.word;
+    result.cancel=true;
+    if(!detailBridge_->navigationResult(result))
+        traceDictionary("nav_cancel_write_failed",0,action.ordinal,0,0,0,0);
+}
 void Engine::navigationAction(const DetailNavigationAction &action) {
     // The optional detail feature may already be gone; a late click is ignored.
     if(!detailBridge_ || !detailBridge_->enabled()) return;
-    // One explicit traversal at a time. A click while a request is in flight is
-    // ignored; the viewer's bounded timeout/supersede keeps future clicks live.
-    if(dictionarySearch_.pending) return;
+    // A new viewer requestToken supersedes the old one even if its source
+    // identity no longer matches the Engine's last accepted display. Cancel the
+    // new token and drop the old request before its eventual reply can mutate
+    // the display or provenance.
+    if(dictionarySearch_.pending) {
+        sendNavigationCancel(action);
+        if(dictionarySearch_.spanLink || detailDisplay_.currentSpan)
+            clearSpanLinkLedger();
+        clearDictionarySearch();
+        return;
+    }
     if(!detailDisplay_.displayed || !active_ || resetChecking_ || !created_ || !session_ ||
-       !context_.get() || !context_.get()->hasFocus()) return;
-    if(client_.busy()) return;
-    if(!latestSnapshotValid_ || !latestSnapshot_.visible || !latestSnapshot_.focused ||
-       !latestSnapshot_.ordinal) return;
+       !context_.get() || !context_.get()->hasFocus()) {
+        sendNavigationCancel(action);
+        return;
+    }
+    if(!latestSnapshotValid_ || !latestSnapshot_.focused) {
+        sendNavigationCancel(action);
+        return;
+    }
     // Complete identity: the source tab must belong to the display that is
     // still shown, and the ordinal must still be the focused candidate. An
     // obsolete ordinal or unrelated generation is ignored without disabling
     // the helper.
-    if(action.session!=session_) return;
-    if(action.contextGeneration!=detailDisplay_.contextGeneration) return;
-    if(action.compositionGeneration!=detailDisplay_.generation) return;
-    if(action.token!=std::to_string(detailDisplay_.generation)) return;
-    if(action.ordinal!=detailDisplay_.ordinal || action.ordinal!=latestSnapshot_.ordinal) return;
-    if(action.ordinal>65535) return;
+    if(action.session!=session_ || action.contextGeneration!=detailDisplay_.contextGeneration ||
+       action.compositionGeneration!=detailDisplay_.generation ||
+       action.token!=std::to_string(detailDisplay_.generation) ||
+       action.ordinal!=detailDisplay_.ordinal) {
+        sendNavigationCancel(action);
+        return;
+    }
+    if(detailDisplay_.currentSpan) {
+        auto cancelSpanLink=[&] { sendNavigationCancel(action); };
+        // q26 link traversal is limited to sources in the displayed span.
+        // span-only ids are display positions, not dictionary identity.
+        if(!detailDisplay_.spanLinkOriginRequest ||
+           detailDisplay_.spanLinkInputGeneration!=dictionaryAvailability_.inputGeneration ||
+           detailDisplay_.spanLinkEpoch!=epoch_ ||
+           action.ordinal ||
+           !coherentCorrectionSpan(latestSnapshot_) ||
+           !detailDisplay_.snapshotValid ||
+           latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8 ||
+           latestSnapshot_.cursor!=detailDisplay_.snapshot.cursor ||
+           latestSnapshot_.feedback!=detailDisplay_.snapshot.feedback)
+             { cancelSpanLink(); return; }
+        auto sourcePage=std::find_if(detailDisplay_.appliedPages.begin(),detailDisplay_.appliedPages.end(),
+            [&](const auto &page) {
+                return page.applied && page.pageToken==action.pageToken &&
+                       page.revision==action.revision &&
+                       page.displayToken==action.token &&
+                       page.dictionaryId==action.dictionaryId &&
+                       page.originRequest==detailDisplay_.spanLinkOriginRequest;
+            });
+        std::uint32_t source=0;
+        std::vector<std::string> priorWords;
+        if(sourcePage==detailDisplay_.appliedPages.end()) {
+            // Legacy viewers have no receipt protocol. Permit only a direct
+            // click on an unchanged q26 root tab; never infer an applied
+            // linked page from the successful transport write.
+            if(!action.pageToken.empty() || action.revision ||
+               action.dictionaryId.size()!=11 ||
+               action.dictionaryId.compare(0,10,"span-only:")!=0 ||
+               action.dictionaryId.back()<'0' || action.dictionaryId.back()>'9') {
+                cancelSpanLink(); return;
+            }
+            source=static_cast<std::uint32_t>(action.dictionaryId.back()-'0');
+            if(source>=detailDisplay_.dictionaryIds.size() ||
+               detailDisplay_.dictionaryIds[source]!=action.dictionaryId) {
+                cancelSpanLink(); return;
+            }
+        } else {
+            if(sourcePage->words.size()>=4) { cancelSpanLink(); return; }
+            source=sourcePage->sourceIndex;
+            priorWords=sourcePage->words;
+        }
+         if(source>9) { cancelSpanLink(); return; }
+        uint32_t units=0;
+        if(!spanLinkWordUnits(action.word,units)) { cancelSpanLink(); return; }
+        auto chain=std::move(priorWords);
+        chain.push_back(action.word);
+        Bytes payload=chain.size()==1
+            ? integers({1,detailDisplay_.spanLinkOriginRequest,source})
+            : integers({2,detailDisplay_.spanLinkOriginRequest,source,
+                        static_cast<uint32_t>(chain.size())});
+        for(const auto &word:chain)
+            if(!appendUtf16Text(payload,word) || payload.size()>MaxFrame-16) {
+                cancelSpanLink(); return;
+            }
+        stopDetailAudio();
+        if(navigationSerial_>=9007199254740991ULL) {
+            cancelSpanLink(); clearSpanLinkLedger(); return;
+        }
+        const auto ticket=++navigationSerial_;
+        dictionarySearch_=DictionarySearchState{};
+        dictionarySearch_.pending=true;
+        dictionarySearch_.spanLink=true;
+        dictionarySearch_.requiresApplyAck=!action.pageToken.empty();
+        dictionarySearch_.ticket=ticket;
+        dictionarySearch_.epoch=epoch_;
+        dictionarySearch_.contextGeneration=action.contextGeneration;
+        dictionarySearch_.generation=action.compositionGeneration;
+        dictionarySearch_.session=action.session;
+        dictionarySearch_.ordinal=0;
+        dictionarySearch_.spanOriginRequest=detailDisplay_.spanLinkOriginRequest;
+        dictionarySearch_.spanRootSourceIndex=source;
+        dictionarySearch_.spanLinkInputGeneration=detailDisplay_.spanLinkInputGeneration;
+        if(sourcePage!=detailDisplay_.appliedPages.end()) {
+            dictionarySearch_.sourcePageToken=sourcePage->pageToken;
+            dictionarySearch_.sourcePageRevision=sourcePage->revision;
+        }
+        dictionarySearch_.chainWords=std::move(chain);
+        dictionarySearch_.word=action.word;
+        dictionarySearch_.sourceId=action.dictionaryId;
+        dictionarySearch_.token=action.token;
+        dictionarySearch_.requestToken=action.requestToken;
+        Request link{QuerySpanLink,session_,std::move(payload),epoch_};
+        link.internal=true;
+        link.auxTag=ticket;
+        if(!client_.enqueue(std::move(link))) clearDictionarySearch();
+        return;
+    }
+    // Preserve the established type-21 behavior; only the span-link query may
+    // queue behind an in-flight readonly transaction.
+    if(client_.busy()) return;
+    if(!latestSnapshot_.visible || !latestSnapshot_.ordinal ||
+       action.ordinal!=latestSnapshot_.ordinal || action.ordinal>65535) return;
     // Only canonical exported electronic ids are searchable sources.
     if(!canonicalElectronicDictionaryId(action.dictionaryId)) return;
     const bool known=std::find(detailDisplay_.dictionaryIds.begin(),detailDisplay_.dictionaryIds.end(),
@@ -1336,8 +1561,10 @@ void Engine::navigationAction(const DetailNavigationAction &action) {
     // A deliberate dictionary traversal replaces the currently selected tab;
     // stop its audio before waiting for the resolved entry or a miss.
     stopDetailAudio();
+    if(navigationSerial_>=9007199254740991ULL) { sendNavigationCancel(action); return; }
     const auto ticket=++navigationSerial_;
     dictionarySearch_.pending=true;
+    dictionarySearch_.spanLink=false;
     dictionarySearch_.ticket=ticket;
     dictionarySearch_.epoch=epoch_;
     dictionarySearch_.contextGeneration=action.contextGeneration;
@@ -1639,6 +1866,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     // Invalidate this page immediately: duplicate clicks must not queue commits.
     ++candidateGeneration_;
     ++dictionaryAvailability_.inputGeneration;
+    clearSpanLinkLedger();
     explainQueryPending_=false;
     if(explainDisplayed_) closeExplainPane("candidate_changed");
     // Candidate movement abandons only the pending fetch.  The already shown
@@ -2000,6 +2228,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         clearPrediction();
         stopDetailAudio();
         ++dictionaryAvailability_.inputGeneration;
+        clearSpanLinkLedger();
         if (detailFetch_.ticket || detailFetch_.queryPending)
             traceDetail("fetch_invalidated",DetailReason::KeyPress,-1,0,detailFetch_.expectedOrdinal,
                         detailFetch_.ticket,detailFetch_.ticket);
@@ -2079,7 +2308,7 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==EnsureDetail) { handleEnsureDetailReply(q,r); return; }
     if (q.type==GetDetail) { handleGetDetailReply(q,r); return; }
     if (q.type==QueryDictionaries) { handleQueryDictionariesReply(q,r); return; }
-    if (q.type==SearchDictionary) { handleSearchDictionaryReply(q,r); return; }
+    if (q.type==SearchDictionary || q.type==QuerySpanLink) { handleSearchDictionaryReply(q,r); return; }
     handleInputReply(q,r);
 }
 

@@ -333,7 +333,8 @@ static void run_normal_worker_path_case(void)
     ops.diag_enabled=diag_disabled;ops.put_text=put_text;ops.send_message=send_message;
     ops.send_audio_chunks=send_audio;
     int rc=append_raw_resources(&ops,7,&path_text,&body_text,payload,&length,&budget,
-                                &s->ui,state_hash(&s->ui),&batch_calls,"electronic:0",&audio_total,0);
+                                &s->ui,state_hash(&s->ui),&batch_calls,"electronic:0",&audio_total,0,
+                                NULL,NULL);
     fprintf(stderr,"NORMAL_WORKER_PATH rc=%d batches=%u length=%zu\n",rc,host_batches,length);
     assert(rc==0&&host_batches==1&&current_span_resource_scope_id==0&&
            current_span_scope_id==0);

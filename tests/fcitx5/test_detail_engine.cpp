@@ -129,6 +129,7 @@ static int helperCapture()
     char data[4096];
     std::string pending;
     bool navigationSent=false;
+    bool navigationSecondSent=false;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
@@ -162,27 +163,141 @@ static int helperCapture()
                 navigationSent=true;
             }
         }
-        if(std::getenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION")&&!navigationSent) {
+        if((std::getenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION") ||
+            std::getenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL"))&&!navigationSent) {
             pending.append(data,n);
             while(pending.size()>=4) {
                 auto length=u32(reinterpret_cast<const uint8_t *>(pending.data()));
                 if(pending.size()<length+4)break;
                 auto json=pending.substr(4,length);pending.erase(0,length+4);
-                if(json.find("\"id\":\"span-only:1\"")==std::string::npos)continue;
+                const bool schema1=std::getenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL");
+                if(json.find(schema1 ? "\"id\":\"electronic:1\"" :
+                                      "\"id\":\"span-only:1\"")==std::string::npos)continue;
                 auto identityBegin=json.find("\"identity\":{");
                 auto identityEnd=json.find('}',identityBegin);
                 auto tokenBegin=json.find("\"token\":\"")+9;
                 auto tokenEnd=json.find('"',tokenBegin);
                 check(identityBegin!=std::string::npos&&identityEnd!=std::string::npos&&
                       tokenBegin>=9&&tokenEnd!=std::string::npos,"schema2 helper identity");
-                const auto identity=json.substr(identityBegin,identityEnd-identityBegin+1);
+                auto identity=json.substr(identityBegin,identityEnd-identityBegin+1);
+                if(std::getenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION")) {
+                    auto pos=identity.find("span-only:1");
+                    check(pos!=std::string::npos,"selected identity for nonroot test");
+                    identity.replace(pos,11,"span-only:0");
+                }
+                const bool supersede=std::getenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK")!=nullptr;
+                auto field=[&](const char *name) {
+                    const auto marker=std::string("\"")+name+"\":\"";
+                    const auto begin=json.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=json.find('"',value);
+                    return end==std::string::npos?std::string{}:json.substr(value,end-value);
+                };
+                auto number=[&](const char *name) {
+                    const auto marker=std::string("\"")+name+"\":";
+                    const auto begin=json.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=json.find_first_not_of("0123456789",value);
+                    return json.substr(value,end==std::string::npos?std::string::npos:end-value);
+                };
+                const auto pageToken=field("pageToken"),revision=number("revision");
+                check(!pageToken.empty()&&!revision.empty(),"span display requires page apply token");
+                const auto idMarker=identity.find("\"dictionaryId\":\"");
+                check(idMarker!=std::string::npos,"span source identity dictionary id");
+                const auto idStart=idMarker+std::strlen("\"dictionaryId\":\"");
+                const auto idEnd=identity.find('"',idStart);
+                check(idEnd!=std::string::npos,"span source identity dictionary id end");
+                const auto sourcePageToken=pageToken+":"+identity.substr(idStart,idEnd-idStart);
+                auto applied=std::string("{\"version\":1,\"action\":\"navigation-applied\",\"token\":\"")+
+                    json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"root\",\"pageToken\":\""+
+                    (std::getenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK")?sourcePageToken+"-stale":sourcePageToken)+
+                    "\",\"revision\":"+revision+","+identity+",\"word\":\"\"}";
+                Bytes framed;put(framed,applied.size());framed.insert(framed.end(),applied.begin(),applied.end());
+                const bool legacy=std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")!=nullptr;
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
-                    json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"schema2-link\","+
-                    identity+",\"word\":\"linked-word\"}";
-                Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                    json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\""+
+                    (supersede?"supersede-old":"schema2-link")+"\","+
+                    identity+(legacy?"":",\"pageToken\":\""+sourcePageToken+"\",\"revision\":"+revision)+",\"word\":\""+
+                    (std::getenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD")?"bad*word":"linked-word")+"\"}";
+                Bytes actionFrame;put(actionFrame,action.size());actionFrame.insert(actionFrame.end(),action.begin(),action.end());
+                if(std::getenv("ATOK_TEST_DETAIL_LATE_ROOT_ACK")) {
+                    framed=std::move(actionFrame);
+                    put(framed,applied.size());framed.insert(framed.end(),applied.begin(),applied.end());
+                } else if(!std::getenv("ATOK_TEST_DETAIL_NO_ROOT_ACK") && !legacy) {
+                    framed.insert(framed.end(),actionFrame.begin(),actionFrame.end());
+                } else framed=std::move(actionFrame);
+                if(supersede) {
+                     auto second=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                         json.substr(tokenBegin,tokenEnd-tokenBegin)+
+                          "\",\"requestToken\":\"supersede-new\","+identity+",\"pageToken\":\""+
+                          sourcePageToken+"\",\"revision\":"+revision+",\"word\":\"second-word\"}";
+                    put(framed,second.size());framed.insert(framed.end(),second.begin(),second.end());
+                }
                 check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(framed.size()),
                       "schema2 span-only link write");
                 navigationSent=true;
+            }
+        }
+        if((std::getenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP") ||
+            std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")) && navigationSent &&
+           !navigationSecondSent) {
+            pending.append(data,n);
+            while(pending.size()>=4) {
+                auto length=u32(reinterpret_cast<const uint8_t *>(pending.data()));
+                if(pending.size()<length+4)break;
+                 auto json=pending.substr(4,length);pending.erase(0,length+4);
+                 if(json.find("\"action\":\"navigation\"")==std::string::npos ||
+                    json.find("\"id\":\"electronic:1\"")==std::string::npos)continue;
+                 auto value=[&](const char *key) {
+                     const auto marker=std::string("\"")+key+"\":\"";
+                     const auto begin=json.find(marker);
+                     if(begin==std::string::npos)return std::string{};
+                     const auto pos=begin+marker.size(),end=json.find('"',pos);
+                     return end==std::string::npos?std::string{}:json.substr(pos,end-pos);
+                 };
+                 auto numeric=[&](const char *key) {
+                     const auto marker=std::string("\"")+key+"\":";
+                     const auto begin=json.find(marker);
+                     if(begin==std::string::npos)return std::string{};
+                     const auto pos=begin+marker.size(),end=json.find_first_not_of("0123456789",pos);
+                     return json.substr(pos,end==std::string::npos?std::string::npos:end-pos);
+                 };
+                 auto identityBegin=json.find("\"identity\":{");
+                auto identityEnd=json.find('}',identityBegin);
+                auto tokenBegin=json.find("\"token\":\"")+9;
+                auto tokenEnd=json.find('"',tokenBegin);
+                check(identityBegin!=std::string::npos&&identityEnd!=std::string::npos&&
+                      tokenBegin>=9&&tokenEnd!=std::string::npos,"multihop result identity");
+                 auto identity=json.substr(identityBegin,identityEnd-identityBegin+1);
+                  const bool legacy=std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")!=nullptr;
+                  if(!legacy) {
+                      const std::string oldSource="\"dictionaryId\":\"span-only:1\"";
+                      auto source=identity.find(oldSource);
+                      check(source!=std::string::npos,"viewer retains the source-tab identity");
+                      identity.replace(source,oldSource.size(),"\"dictionaryId\":\"electronic:1\"");
+                  }
+                  const auto resultPage=value("pageToken"),resultRevision=numeric("revision");
+                  const auto resultRequest=value("requestToken"),resultWord=value("word");
+                  if(!legacy) {
+                      check(!resultPage.empty()&&!resultRevision.empty()&&!resultRequest.empty(),
+                            "navigation hit carries viewer-application receipt");
+                      auto applied=std::string("{\"version\":1,\"action\":\"navigation-applied\",\"token\":\"")+
+                          json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\""+resultRequest+
+                          "\",\"pageToken\":\""+resultPage+"\",\"revision\":"+resultRevision+","+
+                          identity+",\"word\":\""+resultWord+"\"}";
+                      Bytes ack;put(ack,applied.size());ack.insert(ack.end(),applied.begin(),applied.end());
+                      check(send(STDIN_FILENO,ack.data(),ack.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(ack.size()),
+                            "explicit navigation apply acknowledgement");
+                  }
+                  auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                      json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\""+
+                      (legacy?"legacy-root-repeat":"schema2-two-hop")+"\","+
+                      identity+(legacy?"":",\"pageToken\":\""+resultPage+"\",\"revision\":"+resultRevision)+
+                      ",\"word\":\""+(legacy?"root-again":"second-word")+"\"}";
+                 Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                 check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(framed.size()),
+                      "schema2 second-hop link write");
+                navigationSecondSent=true;
             }
         }
     }
@@ -202,7 +317,24 @@ int main(int argc, char **argv)
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
     hiddenSpanFixture=cursorDiagnostics || mode.rfind("--end-hidden-span",0)==0;
     correctionSpanFixture=mode.rfind("--end-hidden-span-correction",0)==0;
-    const bool correctionSpanSchema2=mode=="--end-hidden-span-correction-schema2";
+    const bool correctionSpanNonroot=mode=="--end-hidden-span-correction-schema2-nonroot";
+    const bool correctionSpanBadWord=mode=="--end-hidden-span-correction-schema2-badword";
+    const bool correctionSpanMultiHop=mode=="--end-hidden-span-correction-schema2-multihop";
+    const bool correctionSpanSupersede=mode=="--end-hidden-span-correction-schema2-supersede";
+    const bool correctionSpanLinkEState=mode=="--end-hidden-span-correction-schema2-link-estate";
+    const bool correctionSpanLinkStale=mode=="--end-hidden-span-correction-schema2-link-stale";
+    const bool correctionSpanNoRootAck=mode=="--end-hidden-span-correction-schema2-no-ack";
+    const bool correctionSpanBadRootAck=mode=="--end-hidden-span-correction-schema2-bad-ack";
+    const bool correctionSpanLateRootAck=mode=="--end-hidden-span-correction-schema2-late-ack";
+    const bool correctionSpanLegacyViewer=mode=="--end-hidden-span-correction-schema2-legacy-viewer";
+    const bool correctionSpanSchema2=mode=="--end-hidden-span-correction-schema2" ||
+                                     correctionSpanNonroot || correctionSpanBadWord || correctionSpanMultiHop ||
+                                     correctionSpanSupersede || correctionSpanLinkEState ||
+                                      correctionSpanLinkStale || correctionSpanNoRootAck ||
+                                      correctionSpanBadRootAck || correctionSpanLateRootAck ||
+                                      correctionSpanLegacyViewer;
+    const bool correctionSpanCancel=mode=="--end-hidden-span-correction-cancel";
+    const bool hiddenSpanCancel=mode=="--end-hidden-span-cancel";
     correctionSpanResources=mode=="--end-hidden-span-correction-resources";
     correctionSpanAudio=mode.rfind("--end-hidden-span-correction-audio",0)==0;
     correctionAudioMissing=mode=="--end-hidden-span-correction-audio-missing";
@@ -270,7 +402,7 @@ int main(int argc, char **argv)
         if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(audioNavigationMode)
             check(pipe2(navigationPipe,O_CLOEXEC|O_NONBLOCK)==0,"navigation acceptance pipe");
-        if(stale||navigationStale||correctionSpanStale||correctionSpanFocus) {
+        if(stale||navigationStale||correctionSpanStale||correctionSpanFocus||correctionSpanLinkStale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
@@ -282,12 +414,23 @@ int main(int argc, char **argv)
                     correctionSpanOtherSession=correctionSpanOtherSession,correctionSpanHide=correctionSpanHide,
                     correctionSpanStale=correctionSpanStale,
                     correctionSpanFocus=correctionSpanFocus,
-                    correctionSpanSchema2=correctionSpanSchema2,
+                    correctionSpanSchema2=correctionSpanSchema2,correctionSpanNonroot=correctionSpanNonroot,
+                    correctionSpanMultiHop=correctionSpanMultiHop,
+                    correctionSpanSupersede=correctionSpanSupersede,
+                    correctionSpanLinkEState=correctionSpanLinkEState,
+                    correctionSpanLinkStale=correctionSpanLinkStale,
+                    correctionSpanNoRootAck=correctionSpanNoRootAck,
+                    correctionSpanBadRootAck=correctionSpanBadRootAck,
+                    correctionSpanLateRootAck=correctionSpanLateRootAck,
+                    correctionSpanLegacyViewer=correctionSpanLegacyViewer,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
+            unsigned spanLinkCount=0;
+            bool escapeKeyObserved=false;
+            uint32_t correctionRequest=0;
             uint32_t disabledCachedFlags=3;
             uint32_t cachedAvailabilityFlags=0;
             for (;;) {
@@ -298,8 +441,12 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                if(type==Key && q.size()>=32 &&
+                   (u32(q.data()+20)==27 || u32(q.data()+24)==0xff1b))
+                    escapeKeyObserved=true;
                 uint32_t windowActionKind=0;
                 if(correctionSpanFixture && type==26) {
+                    correctionRequest=u32(q.data()+12);
                     check(q.size()==24 && u32(q.data()+20)==(correctionSpanSchema2?2u:1u),
                           "correction span cache query is fixed schema only");
                     check(++dictionaryCount==1,"correction span query is issued once");
@@ -356,6 +503,54 @@ int main(int argc, char **argv)
                     }
                     writeBytes(fd,response(q,114,payload));
                     writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                    writeBytes(fd,response(q,Done,integers({0})));continue;
+                }
+                if(correctionSpanSchema2 && type==27) {
+                    ++spanLinkCount;
+                    check(spanLinkCount==((correctionSpanMultiHop || correctionSpanLegacyViewer) &&
+                        spanLinkCount>1?2u:1u),
+                          "only the expected authenticated link hops may be requested");
+                    if(correctionSpanLinkEState) {
+                        writeBytes(fd,response(q,Error,integers({3})));
+                        writeBytes(fd,response(q,Done,integers({3})));
+                        continue;
+                    }
+                    if(correctionSpanLinkStale) {
+                        const char ready='r';
+                        check(write(readyWrite,&ready,1)==1,"signal pending span-link request");
+                        char release;
+                        check(read(gateRead,&release,1)==1,"release stale span-link result");
+                    }
+                    if(correctionSpanSupersede) usleep(250000);
+                    const bool secondHop=correctionSpanMultiHop && spanLinkCount==2;
+                    const bool rootRepeat=correctionSpanLegacyViewer && spanLinkCount==2;
+                    auto wireWord=[&](size_t offset,const char *expected) {
+                        const auto n=u32(q.data()+offset);
+                        if(n!=std::strlen(expected) || offset+4+2*n>q.size()) return false;
+                        for(uint32_t i=0;i<n;++i)
+                            if(q[offset+4+2*i]!=0 ||
+                               q[offset+5+2*i]!=static_cast<uint8_t>(expected[i])) return false;
+                        return true;
+                    };
+                    const bool requestMatches=q.size()>36 &&
+                          spanLinkCount==((secondHop||rootRepeat)?2u:1u) &&
+                          u32(q.data()+20)==(secondHop?2u:1u) &&
+                          u32(q.data()+24)==correctionRequest &&
+                          u32(q.data()+28)==(correctionSpanNonroot?0u:1u) &&
+                          (secondHop ? (q.size()==88 && u32(q.data()+32)==2 &&
+                           wireWord(36,"linked-word") && wireWord(62,"second-word")) :
+                            rootRepeat ? (u32(q.data()+20)==1 && wireWord(32,"root-again")) :
+                            wireWord(32,"linked-word"));
+                    check(requestMatches,
+                          "span link request matches selected root and q26");
+                    Bytes payload; put(payload,1); put(payload,correctionRequest);
+                    put(payload,correctionSpanNonroot?0:1); put(payload,1);
+                    asciiText(payload,secondHop?"second-word":rootRepeat?"root-again":"linked-word");
+                    asciiText(payload,correctionSpanNonroot?"electronic:0":"electronic:1");
+                    asciiText(payload,"Linked dictionary");
+                    asciiText(payload,secondHop?"span-second-hop-body":
+                        rootRepeat?"span-root-repeat-body":"span-linked-body");
+                    writeBytes(fd,response(q,116,payload));
                     writeBytes(fd,response(q,Done,integers({0})));continue;
                 }
                 if(correctionSpanFixture)
@@ -622,6 +817,10 @@ int main(int argc, char **argv)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
+            if(correctionSpanLinkEState)
+                check(!escapeKeyObserved,"type-27 E_STATE must not synthesize an Escape KEY");
+            if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck)
+                check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
                 check(dictionaryCount==0,"hide action must suppress the type-26 cache query");
         // The lifetime flow spans two native 1.5 s reservations plus the
@@ -639,15 +838,13 @@ int main(int argc, char **argv)
         check(startFile>=0,"helper start marker"); close(startFile);
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
-        char executable[4096];
-        auto size = readlink("/proc/self/exe", executable, sizeof(executable)-1);
-        check(size > 0, "resolve fixture executable"); executable[size] = 0;
+        const std::string executable = privateTestHelper();
+        check(!executable.empty(), "create private fixture helper");
         setenv("ATOK_FCITX_SOCKET", mock.path.c_str(), 1);
         setenv("ATOK_FCITX_ALLOW_ISOLATED", "1", 1);
         if(atokDisabled || atokManual)setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
         const char *externalHelper=std::getenv("ATOK_TEST_REAL_DETAIL_HELPER");
-        if(configured) unsetenv("ATOK_FCITX_DETAIL_HELPER");
-        else setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable, 1);
+        setenv("ATOK_FCITX_DETAIL_HELPER", externalHelper ? externalHelper : executable.c_str(), 1);
         std::string configHome=mock.directory+"/config";
         std::filesystem::create_directory(configHome);
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
@@ -669,6 +866,16 @@ int main(int argc, char **argv)
             setenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN","1",1);
             setenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION","1",1);
         }
+        if(correctionSpanMultiHop) setenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP","1",1);
+        if(correctionSpanNoRootAck) setenv("ATOK_TEST_DETAIL_NO_ROOT_ACK","1",1);
+        if(correctionSpanBadRootAck) setenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK","1",1);
+        if(correctionSpanLateRootAck) setenv("ATOK_TEST_DETAIL_LATE_ROOT_ACK","1",1);
+        if(correctionSpanLegacyViewer) setenv("ATOK_TEST_DETAIL_LEGACY_VIEWER","1",1);
+        if(correctionSpanSupersede) setenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK","1",1);
+        if(correctionSpanNonroot) setenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION","1",1);
+        if(correctionSpanBadWord) setenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD","1",1);
+        if(correctionSpanCancel || hiddenSpanCancel)
+            setenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL","1",1);
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
@@ -789,13 +996,16 @@ int main(int argc, char **argv)
                         injected=true;
                         check(write(gatePipe[1],&signal,1)==1,"release obsolete detail after new input");
                     }
-                    if((correctionSpanStale||correctionSpanFocus) && stage==1 && !correctionSpanGateReleased &&
+                    if((correctionSpanStale||correctionSpanFocus||correctionSpanLinkStale) &&
+                       stage==1 && !correctionSpanGateReleased &&
                        read(readyPipe[0],&signal,1)==1) {
                         if(correctionSpanFocus) {
                             ic.focusOut();
                         } else {
                             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
-                            engine.keyEvent(entry,key);check(key.accepted(),"input while correction fetch pending");
+                            engine.keyEvent(entry,key);
+                            check(key.accepted(),correctionSpanLinkStale?
+                                "input while span-link traversal pending":"input while correction fetch pending");
                         }
                         correctionSpanGateReleased=true;
                         check(write(gatePipe[1],&signal,1)==1,"release invalidated correction fetch");
@@ -1167,26 +1377,82 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_STARTS"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION");
+        unsetenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP");
+        unsetenv("ATOK_TEST_DETAIL_NO_ROOT_ACK");
+        unsetenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK");
+        unsetenv("ATOK_TEST_DETAIL_LATE_ROOT_ACK");
+        unsetenv("ATOK_TEST_DETAIL_LEGACY_VIEWER");
+        unsetenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK");
+        unsetenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION");
+        unsetenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD");
+        unsetenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL");
         unsetenv("ATOK_TEST_DETAIL_NAVIGATION");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait();
+        if(hiddenSpanCancel) {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            check(frames.find("\"action\":\"navigation\"")!=std::string::npos &&
+                  frames.find("\"cancel\":true")!=std::string::npos &&
+                  frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
+                  "current-span navigation without provenance must be canceled");
+        }
         if(correctionSpanSchema2) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
-            check(frames.find("\"dictionaryId\":\"span-only:1\"")!=std::string::npos,
-                  "schema2 selected_index selects the span-only dictionary tab");
-            check(frames.find("\"id\":\"span-only:0\"")!=std::string::npos &&
-                  frames.find("\"body\":\"correction-span-body\"")!=std::string::npos &&
-                  frames.find("\"id\":\"span-only:1\"")!=std::string::npos &&
-                  frames.find("\"body\":\"other-body\"")!=std::string::npos,
-                  "schema2 displays both span-only dictionary bodies");
+            if(!correctionSpanLinkStale) {
+                check(frames.find("\"dictionaryId\":\"span-only:1\"")!=std::string::npos,
+                      "schema2 selected_index selects the span-only dictionary tab");
+                check(frames.find("\"id\":\"span-only:0\"")!=std::string::npos &&
+                      frames.find("\"body\":\"correction-span-body\"")!=std::string::npos &&
+                      frames.find("\"id\":\"span-only:1\"")!=std::string::npos &&
+                      frames.find("\"body\":\"other-body\"")!=std::string::npos,
+                      "schema2 displays both span-only dictionary bodies");
+            }
             check(frames.find("\"action\":\"display\"")!=std::string::npos,
                   "span-only navigation is harmless and leaves the helper usable");
-            check(frames.find("\"action\":\"navigation\"")!=std::string::npos &&
-                  frames.find("\"cancel\":true")!=std::string::npos,
-                  "span-only viewer link navigation is canceled without tearing down the helper");
+            if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck) {
+                check(frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("span-linked-body")==std::string::npos,
+                      "unacknowledged, invalid or delayed page application cannot authorize a link");
+            } else if(correctionSpanLegacyViewer) {
+                const auto navStart=frames.find("\"action\":\"navigation\"");
+                const auto navEnd=navStart==std::string::npos?std::string::npos:
+                    frames.find("\"dictionary\":",navStart);
+                check(frames.find("span-linked-body")!=std::string::npos &&
+                      frames.find("span-root-repeat-body")!=std::string::npos &&
+                      navStart!=std::string::npos && navEnd!=std::string::npos &&
+                      frames.substr(navStart,navEnd-navStart).find("\"applyAck\"")==std::string::npos,
+                      "legacy viewer can repeat from the root but cannot authorize linked-page chaining");
+            } else if(correctionSpanBadWord) {
+                check(frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("span-linked-body")==std::string::npos,
+                      "span-link forbidden characters cancel before worker request");
+            } else if(correctionSpanMultiHop) {
+                check(frames.find("span-linked-body")!=std::string::npos &&
+                      frames.find("span-second-hop-body")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"schema2-two-hop\"")!=std::string::npos,
+                      "the second hop is displayed after replaying the verified first hop");
+            } else if(correctionSpanSupersede) {
+                check(frames.find("span-linked-body")==std::string::npos &&
+                      frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"supersede-new\"")!=std::string::npos,
+                      "superseding click is canceled and the old asynchronous reply is not reflected");
+            } else if(correctionSpanLinkEState) {
+                check(frames.find("span-linked-body")==std::string::npos &&
+                      frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
+                      "type-27 E_STATE cancels the click and retires chain provenance");
+            } else if(correctionSpanLinkStale) {
+                check(frames.find("span-linked-body")==std::string::npos &&
+                      frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
+                      "input generation change cancels the viewer action and drops the late result");
+            } else check(frames.find("\"action\":\"navigation\"")!=std::string::npos &&
+                  frames.find("span-linked-body")!=std::string::npos,
+                  "span-only viewer link displays the linked dictionary body");
             std::ifstream starts(helperStarts,std::ios::binary);
             const std::string startCount((std::istreambuf_iterator<char>(starts)),{});
             check(startCount=="S","span-only link cancellation keeps the same viewer helper alive");
@@ -1203,6 +1469,11 @@ int main(int argc, char **argv)
                   frames.find("\"heading\":\"漢字\"")!=std::string::npos &&
                   frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
                   "validated correction span is shown as one plain-text dictionary entry");
+            if(correctionSpanCancel)
+                check(frames.find("\"action\":\"navigation\"")!=std::string::npos &&
+                      frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
+                      "unsupported schema1 span navigation is canceled promptly");
         } else if(correctionSpanFixture) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
@@ -1234,7 +1505,8 @@ int main(int argc, char **argv)
                   "unsupported or stale explanation reply must not open the pane");
         }
         unlink(capture.c_str());
-        if(stale||navigationStale) for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
+        if(stale||navigationStale||correctionSpanLinkStale)
+            for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         if(navigationPipe[0]>=0) close(navigationPipe[0]);
         if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";

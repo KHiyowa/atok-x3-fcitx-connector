@@ -244,6 +244,139 @@ static int nonempty_prefix_search_restore(void)
     done(&failed_link);
     return !ok;
 }
+static int restore_rejects_untrusted_current(void)
+{
+    for(int which=0;which<2;which++) {
+        host_correction_capture proof={0},link={0};
+        setup(); if(!capture(&proof))return 1;
+        if(host_span_link_publish_root(S,&proof,&good_token)<0)return 1;
+        host_correction_clear(&proof);
+        if(host_span_link_capture_root(S,&link)<0)return 1;
+        if(which==0) {
+            S->ui.electronic_selected=1;
+            S->ui.electronic_paths[1]=text("/DX");
+            S->ui.electronic_raw_enabled[1]=0;
+        } else S->ui.electronic_raw_enabled[0]=0;
+        host_span_link_result rc=host_span_link_restore_root(S,&link,41,0);
+        int ok=rc==HOST_SPAN_LINK_ERROR && events==0 && link.active;
+        if(!ok) fprintf(stderr,"RED restore untrusted current=%d rc=%d events=%u\n",which,rc,events);
+        done(&link);
+        if(!ok)return 1;
+    }
+    return 0;
+}
+
+static int mapped_nonroot_failures(void)
+{
+    for(int which=0;which<5;which++) {
+        host_correction_capture proof={0},link={0};
+        setup(); bodies[1]=text("source <a href=\"word\">link</a>");
+        if(!capture(&proof) || host_span_link_publish_root(S,&proof,&good_token)<0)return 1;
+        host_correction_clear(&proof);
+        host_span_link_root *r=&S->span_link_root;
+        r->slot_count=2; r->slot_allowed[0]=0; r->slot_allowed[1]=1; r->source_index=0;
+        if(host_span_link_capture_root(S,&link)<0)return 1;
+        if(which==0) link.link_slot_allowed[1]=0;
+        if(which==1) select_output=1;
+        if(which==2) disable_raw_on_select=1;
+        if(which==3) nonroot_display_drift=1;
+        if(which==4) { nonroot_display_drift=2; event_mode=5; }
+        IMText w=word(); expected_seq=41; nonroot_select_fixture=1;
+        host_span_link_result rc=host_span_link_search_entry(S,&link,41,&w,1,0);
+        int ok;
+        if(which==0)
+            ok=rc==HOST_SPAN_LINK_ERROR && events==0 && link.active;
+        else if(which==1)
+            ok=rc==HOST_SPAN_LINK_OUTPUT_SEEN && select_calls==1 && search_calls==0;
+        else if(which==2) {
+            ok=rc==HOST_SPAN_LINK_SEARCH_FAILED && link.active &&
+               select_calls==1 && search_calls==0 &&
+               link.span_link_sequence_valid && link.span_link_sequence_high_water==41;
+            nonroot_select_fixture=0; disable_raw_on_select=0; expected_seq=42;
+            ok=ok && host_span_link_restore_root(S,&link,42,0)==HOST_SPAN_LINK_EXACT;
+        } else ok=rc!=HOST_SPAN_LINK_EXACT && search_calls==(unsigned)(which==4);
+        if(!ok) fprintf(stderr,"RED nonroot failure %d rc=%d events=%u select=%u search=%u\n",
+                        which,rc,events,select_calls,search_calls);
+        done(&link);
+        if(!ok)return 1;
+    }
+    return 0;
+}
+
+static int mapped_nonroot_search_restore(void)
+{
+    host_correction_capture proof={0},link={0};
+    setup();
+    bodies[1]=text("source <a href=\"word\">link</a>");
+    if(!capture(&proof))return 1;
+    if(host_span_link_publish_root(S,&proof,&good_token)<0)return 1;
+    host_correction_clear(&proof);
+    host_span_link_root *r=&S->span_link_root;
+    r->slot_count=2; r->slot_allowed[0]=0; r->slot_allowed[1]=1;
+    r->source_index=0;
+    if(host_span_link_capture_root(S,&link)<0)return 1;
+    IMText w=word(); expected_seq=41; event_mode=5; nonroot_select_fixture=1;
+    host_span_link_result rc=host_span_link_search_entry(S,&link,41,&w,1,0);
+    int searched=rc==HOST_SPAN_LINK_EXACT && link.active &&
+        select_calls==1 && search_calls==1 && events==2 && !bad_frame &&
+        S->ui.electronic_selected==1 &&
+        link.span_link_sequence_valid && link.span_link_sequence_high_water==42;
+    expected_seq=43; nonroot_select_fixture=0;
+    host_span_link_result rr=host_span_link_restore_root(S,&link,43,0);
+    int restored=rr==HOST_SPAN_LINK_EXACT && !link.active &&
+        select_calls==2 && prepare_calls==1 && events==4 && !bad_frame &&
+        S->ui.electronic_selected==0 &&
+        is_text(&S->ui.electronic_body,"root <a href=\"word\">link</a>");
+    if(!searched||!restored)
+        fprintf(stderr,"RED nonroot search=%d restore=%d select=%u search_calls=%u prepare=%u bad=%u\n",
+                rc,rr,select_calls,search_calls,prepare_calls,bad_frame);
+    done(&link);
+    return !(searched&&restored);
+}
+
+static int capture_preserves_display_map(void)
+{
+    host_correction_capture proof={0},link={0};
+    setup(); if(!capture(&proof))return 1;
+    if(host_span_link_publish_root(S,&proof,&good_token)<0)return 1;
+    host_correction_clear(&proof);
+    host_span_link_root *r=&S->span_link_root;
+    r->slot_count=2; r->slot_allowed[0]=1; r->slot_allowed[1]=0;
+    r->source_index=1;
+    int ok=host_span_link_capture_root(S,&link)==0 && link.active &&
+           link.link_slot_count==2 && link.link_source_index==1 &&
+           link.link_slot_allowed[0]==1 && link.link_slot_allowed[1]==0 &&
+           !r->valid;
+    host_correction_clear(&link);
+    ok=ok && link.link_slot_count==0;
+    done(&link);
+    return !ok;
+}
+
+static int reject_corrupt_map(int which)
+{
+    host_correction_capture proof={0},link={0};
+    setup(); if(!capture(&proof))return 1;
+    if(host_span_link_publish_root(S,&proof,&good_token)<0)return 1;
+    host_correction_clear(&proof);
+    host_span_link_root *r=&S->span_link_root;
+    r->slot_count=2; r->slot_allowed[0]=0; r->slot_allowed[1]=1;
+    r->source_index=0;
+    if(which==0) r->slot_allowed[0]=2;
+    if(which==1) r->slot_allowed[0]=-1;
+    if(which==2) r->slot_count=3;
+    if(which==3) r->source_index=2;
+    if(which==4) r->slot_allowed[1]=0;
+    if(which==5) { r->slot_allowed[0]=1; r->slot_allowed[1]=0; }
+    if(which==6) r->slot_count=0;
+    int ok=host_span_link_capture_root(S,&link)<0 &&
+           !S->span_link_root.valid && !link.active &&
+           events==0 && select_calls==0 && search_calls==0;
+    if(!ok) fprintf(stderr,"RED corrupt display map case=%d\n",which);
+    done(&link);
+    return !ok;
+}
+
 int main(void)
 {
     if(token_and_publish_guards())return 1;
@@ -254,5 +387,10 @@ int main(void)
     for(int i=0;i<4;i++)if(eager_invalidation(i))return 1;
     if(destroy_recreate_same_id())return 1;
     if(nonempty_prefix_search_restore())return 1;
+    for(int i=0;i<7;i++)if(reject_corrupt_map(i))return 1;
+    if(capture_preserves_display_map())return 1;
+    if(mapped_nonroot_search_restore())return 1;
+    if(mapped_nonroot_failures())return 1;
+    if(restore_rejects_untrusted_current())return 1;
     return 0;
 }

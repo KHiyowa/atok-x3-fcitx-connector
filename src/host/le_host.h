@@ -5,6 +5,9 @@
 #include <stddef.h>
 #define HOST_SESSIONS 16
 #define HOST_CORRECTION_MAX_DICTS 10
+#ifndef HOST_SPAN_LINK_MAX_HOP_DEPTH
+#define HOST_SPAN_LINK_MAX_HOP_DEPTH 4u
+#endif
 typedef enum {
     HOST_CORRECTION_ERROR=-1, HOST_CORRECTION_EXACT=0,
     HOST_CORRECTION_DETAIL_ONLY=1, HOST_CORRECTION_INPUT_UNPROVEN=2,
@@ -28,6 +31,13 @@ typedef struct host_correction_capture {
     unsigned metadata_revision, body_revision;
     int selected_at_capture;
     atok_text original_path, original_heading, original_body, original_prefix;
+    struct {
+        atok_text path, heading, body;
+        unsigned metadata_revision, body_revision;
+        uint64_t output_sequence;
+        uint32_t depth;
+        int valid;
+    } link_hop;
     int allowed_count;
     atok_text allowed_paths[HOST_CORRECTION_MAX_DICTS];
     atok_text preedit;
@@ -36,18 +46,42 @@ typedef struct host_correction_capture {
     int caret, focused;
     uint64_t display_hash;
     uint64_t link_page_generation;
+    uint64_t link_page_nonce;
+    uint64_t link_page_owner_nonce;
+    uint64_t link_page_output_sequence;
     uint32_t link_page_index;
     int link_page_is_root;
+    uint32_t link_slot_count;
+    uint32_t link_source_index;
+    int8_t link_slot_allowed[HOST_CORRECTION_MAX_DICTS];
 } host_correction_capture;
 typedef struct {
     /* Deliberate first stage: one owned root slot per host_session, no
      * READY/IN_USE page table and no non-root page records. */
     host_correction_capture snapshot;
     uint64_t generation;
+    uint64_t nonce;
+    uint64_t owner_nonce;
     unsigned metadata_revision, body_revision;
+    unsigned verified_metadata_revision, verified_body_revision;
     uint64_t display_hash;
+    uint64_t output_sequence;
+    uint32_t origin_request;
+    uint32_t source_index;
+    uint32_t slot_count;
+    uint32_t sequence_high_water;
+    int sequence_valid;
+    int lease_held;
+    int8_t slot_allowed[HOST_CORRECTION_MAX_DICTS];
     int valid;
 } host_span_link_root;
+typedef struct {
+    uint32_t session_id;
+    uint64_t generation;
+    uint64_t nonce;
+    uint64_t owner_nonce;
+    int valid;
+} host_span_link_lease;
 /* This is a caller self-attestation, not a capability: its fixed magic and
  * booleans are not bound to session/request/capture and can be reused. It
  * cannot prove that rc, render/audio, or send actually succeeded. Production
@@ -83,6 +117,7 @@ typedef struct host_session {
     atok_adapter ui;
     host_span_link_root span_link_root;
     uint64_t span_link_generation;
+    uint64_t span_link_last_nonce;
 } host_session;
 /* These APIs report and mutate only adapter-visible state; they cannot prove
  * LE-internal state or that no callback occurred between observations.
@@ -102,7 +137,7 @@ int host_correction_republish(host_session *, host_correction_capture *, uint32_
  * must not continue the operation as if state were safe. After SEARCH_FAILED,
  * caller must attempt root restoration; if that cannot be proven, abort the
  * capture and quarantine the operation/session from further LE actions.
- * Search expected_path is the captured original provider path (not the href
+  * Search expected_path is an owned provider path (not the href
  * target). Search succeeds only after
  * finding word as an href in the current body and verifying the echoed
  * heading, new nonempty body, selected path, revisions, input and actions.
@@ -127,12 +162,26 @@ int host_correction_republish(host_session *, host_correction_capture *, uint32_
  * These APIs inspect only adapter-visible state and do not prove LE internals.
  * They are host-only and intentionally have no production dispatch caller. */
 host_span_link_result host_span_link_search(host_session *, host_correction_capture *,
-                                             uint32_t, const IMText *word,
-                                             const IMText *expected_path,
-                                             int output_seen);
-host_span_link_result host_span_link_restore_root(host_session *,
+                                              uint32_t, const IMText *word,
+                                              const IMText *expected_path,
+                                              int output_seen);
+ /* Continue a hop chain only within the same transaction, through root
+  * restoration. Revalidate a lease only after restoring the root. Overflow
+  * and identity classification must match search(); reject depth at the cap,
+  * reserve two sequence values, and leave unproven calls side-effect free. */
+ host_span_link_result host_span_link_search_next(host_session *,
+        host_correction_capture *,uint32_t,const IMText *,int);
+host_span_link_result host_span_link_search_entry(host_session *,
                                                    host_correction_capture *,
-                                                   uint32_t, int output_seen);
+                                                   uint32_t, const IMText *word,
+                                                   uint32_t source_index,
+                                                   int output_seen);
+host_span_link_result host_span_link_restore_root(host_session *,
+                                                    host_correction_capture *,
+                                                    uint32_t, int output_seen);
+host_span_link_result host_span_link_restore_root_ordered(host_session *,
+                                                    host_correction_capture *,
+                                                    uint32_t, int output_seen);
 host_correction_result host_correction_verify(const host_session *, const host_correction_capture *, int);
 void host_correction_clear(host_correction_capture *);
 void host_correction_abort(host_session *, host_correction_capture *);
@@ -151,6 +200,24 @@ void host_span_link_invalidate(host_session *);
 /* One-shot root provenance consumption. dst must be zero-initialized or
  * cleared; successful output is independently owned and caller-cleared. */
 int host_span_link_capture_root(host_session *, host_correction_capture *);
+/* A lease owns only session ID, generation, and publish-incarnation nonce; its
+ * snapshot remains server-owned. Each root has one lease owner. Matching-root
+ * integrity failures may invalidate that incarnation; aliases and stale
+ * incarnations never clear an owner handle or damage a newer root. Output
+ * observation/overflow or unfinished key grant forbids use. Only the
+ * established empty-prefix normalization is accepted; nonempty prefixes
+ * must match. Captures inherit a monotonic consumed-sequence high-water mark.
+ * One-shot capture_root may coexist and consumes the root; its capture remains
+ * usable only until a later incarnation is published. Destination must be
+ * zero-initialized or host_correction_clear()'d. */
+int host_span_link_lease_acquire(host_session *, host_span_link_lease *);
+int host_span_link_lease_revalidate(host_session *, host_span_link_lease *);
+int host_span_link_lease_capture(host_session *, host_span_link_lease *,
+                                host_correction_capture *);
+/* clear() is local handle destruction only; it does not release server ownership.
+ * Use release() to relinquish ownership, matching session/generation/nonce. */
+void host_span_link_lease_clear(host_span_link_lease *);
+int host_span_link_lease_release(host_session *, host_span_link_lease *);
 /* Single-threaded prototype. Output callback's user is a host_session pointer. */
 int host_open(const char *module, atok_output_fn output);
 host_session *host_find(uint32_t id);

@@ -1,5 +1,47 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-18 schema 2 span-link viewer適用確認・実LE R7/R8（未commit）
+
+- HEAD `76ecd5a1f5291b90e52545ff4b2f982814da0629`。作業ツリーには今回対象外のCMake・source・test差分が存在し、既存変更を保持している。今回の編集はdocsのみ。commit／stageなし。
+- viewerのcurrent-spanページについて、表示・資源検証・適用が完了した後に`navigation-applied`を返し、そのack済みページだけを次のlink sourceとして認めるFE/viewer連携を追加した差分。sourceごとにpage tokenを束縛し、同一rootのword chainを最大4語、FE台帳を最大16ページに制限する。未ack／stale／不一致は認可しない。`applyAck:true`が初期displayでの能力交渉で、legacy viewerには一段表示を残し連鎖を許可しない。詳細は`docs/ipc-v1.md` §27と`docs/detail-viewer-protocol.md`を参照。
+- 隔離実LEはworker CLIでR7、R8各1試行。R7ではq26 selected index 0に対する非選択source 2から「的[4]→的[2]」のschema 2二語chainが成功（116 1件、DONE 0、ERRORなし、資源7件、q26後snapshot一致、後続SPACE成功）。R8ではselected index 0のsource 0から「的外れ→的[2]」が成功（116 1件、DONE 0、ERRORなし、資源12件、snapshot一致、後続SPACE成功）。いずれもrootfs read-only、network無効、製品runtime read-only、fresh store、UID 1000、実home・GUI不使用のrunner記録がある。R7/R8のsummary: `/tmp/opencode/spanlink-chain-r7-20261118/evidence/r7-summary.json`、`/tmp/opencode/spanlink-root-source0-20261118-02/evidence/source0-summary.json`。これはworker CLIの隔離実LE試験であり、viewerの実GUI成功ではない。R8の先行one-hop探索は予期しない応答時に停止した試行で、成功証跡として数えない。
+- 最新Docker CTestはDebug／sanitizer各266/266 PASS。ただしrunner終端のworktree Git監査アクセス失敗によりrunner全体の終了値は1。別のreadonly FOP全体exit 0は今回のviewer最終修正より前のsourceによる結果であり、最終差分全体の成功とは扱わない。viewer関連19件はPASS。詳細なログ位置は実行領域のrunner記録を参照し、上記の件数・終了状態を混同しない。
+- `E_STATE`単独では、その失敗が入力状態を復元・証明できた局所失敗なのか、session隔離を伴う失敗なのかをクライアントが識別できない。特にspan-linkの出力観測による`E_STATE`は隔離せず、入力を保持する。input drift／検索・復元失敗は対象sessionを隔離するが、type 27は115通知capabilityを持たず追加通知しない。type 26の隔離開始通知115はschema 2 payloadの8 byte形式で`capability_flags` bit 0を明示opt-inした場合だけ送信される。4 byte schema 2およびflags=0はopt-inしない。現行production FEはschema 1を送る。試験用FE経路は`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`（`ATOK_TEST_SCHEMA2_SPAN_OPT_IN`付きのtest build）であり、製品設定の一般的な環境変数として設定しないこと。失敗後にFEが自動Escapeを送って復旧させる仕様ではない。Escape復旧を利用者操作として案内する根拠にもせず、状態不明時は追加入力を止めてログ・状態を共有する。
+- **未確認**: viewerの実GUI、native Wayland／XWayland別の実入力、実Fcitx5、実LE失敗系、type 27音声111。今回のDocker CTest・viewer 19件・worker CLI試験を実GUI受入へ読み替えない。安全な手動確認の範囲は、利用者が既に用意した隔離試験環境と一致するaddon／worker／viewerを使い、通常の変換後に既存の詳細表示が開閉・タブ表示できるかを、native WaylandとXWaylandで別々に確認すること。個人情報を含まない短い文字列だけを使い、設定・環境変数・自動起動・入力メソッド選択を変更しない。schema 2連鎖やリンク試験を実GUIで有効化する手順は現時点で提示しない。異常時は追加入力を止め、可能なら通常のアプリ切替だけで入力状態を保留し、再起動・設定変更・Escape連打は行わず、アプリ名、経路（Wayland/XWayland）、使用版、操作、表示、時刻、関連ログを共有する。試験のため設定変更が必要になった時点で作業を止め、事前確認を求める。今回は設定変更を行っていないため戻し操作も不要。
+- `docs/ipc-v1.md`と`docs/detail-viewer-protocol.md`の連鎖／ack記述を現差分に整合させ、`E_STATE`の判別限界とschema 2 opt-in条件を追記。詳細は`docs/evidence/REPORT.md`末尾。
+
+## 2026-11-18 span link 二段探索 host試作・overflow分類とhop上限（commit `85a30f8`）
+
+- HEAD `85a30f8`。host層試作として、成功したリンクhopごとに選択辞典path・見出し・本文・revision・output sequence・depthをcapture所有の複製として記録し、`host_span_link_search_next` が最後の検証済みリンク先表示から同一取引内で2段目以降を検索する。root証明（original path／heading／body／prefix）はhopでも変化せず、復元は従来通りrootへ行う。link hopはwireへ出さない。
+- 分類契約は `search` と対称化した。output sequence overflowは同一性・incarnation検証を通過したcaptureに対してのみ capture clear＋`OUTPUT_SEEN`（legacy capture）または既存incarnation失効経路経由の `ERROR`（leased capture）で、alias・stale incarnation・hop無し・depth上限超過・引数不正の呼出はLEイベント0・sequence未消費・capture保持・より新しいroot不変の無副作用拒否である。alias代入れがregistered sessionのroot bufferをfreeしていたASan実測のuse-after-free／double-freeを解消した。
+- hop深さ上限 `HOST_SPAN_LINK_MAX_HOP_DEPTH=4` を追加し、`search`／`search_entry`／`search_next` の入口でフレーム送信前に拒否する（uint32 wrap回避、拒否後はrestore継続可能）。hop途中のlease revalidateはverified revisionがrestore時のみ前進するため原理的に失敗しrootを失効させる。連鎖は単一取引内でrestoreまで完了し、revalidateはroot復元後に限定する契約を `le_host.h` のコメントに明記した。
+- tests/unit/test_span_link_chain_red.c は6用例（2hop成功、overflowのsearch基準、overflow停止、stale captureの新root保護、depth cap、alias保護）でCTestとreadonly FOP（plain／ASan・UBSan・LSan）に登録済み。test_span_link_host_contract_red.c には未登録session・overflow時のsearch_next無副作用（capture不変・root nonce非消費）を追加した。Docker32のhost 5 suite＋contract（plain／ASan・UBSan・LSan）とreadonly FOP全体がexit 0。監査probe（`/tmp/opencode/overflow-audit/`）の再実行でも stale・hop-less・alias・foreign いずれも拒否のみ・root生存・lease clean releaseを実測した。
+- 未完了: `host_span_link_search_next` のproduction caller（worker）とhop列のwire payload、FEの発行ページledger設計は未実装。真の二段リンクの実LE検証、type27音声111、実LE失敗系、実GUI／native Wayland／XWayland／実Fcitx5は未確認。実LE二段probeと実GUI手順の提示が次の段階である。
+
+## 2026-11-18 span link root lease・同一q26 rootからのtype27複数回（未commit）
+
+- HEAD `ea805af` に未commit差分がある。q26 schema2の成功により公開されたrootに対して、session内で1件のleaseを取得し、leaseが有効な間は同じ`origin_request`に対するtype 27を複数回実行できる。workerはone-shot capture APIを直接呼ばず、leaseのacquire／revalidate／capture／releaseとローカルclearだけを使う。lease handle・nonce・captureはwireへ出さず、clientが指定できるのはq26 origin ID、source表示位置、語だけである。
+- rootごとにownerは1件であり、generation／nonce／ownerの一致をLE操作前に再検証する。nonceはhostがpublish時に採番する単調なcounterであり、client入力でも自己申告tokenでもない。ただし、publish incarnationの同一性のみを束縛し、render／音声／114送信の実成功までは証明しない。既存publish tokenの自己申告制約は残る。
+- 失効条件は、受理されたq26 schema2（LE操作前）、q26失敗・入力未証明、有効なKEY、`FOCUS=0`、DESTROY、q26再publish、output観測・sequence overflow、verified revision／表示hash／path／prefixのdriftである。staleなincarnationの失効は、より新しいrootへ波及しない。BasicAux sequenceはrootとcaptureにhigh-water markを引き継ぎ、複数回取得で再利用しない。one-shot captureがleaseの履歴を継承する場合も同様である。
+- 116はsearchとrestoreの成功後にだけ送る。output観測時は116を送らず`E_STATE`で対象sessionの入力を保持し、隔離しない。入力drift・search／restore失敗は116を送らず対象sessionを隔離し、他sessionとworkerは継続する。type 27は115通知capabilityを持たないため、この隔離は追加通知を伴わない。
+- fake fixtureで同一q26 rootへの2回のtype27が各1件の116（schema2・result=1）、音声111各1回、BasicAux sequenceの単調増加、root復元（selected=0、body復元）を確認した。lease単体fixtureは再検証、one-shot互換、output overflow、未消費KEY grant、acquire失敗、空prefix正常化、不正prefix、sequence非再利用、one-shotへの履歴継承、未完了captureの旧sequence拒否を確認している。Docker32のhost 4 suite（plain／ASan／UBSan／LSan）とreadonly FOP全体も成功した（`/tmp/opencode/lease-doc-20261118/fop3.log`、exit 0）。これらは合成fake LEであり、実GUI・実入力の成功を意味しない。
+- 実LEのlease再利用はR5で2試行確認した（`/tmp/opencode/spanlink-lease-r5-20261118/evidence/FINDINGS.md`）。各fresh storeで同一q26 rootへのtype27を2回実行し、各回116が1件、DONE 0、ERRORなし、q26直後snapshot一致、続くSPACEも成功した。詳細はREPORT末尾。確認したのは同一q26 rootからの複数回取得であり、二段以上のリンク先を起点にさらにたどる連鎖とは異なる。type27音声111、lease内部値、sequenceの実LE内部利用、安全設定の独立測定、実LE失敗系、実GUI／native Wayland／XWayland／実Fcitx5は未確認。今回store操作差分は記録していない。schema2要求は本番既定のopt-inのままである。別ページを起点とする連鎖リンク、過去ページ再開、リンク先を新rootとする連続リンクは未実装。
+- `docs/ipc-v1.md` のtype27節を現契約へ更新し、one-shot rootの2回目拒否という旧記述を複数回lease契約に置き換えた。source/testは変更せず、commitもしない。既存証跡は上書きせず、`docs/evidence/REPORT.md` 末尾へ今回分を追記した。
+
+## 2026-11-18 span link 一段取得・ordered restore（未commit）
+
+- HEAD `e07d73e` に未commitのsource一段対応差分がある。q26で公開されたrootを起点に、type 27で指定された表示source位置を一度だけ参照する。選択sourceに限らず非選択sourceも指定でき、q26の表示順indexではなくsourceに対応するowned pathでリンク先を検索し、rootを復元する。リンク先辞典の資源は出力前にstageし、116等の出力開始後にLE操作を行わない。入力復元が未証明の場合は対象sessionを隔離する。復元順序検証と空prefix正常化を含む。リンク先からさらにたどる連続リンクは未実装。schema2要求は本番既定で有効化していない。
+- 実LE証跡 `/tmp/opencode/spanlink-restore-r4-20261118/evidence/FINDINGS.md`。repo外の隔離コピーからworkerをビルドし、各試行fresh worker/store、network無効・製品資産read-onlyで実施。3試行ともq26 `selected=0`、sourceは新明解2件・広辞苑1件で、いずれもselectedとsourceが異なる。q26は3辞典、音声111を1件ずつ含む。type 27の116は各1件、done=0、resource_count 3/10/15、type 27に付随する音声111は0件。
+- 3試行でq26直後とtype 27後のsnapshotが一致し、続く通常SPACEはdone=0、115なし、commitなしで候補表示へ進んだ。実LEでは成功例のみで失敗系は発生させていない。入力未証明時のsession隔離、他session継続、Escape復旧、出力後のLE操作停止はfake fixtureでの確認であり、実LEの失敗動作を確認したものではない。type 27音声111の実測と実GUI／native Wayland／XWayland／実Fcitx5は未確認。
+- 旧HANDOFF先頭の2026-11-17記録は当時の状態であり、旧root-publication-only段階と混同しないよう本節を最新状態として追記した。`docs/evidence/REPORT.md` は既存記録を残し、今回分を同文書の末尾へ追記した。
+
+## 2026-11-17 span link 一段取得（未commit）
+
+- HEAD `829d9ca`、未commit差分あり（当時）。選択rootの一段リンク取得を実装。q26 schema2の選択rootを基点にtype 27を一度だけ許可し、リンク先検索後にrootを復元する。非anchor語・stale role／状態・再利用要求は拒否する。非選択辞典の連続リンクは未対応。後続のHEAD・実測は最上段の2026-11-18 lease節を参照。
+- 実LE隔離probeはネットワーク無効・製品読取専用・fresh storeで実施。q26 schema2の114で3辞典と資源12件を取得し、実anchor「的外れ」から116 schema2を取得、DONE 0を確認。今回の項目は音声宣言がなく111は発生していない。実LE probeで確認した拒否はcapture段階の拒否で、その場合は後続入力が継続した。restore失敗・input drift時の隔離はfake LE試験で確認し、当該sessionはEscapeまで保護される。他sessionとworkerは継続する。outputのみでは隔離せず同session入力を継続する。詳細は `/tmp/opencode/spanlink-read-only-20261117/FINDINGS.md`。
+- FE最新の親実行は256/256 PASS。レビュー記録の253/254はFE cancel前の結果であり、最新結果と混同しない。32bit readonly FOP最新のplainおよびASan/UBSanも親実行でPASS。要求中でない116は局所破棄し、入力IPC接続を維持する。通常headless同音語の失敗は証拠ログがないため、baseline確認済みと断定しない。
+- FEのschema2要求はtest opt-inで、本番既定では有効化されていない。通常type 21は維持。実LEの音声111経路および実GUI（native Wayland／XWayland）は未確認。未commit、文書のみ追記する。
+
 ## 2026-11-17 q26 root publication caller接続（未commit）
 
 - `correction_span_reply` でaccepted schema2 queryの入口から旧rootを失効させ、captureをtransaction/render/audio/114送信まで保持し、送信成功後の単一地点でrootをpublishする接続を実装済み。publish後のlink capture/search/restoreを呼ぶFEまたはworker production経路は未接続。rootはhost_sessionあたり単一snapshot slotで、page table・non-root entry・body hashは未実装。
@@ -1838,3 +1880,10 @@ docs/fcitx5-prototype.mdを読み、headless検証と実GUI未検証を区別し
 終了・入力中crashは証跡を調査済みだが根本原因未確定。実ユーザーデータへの接続はまだ行わず、
 fresh storeの隔離検証から始めてください。調査成果は docs/evidence/REPORT.md へ追記。
 ```
+
+## 2026-11-18 schema 2 二語連鎖 実LE確認（R7）
+
+- `/tmp/opencode/spanlink-chain-r7-20261118/evidence/r7-summary.json` に記録された実LEの一試行で、q26 request 15のroot（selected index 0）から非選択source 2へ、schema 2要求1回・2語「的[4]→的[2]」を送信した。116は1件、schema 2/result=1、最終語「的[2]」、DONE 0、ERRORなし。q26後と連鎖後のsnapshotは一致し、続くSPACEもDONE 0、115なし、ERRORなしで成功した。worker SHA-256は `4f1dbdb4d09cbe0fe424cd4a7977b8d30a981c9d4b889213f5a127a3273e3a59`。
+- fresh store、networkなし、rootfs read-only、capability全削除、no-new-privileges、UID/GID 1000、製品runtime読取専用、実home・GUI不使用はrunnerの設定記録で、独立測定ではない。store_changed_count=3。1試行限定である。
+- R6は同一q26 rootへの別々の一段要求2回であり、二段連鎖成功ではない。実GUI、実LE失敗系、type 27音声111は未確認。Docker32 FOP全体exit 0および合成試験成功は実LE結果と区別する。CMake clean buildはcmakeがなく未検証。FE page ledgerは対象外。
+- `docs/ipc-v1.md` のschema 2記述を現状へ更新。未commit。既存証跡は上書きしていない。

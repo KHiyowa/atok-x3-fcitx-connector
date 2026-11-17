@@ -47,7 +47,7 @@ int helper() {
     while ((n=read(STDIN_FILENO,b,sizeof(b)))>0) if (write(fd,b,n)!=n) { close(fd); return 3; }
     close(fd); return 0;
 }
-void test(const std::string &mode,const char *self) {
+void test(const std::string &mode) {
     const bool noAction=mode=="no-action";
     const bool hideQuery=mode=="hide-query";
     const bool internalOnly=mode=="internal-only";
@@ -176,7 +176,9 @@ void test(const std::string &mode,const char *self) {
     // keep the mock's emergency alarm beyond that assertion interval.
     }, autoDelay ? 12 : 5);
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
-    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);setenv("ATOK_FCITX_DETAIL_HELPER",self,1);
+    const std::string privateHelper=privateTestHelper();
+    check(!privateHelper.empty(),"create private window-action helper");
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);setenv("ATOK_FCITX_DETAIL_HELPER",privateHelper.c_str(),1);
     setenv("ATOK_WINDOW_ACTION_CAPTURE",file,1);
     {
         char a0[]="atok-window-actions",a1[]="--disable=all";char *args[]={a0,a1};optind=0;
@@ -314,6 +316,6 @@ int main(int argc,char **argv) {
     char home[]="/tmp/opencode/atok-action-config-XXXXXX";
     if(!mkdtemp(home))return 1;
     setenv("FCITX_CONFIG_HOME",home,1);
-    try {check(argc==2,"one window action scenario required");test(argv[1],argv[0]);return 0;}
+    try {check(argc==2,"one window action scenario required");test(argv[1]);return 0;}
     catch(const std::exception &e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

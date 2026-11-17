@@ -11,6 +11,33 @@
 #include "../ipc/native_save_policy.h"
 #include "../ipc/rawdic_data.h"
 #include "worker_dictionary.h"
+#include "../ipc/span_link_wire.h"
+/* Small worker-inclusion fixtures intentionally replace the LE host.  Keep
+ * the new optional route weak there; production links the real definitions. */
+extern int span_link_query_decode(const unsigned char *,size_t,
+                                  span_link_query *) __attribute__((weak));
+extern int host_span_link_capture_root(host_session *,
+    host_correction_capture *) __attribute__((weak));
+extern int host_span_link_lease_acquire(host_session *,
+    host_span_link_lease *) __attribute__((weak));
+extern int host_span_link_lease_revalidate(host_session *,
+    host_span_link_lease *) __attribute__((weak));
+extern int host_span_link_lease_capture(host_session *,
+    host_span_link_lease *,host_correction_capture *) __attribute__((weak));
+extern int host_span_link_lease_release(host_session *,host_span_link_lease *)
+    __attribute__((weak));
+extern void host_span_link_lease_clear(host_span_link_lease *)
+    __attribute__((weak));
+extern host_span_link_result host_span_link_search_entry(host_session *,
+    host_correction_capture *,uint32_t,const IMText *,uint32_t,int)
+    __attribute__((weak));
+extern host_span_link_result host_span_link_search_next(host_session *,
+    host_correction_capture *,uint32_t,const IMText *,int)
+    __attribute__((weak));
+extern host_span_link_result host_span_link_restore_root(host_session *,
+    host_correction_capture *,uint32_t,int) __attribute__((weak));
+extern host_span_link_result host_span_link_restore_root_ordered(host_session *,
+    host_correction_capture *,uint32_t,int) __attribute__((weak));
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +51,21 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+static host_span_link_lease worker_span_link_leases[HOST_SESSIONS];
+static int dictionary_identity_slot(const host_session *);
+
+static void worker_span_link_lease_release_session(host_session *s,int slot)
+{
+    if(slot<0||slot>=HOST_SESSIONS)return;
+    host_span_link_lease *lease=&worker_span_link_leases[slot];
+    __typeof__(host_span_link_lease_release) *volatile release_fn=
+        host_span_link_lease_release;
+    __typeof__(host_span_link_lease_clear) *volatile clear_fn=
+        host_span_link_lease_clear;
+    if(lease->valid&&s&&release_fn)(void)release_fn(s,lease);
+    if(clear_fn)clear_fn(lease);
+    else memset(lease,0,sizeof *lease);
+}
 
 static int peer=-1;
 static uint32_t request_id;
@@ -1022,7 +1064,8 @@ static int current_span_cache_reply(host_session *s)
 {
     return worker_dictionary_current_span_cache_reply(s,&dictionary_ops);
 }
-static int correction_span_reply(host_session *s,uint32_t request_flags)
+static int correction_span_reply(host_session *s,uint32_t request_flags,
+                                 uint32_t origin_request)
 {
     host_correction_capture capture={0};
     worker_q26_tx_result result={0};
@@ -1031,6 +1074,7 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
     /* An accepted schema-2 query supersedes any earlier link root before any
      * validation or LE work.  Every failure below therefore leaves the link
      * unavailable instead of retaining a proof for a different query. */
+    worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
     host_span_link_invalidate(s);
     int rc=host_correction_capture_begin(s,&capture);
     if(rc<0) {
@@ -1045,6 +1089,7 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
      * is the only proof that the published root matches the delivered 114. */
     if(rc==WORKER_Q26_TX_UNPROVEN) {
         host_correction_abort(s,&capture);
+        worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
         worker_test_set_input_quarantine(s->id,1,
             (request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE)!=0);
         if(request_flags&WORKER_Q26_TX_FLAG_QUARANTINE_NOTICE) {
@@ -1094,11 +1139,344 @@ static int correction_span_reply(host_session *s,uint32_t request_flags)
             1, /* every audio chunk returned success */
             1  /* the 114 send returned */
         };
-        (void)host_span_link_publish_root(s,&capture,&token);
+        if(host_span_link_publish_root(s,&capture,&token)==0) {
+            s->span_link_root.origin_request=origin_request;
+            s->span_link_root.source_index=result.selected_index;
+            int mapping_ok=result.entry_count>0&&
+                result.entry_count<=HOST_CORRECTION_MAX_DICTS&&
+                result.entry_count==(uint32_t)capture.allowed_count&&
+                result.selected_index<result.entry_count;
+            int8_t mapping[HOST_CORRECTION_MAX_DICTS];
+            for(int i=0;i<HOST_CORRECTION_MAX_DICTS;i++)mapping[i]=-1;
+            for(uint32_t i=0;mapping_ok&&i<result.entry_count;i++) {
+                int found=-1;
+                for(int j=0;j<capture.allowed_count;j++)
+                    if(text_equal(&result.entries[i].owned_path,
+                                  &capture.allowed_paths[j])) {
+                        if(found>=0) { mapping_ok=0;break; }
+                        found=j;
+                    }
+                if(found<0)mapping_ok=0;
+                for(uint32_t j=0;mapping_ok&&j<i;j++)
+                    if(mapping[j]==found)mapping_ok=0;
+                if(mapping_ok)mapping[i]=(int8_t)found;
+            }
+            if(mapping_ok&&
+               !text_equal(&result.entries[result.selected_index].owned_path,
+                           &capture.original_path))mapping_ok=0;
+            if(mapping_ok) {
+                s->span_link_root.slot_count=result.entry_count;
+                memcpy(s->span_link_root.slot_allowed,mapping,sizeof mapping);
+                int lease_slot=dictionary_identity_slot(s);
+                __typeof__(host_span_link_lease_acquire) *volatile acquire_fn=
+                    host_span_link_lease_acquire;
+                __typeof__(host_span_link_lease_revalidate) *volatile revalidate_fn=
+                    host_span_link_lease_revalidate;
+                __typeof__(host_span_link_lease_capture) *volatile capture_fn=
+                    host_span_link_lease_capture;
+                __typeof__(host_span_link_lease_release) *volatile release_fn=
+                    host_span_link_lease_release;
+                __typeof__(host_span_link_lease_clear) *volatile clear_fn=
+                    host_span_link_lease_clear;
+                if(lease_slot<0||!acquire_fn||!revalidate_fn||!capture_fn||
+                   !release_fn||!clear_fn||
+                   acquire_fn(s,&worker_span_link_leases[lease_slot])<0) {
+                    worker_span_link_lease_release_session(s,lease_slot);
+                    host_span_link_invalidate(s);
+                }
+            } else host_span_link_invalidate(s);
+        }
     }
     host_correction_abort(s,&capture);
     worker_dictionary_correction_result_free(&result);
     return 0;
+}
+/* Type 27 is intentionally not routed through the page-oriented type 21
+ * handler.  Its source is a display position in the one-shot q26 root, not
+ * an electronic:N authority supplied by the client. */
+static int span_link_reply(host_session *s,const wire_message *m)
+{
+    span_link_query q;
+    UTFCHAR word_units[256];
+    UTFCHAR final_word_units[256];
+    host_correction_capture c={0};
+    unsigned char payload[WIRE_MAX-16];
+    atok_text hit_name={0},hit_body={0},root_path={0};
+    unsigned char *resources=NULL;
+    worker_q26_tx_audio *staged_audio=NULL;
+    uint32_t staged_audio_count=0;
+    size_t resources_length=0;
+    char id_ascii[32];
+    UTFCHAR id_units[32];
+    int err=E_STATE, search_ok=0, restore_ok=0, nonroot_source=0;
+    uint64_t input_hash=0;
+    if(!s||!m||!ordinary_session(s->id)||!span_link_query_decode||
+       !span_link_query_decode(m->data,m->length,&q))
+        return E_REQUEST;
+    host_span_link_root *published=&s->span_link_root;
+    if(q.origin_request==m->request||!published->valid||
+       published->origin_request!=q.origin_request||
+       published->slot_count<1||
+       published->slot_count>HOST_CORRECTION_MAX_DICTS||
+       q.source_index>=published->slot_count)
+        return E_STATE;
+    {
+        int root=-1,source=-1;
+        for(uint32_t i=0;i<published->slot_count;i++) {
+            int p=published->slot_allowed[i];
+            if(p<0||p>=published->snapshot.allowed_count)return E_STATE;
+            for(uint32_t j=0;j<i;j++)if(published->slot_allowed[j]==p)return E_STATE;
+            if(i==published->source_index)root=p;
+            if(i==q.source_index)source=p;
+        }
+         if(root<0||source<0||
+            !text_equal(&published->snapshot.allowed_paths[root],
+                        &published->snapshot.original_path))return E_STATE;
+         /* Decide whether ordered restoration is required from the
+          * published root metadata, before capture can consume the root. */
+         nonroot_source=q.source_index!=published->source_index;
+     }
+    for(uint32_t i=0;i<q.word_units;i++)
+        word_units[i]=(UTFCHAR)(((uint16_t)q.word_utf16be[2*i]<<8)|
+                                q.word_utf16be[2*i+1]);
+    uint32_t final_word_count=q.word_units;
+    memcpy(final_word_units,word_units,q.word_units*sizeof(*word_units));
+    if(q.chain_count>1) {
+        final_word_count=q.chain_units[q.chain_count-1];
+        for(uint32_t i=0;i<final_word_count;i++)
+            final_word_units[i]=(UTFCHAR)(
+                ((uint16_t)q.chain_utf16be[q.chain_count-1][2*i]<<8)|
+                q.chain_utf16be[q.chain_count-1][2*i+1]);
+    }
+    /* These optional host entry points are one capability set.  Check the
+     * whole set before capturing/consuming the one-shot root or touching LE. */
+    __typeof__(host_span_link_lease_revalidate) *volatile revalidate_fn=
+        host_span_link_lease_revalidate;
+    __typeof__(host_span_link_lease_capture) *volatile lease_capture_fn=
+        host_span_link_lease_capture;
+    __typeof__(host_span_link_lease_release) *volatile release_fn=
+        host_span_link_lease_release;
+    __typeof__(host_span_link_lease_clear) *volatile clear_fn=
+        host_span_link_lease_clear;
+    __typeof__(host_span_link_capture_root) *volatile legacy_capture_fn=
+        host_span_link_capture_root;
+    __typeof__(host_span_link_search_entry) *volatile search_fn=
+        host_span_link_search_entry;
+    __typeof__(host_span_link_search_next) *volatile search_next_fn=
+        host_span_link_search_next;
+    __typeof__(host_span_link_restore_root) *volatile restore_fn=
+        host_span_link_restore_root;
+    __typeof__(host_span_link_restore_root_ordered) *volatile ordered_restore_fn=
+        host_span_link_restore_root_ordered;
+    int lease_slot=dictionary_identity_slot(s);
+    if(lease_slot<0||!legacy_capture_fn||!revalidate_fn||
+       !lease_capture_fn||!release_fn||
+       !clear_fn||!search_fn||!restore_fn||
+       (q.chain_count>1&&!search_next_fn)||
+       (nonroot_source&&!ordered_restore_fn))
+        return E_STATE;
+    host_span_link_lease *lease=&worker_span_link_leases[lease_slot];
+    if(!lease->valid||host_span_link_lease_revalidate(s,lease)<0) {
+        worker_span_link_lease_release_session(s,lease_slot);
+        return E_STATE;
+    }
+    if(host_span_link_lease_capture(s,lease,&c)<0) {
+        worker_span_link_lease_release_session(s,lease_slot);
+        return E_STATE;
+    }
+    input_hash=detail_state_hash(&s->ui);
+    if(q.source_index>=c.link_slot_count||
+       c.link_slot_allowed[q.source_index]<0||
+       c.link_slot_allowed[q.source_index]>=c.allowed_count)goto done;
+    if(copy_text_value(&c.allowed_paths[c.link_slot_allowed[q.source_index]],
+                       &root_path)<0)goto done;
+    /* The captured metadata is checked against the published root below,
+     * but must not be the first point at which we classify this request:
+     * the optional ordered-restore capability is required before capture. */
+    /* Only the selected root entry is available at this stage.  In
+     * particular, q.source_index is never interpreted as a path or LE slot. */
+    IMText word={.encoding=UTF16_CODESET,.char_length=(int)q.word_units};
+    word.text.utf_chars=word_units;
+    uint32_t seq=c.span_link_sequence_valid?
+        c.span_link_sequence_high_water+1u:1u;
+    if(!seq||seq>(uint32_t)INT_MAX-2u)goto done;
+    worker_dictionary_query_scope_begin();
+    host_span_link_result sr=host_span_link_search_entry(s,&c,seq,&word,
+                                                         q.source_index,0);
+    if(sr==HOST_SPAN_LINK_EXACT||sr==HOST_SPAN_LINK_NORMALIZED) {
+        search_ok=1;
+        for(uint32_t i=1;i<q.chain_count;i++) {
+            uint32_t hop_seq=c.span_link_sequence_valid?
+                c.span_link_sequence_high_water+1u:0u;
+            if(!hop_seq||hop_seq>(uint32_t)INT_MAX-2u) {
+                search_ok=0;break;
+            }
+            UTFCHAR hop_units[256];
+            for(uint32_t j=0;j<q.chain_units[i];j++)
+                hop_units[j]=(UTFCHAR)(
+                    ((uint16_t)q.chain_utf16be[i][2*j]<<8)|
+                    q.chain_utf16be[i][2*j+1]);
+            IMText hop_word={.encoding=UTF16_CODESET,
+                             .char_length=(int)q.chain_units[i]};
+            hop_word.text.utf_chars=hop_units;
+            host_span_link_result hr=search_next_fn(
+                s,&c,hop_seq,&hop_word,0);
+            if(hr==HOST_SPAN_LINK_OUTPUT_SEEN) {
+                search_ok=0;
+                break;
+            }
+            if(hr!=HOST_SPAN_LINK_EXACT) {
+                search_ok=0;
+                break;
+            }
+        }
+        if(!search_ok&&worker_dictionary_query_output_seen()) {
+            /* The host has already cleared the capture on output. */
+        }
+    }
+    if(search_ok) {
+        const atok_text *nm=atok_adapter_electronic_name(&s->ui,
+                                            s->ui.electronic_selected);
+        const atok_text *body=atok_adapter_electronic_body(&s->ui);
+        const atok_text *target=atok_adapter_electronic_path(&s->ui,
+                                            s->ui.electronic_selected);
+        /* q26's schema-2 result deliberately uses span-only ids, so there is
+         * no published q19 identity to reuse here. The source position is
+         * echoed as a display identifier only; authorization was already
+         * performed against the captured owned path above. */
+        int index=target&&text_equal(target,&root_path)?
+                  (int)q.source_index:-1;
+        if(nm&&body&&nm->length&&body->length&&index>=0&&index<=9&&
+           valid_wire_text(nm)&&valid_wire_text(body)&&
+           copy_text_value(nm,&hit_name)==0&&
+           copy_text_value(body,&hit_body)==0) {
+            int k=snprintf(id_ascii,sizeof id_ascii,"electronic:%d",index);
+            if(k>0&&(size_t)k<sizeof id_ascii) {
+                for(int i=0;i<k;i++)id_units[i]=(UTFCHAR)(unsigned char)id_ascii[i];
+            }
+        }
+    }
+    if(nonroot_source&&search_ok&&hit_name.length&&hit_body.length) {
+        int idn=snprintf(id_ascii,sizeof id_ascii,"electronic:%u",q.source_index);
+        if(idn>0&&(size_t)idn<sizeof id_ascii&&q.source_index<=9) {
+            resources=malloc(WIRE_MAX-16);
+            if(!resources||
+               worker_dictionary_span_link_resources_stage(s,&root_path,
+                   &hit_body,id_ascii,resources,WIRE_MAX-16,
+                   &resources_length,&staged_audio,&staged_audio_count,
+                   &dictionary_ops)<0) {
+                free(resources);resources=NULL;resources_length=0;
+                worker_dictionary_span_link_audio_free(staged_audio,
+                                                        staged_audio_count);
+                staged_audio=NULL;staged_audio_count=0;
+            }
+        }
+    }
+    {
+        uint32_t restore_seq=c.span_link_sequence_valid?
+            c.span_link_sequence_high_water+1u:seq+1u;
+        int output_before_restore=worker_dictionary_query_output_seen();
+        /* A staged non-root resource operation that emitted output has
+         * crossed the LE-operation boundary: do not issue SELECT/PREPARE.
+         * The displayed root is then unproven and the failure path below
+         * quarantines only this session. */
+         uint32_t restore_limit=nonroot_source?
+             (uint32_t)INT_MAX-2u:(uint32_t)INT_MAX-1u;
+         if(!((nonroot_source&&output_before_restore))&&
+            restore_seq&&restore_seq<=restore_limit) {
+             host_span_link_result rr=nonroot_source?
+                 host_span_link_restore_root_ordered(s,&c,restore_seq,0):
+                 host_span_link_restore_root(s,&c,restore_seq,
+                                              output_before_restore);
+            restore_ok=rr==HOST_SPAN_LINK_EXACT||
+                       rr==HOST_SPAN_LINK_NORMALIZED;
+        }
+    }
+    int output_seen=worker_dictionary_query_output_seen();
+    if(restore_ok&&!output_seen&&!nonroot_source&&search_ok&&
+       hit_name.length&&hit_body.length) {
+        int idn=snprintf(id_ascii,sizeof id_ascii,"electronic:%u",q.source_index);
+        if(idn>0&&(size_t)idn<sizeof id_ascii&&q.source_index<=9) {
+            resources=malloc(WIRE_MAX-16);
+            if(resources&&worker_dictionary_span_link_resources(s,&root_path,
+                    &hit_body,id_ascii,resources,WIRE_MAX-16,
+                    &resources_length,&dictionary_ops)==0) {
+                /* Root source retains the established post-restore collector. */
+            } else {
+                free(resources);resources=NULL;resources_length=0;
+            }
+        }
+    }
+    output_seen=output_seen||worker_dictionary_query_output_seen();
+    if(detail_state_hash(&s->ui)!=input_hash) {
+        worker_dictionary_query_scope_end();
+        host_correction_abort(s,&c);
+        worker_span_link_lease_release_session(s,lease_slot);
+        host_span_link_invalidate(s);
+        worker_test_set_input_quarantine(s->id,1,0);
+        err=E_STATE;
+        goto done;
+    }
+    worker_dictionary_query_scope_end();
+    if(!restore_ok) {
+        /* We cannot establish the displayed root after a failed search or
+         * restore. Protect this session only; unrelated sessions remain live. */
+        host_correction_abort(s,&c);
+        worker_span_link_lease_release_session(s,lease_slot);
+        host_span_link_invalidate(s);
+        worker_test_set_input_quarantine(s->id,1,0);
+        err=E_STATE;
+        goto done;
+    }
+    if(output_seen) {
+        /* Root restoration is already proven. Preserve the session, but do
+         * not publish a partial link reply after any unsolicited output. */
+        worker_span_link_lease_release_session(s,lease_slot);
+        host_span_link_invalidate(s);
+        err=E_STATE;
+        goto done;
+    }
+    if(!search_ok||!hit_name.length||!hit_body.length||!resources) {
+        err=E_STATE;
+        goto done;
+    }
+    if(nonroot_source&&worker_dictionary_span_link_send_audio(s,id_ascii,
+           staged_audio,staged_audio_count,&dictionary_ops)<0) {
+        err=E_STATE;
+        goto done;
+    }
+    for(size_t i=0;i<strlen(id_ascii);i++)id_units[i]=(UTFCHAR)(unsigned char)id_ascii[i];
+    size_t n=0;
+    uint32_t schema=resources_length>4?2u:1u;
+    size_t need=16u+4u+2u*final_word_count+
+        4u+2u*strlen(id_ascii)+4u+2u*hit_name.length+
+        4u+2u*hit_body.length+(schema==2?resources_length:0);
+    if(need>sizeof payload) {err=E_ENGINE;goto done;}
+    wire_put(payload+n,schema);n+=4;
+    wire_put(payload+n,q.origin_request);n+=4;
+    wire_put(payload+n,q.source_index);n+=4;
+    wire_put(payload+n,hit_body.length?1u:0u);n+=4;
+    n+=put_text(payload+n,final_word_units,final_word_count);
+    n+=put_text(payload+n,hit_body.length?id_units:NULL,
+                hit_body.length?strlen(id_ascii):0);
+    n+=put_text(payload+n,hit_body.length?hit_name.data:NULL,
+                hit_body.length?hit_name.length:0);
+    n+=put_text(payload+n,hit_body.length?hit_body.data:NULL,
+                hit_body.length?hit_body.length:0);
+    if(schema==2) {
+        memcpy(payload+n,resources,resources_length);
+        n+=resources_length;
+    }
+    if(n>sizeof payload) {err=E_ENGINE;goto done;}
+    send_message(W_SPAN_LINK_REPLY,s->id,payload,(uint32_t)n);
+    err=0;
+done:
+    free(resources);
+    worker_dictionary_span_link_audio_free(staged_audio,staged_audio_count);
+    free(root_path.data);
+    free(hit_name.data);free(hit_body.data);
+    if(c.active)host_correction_abort(s,&c);
+    return err;
 }
 static int parse_electronic_id(const char *id,int *index)
 {
@@ -1809,6 +2187,7 @@ static int dispatch(const wire_message *m)
     else if ((m->type==W_QUERY_PREDICTION || m->type==W_SELECT_PREDICTION) && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_EXPLAIN && !ordinary_session(m->session)) err=E_STATE;
     else if (m->type==W_QUERY_CURRENT_SPAN_CACHE && !ordinary_session(m->session)) err=E_STATE;
+    else if (m->type==W_QUERY_SPAN_LINK && !ordinary_session(m->session)) err=E_STATE;
     else if (dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else if (native_dicut_session(m->session) && m->type!=W_DICUT_INITIAL && m->type!=W_DICUT_SET && m->type!=W_DESTROY) err=E_STATE;
     else switch (m->type) {
@@ -1816,6 +2195,8 @@ static int dispatch(const wire_message *m)
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
         else if ((invalidate_hidden_detail_ensure(s),host_focus(m->session,(int)wire_u32(p)))<0) err=E_ENGINE;
         else {
+            if(!wire_u32(p))
+                worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
             if(!s->ui.focused){atok_adapter_clear_prediction(&s->ui);s->prediction_advertised=0;s->prediction_consumed=1;}
             /* Any session that is no longer focused loses its published id
                snapshot; focus loss/reset invalidates even an identical hash. */
@@ -1829,7 +2210,8 @@ static int dispatch(const wire_message *m)
         if (n!=12 || wire_u32(p)>0xffff || wire_u32(p+4)>0xffff ||
             (wire_u32(p+4)>=0xd800 && wire_u32(p+4)<=0xdfff) || wire_u32(p+8)>0xffff)
             err=E_REQUEST;
-        else if (refresh_poison) err=E_STATE;
+        else if ((worker_span_link_lease_release_session(s,dictionary_identity_slot(s)),
+                  refresh_poison)) err=E_STATE;
         else if(input_is_quarantined(m->session)) {
             int esc=wire_u32(p)==27&&wire_u32(p+4)==0xff1b&&wire_u32(p+8)==0;
             if(esc) {
@@ -1865,6 +2247,7 @@ static int dispatch(const wire_message *m)
         else if (refresh_poison) err=E_STATE;
         else if(input_is_quarantined(m->session)) { /* intentionally swallowed */ }
         else {
+            worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
             invalidate_hidden_detail_ensure(s);
             atok_adapter_clear_prediction(&s->ui); s->prediction_advertised=0;
             dictionary_identity_unpublish(dictionary_identity_slot(s));
@@ -1876,6 +2259,8 @@ static int dispatch(const wire_message *m)
         else {
             atok_adapter_clear_prediction(&s->ui);
             dictionary_identity_clear(dictionary_identity_slot(s));
+            worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
+            host_span_link_invalidate(s);
             if (host_destroy(m->session)<0) err=E_ENGINE;
             else worker_test_set_input_quarantine(m->session,0,0);
         }
@@ -1896,9 +2281,12 @@ static int dispatch(const wire_message *m)
         }
         else if((n==4||n==8)&&wire_u32(p)==2&&
                 (n==4||!(wire_u32(p+4)&~1u))) {
-            err=correction_span_reply(s,n==8?wire_u32(p+4):0);
+            err=correction_span_reply(s,n==8?wire_u32(p+4):0,m->request);
         }
         else err=E_REQUEST;
+        break;
+    case W_QUERY_SPAN_LINK:
+        err=span_link_reply(s,m);
         break;
     case W_QUERY_PREDICTION:
         if(n!=4||wire_u32(p)!=2) err=E_REQUEST;

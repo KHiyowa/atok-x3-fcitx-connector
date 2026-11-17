@@ -15,6 +15,13 @@ static bool accepts(const std::string &json,atok::DetailNavigationAction *captur
     if(capture)*capture=value;
     return true;
 }
+static bool acceptsApplied(const std::string &json,atok::DetailNavigationApplied *capture=nullptr)
+{
+    atok::JsonValue root;atok::JsonParser parser(json);atok::DetailNavigationApplied value;
+    if(!atok::validUtf8(json)||!parser.parse(root)||!atok::decodeNavigationApplied(root,value))return false;
+    if(capture)*capture=value;
+    return true;
+}
 int main()
 {
     atok::DetailNavigationAction decoded;
@@ -23,6 +30,19 @@ int main()
     assert(decoded.word=="𠀀　");
     assert(accepts(action("1","\"synthetic phrase \""),&decoded));
     assert(decoded.word=="synthetic phrase ");
+    auto withPage=action();
+    withPage.pop_back();withPage+=",\"pageToken\":\"page-1\",\"revision\":7}";
+    assert(accepts(withPage,&decoded)&&decoded.pageToken=="page-1"&&decoded.revision==7);
+    const std::string rootAck="{\"version\":1,\"action\":\"navigation-applied\",\"token\":\"8\","
+        "\"requestToken\":\"root\",\"pageToken\":\"span-page-1\",\"revision\":8,"
+        "\"identity\":{\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,"
+        "\"ordinal\":0,\"dictionaryId\":\"span-only:1\"},\"word\":\"\"}";
+    atok::DetailNavigationApplied applied;
+    assert(acceptsApplied(rootAck,&applied)&&applied.ordinal==0&&applied.word.empty());
+    auto badAck=rootAck;auto revisionAt=badAck.find("\"revision\":8");
+    badAck.replace(revisionAt,12,"\"revision\":0");assert(!acceptsApplied(badAck));
+    badAck=rootAck;auto idAt=badAck.find("span-only:1");
+    badAck.replace(idAt,11,"span-only:10");assert(!acceptsApplied(badAck));
     assert(!accepts(action("1","\"\\ud840\"")));
     assert(!accepts(action("1","\"\\udc00\"")));
     assert(!accepts(action("1","\"bad\\u0000word\"")));
