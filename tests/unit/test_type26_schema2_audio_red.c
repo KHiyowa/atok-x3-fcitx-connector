@@ -189,6 +189,10 @@ static uint32_t chain_seq_log[CHAIN_SEQ_MAX];
 static unsigned chain_seq_count;
 static unsigned events_at_chain_output;
 static int nonroot_resource_wrong_path;
+static const char *title_fixture_value;
+static int title_fixture_fail;
+static unsigned title_fixture_calls;
+static int title_fixture_path_ok;
 static if_methods_t fake_methods;
 static const UTFCHAR *expected_event_path;
 
@@ -643,9 +647,11 @@ static int op_copy_text(const atok_text *s, atok_text *d)
 }
 static int op_read_title(atok_text *name, const atok_text *path)
 {
-    (void)path;
+    ++title_fixture_calls;
+    title_fixture_path_ok=path&&text_matches(path,"/D1.DRT");
+    if(title_fixture_fail)return 0;
     free(name->data);
-    *name = ascii_text("TT");
+    *name = ascii_text(title_fixture_value ? title_fixture_value : "TT");
     return 1;
 }
 static uint64_t op_detail_hash(const atok_adapter *a) { (void)a; return 1; }
@@ -749,6 +755,10 @@ static void setup(int count, const int *slot_order, int selected_provider)
     memset(audio_length, 0, sizeof audio_length);
     trace_publish_proof = 0;
     fake_link_target_active=0;
+    title_fixture_value=NULL;
+    title_fixture_fail=0;
+    title_fixture_calls=0;
+    title_fixture_path_ok=0;
     proof_at_audio = proof_at_114 = proof_at_snapshot = 0;
     wire_114_seen = 0;
     publish_fail_after_114 = 0;
@@ -2210,7 +2220,9 @@ static int dispatch_span_link_failure(int kind)
     return ok?0:1;
 }
 
-static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered)
+static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered,
+                                      int fail_audio, int empty_name,
+                                      int fail_title)
 {
     int ord[4] = {0, 1, 2, 3};
     setup_body[0] = "B0";
@@ -2223,18 +2235,60 @@ static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered)
     unsigned char q26[] = {0,0,0,2,0,0,0,0};
     wire_message initial = {W_QUERY_CURRENT_SPAN_CACHE,101,7,sizeof q26,q26};
     int ok = dispatch(&initial) == 0 && S->span_link_root.valid;
+    if(empty_name) {
+        S->ui.electronic_names[S->ui.electronic_selected]=(atok_text){0};
+        title_fixture_value="Recovered title";
+        title_fixture_fail=fail_title;
+    }
     fake_link_nonroot = nonroot;
     fake_link_ordered = ordered;
     memset(ordered_seq,0,sizeof ordered_seq);
     nonroot_resource_wrong_path = 0;
     fake_link_resources = resources;
     resource_mode = resources ? 3 : 0;
+    audio_fail_at=fail_audio?(int)audio_calls+1:0;
     unsigned char link[] = {0,0,0,1, 0,0,0,101, 0,0,0,1, 0,0,0,4,
                             0,'w',0,'o',0,'r',0,'d'};
     wire_count = 0;
     request_id = 102;
     wire_message request = {W_QUERY_SPAN_LINK,102,7,sizeof link,link};
-    ok = ok && dispatch(&request) == 0;
+    int dispatch_rc=dispatch(&request);
+    ok=ok&&dispatch_rc==0;
+    if(!empty_name)ok=ok&&title_fixture_calls==0;
+    if(empty_name&&!fail_title)
+        ok=ok&&title_fixture_calls==1&&title_fixture_path_ok;
+    if(empty_name&&fail_title) {
+        int errors=0,dones=0,replies=0;
+        for(unsigned i=0;i<wire_count;i++) {
+            errors+=wire_types[i]==W_ERROR;
+            dones+=wire_types[i]==W_DONE;
+            replies+=wire_types[i]==W_SPAN_LINK_REPLY;
+        }
+        ok=ok&&title_fixture_calls==1&&title_fixture_path_ok&&
+           errors==1&&dones==1&&!replies&&S->span_link_root.valid&&
+           !input_is_quarantined(7)&&
+           text_matches(&S->ui.electronic_body,"<a href=\"word\">link</a>");
+        fake_link_resources=0;fake_link_nonroot=0;fake_link_ordered=0;
+        teardown(NULL);
+        return ok?0:1;
+    }
+    if(fail_audio) {
+        int errors=0,dones=0,replies=0;
+        for(unsigned i=0;i<wire_count;i++) {
+            errors+=wire_types[i]==W_ERROR;
+            dones+=wire_types[i]==W_DONE;
+            replies+=wire_types[i]==W_SPAN_LINK_REPLY;
+        }
+        ok=ok&&errors==1&&dones==1&&replies==0&&audio_calls==1&&
+           S->span_link_root.valid&&!input_is_quarantined(7)&&
+           !worker_dictionary_query_active();
+        if(!ok)fprintf(stderr,"RED span-link audio failure rc=%d err=%d done=%d reply=%d audio=%u root=%d quarantine=%d\n",
+                       dispatch_rc,errors,dones,replies,audio_calls,
+                       S->span_link_root.valid,input_is_quarantined(7));
+        fake_link_resources=0;fake_link_nonroot=0;fake_link_ordered=0;
+        teardown(NULL);
+        return ok?0:1;
+    }
     if(ordered) {
         for(int i=0;i<5;i++)
             ok=ok && ordered_seq[i]>0 && (i==0 || ordered_seq[i]==ordered_seq[i-1]+1);
@@ -2297,7 +2351,12 @@ static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered)
             read_text114(p,n,&off,name,sizeof name)==0&&
             read_text114(p,n,&off,body,sizeof body)==0&&off==n&&
             !strcmp(word,"word")&&!strcmp(id,"electronic:1")&&
-            !strcmp(name,"D1")&&!strcmp(body,"Destination body")&&
+             !strcmp(name,empty_name?"Recovered title":"D1")&&
+             !strcmp(body,"Destination body")&&
+             (!empty_name || (S->span_link_root.valid&&
+                              text_matches(&S->ui.electronic_body,
+                                           "<a href=\"word\">link</a>")&&
+                              first_event("wire:116")>=0))&&
             !fake_link_target_active&&
              text_matches(&S->ui.electronic_body,nonroot ? "B0" : "<a href=\"word\">link</a>");
     }
@@ -2692,11 +2751,14 @@ int main(int argc, char **argv)
     if (!strcmp(mode,"dispatch-span-link-restore-failed")) return dispatch_span_link_failure(0);
     if (!strcmp(mode,"dispatch-span-link-resource-input-drift")) return dispatch_span_link_failure(1);
     if (!strcmp(mode,"dispatch-span-link-resource-output")) return dispatch_span_link_failure(2);
-    if (!strcmp(mode,"dispatch-span-link-one-hop")) return dispatch_span_link_one_hop(0,0,0);
-    if (!strcmp(mode,"dispatch-span-link-resources")) return dispatch_span_link_one_hop(1,0,0);
-    if (!strcmp(mode,"dispatch-span-link-nonroot")) return dispatch_span_link_one_hop(0,1,0);
-    if (!strcmp(mode,"dispatch-span-link-nonroot-resources")) return dispatch_span_link_one_hop(1,1,0);
-    if (!strcmp(mode,"dispatch-span-link-nonroot-ordered")) return dispatch_span_link_one_hop(1,1,1);
+    if (!strcmp(mode,"dispatch-span-link-one-hop")) return dispatch_span_link_one_hop(0,0,0,0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-resources")) return dispatch_span_link_one_hop(1,0,0,0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot")) return dispatch_span_link_one_hop(0,1,0,0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-resources")) return dispatch_span_link_one_hop(1,1,0,0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-ordered")) return dispatch_span_link_one_hop(1,1,1,0,0,0);
+    if (!strcmp(mode,"dispatch-span-link-nonroot-audio-fail")) return dispatch_span_link_one_hop(1,1,1,1,0,0);
+    if (!strcmp(mode,"dispatch-span-link-empty-name")) return dispatch_span_link_one_hop(0,0,0,0,1,0);
+    if (!strcmp(mode,"dispatch-span-link-empty-name-fail")) return dispatch_span_link_one_hop(0,0,0,0,1,1);
     if (!strcmp(mode,"dispatch-schema2")) return dispatch_schema2();
     if (!strcmp(mode,"selfcheck-rawdic")) return selfcheck_rawdic();
     if (!strcmp(mode,"dispatch-schema2-input-drift")) return dispatch_schema2_input_drift();

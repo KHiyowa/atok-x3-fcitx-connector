@@ -1,5 +1,37 @@
 # ATOK X3 の現代 IM framework 接続可能性：予備調査
 
+## 2026-11-18 desktop runner P1 hardening・更新後worker-only Docker確認
+
+- runnerのFcitx環境をallowlistで組み立て、継承環境の`LD_*`、Qt/Python plugin、save/diagnostic、PropertyAux／DicUT変数を落とす。共有`DISPLAY`／session bus addressと検査済みXAUTHORITYのみ明示的に渡し、`WAYLAND_DISPLAY`は渡さない。従ってnative Wayland成功とは扱わず、DISPLAY経路もXWayland実入力の検証を意味しない。
+- readinessは単なるログ／socket判定から、同UIDの唯一の`fcitx5` PID、`org.fcitx.Fcitx5` owner PID、`/proc/<pid>/maps`上のprivate addon pathとsnapshot SHA-256の一致へ変更。これはaddon loadまでの確認に限定し、active IM selection、LE初期化、request handlingは実要求前に断定しない。
+- controllerとinner workerに同一nonce由来の別々の完全名を付与。cleanupはFcitxを先に停止後、両containerを個別にexact-name stopし、Docker一覧から消えたことを確認する。停止・状態照会が確実でない場合は非成功終了と残留報告、広域`docker rm`／pruneは不使用。SIGINT後の二度目のSIGINTはcleanup完了まで無視する。
+- fake tests: `test_gui_desktop_private_trial.py` 8/8、`test_gui_private_trial.py` 3/3 PASS。worker/controller各停止失敗、状態照会失敗、二度目SIGINT、allowlist、bus/PID/path/hash不一致、Fcitx先行のcleanup順を含む。shell構文検査と`git diff --check`もPASS。
+- cleanup順変更後にworker-only Docker runを再実施（`2026-11-18T17:43:53Z`、ホスト時計）。GUI／試験Fcitxは起動していない。controller名`atok-gui-controller-80ccb6426373f6b6`、inner worker名`atok-gui-worker-80ccb6426373f6b6`。コンテナ内worker SHA-256 `ce6e97a256cf405ddd265ddb271e342b1555237cb5c5be91da54017a65672b11`。UID/GID 1000:1000、network `none`、read-only rootfs、cap-drop `ALL`、`/worker` bind RO、host socket `1000:1000:0700`を確認。controllerを先にstopし、続けてworkerのexact nameを照会、両名の不在を確認した。記録 `/tmp/opencode/atok-gui-worker-check-80ccb6426373f6b6/controller.log`。
+- 通常Fcitx PID 1973は稼働中だったが触れていない。GUI runnerも未実行。実GUI/native Wayland/XWayland、active IM、実LE初期化・変換は未確認。通常デスクトップrunnerはsession bus/displayを共有しsandboxではないため、残余リスクを解消・安全性を完全証明したという結果ではない。
+
+## 2026-11-18 最終監査指摘への追補・証拠範囲の訂正
+
+- `tools/gui/worker.sh`は`ATOK_DOCKER_BIN`（未指定なら`docker`）を`command -v`でPATH解決し、その実行可能性を確認してから使う。PropertyAux plan試験のworker fixtureを専用`/tmp/opencode/atok-gui-*` session、mode 0700の`ipc`、worker binary fixtureへ更新した。session検査を緩めず、`tests/unit/test_propertyaux_plan.py`は11/11 PASS。
+- cleanup競合試験を固定sleep頼みから、ready出力とbus-owner check markerの同期へ変更。試験終了時はSIGINTを送り、cleanupを待ってから必要時のみ強制終了する。unittest streamも閉じる。Makefileに`test-gui-private-trial`を登録し、標準`test`からpropertyaux plan、disabled launcher、desktop fake試験を実行する。
+- Docker `atok-x3-test:bookworm`内（UID/GID 1000、network none、read-only rootfs、cap-drop ALL）で`make test-gui-private-trial`を5回連続実行。各周回 propertyaux 11/11、disabled launcher 3/3、desktop fake 8/8 PASS。runner fakeのため空addon-directory tmpfsと通常ファイルのDocker socket stat代替を使用し、実Docker daemon、実Fcitx、GUIには接続していない。5回の成功はraceの不在を完全証明するものではない。
+- 先行nonce `447bff3000ee2fbe` runの証拠範囲を訂正する。そこでのcleanupはinner workerを先にstopし、controller logにworker exit 143と例外が出た。SHA-256・UID/GID・container policy等の観測値は保持するが、正常なcontroller shutdownやrunner cleanup成功の証明には数えない。
+- 後続nonce `80ccb6426373f6b6`のworker-only runはcontrollerを先にstopし、続けてinner worker名を照会して両containerの不在を確認。helper経由で起動、worker SHA-256、UID/GID、network/rootfs/capability、read-only mount、socket属性を確認した。これは`worker.sh`／`worker.py`単独経路の検証であり、desktop runner全体のcleanup統合、実Fcitx、GUI入力の証明ではない。既存Fcitx PID 1973は両runを通じて操作していない。
+- `WAYLAND_DISPLAY`はFcitx allowlistに含めない。shell起動Fcitxをnative Wayland成功とは扱わず、DISPLAYを使うX11/XWayland側を意図した経路とするが、XWayland自体も実入力未確認である。session bus/display共有と非sandboxの残余リスクは解消していない。
+
+## 2026-11-18 追加独立監査指摘・activation監視・決定的failure試験
+
+- session busにFcitx activation serviceがある場合、runnerの確認後に別クライアントの要求で通常Fcitxが起動する可能性を明記した。service activation抑止や設定変更は行わない。runnerは開始前、worker startup、Fcitx readiness、実行中、cleanupで同UID `fcitx5` process一覧と`org.fcitx.Fcitx5` owner PIDを監視し、不一致時は非成功終了する。停止対象は起動した試験PIDだけで、予期しないprocess／ownerは停止せず残留報告とする。check/activation間の競合とrunner終了後は防止・監視しない。
+- 新規fake testは、workerがready socketを作らないfailure、ready直後のworker exit、Fcitx即時exit、SIGTERM cleanupを同期markerで確認。さらに実行中にunexpected processまたは別bus owner PIDが現れるcaseでfail closedと外部markerが残ること（停止しないこと）を確認した。誤session parent/name、IPC symlink／mode、controller/worker container name形式・nonce不一致も追加した。
+- `worker.sh`のsession名を`/tmp/opencode/atok-gui-`＋8桁英数字へ厳密化し、`worker.py`にも同じ条件を適用。IPC安全確認は維持し、controller／worker名のsuffix一致を追加。Docker CLIは`ATOK_DOCKER_BIN`または`docker`を`command -v`で解決する。PropertyAux planのfake `stat`はsocket group queryだけを模擬し、session owner/mode queryは実`stat`へ委譲。固定snapshot不在でfake suiteがskipしないよう独立fake artifactを使用する。
+- Docker `atok-x3-test:bookworm`（UID/GID 1000、network none、read-only rootfs、cap-drop ALL）内で`make test-gui-private-trial`を5回連続実行し、各回propertyaux **12/12**、disabled launcher **3/3**、desktop runner **14/14 PASS**。repoはread-only、test専用`/tmp/opencode`、空addon-directory tmpfs、通常ファイルのDocker socket stat代替を使用。fake Docker commandだけを実行し、daemon、Fcitx、GUIには接続していない。UID/GID 1000以外ではworker前提によりdesktop suiteがskipする。
+- fake hash fixtureは固定digestを返す独立試験用で、製品snapshotの真正性を証明しない。反復成功もraceの不存在を完全証明しない。実GUI、native Wayland／XWayland、実LE、D-Bus activationそのものは未試験。activation後のprocess/owner検出と非停止をfakeで確認した範囲に限る。
+
+## 2026-11-18 session形式厳密化後のworker-only Docker再確認
+
+- `worker.sh`／`worker.py`のsession名を`atok-gui-`＋8桁英数字へ厳密化した後、worker-only Docker起動を再確認（ホスト時計 `2026-11-18T19:00:04Z`）。session `/tmp/opencode/atok-gui-37c4f440`、controller `atok-gui-controller-37c4f44092c6cb0e`、inner worker `atok-gui-worker-37c4f44092c6cb0e`。
+- inner worker hash `ce6e97a256cf405ddd265ddb271e342b1555237cb5c5be91da54017a65672b11`、UID/GID 1000:1000、network none、read-only rootfs、cap-drop ALL、`/worker` snapshot bind RO、socket UID/GID/mode `1000:1000:0700`を確認。controllerを先にstopしworker.pyのgraceful cleanup完了後、両exact-name container不在を照会した。ログ `/tmp/opencode/atok-gui-37c4f440/controller.log`。
+- これは最新のsession検査を通したworker-only起動証拠。実Fcitx、session bus、GUIには接続していない。desktop runner全体、D-Bus activation競合、実LE入力や実GUI成功の証明ではない。既存Fcitx PID 1973は停止・操作していない。
+
 ## 2026-11-17 host span-link 試作 round 1–4 追補
 
 - host限定の `host_span_link_search()`／`host_span_link_restore_root()` とfake LE fixtureを整備。searchはcapture済みprovider pathとhref anchorを要求し、前後のheading/body/revision/provider/input/action状態を検査する。restoreはcaptured pathへ戻し、失敗後の再試行を抑止する。APIはproduction workerから未接続であり、worker dispatch/call siteは追加していない。
@@ -8298,6 +8330,16 @@ capture時のpath dedupとtransaction側の曖昧provider解決拒否は別段�
 - type27音声chunkの実LE配送、lease内部値（handle／generation／nonce／sequence等）、LE内部で使用したsequence、安全設定値の独立測定、lease失効等の実LE失敗系、実GUI（native Wayland／XWayland、KWin、実Fcitx5）は未確認。起動安全項目はrunner設定であり、独立測定ではない。q26側では111を1件観測したがtype27音声の証拠ではない。store操作差分は今回記録しておらず、type27単独のstore無変更を主張しない。
 - 準備段階のrunner／harness停止3件は実LEの失敗結果に数えない。実LEでの失敗系は未実測のままである。source/testの編集およびcommitは行っていない。
 
+## 2026-11-19 通常desktop trial runner安全修正・worker-only Docker確認
+
+- 独立監査で指摘されたP0を修正した。以前の試作は`worker.sh`を`/tmp` sessionへ複製し、`worker.py`の`ROOT`を`/tmp`へ誤らせる構造だった。修正版はrepo内の`tools/gui/worker.sh`を元位置から起動し、Docker controllerの`ROOT`をrepositoryに固定する。実Fcitx runnerは今回起動していない。
+- `ATOK_WORKER_BUILD_DIR`をsnapshotの`artifacts/worker32`へ明示固定し、`worker32/atok-worker`のSHA-256を起動前に検証。期待hashと実行workerのコンテナ内hashは `ce6e97a256cf405ddd265ddb271e342b1555237cb5c5be91da54017a65672b11` で一致した。snapshot addon/viewer/worker hashは既知値照合済み、CMakeCacheの`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=ON`を確認した。
+- sessionは`/tmp/opencode/atok-gui-*`、UID/GID 1000、mode 0700。Fcitx config/data homeはそれぞれsessionの`config`／`data`直下。worker controller内の`/tmp/opencode`はtmpfsにし、hostからは当該sessionだけをread-write、指定worker buildだけをread-onlyでbind mountする。既存`worker.py`のUID、session、peer credential、network none、read-only rootfs、cap-drop、fresh store tmpfs、製品read-only条件を維持した。host homeはmountしない。
+- `worker.sh`へ任意の一意controller container nameを渡せる小変更を追加した。trial runner cleanupはその名前だけを停止し、controller内の既存`worker.py`がfresh worker containerを停止する。予期せぬFcitx／worker終了は非0で終了する。fake試験5件はlive-Fcitx preflight拒否、helper呼出しのrepo rootとmount/build path、private HOME/XDG/FCITX config/data、Fcitx unexpected exit、worker readiness／unexpected exit、TERM cleanupを確認。旧`start-private-trial.sh`は`UNSUPPORTED`のまま保持し、旧disabled testも3件成功した。
+- 2026-11-19に既存helper経路を実Dockerでworker-only起動。Fcitx起動・停止なし。socket owner UID/GID 1000、mode 0700。worker containerは`1000:1000|network=none|read-only rootfs|cap-drop ALL|HOME=/tmp`、fresh `/var/lib/iiim/le/atokx3` tmpfsを実inspectした。`/worker` mount sourceは上記snapshot build、read-only。controllerをstop後、controller／worker両containerが終了した。LEの変換やGUI入力は送っておらず、実LE機能・実GUI受入とはみなさない。
+- 実行前から通常Fcitx PID 1973が動作していたが、runnerは呼ばず、プロセスを変更しなかった。従って通常desktopとのdisplay／session bus共有、継承環境変数による影響、実GUI／native Wayland／XWayland、addonの実起動・fallback拒否は未確認。最終差分の独立監査が完了するまでGUI runnerを実行しない。ログ・fresh sessionは検証後に自分が作成した専用範囲のみ整理した。
+- `docs/gui-private-trial.md`へP0修正、実worker-only測定、未確認境界を追記。CMakeListsの既存schema2 compile-option差分は保持。stage／commitなし。
+
 ## 2026-11-18 span link 二段探索 host試作 監査・修正追記（commit `85a30f8`）
 
 - 独立監査（読み取り専用、`/tmp/opencode/audit-src/chain_scratch.c` と `/tmp/opencode/overflow-audit/overflow_red4.c`／`contract_next_red.c` のprobe）で、未commitの二段探索試作に次の欠陥を実測した。①`host_span_link_search_next` のoverflow先行分岐が同一性gateより前に `host_span_link_invalidate`＋capture clear を実行し、stale captureの呼出がより新しいrootを消してlease releaseを失敗させる。②`host_session alias=*S` 経由の同一呼出がalias memcpy経由でregistered session所有のroot bufferをfreeし、ASanでheap-use-after-free（`correction_same`）とdouble-free（`correction_text_clear`）を記録。③hop-less captureや未登録session（id==0）のoverflow呼出もrootを壊し、`span_link_root_invalidate` の無条件採番でhost全体のroot nonce counterを消費する。④hop途中のlease revalidateはverified revisionsがrestore時のみ前進するため原理的に失敗し、rootを死亡させてcaptureを孤児化する（by designとして明文化が必要）。⑤`link_hop.depth` に上限がなくuint32 wrapがあり得る。⑥chain testがどのランナーにも未登録だった。
@@ -8319,3 +8361,38 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 最新Docker CTestはDebug／sanitizerとも266/266 PASSとの実行結果。ただしrunner終端でworktreeのGit監査アクセスに失敗しrunner exit 1。readonly FOP全体exit 0はviewer最終修正以前のsourceを対象にした結果で、最新差分全体のPASSと扱わない。viewer関連19件はPASS。これらの試験は実GUI／native Wayland／XWayland受入を意味しない。
 - `E_STATE`単独は局所失敗とsession隔離の識別子ではなく、入力復元可否も表さない。type 27で出力が観測された場合は`E_STATE`を返して入力を保持し、隔離しない。一方、input driftまたはsearch／restore失敗は対象sessionを隔離するが、type 27は115 capabilityを持たず追加通知しない。type 26の隔離開始通知115はpayloadが8 byteの`schema=2, capability_flags`形式かつbit 0を指定した場合だけのopt-inで、4 byte schema 2／flags=0は通知を有効にしない。test buildでのFE opt-inは`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`（該当test compile gate付き）であり、production FEはschema 1要求のまま。この試験用値を一般利用者の設定として案内しない。クライアントが`E_STATE`を受けて自動Escapeを送信する復旧契約はない。隔離中の入力に対しEscapeを自動送信しない。
 - 利用者による手動確認の安全境界: 現行schema 2連鎖はproduction FEで有効化されていないため、GUIで連鎖成功を試す手順は案内しない。通常の詳細表示UIを確認する場合に限り、利用者自身が既に用意した試験環境で同一版のaddon／worker／viewerを使い、個人情報を含まない短い入力を一度変換し、既存の詳細表示の表示・タブ・閉じる動作を確認する。native WaylandとXWaylandは別々に記録し、設定・環境変数・自動起動・入力メソッド選択・ホームデータは変更しない。期待結果は、現行機能の範囲で画面表示が入力欄を妨げず、明示的な閉じる操作後に勝手に再表示しないこと。これはspan連鎖の受入ではない。異常時は追加キー（Escapeを含む）を打たず、操作を止めてアプリ名、経路、使用版、操作順、画面状態、発生時刻、該当ログを共有する。試験に設定変更が必要と判明したら実施前に確認を求める。今回は利用者設定を変えていないため復元操作は不要。
+
+## 2026-11-19 desktop runner fork race・exact-name Docker cleanup 監査追補
+
+- Fcitx forkから`$!`の保存までINT／TERM／HUP handlerを一時的な記録handlerにし、子PIDと`/proc` starttimeを記録後に通常trapへ戻す。停止・SIGKILL escalationの直前にもstarttimeを再確認し、PID identityが失われた場合はsignalせずcleanup不完了とする。同期fakeでenv fork直後にTERMを送信し、runner終了後にforkした同一PIDが消え、他process markerに触れないことを確認した。
+- Docker cleanupはexact nameをinspectしてstateを判定する。`Created`、`Exited`、`Dead`はその完全一致名だけを`docker rm`し、running系だけstopする。controller worker CLIをreap後、両名前で短い安定不在確認を行い、遅延createを検出した場合は再度exact-name cleanupする。照会不能・残留時は成功を表示しない。selector、prune、広域削除は使用しない。fakeではCreatedと遅延createの両経路を追加確認した。
+- session作成前に`/tmp/opencode`が存在する非symlink directory、実行UID所有、mode 0700であることを検査。不在・不安全はfail closed。`docs/gui-private-trial.md`に一時artifactの消失時は再構築とhash/build条件再確認が必要であることを記載。`docs/gui-trial.md`冒頭には旧runner手順を新runnerへ読み替えない注意だけを加え、旧手順本体は変更していない。
+- `worker.py`にexact-name worker cleanupの状態確認を加え、Created containerは個別rm、存在が再確認されたままなら例外終了する。main validation／cleanupのmock負例4件を追加（session parent/name、IPC symlink／permission、duration、container nonce、Created removal、cleanup未確認）。
+- Docker内反復: `atok-x3-test:bookworm`、UID/GID 1000、network none、read-only rootfs、cap-drop ALL、repository read-only mount、専用`/tmp/opencode`、通常ファイルのDocker socket代替を用い、`make test-gui-private-trial`を5回連続実行。各回propertyaux 12/12、disabled launcher 3/3、desktop runner 18/18、worker main 4/4 PASS。実Docker daemonへの接続はなく、Fcitx／GUIも起動していない。session root mode検査、fork signal、Created removal、同期barrierでの遅延create試験を含む。
+- 実Fcitx PID 1973は停止・操作せず、実GUI runner未実行、stage／commitなし。fake試験はactivation競合や実daemon raceを完全保証しない。独立監査／GUI runner実行許可の代替ではない。
+
+## 2026-11-19 worker controller fork race と利用者向け試験境界
+
+- 独立監査で`worker.sh`起動のfork～`worker_pid=$!`間にもsignal raceが残ると指摘された。Fcitxと同様、INT／TERM／HUPを記録する一時handlerをfork前に設定し、child PIDと`/proc` starttimeを保存してから通常signal handlerへ戻す。cleanup冒頭はINT／TERM／HUPを無視するtrapを先に設定し、EXIT trapを解除する順にした。controller PID identityを確認できない場合はsignalしない。
+- fake regressionはenvが`worker.sh`をexecするfork windowで親runnerへTERMを同期送信する。runnerが非成功signal statusで終了し、child PIDが消失、trial Fcitx未起動、fake Docker container markerなし、`Cleanup verified`で終わることを確認する。
+- `docs/gui-private-trial.md`から旧「最終監査まで実行禁止」の文を更新。監査で重大な未修正欠陥は見つかっていないという評価と、ユーザーの実デスクトップ操作が未実証であることを分けて記載し、利用者が行う場合の通常Fcitx停止／activation競合確認／絶対pathの`ATOK_EXTERNAL_DIR`指定／XWaylandでの試験／Ctrl+C一度／cleanup完了待ち／incomplete時のexact container名・log確認／通常環境への手動復旧を追加した。DISPLAY／session bus共有の非sandbox、native Wayland対象外、activation非抑止、異常時Escapeなしも明記。旧`gui-trial.md`の既存手順本文は変更していない。
+- worker-controller fork regression追加後、Docker `atok-x3-test:bookworm`（UID/GID 1000、network none、read-only rootfs、cap-drop ALL、repo RO、専用`/tmp/opencode`と通常ファイルsocket）内で`make test-gui-private-trial`を5回連続実施。各回propertyaux 12/12、disabled launcher 3/3、desktop runner 19/19、worker main 4/4 PASS。controller-fork直後TERMの専用fakeも全回成功。fake Dockerのみで実daemon／Fcitx／GUIに接続していない。通常Fcitx PID 1973は変更なし。stage／commitなし。
+- 監査指摘修正とfake/Docker試験は完了したが、実デスクトップのFcitx停止・再起動、XWayland入力、native Wayland入力は未実施であり成功と扱わない。利用者向け限定手順は`docs/gui-private-trial.md`に記載した。
+
+## 2026-11-20 span diagnostics reason分類・32bit CTest
+
+- q27診断を分岐で設定する固定`diag_reason`方式へ整理した。lease slot不正とweak capability不足を区別し、検索／chain sequence、検索失敗、entry不足、資源取得、復元sequence／復元失敗、出力先行、入力状態変化、音声送信失敗を区別する。後段でreason文字列を比較して原因を推測する処理は除去した。優先順位は入力状態変化、予期しないoutput、復元失敗の順。wire、LE操作、失効・隔離処理は変更していない。
+- q26は`root_published`をpublish成功時の中間状態とし、slot検証およびlease取得まで通った状態を`link_root_ready`として分けた。lease slot不正、capability不足、acquire失敗も個別reasonとした。
+- Runtime CTestはstderr各行を固定許可リストと照合し、診断無効時の無出力を確認する。q26 root publish／lease ready、q27 restore failure、nonroot audio send failure、nonroot resource時のoutput、chain途中のoutputを実行時に検査し、query sentinel `word` の漏出も拒否する。CTest登録は既存の`BUILD_TESTING`および外部IIIMF source条件下とした。
+- `test_type26_schema2_tx_host`およびaudio関連test targetに不足していた`src/worker/span_link_anchor.c`を追加した。fake audio callbackが失敗する`dispatch-span-link-nonroot-audio-fail`も追加し、replyなし・ERROR/DONE・root保持・隔離なしを確認する。
+- 2026-11-20、Docker `atok-x3-fcitx5-m32:resolute`でCMake／CTestを実施。network無効、capability全削除、no-new-privileges、core無効、UID/GID 1000。repositoryは通常mount、`/home/khiyowa/ATOK for Linux X3/investigation`はread-only mountとし、IIIMF sourceには`/home/khiyowa/ATOK for Linux X3/investigation/source/trunk`を指定した。CMakeの`ATOK_HOST_M32_SUPPORT`はSuccess。tx、tx_host、audio、およびaudioのmissing-capability各fixtureをbuildし、標準workerも`ATOK_WORKER_BUILD_DIR=build/span-diag-m32/worker sh tools/build_worker.sh`でbuild。`readelf -h`でworkerとtx_host test executableがともにELF32／Intel 80386と確認。`ctest --test-dir build/span-diag-m32 --output-on-failure -R "type26_schema2_(tx|audio)|span_diag_runtime"`は132/132 PASS。診断OFF／許可reason一致／sentinel非漏出／音声失敗modeを含む。
+- 検証用`build/span-diag-m32`は検証後に削除する。`/tmp/opencode`、既存の他者資産、実環境設定、daemon、storeは変更していない。結果はfake fixtureとDocker内32bit build/testであり、実LE／実GUI受入を示さない。stage／commitなし。
+
+## 2026-11-20 q27 空名称復元・診断契約の監査修正
+
+- 先行する同日作業報告の「q27診断を固定理由へ分類した」との記載は不正確だった。`entry_unavailable`が残り、entry理由の制御にも診断文字列比較を使っていたため、Python契約試験`tests/unit/test_span_diagnostics.py`に不整合が残っていた。加えて、restore前outputによる隔離とrestore後outputによる非隔離を同じreasonで報告していた。ここで訂正し、同文書の既存記録は上書きしない。
+- entry取得失敗は固定subreason `name`／`body`／`identity`／`invalid`／`copy`へ分類し、理由設定済みの明示flagで制御する。q26 rootのpathが検証済みであることを前提に、表示名が空の場合だけ`dictionary_ops.read_title`へ同pathを渡す。戻り値のowned textは通常のq27終了処理で解放し、非空名の場合はread_titleを呼ばない。read_title失敗fixtureでは`E_STATE`、root復元済み、隔離なしを確認する。空名称成功fixtureでは正しいsource pathへの呼出1回、116、root復元を確認する。
+- output診断を`unexpected_output_before_restore`（従来どおり対象sessionを隔離）と`unexpected_output_after_restore`（従来どおり隔離しない）に分けた。処理順・隔離動作自体は変更していない。
+- Docker `atok-x3-fcitx5-m32:resolute`でCMake configure/buildと関連CTestを実行した。network無効、capability全削除、no-new-privileges、core無効、UID/GID 1000、repositoryはread-only、外部`investigation/source/trunk`もread-onlyでマウント。最後の `ctest --test-dir /tmp/opencode/q27-audit-build -R "type26_schema2_(tx|audio)|span_diag_runtime"` は **136/136 PASS**。新規fixtureはq26成功後の空名・read_title成功（`/D1.DRT`への呼出1回、116、root復元）、read_title失敗（`E_STATE`、root復元、非隔離）、通常の非空名ではread_title未呼出を確認する。診断実行時試験はrestore前outputの隔離reasonとrestore後outputの非隔離reasonを別々に検査し、無効時無出力・理由allowlist・語／sentinel漏出なしも検査する。
+- `python3 -m unittest tests/unit/test_span_diagnostics.py` は **4/4 PASS**。作業中に契約testが削除済みの一般reason `unexpected_output` をまだ要求していることも検出し、before／afterの固定reason契約へ合わせた後に再実行して成功した。初回CTestは関連実行ファイル3つをbuild対象に含めなかったため **133件成功・3件Not Run** だった。3 targetを追加buildして同一CTestを再実行し、136/136 PASSを確認した。初回のNot Runはテスト失敗ではなく実行ファイル未生成によるもので、最終結果と区別して記録する。ログは`/tmp/opencode/q27-audit-{cmake,build,build-missing,build-final,ctest-final,python-final}.log`（初回CTestは`q27-audit-ctest.log`）。
+- 実機・GUI操作は行っていない。これらは32bit Docker内の合成fixture／source契約試験であり、実LEや実GUIでの確認ではない。

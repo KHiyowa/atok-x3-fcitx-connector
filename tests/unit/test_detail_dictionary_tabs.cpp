@@ -467,6 +467,13 @@ int main(int argc,char **argv)
     assert(explainLinkViewer.message(explainHide));
     assert(explainLinkTabs->count()==3);
     assert(explainLinkTabs->currentIndex()==2);
+    auto pageIdentity=linkZeroAction["identity"].toObject();
+    pageIdentity["dictionaryId"]="electronic:0";
+    pageIdentity["targetKind"]="span";
+    const auto pageMessage=QJsonObject{{"version",1},{"action","next"},{"identity",pageIdentity}};
+    assert(explainLinkViewer.message(pageMessage));
+    assert(explainLinkTabs->currentIndex()==0);
+    explainLinkTabs->setCurrentIndex(2);
     auto nextCursor=explainLinkBrowser->document()->find(QStringLiteral("Next link"));assert(!nextCursor.isNull());
     assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
         Q_ARG(QUrl,QUrl(nextCursor.charFormat().anchorHref()))));
@@ -474,6 +481,64 @@ int main(int argc,char **argv)
         explainLinkReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0"&&
         explainLinkReverse.back()["pageToken"]=="linked-page-80"&&
         explainLinkReverse.back()["revision"]==81);
+    auto explainDisplayAgain=explainDisplay;
+    auto explainIdentityAgain=explainIdentity;
+    explainIdentityAgain["compositionGeneration"]=81;
+    explainDisplayAgain["identity"]=explainIdentityAgain;
+    explainDisplayAgain["token"]="explain-81";
+    assert(explainLinkViewer.message(explainDisplayAgain));
+    const auto reverseCountBeforeCollision=explainLinkReverse.size();
+    const auto collisionResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",explainLinkReverse.back()["token"]},
+        {"requestToken",explainLinkReverse.back()["requestToken"]},
+        {"identity",explainLinkReverse.back()["identity"]},
+        {"word",explainLinkReverse.back()["word"]},{"miss",false},
+        {"pageToken","collision-page"},{"revision",82},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","explain"},{"name","Collision"},
+            {"format","atok"},{"body","must not replace explanation"}}}};
+    assert(explainLinkViewer.message(collisionResult));
+    assert(explainLinkReverse.size()==reverseCountBeforeCollision);
+    assert(explainLinkTabs->count()==4&&explainLinkTabs->tabText(3)==QStringLiteral("Explanation"));
+    const auto validMultiHopResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",explainLinkReverse.back()["token"]},
+        {"requestToken",explainLinkReverse.back()["requestToken"]},
+        {"identity",explainLinkReverse.back()["identity"]},
+        {"word",explainLinkReverse.back()["word"]},{"miss",false},
+        {"pageToken","span-page-multi-hop-82"},{"revision",82},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:1"},{"name","Second link page"},
+            {"format","atok"},{"body","<A href=\"third-word\">Third link</A>"}}}};
+    assert(explainLinkViewer.message(validMultiHopResult));
+    assert(explainLinkReverse.size()==reverseCountBeforeCollision+1&&
+        explainLinkReverse.back()["action"]=="navigation-applied"&&
+        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
+        explainLinkReverse.back()["revision"]==82);
+    auto linkedPageIdentity=explainLinkReverse.back()["identity"].toObject();
+    linkedPageIdentity["dictionaryId"]="electronic:1";
+    linkedPageIdentity["targetKind"]="span";
+    const auto linkedPageMessage=QJsonObject{{"version",1},{"action","next"},
+        {"identity",linkedPageIdentity}};
+    assert(explainLinkViewer.message(linkedPageMessage)&&explainLinkTabs->currentIndex()==0);
+    explainLinkTabs->setCurrentIndex(4);
+    assert(explainLinkBrowser->toPlainText().contains(QStringLiteral("Explanation body")));
+    explainLinkTabs->setCurrentIndex(3);
+    assert(explainLinkReverse.back()["action"]=="navigation-applied"&&
+        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
+        explainLinkReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:1");
+    auto thirdCursor=explainLinkBrowser->document()->find(QStringLiteral("Third link"));
+    assert(!thirdCursor.isNull());
+    assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(thirdCursor.charFormat().anchorHref()))));
+    assert(explainLinkReverse.back()["action"]=="navigate"&&
+        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
+        explainLinkReverse.back()["revision"]==82);
+    auto detailIdentityAgain=explainLinkIdentity;
+    detailIdentityAgain["compositionGeneration"]=81;
+    auto linkedDetailHide=QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},
+        {"identity",detailIdentityAgain}};
+    assert(explainLinkViewer.message(linkedDetailHide));
+    assert(explainLinkTabs->count()==1&&explainLinkViewer.isVisible());
+    assert(explainLinkTabs->tabText(0)==QStringLiteral("Explanation"));
+    assert(explainLinkBrowser->toPlainText().contains(QStringLiteral("Explanation body")));
     explainLinkViewer.close();
     // Removing several scoped tabs and crossing an input context must retire
     // every tab's prior page token before Qt emits any currentChanged signal.

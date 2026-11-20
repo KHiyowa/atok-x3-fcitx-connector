@@ -885,6 +885,7 @@ private:
         const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
             static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin());
         {
+            QScopedValueRollback<bool> suppressTraversalCancel(selectingTab_,true);
             QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
             while (tabs_->count()>0) tabs_->removeTab(tabs_->count()-1);
             for (const auto &name : prepared.names) {
@@ -1269,25 +1270,37 @@ private:
             session!=navSession_ || context!=navContext_ || generation!=navGeneration_ || ordinal!=navOrdinal_ ||
             identityDictionary!=navDictionary_ || token!=navToken_ ||
             requestToken!=navRequestToken_ || word!=navWord_) return true;
-        disarmNavigationTimeout();
-        pendingNavigation_=false;
+        const auto consumeNavigation=[this] {
+            disarmNavigationTimeout();
+            pendingNavigation_=false;
+        };
         // An engine-side cancellation (worker error or rejected traversal) is
         // deliberately not a miss: clear only the pending action and keep the
         // previously shown body/title untouched.
-        if (cancelled) { cancelNavigationAudio(); return true; }
-        if (missValue.toBool()) { cancelNavigationAudio(); showMiss(); return true; }
+        if (cancelled) { consumeNavigation(); cancelNavigationAudio(); return true; }
+        if (missValue.toBool()) { consumeNavigation(); cancelNavigationAudio(); showMiss(); return true; }
         const auto dictionaryValue=o.value("dictionary");
-        if (!dictionaryValue.isObject()) { cancelNavigationAudio(); return true; }
+        if (!dictionaryValue.isObject()) { consumeNavigation(); cancelNavigationAudio(); return true; }
         const auto dictionary=dictionaryValue.toObject();
         QString id,name,body,format;
         if (!boundedString(dictionary.value("id"),256,256,id) || id.isEmpty() ||
             !boundedString(dictionary.value("name"),1024,256,name) || name.isEmpty() ||
             !boundedString(dictionary.value("body"),262144,262144,body) ||
-            !boundedString(dictionary.value("format"),32,32,format) || format!=QStringLiteral("atok")) { cancelNavigationAudio(); return true; }
+            !boundedString(dictionary.value("format"),32,32,format) || format!=QStringLiteral("atok")) {
+            consumeNavigation(); cancelNavigationAudio(); return true;
+        }
+        // A navigation entry belongs to detail, never to an explanation-owned
+        // tab. Reject this response before consuming the pending request or
+        // touching either scope, so a later valid result can still complete it.
+        if(std::find(explainTabs_.ids.begin(),explainTabs_.ids.end(),id)!=explainTabs_.ids.end())
+            return true;
+        consumeNavigation();
         int index=-1;
         for (std::size_t i=0;i<ids_.size();++i) if (ids_[i]==id) { index=static_cast<int>(i); break; }
         const bool append=index<0;
         if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
+        if(append) index=detailTabs_.ids.empty()
+            ? static_cast<int>(ids_.size()) : static_cast<int>(detailTabs_.ids.size());
         RenderedEntry rendered;
         QVector<DecodedImage> decodedImages;
         std::uint64_t revision=0;
@@ -1324,21 +1337,27 @@ private:
             }
             revision=++renderSerial_;
             rendered=renderAtokEntry(body,resources,static_cast<std::uint64_t>(generation_),
-                revision,append?ids_.size():static_cast<std::size_t>(index));
+                revision,static_cast<std::size_t>(index));
             decodedImages=decodeImages(rendered.images);
             replaceBrokenImageTags(rendered.html,decodedImages,static_cast<std::uint64_t>(generation_),
-                revision,append?ids_.size():static_cast<std::size_t>(index));
+                revision,static_cast<std::size_t>(index));
         } catch (...) { cancelNavigationAudio(); return true; }
         {
             QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
             if (append) {
-                index=static_cast<int>(ids_.size());
-                ids_.push_back(id); fullTitles_.append(name); contents_.push_back(QString()); links_.emplace_back(); images_.emplace_back(); copyRegions_.emplace_back(); sounds_.emplace_back();
-                tabRevisions_.push_back(revision);
-                const int tab=tabs_->addTab(name);
+                auto idsPosition=ids_.begin()+index;
+                ids_.insert(idsPosition,id);
+                fullTitles_.insert(index,name);
+                contents_.emplace(contents_.begin()+index);
+                links_.emplace(links_.begin()+index);
+                images_.emplace(images_.begin()+index);
+                copyRegions_.emplace(copyRegions_.begin()+index);
+                sounds_.emplace(sounds_.begin()+index);
+                tabRevisions_.insert(tabRevisions_.begin()+index,revision);
+                const int tab=tabs_->insertTab(index,name);
                 tabs_->setTabToolTip(tab,name);
-                tabPageTokens_.push_back({});
-                tabPageRevisions_.push_back(0);
+                tabPageTokens_.emplace(tabPageTokens_.begin()+index);
+                tabPageRevisions_.insert(tabPageRevisions_.begin()+index,0);
             } else {
                 tabRevisions_[static_cast<std::size_t>(index)]=revision;
             }
@@ -1373,6 +1392,36 @@ private:
             sendPageApplied(pageToken,pageRevision,id,word);
         } else { tabPageTokens_[static_cast<std::size_t>(index)].clear();
                  tabPageRevisions_[static_cast<std::size_t>(index)]=0; }
+        // Navigation results are part of the detail producer's owned group.
+        // Keep every parallel ScopedTabs vector aligned, not only its id list:
+        // scoped hide/replace rebuilds the shared tab bar from this snapshot.
+        if(!detailTabs_.ids.empty()) {
+            const auto groupIt=std::find(detailTabs_.ids.begin(),detailTabs_.ids.end(),id);
+            std::size_t groupIndex;
+            if(groupIt==detailTabs_.ids.end()) {
+                groupIndex=detailTabs_.ids.size();
+                detailTabs_.ids.push_back(id);
+                detailTabs_.titles.push_back(name);
+                detailTabs_.contents.emplace_back();
+                detailTabs_.links.emplace_back();
+                detailTabs_.images.emplace_back();
+                detailTabs_.copyRegions.emplace_back();
+                detailTabs_.sounds.emplace_back();
+                detailTabs_.revisions.push_back(0);
+                detailTabs_.pageTokens.emplace_back();
+                detailTabs_.pageRevisions.push_back(0);
+            } else groupIndex=static_cast<std::size_t>(groupIt-detailTabs_.ids.begin());
+            const auto i=static_cast<std::size_t>(index);
+            detailTabs_.titles[groupIndex]=fullTitles_[index];
+            detailTabs_.contents[groupIndex]=contents_[i];
+            detailTabs_.links[groupIndex]=links_[i];
+            detailTabs_.images[groupIndex]=images_[i];
+            detailTabs_.copyRegions[groupIndex]=copyRegions_[i];
+            detailTabs_.sounds[groupIndex]=sounds_[i];
+            detailTabs_.revisions[groupIndex]=tabRevisions_[i];
+            detailTabs_.pageTokens[groupIndex]=tabPageTokens_[i];
+            detailTabs_.pageRevisions[groupIndex]=tabPageRevisions_[i];
+        }
         return true;
     }
     void sendPageApplied(const QString &pageToken,double revision,const QString &dictionaryId,

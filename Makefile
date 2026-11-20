@@ -1,5 +1,5 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile test-span-link-anchor check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle
-test: test-kana-baseline test-dicset-profile test-span-link-anchor nativeunit
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile test-span-link-anchor check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle test-gui-private-trial
+test: test-kana-baseline test-dicset-profile test-span-link-anchor nativeunit test-gui-private-trial
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
 	mkdir -p build/unit
@@ -8,10 +8,17 @@ test: test-kana-baseline test-dicset-profile test-span-link-anchor nativeunit
 	python3 tests/unit/test_no_settings_prototype.py
 	python3 tests/unit/test_native_lifecycle_diagnostics.py
 	python3 tests/unit/test_handoff_diagnostics.py
+	python3 tests/unit/test_span_diagnostics.py
+	python3 tests/unit/test_standard_docker_ctest_notice.py
 	python3 -m unittest tests.unit.test_electronic_detail_report tests.unit.test_electronic_detail_report_commit
 	python3 tests/unit/test_repository_audit.py
 	python3 tests/unit/test_installer_main_port.py
 	python3 -m unittest tests.unit.test_installed_gtk2_package tests.unit.test_installed_gtk2_launcher
+test-gui-private-trial:
+	python3 tests/unit/test_propertyaux_plan.py
+	python3 tests/unit/test_gui_private_trial.py
+	python3 tests/unit/test_gui_desktop_private_trial.py
+	python3 tests/unit/test_gui_worker_main.py
 check-stage:
 	sh tools/docker/check-stage.sh
 check-install:

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import os
 import json
+import shutil
 import subprocess
 from unittest.mock import patch
 
@@ -35,20 +36,111 @@ class RuntimePlan(unittest.TestCase):
             (external/'connector-runtime').mkdir()
             selected=base/'selected-worker'
             selected.mkdir()
+            (selected/'atok-worker').write_text('fixture worker')
             commands=base/'bin'
             commands.mkdir()
             docker=commands/'docker'
             docker.write_text('#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
             docker.chmod(0o700)
             stat=commands/'stat'
-            stat.write_text('#!/bin/sh\nprintf "1000\\n"\n')
+            stat.write_text('#!/bin/sh\nif [ "$1" = -c ] && [ "$2" = %g ] && [ "$3" = /var/run/docker.sock ]; then printf "1000\\n"; else exec /usr/bin/stat "$@"; fi\n')
             stat.chmod(0o700)
+            session_root=Path('/tmp/opencode')
+            session_root.mkdir(mode=0o700,parents=True,exist_ok=True)
             env=dict(os.environ,PATH=str(commands)+os.pathsep+os.environ['PATH'],
                      ATOK_EXTERNAL_DIR=str(external),ATOK_WORKER_BUILD_DIR=str(selected))
-            result=subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(base/'trial')],
-                                  env=env,text=True,capture_output=True,check=True)
-            argv=json.loads(result.stdout)
-            self.assertIn('ATOK_WORKER_BUILD_DIR='+str(selected),argv)
+            env.pop('ATOK_DOCKER_BIN',None)
+            session=session_root/('atok-gui-'+os.urandom(4).hex())
+            session.mkdir(mode=0o700)
+            try:
+                (session/'ipc').mkdir(mode=0o700)
+                result=subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(session)],
+                                      env=env,text=True,capture_output=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                argv=json.loads(result.stdout)
+                self.assertIn('ATOK_WORKER_BUILD_DIR='+str(selected),argv)
+            finally:
+                shutil.rmtree(session,ignore_errors=True)
+
+    def test_worker_wrapper_rejects_bad_session_ipc_and_container_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base=Path(temporary)
+            external=base/'external'
+            (external/'connector-runtime').mkdir(parents=True)
+            selected=base/'selected-worker'
+            selected.mkdir()
+            (selected/'atok-worker').write_text('fixture worker')
+            commands=base/'bin'
+            commands.mkdir()
+            docker=commands/'docker'
+            calls=base/'docker-calls'
+            docker.write_text(f'#!/bin/sh\nprintf called >> {calls}\nexit 99\n')
+            docker.chmod(0o700)
+            env=dict(os.environ,PATH=str(commands)+os.pathsep+os.environ['PATH'],
+                     ATOK_EXTERNAL_DIR=str(external),ATOK_WORKER_BUILD_DIR=str(selected))
+            env.pop('ATOK_DOCKER_BIN',None)
+
+            invalid_session=base/'not-a-private-session'
+            invalid_session.mkdir()
+            result=subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(invalid_session)],
+                                  env=env,text=True,capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('direct child of /tmp/opencode',result.stderr)
+            self.assertFalse(calls.exists())
+
+            session_root=Path('/tmp/opencode')
+            session_root.mkdir(mode=0o700,parents=True,exist_ok=True)
+            bad_name=session_root/('not-atok-gui-'+os.urandom(4).hex())
+            bad_name.mkdir(mode=0o700)
+            (bad_name/'ipc').mkdir(mode=0o700)
+            result=subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(bad_name)],
+                                  env=env,text=True,capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('Unexpected trial session name',result.stderr)
+            shutil.rmtree(bad_name)
+
+            def run_with_session(extra_env=None, ipc_kind='directory'):
+                session=session_root/('atok-gui-'+os.urandom(4).hex())
+                session.mkdir(mode=0o700)
+                try:
+                    ipc=session/'ipc'
+                    if ipc_kind=='symlink':
+                        target=base/'outside-ipc'
+                        target.mkdir()
+                        ipc.symlink_to(target,target_is_directory=True)
+                    else:
+                        ipc.mkdir(mode=0o700)
+                        if ipc_kind=='open-mode':
+                            ipc.chmod(0o755)
+                    trial_env=dict(env)
+                    trial_env.update(extra_env or {})
+                    return subprocess.run(['sh',str(ROOT/'tools/gui/worker.sh'),str(session)],
+                                          env=trial_env,text=True,capture_output=True)
+                finally:
+                    shutil.rmtree(session,ignore_errors=True)
+
+            result=run_with_session(ipc_kind='symlink')
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('IPC directory owner or permissions are unsafe',result.stderr)
+            self.assertFalse(calls.exists())
+            result=run_with_session(ipc_kind='open-mode')
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('IPC directory owner or permissions are unsafe',result.stderr)
+            self.assertFalse(calls.exists())
+
+            valid_worker='atok-gui-worker-0123456789abcdef'
+            for names in (
+                {'ATOK_GUI_WORKER_CONTROLLER_NAME':'atok-gui-controller-short',
+                 'ATOK_GUI_WORKER_CONTAINER_NAME':valid_worker},
+                {'ATOK_GUI_WORKER_CONTROLLER_NAME':'atok-gui-controller-0123456789abcdef',
+                 'ATOK_GUI_WORKER_CONTAINER_NAME':'atok-gui-worker-0123456789abcdeg'},
+                {'ATOK_GUI_WORKER_CONTROLLER_NAME':'atok-gui-controller-0123456789abcdef',
+                 'ATOK_GUI_WORKER_CONTAINER_NAME':'atok-gui-worker-fedcba9876543210'},
+            ):
+                result=run_with_session(names)
+                self.assertNotEqual(result.returncode,0)
+                self.assertRegex(result.stderr,'Unsafe (controller|worker) container name|share the same session nonce')
+                self.assertFalse(calls.exists())
 
     def test_explicit_bridge_diagnostics_do_not_require_strace(self):
         spec=importlib.util.spec_from_file_location('diag_gui_plan',ROOT/'tools/gui/propertyaux.py')

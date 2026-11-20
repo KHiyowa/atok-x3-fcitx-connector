@@ -3,6 +3,7 @@
 import argparse
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -63,6 +64,36 @@ def command(session, name):
     return result
 
 
+def stop_and_verify_worker(name, process):
+    """Stop and verify only this session's nonce-derived worker container."""
+    subprocess.run(['docker', 'stop', '--time=2', name], timeout=15, check=False)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        process.wait(timeout=5)
+
+    listed = subprocess.run(
+        ['docker', 'ps', '--all', '--format', '{{.Names}}'],
+        timeout=8, check=True, text=True, capture_output=True)
+    if name in listed.stdout.splitlines():
+        inspected = subprocess.run(
+            ['docker', 'inspect', '--format', '{{.State.Status}}', name],
+            timeout=8, check=True, text=True, capture_output=True)
+        status = inspected.stdout.strip()
+        if status in ('created', 'exited', 'dead'):
+            subprocess.run(['docker', 'rm', name], timeout=8, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(['docker', 'stop', '--time=2', name],
+                           timeout=15, check=False)
+        listed = subprocess.run(
+            ['docker', 'ps', '--all', '--format', '{{.Names}}'],
+            timeout=8, check=True, text=True, capture_output=True)
+        if name in listed.stdout.splitlines():
+            raise RuntimeError(f'Worker container cleanup is unverified: {name}')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('session')
@@ -72,7 +103,9 @@ def main():
         raise RuntimeError('Requires UID 1000 and duration 1..1800 seconds')
     session = pathlib.Path(args.session).resolve(strict=True)
     info = session.stat()
-    if session.parent != pathlib.Path('/tmp/opencode') or not session.name.startswith('atok-gui-') or info.st_uid != 1000 or info.st_mode & 0o077:
+    if (session.parent != pathlib.Path('/tmp/opencode') or
+            not re.fullmatch(r'atok-gui-[A-Za-z0-9]{8}', session.name) or
+            info.st_uid != 1000 or info.st_mode & 0o077):
         raise RuntimeError('Expected private prepared GUI trial directory')
     ipc = session / 'ipc'
     ipc_info = ipc.lstat()
@@ -81,7 +114,15 @@ def main():
     # Single-use session: never remove an existing socket or reuse its store.
     with (session / 'worker-started').open('x') as marker:
         marker.write('Single use; prepare a new trial for another worker.\n')
-    name = 'atok-gui-' + uuid.uuid4().hex
+    requested_name = os.environ.get('ATOK_GUI_WORKER_CONTAINER_NAME', '')
+    if requested_name:
+        prefix = 'atok-gui-worker-'
+        suffix = requested_name[len(prefix):] if requested_name.startswith(prefix) else ''
+        if len(suffix) != 16 or any(c not in '0123456789abcdef' for c in suffix):
+            raise RuntimeError('Unsafe session worker container name')
+        name = requested_name
+    else:
+        name = 'atok-gui-' + uuid.uuid4().hex
     cmd = command(session, name)
     stopping = False
 
@@ -108,14 +149,8 @@ def main():
                 if process.returncode:
                     raise RuntimeError('Worker failed; no reconnect or replay performed')
         finally:
-            # Stop only our uniquely named container, not other workers or host Fcitx.
-            if process.poll() is None:
-                subprocess.run(['docker', 'stop', '--time=2', name], timeout=15, check=False)
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.terminate()
-                    process.wait(timeout=5)
+            # Stop and verify only our uniquely named container, never a broad selector.
+            stop_and_verify_worker(name, process)
     print('Worker stopped. Fresh tmpfs store is discarded; logs retained.', flush=True)
 
 

@@ -8,6 +8,17 @@ option(ATOK_BUILD_DETAIL_VIEWER "Build the isolated Qt detail viewer" OFF)
 option(ATOK_DETAIL_LAYER_SHELL "Use LayerShellQt for the opt-in detail viewer on native Wayland (experimental)" OFF)
 option(ATOK_DETAIL_KWIN_PLACEMENT "Receive candidate geometry from an optional KWin script for adjacent placement (experimental; requires layer shell viewer)" OFF)
 option(ATOK_FCITX_TRACE_DETAIL_DEFAULT "Enable metadata-only detail-window and lifecycle diagnostics by default" OFF)
+option(ATOK_TEST_SCHEMA2_SPAN_OPT_IN "Enable the test-only schema 2 span request path in the atokx3 addon" OFF)
+set(ATOK_IIIMF_SOURCE_DIR "$ENV{IIIMF_SOURCE_DIR}" CACHE PATH
+    "External IIIMF source tree (used by adapter and host CTests; never copied into this repository)")
+if(ATOK_IIIMF_SOURCE_DIR)
+    get_filename_component(ATOK_IIIMF_SOURCE_DIR "${ATOK_IIIMF_SOURCE_DIR}" REALPATH)
+    if(NOT EXISTS "${ATOK_IIIMF_SOURCE_DIR}/include/iiimcf.h")
+        message(FATAL_ERROR "ATOK_IIIMF_SOURCE_DIR must point to an external IIIMF source tree containing include/iiimcf.h")
+    endif()
+else()
+    message(STATUS "IIIMF-dependent adapter/host CTests are NOT registered: set IIIMF_SOURCE_DIR or -DATOK_IIIMF_SOURCE_DIR=... to the external source tree")
+endif()
 find_package(PkgConfig REQUIRED)
 if(ATOK_DETAIL_LAYER_SHELL AND NOT ATOK_BUILD_DETAIL_VIEWER)
     message(FATAL_ERROR "ATOK_DETAIL_LAYER_SHELL requires ATOK_BUILD_DETAIL_VIEWER=ON")
@@ -72,6 +83,9 @@ set_target_properties(atokx3 PROPERTIES PREFIX "")
 target_link_libraries(atokx3 PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
 target_compile_options(atokx3 PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(atokx3 PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
+if(ATOK_TEST_SCHEMA2_SPAN_OPT_IN)
+    target_compile_definitions(atokx3 PRIVATE ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1)
+endif()
 if(ATOK_DETAIL_KWIN_PLACEMENT)
     target_sources(atokx3 PRIVATE src/fcitx5/wayland_detail_anchor_controller.cpp)
     target_link_libraries(atokx3 PRIVATE atok_wayland_detail_anchor)
@@ -670,7 +684,8 @@ if(BUILD_TESTING)
             tests/unit/test_type26_schema2_tx_host.c src/worker/worker_dictionary.c
             src/host/atok_adapter.c src/host/electronic_title.c src/ipc/aux_wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c src/ipc/span_link_wire.c)
+            src/ipc/kana_baseline.c src/ipc/span_link_wire.c
+            src/worker/span_link_anchor.c)
         target_include_directories(test_type26_schema2_tx_host PRIVATE
             "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
         target_compile_definitions(test_type26_schema2_tx_host PRIVATE WORKER_DICTIONARY_TESTING)
@@ -689,7 +704,8 @@ if(BUILD_TESTING)
             src/worker/worker_dictionary.c src/host/atok_adapter.c
             src/host/electronic_title.c src/ipc/aux_wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c src/ipc/span_link_wire.c)
+            src/ipc/kana_baseline.c src/ipc/span_link_wire.c
+            src/worker/span_link_anchor.c)
         target_include_directories(test_type26_schema2_audio PRIVATE
             "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
         target_compile_definitions(test_type26_schema2_audio PRIVATE
@@ -718,6 +734,9 @@ if(BUILD_TESTING)
                  dispatch-span-link-restore-failed
                  dispatch-span-link-published-map dispatch-span-link-nonroot
                  dispatch-span-link-nonroot-resources
+                 dispatch-span-link-nonroot-audio-fail
+                 dispatch-span-link-empty-name
+                 dispatch-span-link-empty-name-fail
                  dispatch-span-link-nonroot-restore-failure
                  dispatch-span-link-nonroot-resource-output
                  dispatch-span-link-nonroot-ordered
@@ -750,12 +769,44 @@ if(BUILD_TESTING)
             set_tests_properties(type26_schema2_audio_${type26_audio_test_name}
                 PROPERTIES TIMEOUT 20)
         endforeach()
+        foreach(span_diag_name publish restore_failed audio_failed nonroot_output chain_output
+                restored_output name_failed)
+            if(span_diag_name STREQUAL "publish")
+                set(span_diag_mode dispatch-schema2-publish-success)
+                set(span_diag_expected
+                    "ATOK_SPAN_DIAG event=q26 reason=root_published"
+                    "ATOK_SPAN_DIAG event=q26 reason=link_root_ready")
+            elseif(span_diag_name STREQUAL "restore_failed")
+                set(span_diag_mode dispatch-span-link-restore-failed)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=restore_failed")
+            elseif(span_diag_name STREQUAL "audio_failed")
+                set(span_diag_mode dispatch-span-link-nonroot-audio-fail)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=audio_send_failed")
+            elseif(span_diag_name STREQUAL "nonroot_output")
+                set(span_diag_mode dispatch-span-link-nonroot-resource-output)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=unexpected_output_before_restore")
+            elseif(span_diag_name STREQUAL "restored_output")
+                set(span_diag_mode dispatch-span-link-resource-output)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=unexpected_output_after_restore")
+            elseif(span_diag_name STREQUAL "name_failed")
+                set(span_diag_mode dispatch-span-link-empty-name-fail)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=name")
+            else()
+                set(span_diag_mode dispatch-span-link-chain-output-mid)
+                set(span_diag_expected "ATOK_SPAN_DIAG event=q27 reason=unexpected_output_before_restore")
+            endif()
+            add_test(NAME span_diag_runtime_${span_diag_name}
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_span_diagnostics_runtime.sh"
+                    "$<TARGET_FILE:test_type26_schema2_audio>"
+                    "${span_diag_mode}" ${span_diag_expected})
+        endforeach()
         add_executable(test_type26_schema2_audio_missing_span_capture
             tests/unit/test_type26_schema2_audio_red.c
             src/worker/worker_dictionary.c src/host/atok_adapter.c
             src/host/electronic_title.c src/ipc/aux_wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c src/ipc/span_link_wire.c)
+            src/ipc/kana_baseline.c src/ipc/span_link_wire.c
+            src/worker/span_link_anchor.c)
         target_include_directories(test_type26_schema2_audio_missing_span_capture PRIVATE
             "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
         target_compile_definitions(test_type26_schema2_audio_missing_span_capture PRIVATE
@@ -775,7 +826,8 @@ if(BUILD_TESTING)
             src/worker/worker_dictionary.c src/host/atok_adapter.c
             src/host/electronic_title.c src/ipc/aux_wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c src/ipc/span_link_wire.c)
+            src/ipc/kana_baseline.c src/ipc/span_link_wire.c
+            src/worker/span_link_anchor.c)
         target_include_directories(test_type26_schema2_audio_missing_ordered_restore PRIVATE
             "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
         target_compile_definitions(test_type26_schema2_audio_missing_ordered_restore PRIVATE
@@ -795,7 +847,8 @@ if(BUILD_TESTING)
             src/worker/worker_dictionary.c src/host/atok_adapter.c
             src/host/electronic_title.c src/ipc/aux_wire.c
             src/ipc/kana_save_policy.c src/ipc/native_save_policy.c
-            src/ipc/kana_baseline.c src/ipc/span_link_wire.c)
+            src/ipc/kana_baseline.c src/ipc/span_link_wire.c
+            src/worker/span_link_anchor.c)
         target_include_directories(test_type26_schema2_audio_missing_search_next PRIVATE
             "${ATOK_IIIMF_SOURCE_DIR}/include" src/host src/worker src/ipc)
         target_compile_definitions(test_type26_schema2_audio_missing_search_next PRIVATE

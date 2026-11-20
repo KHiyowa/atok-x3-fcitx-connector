@@ -1,5 +1,11 @@
 # 実機での短時間試験と復元
 
+> **runner適用範囲の注意:** この文書は旧`check-gui-trial.sh`／`start-trial.sh`系の手順・
+> 条件を記録したものです。新しい`tools/gui/start-desktop-private-trial.sh`とは前提・cleanup・
+> 確認項目が異なります。この文書の旧手順を新runnerの安全条件や実行許可として読み替えないでください。
+> 新runner固有の境界と監査状況は`docs/gui-private-trial.md`を参照してください。既存の旧手順は変更せず、
+> 独立監査が完了するまで新runnerを実行しないでください。
+
 この手順のGUI操作は利用者が行う。PropertyAuxメニュー起動の実GUI確認は別途手動で行い、
 コンテナbuild／CLI試験成功をホスト表示成功と扱わない。
 ホストに導入済みのFcitx5 5.1.19を使い、設定・アドオンは試験専用directoryへ配置する。

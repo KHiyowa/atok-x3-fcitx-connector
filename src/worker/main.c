@@ -52,6 +52,21 @@ extern host_span_link_result host_span_link_restore_root_ordered(host_session *,
 #include <time.h>
 #include <unistd.h>
 static host_span_link_lease worker_span_link_leases[HOST_SESSIONS];
+
+/* Opt-in diagnostics for the schema-2 correction-span -> dictionary-link
+ * handoff. Keep these records to fixed labels only: never log text, names,
+ * paths, identifiers, or host-provided values. */
+static int worker_span_diag_enabled(void)
+{
+    const char *value=getenv("ATOK_SPAN_DIAG");
+    return value&&strcmp(value,"1")==0;
+}
+
+static void worker_span_diag(const char *event,const char *reason)
+{
+    if(worker_span_diag_enabled())
+        fprintf(stderr,"ATOK_SPAN_DIAG event=%s reason=%s\n",event,reason);
+}
 static int dictionary_identity_slot(const host_session *);
 
 static void worker_span_link_lease_release_session(host_session *s,int slot)
@@ -1140,6 +1155,7 @@ static int correction_span_reply(host_session *s,uint32_t request_flags,
             1  /* the 114 send returned */
         };
         if(host_span_link_publish_root(s,&capture,&token)==0) {
+            worker_span_diag("q26","root_published");
             s->span_link_root.origin_request=origin_request;
             s->span_link_root.source_index=result.selected_index;
             int mapping_ok=result.entry_count>0&&
@@ -1178,14 +1194,25 @@ static int correction_span_reply(host_session *s,uint32_t request_flags,
                     host_span_link_lease_release;
                 __typeof__(host_span_link_lease_clear) *volatile clear_fn=
                     host_span_link_lease_clear;
-                if(lease_slot<0||!acquire_fn||!revalidate_fn||!capture_fn||
-                   !release_fn||!clear_fn||
-                   acquire_fn(s,&worker_span_link_leases[lease_slot])<0) {
+                if(lease_slot<0) {
+                    worker_span_diag("q26","lease_slot_invalid");
                     worker_span_link_lease_release_session(s,lease_slot);
                     host_span_link_invalidate(s);
-                }
-            } else host_span_link_invalidate(s);
-        }
+                } else if(!acquire_fn||!revalidate_fn||!capture_fn||
+                          !release_fn||!clear_fn) {
+                    worker_span_diag("q26","lease_capability_missing");
+                    worker_span_link_lease_release_session(s,lease_slot);
+                    host_span_link_invalidate(s);
+                } else if(acquire_fn(s,&worker_span_link_leases[lease_slot])<0) {
+                    worker_span_diag("q26","lease_acquire_failed");
+                    worker_span_link_lease_release_session(s,lease_slot);
+                    host_span_link_invalidate(s);
+                } else worker_span_diag("q26","link_root_ready");
+            } else {
+                worker_span_diag("q26","slot_mapping_invalid");
+                host_span_link_invalidate(s);
+            }
+        } else worker_span_diag("q26","root_publish_failed");
     }
     host_correction_abort(s,&capture);
     worker_dictionary_correction_result_free(&result);
@@ -1209,6 +1236,7 @@ static int span_link_reply(host_session *s,const wire_message *m)
     char id_ascii[32];
     UTFCHAR id_units[32];
     int err=E_STATE, search_ok=0, restore_ok=0, nonroot_source=0;
+    const char *diag_reason="unspecified";
     uint64_t input_hash=0;
     if(!s||!m||!ordinary_session(s->id)||!span_link_query_decode||
        !span_link_query_decode(m->data,m->length,&q))
@@ -1218,20 +1246,31 @@ static int span_link_reply(host_session *s,const wire_message *m)
        published->origin_request!=q.origin_request||
        published->slot_count<1||
        published->slot_count>HOST_CORRECTION_MAX_DICTS||
-       q.source_index>=published->slot_count)
+       q.source_index>=published->slot_count) {
+        worker_span_diag("q27","root_or_request_mismatch");
         return E_STATE;
+    }
     {
         int root=-1,source=-1;
         for(uint32_t i=0;i<published->slot_count;i++) {
             int p=published->slot_allowed[i];
-            if(p<0||p>=published->snapshot.allowed_count)return E_STATE;
-            for(uint32_t j=0;j<i;j++)if(published->slot_allowed[j]==p)return E_STATE;
+            if(p<0||p>=published->snapshot.allowed_count) {
+                worker_span_diag("q27","slot_mapping_invalid");
+                return E_STATE;
+            }
+            for(uint32_t j=0;j<i;j++)if(published->slot_allowed[j]==p) {
+                worker_span_diag("q27","slot_mapping_duplicate");
+                return E_STATE;
+            }
             if(i==published->source_index)root=p;
             if(i==q.source_index)source=p;
         }
-         if(root<0||source<0||
-            !text_equal(&published->snapshot.allowed_paths[root],
-                        &published->snapshot.original_path))return E_STATE;
+          if(root<0||source<0||
+             !text_equal(&published->snapshot.allowed_paths[root],
+                         &published->snapshot.original_path)) {
+              worker_span_diag("q27","root_path_mismatch");
+              return E_STATE;
+          }
          /* Decide whether ordered restoration is required from the
           * published root metadata, before capture can consume the root. */
          nonroot_source=q.source_index!=published->source_index;
@@ -1269,27 +1308,41 @@ static int span_link_reply(host_session *s,const wire_message *m)
     __typeof__(host_span_link_restore_root_ordered) *volatile ordered_restore_fn=
         host_span_link_restore_root_ordered;
     int lease_slot=dictionary_identity_slot(s);
-    if(lease_slot<0||!legacy_capture_fn||!revalidate_fn||
+    if(lease_slot<0) {
+        worker_span_diag("q27","lease_slot_invalid");
+        return E_STATE;
+    }
+    if(!legacy_capture_fn||!revalidate_fn||
        !lease_capture_fn||!release_fn||
        !clear_fn||!search_fn||!restore_fn||
        (q.chain_count>1&&!search_next_fn)||
-       (nonroot_source&&!ordered_restore_fn))
+       (nonroot_source&&!ordered_restore_fn)) {
+        worker_span_diag("q27","lease_capability_missing");
         return E_STATE;
+    }
     host_span_link_lease *lease=&worker_span_link_leases[lease_slot];
     if(!lease->valid||host_span_link_lease_revalidate(s,lease)<0) {
+        worker_span_diag("q27","lease_revalidate_failed");
         worker_span_link_lease_release_session(s,lease_slot);
         return E_STATE;
     }
     if(host_span_link_lease_capture(s,lease,&c)<0) {
+        worker_span_diag("q27","lease_capture_failed");
         worker_span_link_lease_release_session(s,lease_slot);
         return E_STATE;
     }
     input_hash=detail_state_hash(&s->ui);
     if(q.source_index>=c.link_slot_count||
        c.link_slot_allowed[q.source_index]<0||
-       c.link_slot_allowed[q.source_index]>=c.allowed_count)goto done;
+       c.link_slot_allowed[q.source_index]>=c.allowed_count) {
+        diag_reason="captured_source_invalid";
+        goto done;
+    }
     if(copy_text_value(&c.allowed_paths[c.link_slot_allowed[q.source_index]],
-                       &root_path)<0)goto done;
+                       &root_path)<0) {
+        diag_reason="source_path_copy_failed";
+        goto done;
+    }
     /* The captured metadata is checked against the published root below,
      * but must not be the first point at which we classify this request:
      * the optional ordered-restore capability is required before capture. */
@@ -1299,16 +1352,20 @@ static int span_link_reply(host_session *s,const wire_message *m)
     word.text.utf_chars=word_units;
     uint32_t seq=c.span_link_sequence_valid?
         c.span_link_sequence_high_water+1u:1u;
-    if(!seq||seq>(uint32_t)INT_MAX-2u)goto done;
+    if(!seq||seq>(uint32_t)INT_MAX-2u) {
+        diag_reason="search_sequence_invalid";
+        goto done;
+    }
     worker_dictionary_query_scope_begin();
     host_span_link_result sr=host_span_link_search_entry(s,&c,seq,&word,
-                                                         q.source_index,0);
+                                                          q.source_index,0);
     if(sr==HOST_SPAN_LINK_EXACT||sr==HOST_SPAN_LINK_NORMALIZED) {
         search_ok=1;
         for(uint32_t i=1;i<q.chain_count;i++) {
             uint32_t hop_seq=c.span_link_sequence_valid?
                 c.span_link_sequence_high_water+1u:0u;
             if(!hop_seq||hop_seq>(uint32_t)INT_MAX-2u) {
+                diag_reason="chain_sequence_invalid";
                 search_ok=0;break;
             }
             UTFCHAR hop_units[256];
@@ -1322,10 +1379,12 @@ static int span_link_reply(host_session *s,const wire_message *m)
             host_span_link_result hr=search_next_fn(
                 s,&c,hop_seq,&hop_word,0);
             if(hr==HOST_SPAN_LINK_OUTPUT_SEEN) {
+                diag_reason="unexpected_output_before_restore";
                 search_ok=0;
                 break;
             }
             if(hr!=HOST_SPAN_LINK_EXACT) {
+                diag_reason="chain_search_failed";
                 search_ok=0;
                 break;
             }
@@ -1333,7 +1392,9 @@ static int span_link_reply(host_session *s,const wire_message *m)
         if(!search_ok&&worker_dictionary_query_output_seen()) {
             /* The host has already cleared the capture on output. */
         }
-    }
+    } else if(sr==HOST_SPAN_LINK_OUTPUT_SEEN)
+        diag_reason="unexpected_output_before_restore";
+    else diag_reason="search_failed";
     if(search_ok) {
         const atok_text *nm=atok_adapter_electronic_name(&s->ui,
                                             s->ui.electronic_selected);
@@ -1346,13 +1407,48 @@ static int span_link_reply(host_session *s,const wire_message *m)
          * performed against the captured owned path above. */
         int index=target&&text_equal(target,&root_path)?
                   (int)q.source_index:-1;
-        if(nm&&body&&nm->length&&body->length&&index>=0&&index<=9&&
-           valid_wire_text(nm)&&valid_wire_text(body)&&
-           copy_text_value(nm,&hit_name)==0&&
-           copy_text_value(body,&hit_body)==0) {
+        int entry_reason_set=0;
+        int entry_valid=0;
+        if(index<0||index>9) {
+            diag_reason="identity";
+            entry_reason_set=1;
+        } else if(!body||!body->length) {
+            diag_reason="body";
+            entry_reason_set=1;
+        } else if(!valid_wire_text(body)) {
+            diag_reason="invalid";
+            entry_reason_set=1;
+        } else if(!nm||!nm->length) {
+            /* root_path has already been matched to the verified captured
+             * path above. read_title returns owned text, freed at done. */
+            if(!dictionary_ops.read_title||
+               dictionary_ops.read_title(&hit_name,&root_path)!=1||
+               !hit_name.length) {
+                diag_reason="name";
+                entry_reason_set=1;
+            } else if(!valid_wire_text(&hit_name)) {
+                diag_reason="invalid";
+                entry_reason_set=1;
+            }
+        } else if(!valid_wire_text(nm)) {
+            diag_reason="invalid";
+            entry_reason_set=1;
+        } else if(copy_text_value(nm,&hit_name)<0) {
+            diag_reason="copy";
+            entry_reason_set=1;
+        }
+        if(!entry_reason_set&&copy_text_value(body,&hit_body)<0) {
+            diag_reason="copy";
+            entry_reason_set=1;
+        }
+        entry_valid=!entry_reason_set&&hit_name.length&&hit_body.length;
+        if(entry_valid) {
             int k=snprintf(id_ascii,sizeof id_ascii,"electronic:%d",index);
             if(k>0&&(size_t)k<sizeof id_ascii) {
                 for(int i=0;i<k;i++)id_units[i]=(UTFCHAR)(unsigned char)id_ascii[i];
+            } else {
+                diag_reason="identity";
+                entry_valid=0;
             }
         }
     }
@@ -1362,15 +1458,16 @@ static int span_link_reply(host_session *s,const wire_message *m)
             resources=malloc(WIRE_MAX-16);
             if(!resources||
                worker_dictionary_span_link_resources_stage(s,&root_path,
-                   &hit_body,id_ascii,resources,WIRE_MAX-16,
-                   &resources_length,&staged_audio,&staged_audio_count,
-                   &dictionary_ops)<0) {
+                    &hit_body,id_ascii,resources,WIRE_MAX-16,
+                    &resources_length,&staged_audio,&staged_audio_count,
+                    &dictionary_ops)<0) {
+                diag_reason="resource_collection_failed";
                 free(resources);resources=NULL;resources_length=0;
                 worker_dictionary_span_link_audio_free(staged_audio,
                                                         staged_audio_count);
                 staged_audio=NULL;staged_audio_count=0;
             }
-        }
+        } else diag_reason="resource_identity_invalid";
     }
     {
         uint32_t restore_seq=c.span_link_sequence_valid?
@@ -1383,29 +1480,33 @@ static int span_link_reply(host_session *s,const wire_message *m)
          uint32_t restore_limit=nonroot_source?
              (uint32_t)INT_MAX-2u:(uint32_t)INT_MAX-1u;
          if(!((nonroot_source&&output_before_restore))&&
-            restore_seq&&restore_seq<=restore_limit) {
+             restore_seq&&restore_seq<=restore_limit) {
              host_span_link_result rr=nonroot_source?
                  host_span_link_restore_root_ordered(s,&c,restore_seq,0):
                  host_span_link_restore_root(s,&c,restore_seq,
                                               output_before_restore);
-            restore_ok=rr==HOST_SPAN_LINK_EXACT||
-                       rr==HOST_SPAN_LINK_NORMALIZED;
-        }
+             restore_ok=rr==HOST_SPAN_LINK_EXACT||
+                        rr==HOST_SPAN_LINK_NORMALIZED;
+             if(!restore_ok)diag_reason="restore_failed";
+         } else if(output_before_restore)
+             diag_reason="unexpected_output_before_restore";
+         else diag_reason="restore_sequence_invalid";
     }
     int output_seen=worker_dictionary_query_output_seen();
     if(restore_ok&&!output_seen&&!nonroot_source&&search_ok&&
        hit_name.length&&hit_body.length) {
         int idn=snprintf(id_ascii,sizeof id_ascii,"electronic:%u",q.source_index);
-        if(idn>0&&(size_t)idn<sizeof id_ascii&&q.source_index<=9) {
-            resources=malloc(WIRE_MAX-16);
-            if(resources&&worker_dictionary_span_link_resources(s,&root_path,
-                    &hit_body,id_ascii,resources,WIRE_MAX-16,
+         if(idn>0&&(size_t)idn<sizeof id_ascii&&q.source_index<=9) {
+             resources=malloc(WIRE_MAX-16);
+             if(resources&&worker_dictionary_span_link_resources(s,&root_path,
+                     &hit_body,id_ascii,resources,WIRE_MAX-16,
                     &resources_length,&dictionary_ops)==0) {
                 /* Root source retains the established post-restore collector. */
             } else {
+                diag_reason="resource_collection_failed";
                 free(resources);resources=NULL;resources_length=0;
             }
-        }
+        } else diag_reason="resource_identity_invalid";
     }
     output_seen=output_seen||worker_dictionary_query_output_seen();
     if(detail_state_hash(&s->ui)!=input_hash) {
@@ -1414,6 +1515,7 @@ static int span_link_reply(host_session *s,const wire_message *m)
         worker_span_link_lease_release_session(s,lease_slot);
         host_span_link_invalidate(s);
         worker_test_set_input_quarantine(s->id,1,0);
+        diag_reason="input_state_changed";
         err=E_STATE;
         goto done;
     }
@@ -1425,6 +1527,7 @@ static int span_link_reply(host_session *s,const wire_message *m)
         worker_span_link_lease_release_session(s,lease_slot);
         host_span_link_invalidate(s);
         worker_test_set_input_quarantine(s->id,1,0);
+        diag_reason=output_seen?"unexpected_output_before_restore":"restore_failed";
         err=E_STATE;
         goto done;
     }
@@ -1433,6 +1536,7 @@ static int span_link_reply(host_session *s,const wire_message *m)
          * not publish a partial link reply after any unsolicited output. */
         worker_span_link_lease_release_session(s,lease_slot);
         host_span_link_invalidate(s);
+        diag_reason="unexpected_output_after_restore";
         err=E_STATE;
         goto done;
     }
@@ -1442,6 +1546,7 @@ static int span_link_reply(host_session *s,const wire_message *m)
     }
     if(nonroot_source&&worker_dictionary_span_link_send_audio(s,id_ascii,
            staged_audio,staged_audio_count,&dictionary_ops)<0) {
+        diag_reason="audio_send_failed";
         err=E_STATE;
         goto done;
     }
@@ -1470,7 +1575,8 @@ static int span_link_reply(host_session *s,const wire_message *m)
     if(n>sizeof payload) {err=E_ENGINE;goto done;}
     send_message(W_SPAN_LINK_REPLY,s->id,payload,(uint32_t)n);
     err=0;
-done:
+ done:
+    if(err==E_STATE)worker_span_diag("q27",diag_reason);
     free(resources);
     worker_dictionary_span_link_audio_free(staged_audio,staged_audio_count);
     free(root_path.data);

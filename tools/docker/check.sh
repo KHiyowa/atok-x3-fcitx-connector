@@ -5,6 +5,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 external=$(CDPATH= cd -- "$ATOK_EXTERNAL_DIR" && pwd)
 runtime=${ATOK_RUNTIME_DIR:-"$external/connector-runtime"}
 image=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}
+echo "NOTE: this standard check does not run CMake/CTest. Run ATOK_EXTERNAL_DIR=\"$external\" sh tools/docker/check-fcitx5.sh separately for the Debug and ASan/UBSan CTest suites, including IIIMF-dependent adapter/host tests." >&2
 case "$runtime/" in
     "$root/"*|"$external/root/"*|"$external/update/"*)
         echo "Runtime must be outside repository and original product trees" >&2; exit 1 ;;
@@ -29,6 +30,7 @@ docker run --rm --init --network=none --cap-drop=ALL \
     --mount "type=bind,source=$external,target=$external,readonly" \
     --mount "type=bind,source=$runtime,target=$runtime" \
     --mount "type=bind,source=/tmp/opencode,target=/tmp/opencode" \
+    --tmpfs /usr/lib/fcitx5:rw,nosuid,nodev,size=1m,uid=1000,gid=1000,mode=0700 \
     --env "ATOK_EXTERNAL_DIR=$external" --env "ATOK_RUNTIME_DIR=$runtime" \
     --env "IIIMF_SOURCE_DIR=$external/source/trunk" \
     --env "ATOK_TEST_IMAGE=$image" --env ATOK_TEST_CONTAINER_LIBS=1 \
