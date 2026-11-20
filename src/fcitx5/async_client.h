@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <optional>
+#include <unordered_set>
 
 namespace atok {
 // All methods and callbacks run on the Fcitx event-loop thread.
@@ -62,6 +63,7 @@ private:
     bool connecting_=false;
     std::function<void()> localDrainHook_;
     OptionalFaultHandler optionalFault_;
+    std::unordered_set<uint32_t> quarantineCapableSessions_;
     uint32_t serial_=0, error_=0;
     std::deque<Work> queue_;
     // Work enqueued re-entrantly by an ordered decision is placed immediately

@@ -40,6 +40,7 @@ void AsyncClient::close() {
     if (fd_>=0) ::close(fd_);
     fd_=-1; connecting_=false; queue_.clear(); decisionFollowups_.clear(); current_.reset();
     incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
+    quarantineCapableSessions_.clear();
 }
 void AsyncClient::abort(const std::string &reason) {
     close(); failure_(reason); // Never replay requests, including a partial COMMIT transaction.
@@ -157,6 +158,11 @@ void AsyncClient::pump() {
         }
         if (serial_==UINT32_MAX) { abort("request ID exhausted"); return; }
         current_=std::move(work.request); error_=0; sent_=0;
+        if (current_->type==QueryCurrentSpanCache && current_->payload.size()==8 &&
+            u32(current_->payload.data())==2 &&
+            (u32(current_->payload.data()+4)&1u) &&
+            !(u32(current_->payload.data()+4)&~1u))
+            quarantineCapableSessions_.insert(current_->session);
         outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;
     }
     if (hadWork && alive() && !connecting_ && !current_ && queue_.empty()) {
@@ -223,6 +229,8 @@ void AsyncClient::frames() {
                 current_->payload.size()==8 && u32(current_->payload.data())==2 &&
                 (u32(current_->payload.data()+4)&1u) &&
                 !(u32(current_->payload.data()+4)&~1u)) ||
+              (current_->type==QuerySpanLink &&
+               quarantineCapableSessions_.count(current_->session)!=0) ||
               (current_->type==Key && current_->payload.size()==12 &&
                u32(current_->payload.data())==27 &&
                u32(current_->payload.data()+4)==0xff1b &&
@@ -284,6 +292,8 @@ void AsyncClient::frames() {
         auto request=*current_;
         if (r.type==Done) {
             log("done",r.request,r.session,static_cast<uint32_t>(current_->type),r.code,queue_.size());
+            if (current_->type==Destroy && r.code==0)
+                quarantineCapableSessions_.erase(current_->session);
             current_.reset(); outgoing_.clear(); sent_=0; timer_->setEnabled(false);
         }
         reply_(request, r);

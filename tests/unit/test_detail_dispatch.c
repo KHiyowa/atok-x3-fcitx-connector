@@ -277,6 +277,9 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     quarantine_test_recover_fail=0;escape.request=43;
     assert(dispatch(&escape)==0);
     assert(!input_is_quarantined(7));
+    assert(quarantine_notice_capable(7)==1);
+    worker_test_set_input_quarantine(7,1,1);
+    assert(input_is_quarantined(7)&&quarantine_notice_capable(7)==1);
     quarantine_test_recover=0;
     reset();
     worker_test_set_input_quarantine(7,1,0);
@@ -291,6 +294,11 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     wire_message destroy={W_DESTROY,40,7,0,NULL};
     assert(dispatch(&destroy)==0);
     assert(!input_is_quarantined(7));
+    assert(quarantine_notice_capable(7)==0);
+    worker_test_set_input_quarantine(7,1,1);
+    assert(input_is_quarantined(7)&&quarantine_notice_capable(7)==1);
+    worker_test_set_input_quarantine(7,0,0);
+    set_notice_capability(7,0);
     quarantine_test_destroy=0;
     reset();
     /* Test-only synthetic IDs exercise the fixed table's capacity boundary;
@@ -301,8 +309,10 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
         assert(input_is_quarantined(id));
     worker_test_set_input_quarantine(2000,1,1);
     assert(!input_is_quarantined(2000));
-    for(uint32_t id=1000;id<1000+HOST_SESSIONS;++id)
+    for(uint32_t id=1000;id<1000+HOST_SESSIONS;++id) {
         worker_test_set_input_quarantine(id,0,0);
+        set_notice_capability(id,0);
+    }
     for(uint32_t id=1000;id<1000+HOST_SESSIONS;++id)
         assert(!input_is_quarantined(id));
     reset();

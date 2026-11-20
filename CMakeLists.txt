@@ -8,7 +8,6 @@ option(ATOK_BUILD_DETAIL_VIEWER "Build the isolated Qt detail viewer" OFF)
 option(ATOK_DETAIL_LAYER_SHELL "Use LayerShellQt for the opt-in detail viewer on native Wayland (experimental)" OFF)
 option(ATOK_DETAIL_KWIN_PLACEMENT "Receive candidate geometry from an optional KWin script for adjacent placement (experimental; requires layer shell viewer)" OFF)
 option(ATOK_FCITX_TRACE_DETAIL_DEFAULT "Enable metadata-only detail-window and lifecycle diagnostics by default" OFF)
-option(ATOK_TEST_SCHEMA2_SPAN_OPT_IN "Enable the test-only schema 2 span request path in the atokx3 addon" OFF)
 set(ATOK_IIIMF_SOURCE_DIR "$ENV{IIIMF_SOURCE_DIR}" CACHE PATH
     "External IIIMF source tree (used by adapter and host CTests; never copied into this repository)")
 if(ATOK_IIIMF_SOURCE_DIR)
@@ -83,9 +82,6 @@ set_target_properties(atokx3 PROPERTIES PREFIX "")
 target_link_libraries(atokx3 PRIVATE atok_ipc Fcitx5::Core PkgConfig::XKB)
 target_compile_options(atokx3 PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(atokx3 PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
-if(ATOK_TEST_SCHEMA2_SPAN_OPT_IN)
-    target_compile_definitions(atokx3 PRIVATE ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1)
-endif()
 if(ATOK_DETAIL_KWIN_PLACEMENT)
     target_sources(atokx3 PRIVATE src/fcitx5/wayland_detail_anchor_controller.cpp)
     target_link_libraries(atokx3 PRIVATE atok_wayland_detail_anchor)
@@ -997,9 +993,6 @@ if(BUILD_TESTING)
         EXTRA_SOURCES tests/fcitx5/test_detail_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
         SELF_DETAIL_VIEWER)
-    # Keep schema2 span-cache requests behind an explicit fixture-only opt-in
-    # until the worker dispatch is connected.
-    target_compile_definitions(test_detail_engine PRIVATE ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1)
     atok_add_engine_test(test_detail_save_engine
         EXTRA_SOURCES tests/fcitx5/test_detail_save_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
@@ -1078,6 +1071,8 @@ if(BUILD_TESTING)
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-link-estate)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_link_stale
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-link-stale)
+    add_test(NAME detail_engine_end_hidden_span_correction_schema2_old_worker_link
+        COMMAND test_detail_engine --end-hidden-span-correction-schema2-old-worker-link)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_no_ack
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-no-ack)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_bad_ack

@@ -308,12 +308,11 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                             detailFetch_.ticket=++compositionGeneration_; detailDisplay_.contextGeneration=epoch_;
                             clearSpanLinkLedger();
                             const auto type=coherentCorrectionSpan(latestSnapshot_)?QueryCurrentSpanCache:QueryCurrentSpan;
-                            std::uint32_t spanSchema=1;
-#ifdef ATOK_TEST_SCHEMA2_SPAN_OPT_IN
-                            if(type==QueryCurrentSpanCache && std::getenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN"))
-                                spanSchema=2;
-#endif
-                            Request span{type,session_,integers({spanSchema}),epoch_}; span.auxTag=detailFetch_.ticket;
+                            const std::uint32_t spanSchema=
+                                type==QueryCurrentSpanCache ? 2u : 1u;
+                            Request span{type,session_,type==QueryCurrentSpanCache ?
+                                integers({spanSchema,1u}) : integers({spanSchema}),epoch_};
+                            span.auxTag=detailFetch_.ticket;
                             if(!client_.enqueue(std::move(span))) clearDetailFetch();
                         } else {
                             if(!detailFetch_.queryPending) scheduleDetailRetry();

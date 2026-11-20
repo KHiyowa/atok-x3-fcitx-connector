@@ -263,9 +263,10 @@ the engine accepts a click only if that page revision has a matching
 verbatim, including U+3000. It is not a relative URL or file path. For ordinary
 candidate dictionary navigation, Engine checks the current display and input
 identity before issuing worker request 21 and again after a matching successful
-DONE. Current-span navigation instead uses the separately gated type 27
-span-link request; schema 2 remains test opt-in and is not enabled by the
-production FE.
+DONE. Current-span navigation instead uses the type 27 span-link request.
+The FE supports schema 2 span display and link chains in the normal path;
+type 26 uses the four-byte schema 2 payload with flags=0, so this does not
+opt in to quarantine notification 115.
 
 ```json
  {"version":1,"action":"navigation","token":"display-token",

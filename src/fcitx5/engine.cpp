@@ -1904,6 +1904,7 @@ void Engine::failure(const std::string &reason) {
     // This runs on real socket EOF/deadline failures, so waitpid records the
     // supervised worker's exit code or terminating signal here.
     traceSettings("client_failure", "worker_failed", 0);
+    clearInputQuarantineStatus();
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
     clearPrediction(); prediction_.disabled=false; explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("worker_failure"); hideDetail(DetailReason::WorkerFailure);
@@ -1977,10 +1978,12 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
         hideDetail(DetailReason::ContextChange);
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
+        detachInputQuarantineStatus();
         context_.unwatch(); context_=ic->watch(); handoffReady_=false;
         keys_.clear(); nativeForwardedCodes_.clear();
     }
     if (!session_) {
+        clearInputQuarantineStatus();
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
         const char *path=std::getenv("ATOK_FCITX_SOCKET");
         const bool useNative=(!allow || std::string_view(allow)!="1" || !path) && nativeRequested_;
@@ -2032,6 +2035,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                     if (helpAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+                                    syncInputQuarantineStatus();
                                 }
                             }
                             return false;
@@ -2076,11 +2080,13 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
     if (helpAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,helpAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
+    syncInputQuarantineStatus();
 }
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
     if (workerStarting_) {
+        clearInputQuarantineStatus();
         workerStarting_=false; active_=false; startupKeys_.clear(); conversionBarrierPending_=0;
         ++epoch_; session_=0; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); return;
@@ -2090,6 +2096,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     const auto deactivatedFromEpoch=epoch_;
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
+    detachInputQuarantineStatus();
     conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
     conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
     conversionOffSession_=replayingConversionTrigger_ ? session_ : 0;
@@ -2137,6 +2144,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
+    clearInputQuarantineStatus();
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
     clearPrediction(false); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailDisplay_.contextGeneration;
     ++detailSettings_.generation; if (!detailSettings_.generation) ++detailSettings_.generation;
@@ -2294,6 +2302,19 @@ void Engine::forwardRawKey(fcitx::InputContext *ic,const fcitx::Key &key,bool re
     ic->forwardKey(key,release,time);
 }
 void Engine::reply(const Request &q, const Reply &r) {
+    if (r.type==InputQuarantined && r.session==q.session && q.session==session_ &&
+        r.noticeSchema==1 &&
+        (r.noticeReason==1 || r.noticeReason==2)) {
+        if (r.noticeReason==2) {
+            if (!inputQuarantined_ || inputQuarantineSession_!=q.session) return;
+            clearInputQuarantineStatus();
+        } else {
+            inputQuarantined_=true;
+            inputQuarantineSession_=q.session;
+            syncInputQuarantineStatus();
+        }
+        return;
+    }
     // Keep the IPC reply arbitration order explicit. Each branch below is a
     // feature-local handler; only this dispatcher decides which transaction
     // owns a reply. Session/epoch/ticket checks stay inside the handler that
@@ -2310,6 +2331,37 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==QueryDictionaries) { handleQueryDictionariesReply(q,r); return; }
     if (q.type==SearchDictionary || q.type==QuerySpanLink) { handleSearchDictionaryReply(q,r); return; }
     handleInputReply(q,r);
+}
+
+void Engine::clearInputQuarantineStatus() {
+    detachInputQuarantineStatus();
+    inputQuarantined_=false;
+    inputQuarantineSession_=0;
+}
+
+void Engine::detachInputQuarantineStatus() {
+    if (quarantineAction_) {
+        if (auto *ic=context_.get()) {
+            ic->statusArea().removeAction(quarantineAction_.get());
+            ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+        }
+    }
+}
+
+void Engine::syncInputQuarantineStatus() {
+    if (!inputQuarantined_ || !session_ || inputQuarantineSession_!=session_) return;
+    auto *ic=context_.get();
+    if (!ic || !active_ || !ic->hasFocus()) return;
+    if (!quarantineAction_) {
+        quarantineAction_=std::make_unique<fcitx::SimpleAction>();
+        quarantineAction_->connect<fcitx::SimpleAction::Activated>(
+            [](fcitx::InputContext *) {});
+        quarantineAction_->registerAction("atokx3-input-quarantine",&instance_->userInterfaceManager());
+    }
+    quarantineAction_->setShortText("ATOK: 入力を保護中 — Escapeで手動復旧");
+    quarantineAction_->setIcon("dialog-warning");
+    ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,quarantineAction_.get());
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
 }
 
 } // namespace atok

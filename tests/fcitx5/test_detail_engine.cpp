@@ -3,6 +3,25 @@
 #include "test_client.cpp"
 #undef main
 
+namespace atok {
+struct EngineQuarantineTestAccess {
+    static uint32_t session(const Engine &engine) { return engine.session_; }
+    static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
+    static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
+    static void sync(Engine &engine) { engine.syncInputQuarantineStatus(); }
+    static void deliver(Engine &engine,uint32_t sourceSession,uint32_t reason,uint64_t epoch) {
+        Request request{QuerySpanLink,engine.session_,{},epoch};
+        Reply notice;
+        notice.type=InputQuarantined;
+        notice.request=1;
+        notice.session=sourceSession;
+        notice.noticeSchema=1;
+        notice.noticeReason=reason;
+        engine.reply(request,notice);
+    }
+};
+}
+
 static void asciiText(Bytes &out, const std::string &s)
 {
     put(out, s.size());
@@ -49,6 +68,7 @@ static bool correctionSpanWireMalformed=false;
 static bool correctionSpanEState=false;
 static bool correctionSpanSideEffect=false;
 static bool correctionSpanOtherSession=false;
+static bool escapeKeyObserved=false;
 static bool correctionSpanHide=false;
 static bool correctionSpanStale=false;
 static bool correctionSpanFocus=false;
@@ -320,6 +340,8 @@ int main(int argc, char **argv)
     const bool correctionSpanNonroot=mode=="--end-hidden-span-correction-schema2-nonroot";
     const bool correctionSpanBadWord=mode=="--end-hidden-span-correction-schema2-badword";
     const bool correctionSpanMultiHop=mode=="--end-hidden-span-correction-schema2-multihop";
+    const bool correctionSpanCancel=mode=="--end-hidden-span-correction-cancel";
+    const bool correctionSpanLinkOldWorker=mode=="--end-hidden-span-correction-schema2-old-worker-link";
     const bool correctionSpanSupersede=mode=="--end-hidden-span-correction-schema2-supersede";
     const bool correctionSpanLinkEState=mode=="--end-hidden-span-correction-schema2-link-estate";
     const bool correctionSpanLinkStale=mode=="--end-hidden-span-correction-schema2-link-stale";
@@ -327,13 +349,7 @@ int main(int argc, char **argv)
     const bool correctionSpanBadRootAck=mode=="--end-hidden-span-correction-schema2-bad-ack";
     const bool correctionSpanLateRootAck=mode=="--end-hidden-span-correction-schema2-late-ack";
     const bool correctionSpanLegacyViewer=mode=="--end-hidden-span-correction-schema2-legacy-viewer";
-    const bool correctionSpanSchema2=mode=="--end-hidden-span-correction-schema2" ||
-                                     correctionSpanNonroot || correctionSpanBadWord || correctionSpanMultiHop ||
-                                     correctionSpanSupersede || correctionSpanLinkEState ||
-                                      correctionSpanLinkStale || correctionSpanNoRootAck ||
-                                      correctionSpanBadRootAck || correctionSpanLateRootAck ||
-                                      correctionSpanLegacyViewer;
-    const bool correctionSpanCancel=mode=="--end-hidden-span-correction-cancel";
+    const bool correctionSpanSchema2=correctionSpanFixture;
     const bool hiddenSpanCancel=mode=="--end-hidden-span-cancel";
     correctionSpanResources=mode=="--end-hidden-span-correction-resources";
     correctionSpanAudio=mode.rfind("--end-hidden-span-correction-audio",0)==0;
@@ -423,13 +439,15 @@ int main(int argc, char **argv)
                     correctionSpanBadRootAck=correctionSpanBadRootAck,
                     correctionSpanLateRootAck=correctionSpanLateRootAck,
                     correctionSpanLegacyViewer=correctionSpanLegacyViewer,
+                    correctionSpanLinkOldWorker=correctionSpanLinkOldWorker,
                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
             unsigned spanLinkCount=0;
-            bool escapeKeyObserved=false;
+            bool spanLinkFailureSeen=false;
+            escapeKeyObserved=false;
             uint32_t correctionRequest=0;
             uint32_t disabledCachedFlags=3;
             uint32_t cachedAvailabilityFlags=0;
@@ -442,12 +460,13 @@ int main(int argc, char **argv)
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
                 if(type==Key && q.size()>=32 &&
-                   (u32(q.data()+20)==27 || u32(q.data()+24)==0xff1b))
+                   (u32(q.data()+20)==27 || u32(q.data()+24)==0xff1b)) {
                     escapeKeyObserved=true;
+                }
                 uint32_t windowActionKind=0;
                 if(correctionSpanFixture && type==26) {
                     correctionRequest=u32(q.data()+12);
-                    check(q.size()==24 && u32(q.data()+20)==(correctionSpanSchema2?2u:1u),
+                    check(q.size()==28 && u32(q.data()+20)==2u && u32(q.data()+24)==1u,
                           "correction span cache query is fixed schema only");
                     check(++dictionaryCount==1,"correction span query is issued once");
                     if(correctionSpanOldWorkerMode) {
@@ -461,6 +480,7 @@ int main(int argc, char **argv)
                         check(read(gateRead,&release,1)==1,"wait for stale correction input");
                     }
                     if(correctionSpanEState) {
+                        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
                         writeBytes(fd,response(q,Error,integers({3})));
                         writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
                         writeBytes(fd,response(q,Done,integers({3})));continue;
@@ -476,14 +496,29 @@ int main(int argc, char **argv)
                     Bytes payload;put(payload,correctionSpanSchema2?2:1);
                     utf16Text(payload,correctionSpanMalformed?u"誤":u"漢字");
                     if(correctionSpanSchema2)put(payload,1);
-                    const auto count=(correctionSpanMulti||correctionSpanSchema2)?2u:1u;put(payload,count);
+                    const auto count=correctionSpanMulti?11u:(correctionSpanSchema2?2u:1u);put(payload,count);
+                    if(correctionSpanMulti) {
+                        writeBytes(fd,response(q,114,payload));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
                     for(unsigned i=0;i<count;++i) {
-                        asciiText(payload,correctionSpanSchema2?(i?"span-only:1":"span-only:0"):correctionSpanWireMalformed?"bogus:0":
+                        asciiText(payload,correctionSpanSchema2?((correctionSpanMismatch||correctionSpanWireMalformed)?"bogus:0":(i?"span-only:1":"span-only:0")):correctionSpanWireMalformed?"bogus:0":
                             (correctionSpanMismatch?"electronic:2":(i?"electronic:0":"electronic:1")));
                         asciiText(payload,i?"Other dictionary":"Correction dictionary");
                         asciiText(payload,i?"other-body":"correction-span-body");
-                        if(correctionSpanSchema2) { put(payload,0);put(payload,0);put(payload,0); }
-                        else if(correctionSpanAudio && i==0) {
+                        if(correctionSpanSchema2) {
+                            if(correctionSpanResources && i==0) {
+                                put(payload,2);put(payload,1);
+                                syntheticResources(payload,true);
+                            } else if(correctionSpanAudio && i==1) {
+                                put(payload,2);put(payload,1);put(payload,1);
+                                put(payload,3);put(payload,17);
+                                put(payload,correctionAudioMalformed?18:17);
+                                asciiText(payload,"");put(payload,0);
+                            } else { put(payload,0);put(payload,0);put(payload,0); }
+                        }
+                        else if(correctionSpanAudio && i==1) {
                             put(payload,1);put(payload,3);put(payload,17);
                             put(payload,correctionAudioMalformed?18:17);
                             asciiText(payload,"");put(payload,0);
@@ -491,7 +526,8 @@ int main(int argc, char **argv)
                         else put(payload,0);
                     }
                     if(correctionSpanAudio && !correctionAudioMissing && !correctionAudioMalformed) {
-                        const std::string audioId=correctionAudioOtherId?"electronic:0":"electronic:1";
+                        const std::string audioId=correctionAudioOtherId?"span-only:0":
+                            correctionSpanSchema2?"span-only:1":"electronic:1";
                         for(uint32_t index=0;index<2;++index) {
                             auto chunk=integers({1});asciiText(chunk,audioId);
                             put(chunk,17);put(chunk,17);put(chunk,131072);
@@ -502,6 +538,8 @@ int main(int argc, char **argv)
                         }
                     }
                     writeBytes(fd,response(q,114,payload));
+                    if(correctionSpanLinkEState)
+                        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
                     writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
                     writeBytes(fd,response(q,Done,integers({0})));continue;
                 }
@@ -511,8 +549,16 @@ int main(int argc, char **argv)
                         spanLinkCount>1?2u:1u),
                           "only the expected authenticated link hops may be requested");
                     if(correctionSpanLinkEState) {
+                        writeBytes(fd,responseSession(q,InputQuarantined,99,integers({1,2})));
+                        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
                         writeBytes(fd,response(q,Error,integers({3})));
                         writeBytes(fd,response(q,Done,integers({3})));
+                        spanLinkFailureSeen=true;
+                        continue;
+                    }
+                    if(correctionSpanLinkOldWorker) {
+                        writeBytes(fd,response(q,Error,integers({1})));
+                        writeBytes(fd,response(q,Done,integers({1})));
                         continue;
                     }
                     if(correctionSpanLinkStale) {
@@ -817,8 +863,10 @@ int main(int argc, char **argv)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
-            if(correctionSpanLinkEState)
-                check(!escapeKeyObserved,"type-27 E_STATE must not synthesize an Escape KEY");
+            if(correctionSpanLinkEState) {
+                check(spanLinkFailureSeen&&!escapeKeyObserved,
+                      "type-27 quarantine state never synthesizes an Escape KEY");
+            }
             if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck)
                 check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
@@ -828,7 +876,7 @@ int main(int argc, char **argv)
         // Audio has a bounded 4MiB stream in addition to the native delay.
         // Keep the behaviour deadlines below unchanged; only the child's hang
         // guard must outlive the test so it cannot masquerade as IPC EOF.
-        }, lifetime ? 20u : (audioFixture || hiddenEndFixture) ? 12u : 5u);
+        }, lifetime ? 20u : (audioFixture || hiddenEndFixture || correctionSpanLinkEState) ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
         // The mock child keeps its inherited write end for navigation acceptance.
         if(navigationPipe[1]>=0) close(navigationPipe[1]);
@@ -862,19 +910,18 @@ int main(int argc, char **argv)
             check(savedStderr>=0 && dup2(logFd,STDERR_FILENO)>=0,"capture diagnostic stderr");
             close(logFd);
         }
-        if(correctionSpanSchema2) {
-            setenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN","1",1);
+        if(correctionSpanSchema2 && !correctionSpanFailure) {
             setenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION","1",1);
         }
         if(correctionSpanMultiHop) setenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP","1",1);
-        if(correctionSpanNoRootAck) setenv("ATOK_TEST_DETAIL_NO_ROOT_ACK","1",1);
+        if(correctionSpanNoRootAck || correctionSpanCancel) setenv("ATOK_TEST_DETAIL_NO_ROOT_ACK","1",1);
         if(correctionSpanBadRootAck) setenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK","1",1);
         if(correctionSpanLateRootAck) setenv("ATOK_TEST_DETAIL_LATE_ROOT_ACK","1",1);
         if(correctionSpanLegacyViewer) setenv("ATOK_TEST_DETAIL_LEGACY_VIEWER","1",1);
         if(correctionSpanSupersede) setenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK","1",1);
         if(correctionSpanNonroot) setenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION","1",1);
         if(correctionSpanBadWord) setenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD","1",1);
-        if(correctionSpanCancel || hiddenSpanCancel)
+        if(hiddenSpanCancel)
             setenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL","1",1);
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
@@ -1120,7 +1167,7 @@ int main(int argc, char **argv)
                                         check(bytes.find("\"action\":\"audio-chunk\"")!=std::string::npos,
                                               "type-26 audio reaches existing detail helper");
                                         check(bytes.find("\"targetKind\":\"span\"")!=std::string::npos &&
-                                              bytes.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos,
+                                              bytes.find("\"dictionaryId\":\"span-only:1\"")!=std::string::npos,
                                               "audio chunk uses the correction-span dictionary identity");
                                         check(bytes.find("\"type\":3,\"key\":17,\"format\":17,\"text\":\"\",\"data\":\"\"")!=std::string::npos,
                                               "audio declaration stays with the same dictionary entry");
@@ -1342,6 +1389,42 @@ int main(int argc, char **argv)
                 });
             run(instance.eventLoop(),10000000);
             check(stage==2,"detail lifecycle incomplete");
+            if(correctionSpanEState || correctionSpanLinkEState) {
+                auto *quarantine=instance.userInterfaceManager().lookupAction("atokx3-input-quarantine");
+                check(quarantine && quarantine->shortText(&ic)=="ATOK: 入力を保護中 — Escapeで手動復旧",
+                      "q26/q27 quarantine notice is visible to the user with manual Escape guidance");
+                auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                check(std::find(actions.begin(),actions.end(),quarantine)!=actions.end(),
+                      "quarantine status action is attached to the active input context");
+                if(correctionSpanLinkEState) {
+                    ic.focusOut();
+                    EngineQuarantineTestAccess::detach(engine);
+                    EngineQuarantineTestAccess::sync(engine);
+                    auto detached=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    check(std::find(detached.begin(),detached.end(),quarantine)==detached.end(),
+                          "focus loss leaves no visible stale quarantine action");
+                    ic.focusIn();
+                    EngineQuarantineTestAccess::sync(engine);
+                    auto reattached=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    check(std::find(reattached.begin(),reattached.end(),quarantine)!=reattached.end(),
+                          "same-session focus return restores quarantine status");
+                    const auto currentSession=EngineQuarantineTestAccess::session(engine);
+                    const auto staleEpoch=EngineQuarantineTestAccess::epoch(engine)-1;
+                    EngineQuarantineTestAccess::deliver(engine,99,2,staleEpoch);
+                    auto afterForeign=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    check(std::find(afterForeign.begin(),afterForeign.end(),quarantine)!=afterForeign.end(),
+                          "foreign-session recovery notice cannot clear this session's quarantine");
+                    EngineQuarantineTestAccess::deliver(engine,currentSession,2,staleEpoch);
+                    auto afterRecovery=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    check(std::find(afterRecovery.begin(),afterRecovery.end(),quarantine)==afterRecovery.end(),
+                          "same-session recovery notice from an earlier epoch removes stale quarantine status");
+                    EngineQuarantineTestAccess::deliver(engine,99,1,staleEpoch);
+                    auto afterForeignQuarantine=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                    check(std::find(afterForeignQuarantine.begin(),afterForeignQuarantine.end(),quarantine)==
+                          afterForeignQuarantine.end(),
+                          "foreign-session quarantine notice cannot create a misleading status");
+                }
+            }
         }
         if(cursorDiagnostics) {
             check(dup2(savedStderr,STDERR_FILENO)>=0,"restore diagnostic stderr");
@@ -1375,7 +1458,6 @@ int main(int argc, char **argv)
             unlink(cursorLog.c_str());
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_STARTS"); unsetenv("ATOK_TEST_DETAIL_CRASH");
-        unsetenv("ATOK_TEST_SCHEMA2_SPAN_OPT_IN");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP");
         unsetenv("ATOK_TEST_DETAIL_NO_ROOT_ACK");
@@ -1391,6 +1473,9 @@ int main(int argc, char **argv)
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
         mock.wait();
+        if(correctionSpanOldWorker)
+            check(!escapeKeyObserved,
+                  "old-worker E_REQUEST disables only span details and never synthesizes Escape");
         if(hiddenSpanCancel) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
@@ -1399,7 +1484,7 @@ int main(int argc, char **argv)
                   frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
                   "current-span navigation without provenance must be canceled");
         }
-        if(correctionSpanSchema2) {
+        if(correctionSpanSchema2 && !correctionSpanFailure) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             if(!correctionSpanLinkStale) {
@@ -1413,7 +1498,7 @@ int main(int argc, char **argv)
             }
             check(frames.find("\"action\":\"display\"")!=std::string::npos,
                   "span-only navigation is harmless and leaves the helper usable");
-            if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck) {
+            if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck || correctionSpanCancel) {
                 check(frames.find("\"cancel\":true")!=std::string::npos &&
                       frames.find("span-linked-body")==std::string::npos,
                       "unacknowledged, invalid or delayed page application cannot authorize a link");
@@ -1445,6 +1530,12 @@ int main(int argc, char **argv)
                       frames.find("\"cancel\":true")!=std::string::npos &&
                       frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
                       "type-27 E_STATE cancels the click and retires chain provenance");
+            } else if(correctionSpanLinkOldWorker) {
+                check(frames.find("span-linked-body")==std::string::npos &&
+                      frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos &&
+                      !escapeKeyObserved,
+                      "old-worker type-27 E_REQUEST cancels the link, preserves input, and never synthesizes Escape");
             } else if(correctionSpanLinkStale) {
                 check(frames.find("span-linked-body")==std::string::npos &&
                       frames.find("\"cancel\":true")!=std::string::npos &&
@@ -1469,11 +1560,6 @@ int main(int argc, char **argv)
                   frames.find("\"heading\":\"漢字\"")!=std::string::npos &&
                   frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
                   "validated correction span is shown as one plain-text dictionary entry");
-            if(correctionSpanCancel)
-                check(frames.find("\"action\":\"navigation\"")!=std::string::npos &&
-                      frames.find("\"cancel\":true")!=std::string::npos &&
-                      frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
-                      "unsupported schema1 span navigation is canceled promptly");
         } else if(correctionSpanFixture) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});

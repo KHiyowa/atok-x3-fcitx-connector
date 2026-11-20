@@ -68,10 +68,6 @@ if [ -n "$host_xauthority" ]; then
     host_xauthority=$xauthority_real
 fi
 [ -d "$artifacts" ] || { echo "Missing snapshot artifacts: $artifacts" >&2; exit 1; }
-[ -f "$artifacts/build64/CMakeCache.txt" ] &&
-    grep -q '^ATOK_TEST_SCHEMA2_SPAN_OPT_IN:BOOL=ON$' "$artifacts/build64/CMakeCache.txt" || {
-        echo 'Snapshot is not configured with the test-only schema 2 compile gate.' >&2; exit 1;
-    }
 worker_helper="$root/tools/gui/worker.sh"
 [ -f "$worker_helper" ] && [ ! -L "$worker_helper" ] || {
     echo 'Unsafe or missing tools/gui/worker.sh helper.' >&2; exit 1;
@@ -98,6 +94,11 @@ for pair in "atokx3.so:$expected_addon" "atok-worker:$expected_worker" "atok-det
     actual=$(sha256sum "$artifacts/$file" | awk '{print $1}')
     [ "$actual" = "$hash" ] || { echo "Snapshot hash mismatch: $file" >&2; exit 1; }
 done
+[ -d "$artifacts/build64" ] && [ ! -L "$artifacts/build64" ] &&
+    [ -f "$artifacts/build64/CMakeCache.txt" ] && [ ! -L "$artifacts/build64/CMakeCache.txt" ] &&
+    grep -q '^ATOK_TEST_SCHEMA2_SPAN_OPT_IN:BOOL=ON$' "$artifacts/build64/CMakeCache.txt" || {
+        echo 'Pinned legacy snapshot lacks its schema-2 compatibility build gate.' >&2; exit 1;
+    }
 worker_build_hash=$(sha256sum "$worker_build/atok-worker" | awk '{print $1}')
 [ "$worker_build_hash" = "$expected_worker" ] || {
     echo 'Worker build artifact hash mismatch.' >&2; exit 1;

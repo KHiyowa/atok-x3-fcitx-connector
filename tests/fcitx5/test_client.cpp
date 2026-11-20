@@ -779,6 +779,99 @@ void escapeQuarantineNoticeIsBestEffortTest() {
     check(!failures&&notices==1&&done==2,
           "Escape recovery notice preserves DONE and following KEY");
 }
+void spanLinkQuarantineNoticeIsDeliveredTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache &&
+              u32(q.data()+20)==2 && u32(q.data()+24)==1,
+              "q26 explicitly negotiates quarantine notice capability");
+        Bytes payload=integers({2});
+        auto append=[&](const Bytes &b){payload.insert(payload.end(),b.begin(),b.end());};
+        append(text({0x3042})); append(integers({0,1}));
+        append(text({'s','p','a','n','-','o','n','l','y',':','0'}));
+        append(text({'D'})); append(text({'B'})); append(integers({0,0,0}));
+        writeBytes(fd,response(q,CurrentSpanCacheReply,payload));
+        writeBytes(fd,response(q,Done,integers({0})));
+        const auto q26Id=u32(q.data()+12);
+
+        q=readFrame(fd);
+        check(u32(q.data()+8)==QuerySpanLink,"q27 follows successful q26 on same client");
+        check(u32(q.data()+20)==1 && u32(q.data()+24)==q26Id,
+              "q27 carries original q26 request id");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
+        writeBytes(fd,response(q,Error,integers({3})));
+        writeBytes(fd,response(q,Done,integers({3})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
+              u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
+              "manual Escape is the next key after q27 quarantine");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,2})));
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key && u32(q.data()+20)==65,
+              "ordinary input remains schedulable after manual Escape");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after q27 quarantine");
+    });
+    fcitx::EventLoop loop; unsigned notices=0, recoveries=0, errors=0, done=0, keyDone=0, failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QuerySpanLink&&r.type==InputQuarantined) {
+            ++notices;
+            check(r.session==q.session&&r.noticeSchema==1&&r.noticeReason==1,
+                  "q27 quarantine notice reaches FE with its session and reason");
+        }
+        if(q.type==Key&&r.type==InputQuarantined) {
+            ++recoveries;
+            check(q.payload==integers({27,0xff1b,0})&&r.noticeReason==2,
+                  "only manually requested Escape carries recovery confirmation");
+        }
+        if(q.type==QuerySpanLink&&r.type==Error) ++errors;
+        if(q.type==QuerySpanLink&&r.type==Done) ++done;
+        if(q.type==Key&&r.type==Done&&++keyDone==2) loop.exit();
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"q27 quarantine notice connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2,1})}),"enqueue capable q26");
+    Bytes link=integers({1,1,0,1});
+    link.push_back(0x30); link.push_back(0x42);
+    check(client.enqueue({QuerySpanLink,7,std::move(link)}),"enqueue q27");
+    check(client.enqueue({Key,7,integers({27,0xff1b,0})}),"enqueue manual Escape after q27");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue ordinary key after manual Escape");
+    run(loop); client.close(); mock.wait();
+    check(!failures&&notices==1&&recoveries==1&&errors==1&&done==1&&keyDone==2,
+          "q27 isolation, manual Escape recovery, and later ordinary input stay correlated");
+}
+void quarantineCapabilityIsClearedOnSessionDestroyTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpanCache&&u32(q.data()+20)==2&&
+              u32(q.data()+24)==1,"session first explicitly opts in to q26 notice");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Destroy,"old session is destroyed before its numeric ID is reused");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Create,"same numeric session ID is recreated");
+        writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==QuerySpanLink,"new session attempts q27 without renegotiating q26");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unnegotiated q27 notice must abort the connection");
+    });
+    fcitx::EventLoop loop; unsigned failures=0, notices=0;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) {
+        if(r.type==InputQuarantined) ++notices;
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"capability lifecycle connect");
+    check(client.enqueue({QueryCurrentSpanCache,7,integers({2,1})}),"initial q26 opt-in");
+    check(client.enqueue({Destroy,7,{}}),"destroy old session");
+    check(client.enqueue({Create,7,{}}),"reuse session ID");
+    Bytes link=integers({1,1,0,1}); link.push_back(0x30); link.push_back(0x42);
+    check(client.enqueue({QuerySpanLink,7,std::move(link)}),
+          "q27 after reuse requires a fresh q26 opt-in");
+    run(loop);client.close();mock.wait();
+    check(failures==1&&notices==0,
+          "destroyed session capability does not authorize a notice in a reused session");
+}
 void malformedCorrectionMustNotSwallowInputRepliesTest() {
     for (uint32_t wireType : {static_cast<uint32_t>(Commit),
                               static_cast<uint32_t>(Forward),999u}) {
@@ -3895,6 +3988,12 @@ int main(int argc, char **argv) {
             quarantineNoticeIsCorrelatedAndBestEffortTest();
             schema2UnsupportedWorkerErrorIsLocalTest();
             escapeQuarantineNoticeIsBestEffortTest();
+            spanLinkQuarantineNoticeIsDeliveredTest();
+            quarantineCapabilityIsClearedOnSessionDestroyTest();
+            return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--q27-quarantine-notice") {
+            spanLinkQuarantineNoticeIsDeliveredTest();
             return 0;
         }
         if (argc==2 && std::string(argv[1])=="--reset-escape-quarantine") {
@@ -3931,6 +4030,7 @@ int main(int argc, char **argv) {
         quarantineNoticeIsCorrelatedAndBestEffortTest();
         schema2UnsupportedWorkerErrorIsLocalTest();
         escapeQuarantineNoticeIsBestEffortTest();
+        spanLinkQuarantineNoticeIsDeliveredTest();
         malformedCorrectionMustNotSwallowInputRepliesTest();
         currentSpanCacheTypeMismatchMustFailTest();
         malformedCurrentSpanDoneMustRemainFatalTest();

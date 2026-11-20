@@ -137,17 +137,17 @@ FE実装契約（2026-10-28実装）:
    LEの0x87発送自体が決めるため、FEの同音語用例settingsを流用しない。
 6. 旧workerは25を`E_REQUEST`で拒否する。FEは解説だけを無効化して通常入力を継続する。
 
-### 校正対象spanの電子辞典cache参照（26／114、schema 1）
+### 校正対象spanの電子辞典cache参照（26／114、schema 1/2）
 
-- `QUERY_CURRENT_SPAN_CACHE=26` のschema 1 payloadは4 bytesのみで、通常入力role専用。
-  schema 2はworkerが明示的に対応する場合だけ使う。payloadは4 bytes
+- `QUERY_CURRENT_SPAN_CACHE=26` の通常要求はschema 2の8 bytes（capability bit 0）で、通常入力role専用。
+  schema 1（4 bytes）は従来形式としてworkerで扱い、schema 2 payloadは4 bytes
   (`schema=2`, flags既定値0)、または8 bytes
   (`schema=2, capability_flags:u32`)。bit 0は入力隔離通知115を受け取るopt-inで、
   他bitは`E_REQUEST`。4-byte形式およびflags=0は115にopt-inしない。
-  現在のFEはschema 1だけを送信し、schema 2表示は未接続。
-  115 opt-in時、transaction後も入力状態が証明できない場合に限って対象sessionを隔離し、
-  115(reason=1)をERROR/DONEより先に送る。114は送らない。入力復元を検証できた局所失敗は
-  `E_STATE`で後続KEYを許可し、隔離通知を送らない。別sessionは継続する。
+  schema 2要求は校正spanの通常機能であり、115通知のcapability opt-inとは独立している。
+  transaction後も入力状態を証明できない場合は、4-byte flags=0を含め常に対象sessionを隔離する。
+  bit 0をopt-inした8-byte要求の場合だけ、115(reason=1)をERROR/DONEより先に通知する。114は送らない。
+  入力復元を検証できた局所失敗は`E_STATE`で後続KEYを許可し、隔離しない。別sessionは継続する。
   ただし、`E_STATE`というerror codeだけから隔離の有無や復元可否を判定することはできない。
   115を受け取らないclientは、別の状態根拠なしに「隔離されていない」と推測してはならない。
   output sticky自体は結果を失敗させるが、入力未証明を隠さないよう独立検証する。
@@ -174,10 +174,10 @@ FE実装契約（2026-10-28実装）:
   `span-only:N`はその応答内の表示位置を表すだけで、取得対象集合が変われば同じpathでも番号が変わり得る。
   初回spanでも設定順、未設定は決定的path順で取得する。capture時は重複pathをdedupし、その後transactionの
   provider set gateで曖昧なpath解決を拒否する。link要求へ表示用IDを渡しても
-  q19 identityとして認可されない。既存schema1の114 rendererはこのresultを拒否し、FEの本番要求はschema1のまま。
-  現行114の単一entry・資源取得経路は従来どおり。
+   q19 identityとして認可されない。既存schema1の114 rendererはこのresultを拒否する。
+   現行FEはtype 26をschema 2で要求しschema 2の114 rendererを使う。schema1の単一entry・資源取得経路は維持する。
   schema1形式の`resource_count=0`では未取得と資源なしを区別できないため、schema2では資源状態を明示する。
-- **schema2 114 renderer契約（worker dispatch接続済み、FE本番要求未接続）**: 専用rendererは
+- **schema2 114 renderer契約（FE接続済み）**: 専用rendererは
   `schema=2, title:text, selected_index:u32, entry_count:u32, entries[]` を出力する。
   各entryは `id:text, name:text, body:text, resource_state:u32,
   resource_count:u32, omitted_count:u32, resources[]` の順。IDは応答内位置の
@@ -207,8 +207,8 @@ FE実装契約（2026-10-28実装）:
   全送信成功後に114を送る。途中の111 transport失敗では`E_ENGINE`扱いとし、部分111がすでに
   届いていても114は送らない。FEはDONE(error)等で未完了assemblyを破棄し、表示へattachしない。
 - `span-only:N`は応答内の表示・音声相関専用IDであり、辞典リンク／検索sourceの認可には使わない。
-  q19の`electronic:N` identity認可とリンク経路は変更しない。schema 2のFE decoderはtest opt-in対象だが、
-  現行production requestはschema 1のままである。
+  q19の`electronic:N` identity認可とリンク経路は変更しない。schema 2のFE decoderと校正span表示は
+  通常経路で利用する。
 - schema／payload形状不正は`E_REQUEST`、role・freshness・状態不整合は`E_STATE`。
   旧workerはtype 26を`E_REQUEST`で拒否する。type 26を送らないclientに114は送らない。
 - 識別済み電子辞典本文通知のmalformed／欠落は辞典本文・見出し・prefix cacheだけを失効し、
@@ -258,10 +258,10 @@ FE実装契約（2026-10-28実装）:
   ack済みの可視ページだけをtype 27のsourceとして受け付ける。連鎖はroot source indexを維持して
   語列をschema 2で再生する（最大4語）。ackのない旧viewerでは一段目とrootページの再クリックまでで、
   連鎖は拒否される。ページ台帳上限は16件で、同一IDタブの置換は旧tokenを退役させる。
-  q26 schema 2のFE要求はtest opt-inで、本番既定では有効化していない。test buildでのopt-inは
-  `ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`。この試験用環境変数を製品利用者向け設定として案内しない。
-  type 27を送らないclientに116は送らない。
-  旧workerはtype 27を`E_REQUEST`で拒否する。
+  FEは校正span cache queryにschema 2（8 byte、capability flags bit 0）を通常機能として送る。
+  schema 2の表示・span link連鎖は通常の詳細表示操作に接続される。
+  type 27を送らないclientに116は送らない。旧workerはtype 26／27を`E_REQUEST`で拒否する。
+   FEは詳細機能だけを失敗扱いとし、通常入力を継続する。失敗後に自動Escapeを送らない。
 - 起点rootはq26で公開されたentryであり、type 27の`root_source_index`でq26の応答における表示source位置を指定する。
   q26の表示順indexと取得元sourceは同一であるとは限らず、type 27は公開済みrootとsourceのowned path対応を使う。
   非選択sourceへの参照と、viewer適用を確認した同一root内の連鎖処理は対応済み。リンク先を新たなrootとする連鎖、
@@ -312,8 +312,9 @@ FE実装契約（2026-10-28実装）:
 - 現行の一段およびschema 2連鎖取得では、116は検索・必要なroot復元の成功後にだけ送る。LE出力を観測した後は
   復元を含む追加LE操作をせず、116を送らない。出力が観測されない失敗時のみ安全なroot復元を試み、
   復元を証明できなければ対象sessionを隔離する。type 27自体は115通知capabilityを持たないため、
-  この隔離は追加通知を伴わない。115のreason通知とEscape復旧はschema2 type26のcapability opt-inがある
-  sessionに限る。FEが`E_STATE`だけを根拠に自動Escapeを送る動作はない。
+  この隔離は追加通知を伴わない。115通知はschema2 type26のcapability opt-inがあるsessionだけに送る。
+  隔離後の正確なEscape KEYによる手動復旧自体にcapability opt-inは不要であり、復旧成功時のreason 2通知だけが
+  capabilityに従う。FEが`E_STATE`だけを根拠に自動Escapeを送る動作はない。
 - host側のone-shot capture API（`host_span_link_capture_root`）はwireにもworkerのtype 27経路にも公開しない。
   workerはleaseのacquire／revalidate／capture／releaseとローカルなclearだけを使い、既存capture APIを直接呼ばない。
   workerは機能検出のためweak symbolの存在だけを確認する。ハンドルのclearはローカル破棄だけで所有権を
@@ -381,8 +382,14 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 17 | GET_DETAIL | 通常role専用、`schema:u32=2`（schema 1も互換受理）。表示中の選択候補に対応する同音語用例cacheを読み取る。LE呼出し・設定書込みなし |
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
+| 20 | QUERY_DICTIONARY_AVAILABILITY | 通常role専用、`schema:u32=1, expected_ordinal:u32`。現在pageの電子辞典availabilityを固定BasicAuxで更新し、SNAPSHOT metadataへ反映。本文取得なし |
+| 21 | SEARCH_DICTIONARY | 通常role専用、`schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。viewerの認証済みクリック限定の辞典内検索。応答109 |
+| 22 | QUERY_CURRENT_SPAN | 通常role専用、`schema:u32=1` のみ。候補pageのない現在変換語を固定BasicAuxで明示取得。応答110 |
+| 23 | QUERY_PREDICTION | 通常role専用、`schema:u32=2` のみ。省入力・校正候補集合を既存cacheから広告。schema 1は拒否。応答112 |
+| 24 | SELECT_PREDICTION | 通常role専用、`schema:u32=2, revision_hi:u32, revision_lo:u32, index:u32`。広告済み候補集合の明示選択 |
 | 25 | QUERY_EXPLAIN | 通常role専用、`schema:u32=1` のみ。adapterが保持する校正解説cacheを読み取る。LE呼出し・AUX送信・COMMIT生成なし |
-| 26 | QUERY_CURRENT_SPAN_CACHE | 通常role専用、`schema:u32=1` のみ。成功KEYで新鮮性を得た校正対象spanの選択中電子辞典cacheを読む。LE呼出し・資源取得なし |
+| 26 | QUERY_CURRENT_SPAN_CACHE | 通常role専用。現行FEはschema 2の8 byte（capability bit 0）で要求。schema 1／2の4 byte形式も互換受理。schema 2は校正対象spanの辞典選択・本文取得・LE表示復元と114 schema 2を伴う。入力未証明時はsessionを隔離し得る |
+| 27 | QUERY_SPAN_LINK | 通常role専用、`schema:u32=1/2`。type 26で公開されたrootから指定source位置の辞典リンクを取得。schema 2は同一root起点の最大4語chain。応答116 |
 
 FOCUS=1で以前のsessionをunfocusし、対象をfocus、初回だけTriggerOn、BasicAux
 所有を再登録する。同一対象の重複FOCUS=1はno-op。FOCUS=0／hideは取消しではない。
@@ -406,29 +413,39 @@ focus・lookup show・取得済みpageが必要。cacheだけの非表示候補�
 | 103 | FORWARD | keyCode, keyChar, modifiers |
 | 104 | ERROR | error code |
 | 105 | DONE | error code。0=成功。reply列の終了 |
+| 106 | AUX_REPLY | PropertyAux／DicUT bridgeのAUX Get応答。下記 |
 | 107 | DETAIL_REPLY | GET_DETAILだけへの構造化した応答。下記 |
 | 108 | DICTIONARIES_REPLY | QUERY_DICTIONARIESだけへの構造化応答。下記 |
+| 109 | DICTIONARY_SEARCH_REPLY | SEARCH_DICTIONARYだけへの応答。schema 1／2 |
+| 110 | CURRENT_SPAN_REPLY | QUERY_CURRENT_SPANだけへの応答。上記 |
+| 111 | AUDIO_CHUNK | 辞典応答に付随する音声の分割転送。上記 |
+| 112 | PREDICTION_REPLY | QUERY_PREDICTIONだけへの候補集合応答。schema 2 |
 | 113 | EXPLAIN_REPLY | QUERY_EXPLAINだけへの構造化応答。上記schema 1 |
-| 114 | CURRENT_SPAN_CACHE_REPLY | QUERY_CURRENT_SPAN_CACHEだけへの選択中辞典・テキスト限定応答。上記schema 1 |
-| 115 | INPUT_QUARANTINED | schema2 type26の明示capabilityまたはEsc復旧に対応する個人情報なし通知 |
+| 114 | CURRENT_SPAN_CACHE_REPLY | QUERY_CURRENT_SPAN_CACHEだけへの応答。schema 1は選択中辞典1件のテキスト、schema 2は校正対象spanの複数辞典entry・資源状態・埋め込み資源・音声宣言を含む。上記 |
+| 115 | INPUT_QUARANTINED | schema2 type26の明示capabilityに従う、入力隔離／Escape復旧の個人情報なし通知 |
+| 116 | SPAN_LINK_REPLY | QUERY_SPAN_LINKだけへの応答。schema 1／2。上記 |
 
 115 payloadは `schema:u32=1, reason:u32`（reason 1=入力隔離開始、2=Esc復旧成功）。
-schema2 type26のflag opt-inがある場合に限り、reason 1は同一要求のERROR/DONEより先に送る。
-隔離後のreason 2は、そのcapabilityを保持する同一sessionからの正確なEsc KEY
-`(27,0xff1b,0)` による復旧成功通知。任意KEYへの通知や、別sessionの要求への通知は行わない。
+schema2 type26のflag opt-inがある場合に限り、reason 1は同一要求のERROR/DONEより先に送る。q27で発生した隔離も同じq26 capabilityに従い、q27のERROR/DONEより先に送る。
+隔離後のreason 2は、同一sessionからの正確なEsc KEY `(27,0xff1b,0)` による復旧成功通知である。
+Escによる復旧処理は通知capabilityを要しないが、reason 2の送信はそのcapabilityを保持するsessionに限る。
+任意KEYへの通知や、別sessionの要求への通知は行わない。
 quarantineを伴うERROR応答にはsnapshotを続けず、`115→ERROR→DONE`を維持する。
 復旧Escが失敗条件を満たさない場合は隔離を維持し、現状では通常の成功応答となるため、
 このworker通知だけを根拠にUIで復旧成功と表示してはならない。安全な失敗通知・UI表現は
-FE統合時まで未規定。現行FEはschema 2を送らないため、通常production入力経路からは発動しない。
-正確なEsc KEYは、同一sessionが既に隔離capabilityを
-保持している場合に限り復旧通知を受ける。未対応workerのschema 2 `E_REQUEST`はそのoptional queryだけの失敗として
-扱い、通常入力を継続する。通知は要求IDと非zero source sessionを検証し、request sessionと異なる
+現行FEはschema 2の8-byte capability bit 0 opt-in queryを送信する。隔離状態はstatus areaに表示し、Escape手動復旧成功通知で更新する。
+正確なEsc KEYによる手動復旧は、通知capabilityの有無にかかわらず受け付ける。復旧成功時のreason 2通知のみ、
+同一sessionが通知capabilityを保持している場合に送る。復旧してもcapabilityはsession単位で保持し、DESTROY時に消去する。
+4-byte schema 2だけを実装した旧workerは通常FEの8-byte q26要求を`E_REQUEST`で拒否する可能性がある。
+その場合FEはschema2 q26 featureだけを失敗として通常入力を継続し、4-byte要求へfallbackしない。旧workerでq27が
+未対応の場合もq27の辞典リンク機能だけが拒否される。通知は要求IDと非zero source sessionを検証し、request sessionと異なる
 source sessionは通知に保持する。厳密な2整数payload以外は通知単体を破棄して
 ERROR／SNAPSHOT／DONE処理を継続する。
-入力隔離や複数辞典selectはschema2要求によってのみ有効になる。
+入力隔離はtype 26の入力未証明またはtype 27の復元未証明で発生し得る。schema 2のcapability flagsは
+隔離開始通知115の送信可否だけを制御する。複数辞典selectはschema 2要求で行う。
 
-schema2 type26 dispatchでは、hostの選択／復元後の可視入力状態が検証できた`SELECT_FAILED`は局所的な`E_STATE`として扱い、隔離せず通常KEYを継続できる。`RESTORE_FAILED`と入力証明済みの組合せは現行host検証経路では到達不能であり、選択path不一致等で証明できない場合は`INPUT_UNPROVEN`としてsessionを隔離する。これはLE内部状態の完全証明ではなく、adapterが観測できる状態の比較である。flags=0時の115なし隔離とdispatch後のKEY継続は合成LEの統合fixtureで確認済み。実LEでは未検証。
-この節の分類はworker内部の契約であり、クライアントに返る`E_STATE`単独では局所失敗とsession隔離を見分けられない。115通知は8 byte payloadの`capability_flags` bit 0を明示した場合だけ有効であり、schema 2の4 byte形式・flags=0はopt-inしない。type 27の隔離には115通知がなく、出力観測によるtype 27の`E_STATE`は隔離を行わず入力を保持する。FEが`E_STATE`だけを根拠に自動Escapeを送ることはない。
+  schema2 type26 dispatchでは、hostの選択／復元後の可視入力状態が検証できた`SELECT_FAILED`は局所的な`E_STATE`として扱い、隔離せず通常KEYを継続できる。`RESTORE_FAILED`と入力証明済みの組合せは現行host検証経路では到達不能であり、選択path不一致等で証明できない場合は`INPUT_UNPROVEN`としてsessionを隔離する。これはLE内部状態の完全証明ではなく、adapterが観測できる状態の比較である。通常FEはschema 2の8 byte payloadでbit 0をopt-inし、利用者に「ATOK: 入力を保護中 — Escapeで手動復旧」状態をstatus areaへ表示する。実GUIでの表示は未確認。
+この節の分類はworker内部の契約であり、クライアントに返る`E_STATE`単独では局所失敗とsession隔離を見分けられない。115通知は8 byte payloadの`capability_flags` bit 0を明示した場合だけ有効であり、schema 2の4 byte形式・flags=0はopt-inしない。q26でこのcapabilityを受け入れたsessionでは、後続type 27の入力未証明隔離にも115(reason=1)を送る。FEはsessionごとに交渉状態を保持し、能力交渉のないq27 noticeを受け入れない。通知状態はsession IDへ結び付け、focus解除では表示だけを外し同一session再focus時に再表示する。別sessionまたは別session由来の通知では状態を変更しない。通常FEは状態表示を保ち、Escapeを自動送信しない。利用者が同じ入力sessionでEscapeを押し、復旧成功reason=2を受信した場合は隔離状態をクリアしてstatus actionを取り除く。出力観測によるtype 27の`E_STATE`は隔離を行わず入力を保持する。
 
 成功時はLE呼出し中のCOMMIT／FORWARDを順序通り送った後、全存続sessionの
 SNAPSHOT、最後にDONE。snapshotはトランザクション後の状態で、途中のpreeditや

@@ -16,6 +16,7 @@
 
 namespace atok {
 class Engine : public fcitx::InputMethodEngine {
+    friend struct EngineQuarantineTestAccess;
 public:
     explicit Engine(fcitx::Instance *instance);
     ~Engine() override;
@@ -88,6 +89,9 @@ private:
     void failure(const std::string &);
     void observeNativeWorkerExit(const char *);
     void clearPanel();
+    void clearInputQuarantineStatus();
+    void detachInputQuarantineStatus();
+    void syncInputQuarantineStatus();
     void destroyContext(fcitx::InputContext *);
     void showCandidates(const SnapshotData &);
     void lookup(uint64_t generation, uint32_t action, uint32_t ordinal);
@@ -189,6 +193,9 @@ private:
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;
     std::unique_ptr<fcitx::SimpleAction> helpAction_;
+    std::unique_ptr<fcitx::SimpleAction> quarantineAction_;
+    bool inputQuarantined_=false;
+    uint32_t inputQuarantineSession_=0;
     std::string propertyAuxLauncher_, propertyAuxSession_, propertyAuxPython_, propertyAuxDisplay_, propertyAuxXauthority_;
     std::string dicutLauncher_, dicutSession_, dicutPython_, dicutDisplay_, dicutXauthority_;
     std::string helpOpener_;

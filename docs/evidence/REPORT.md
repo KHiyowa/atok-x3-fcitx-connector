@@ -8396,3 +8396,38 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - Docker `atok-x3-fcitx5-m32:resolute`でCMake configure/buildと関連CTestを実行した。network無効、capability全削除、no-new-privileges、core無効、UID/GID 1000、repositoryはread-only、外部`investigation/source/trunk`もread-onlyでマウント。最後の `ctest --test-dir /tmp/opencode/q27-audit-build -R "type26_schema2_(tx|audio)|span_diag_runtime"` は **136/136 PASS**。新規fixtureはq26成功後の空名・read_title成功（`/D1.DRT`への呼出1回、116、root復元）、read_title失敗（`E_STATE`、root復元、非隔離）、通常の非空名ではread_title未呼出を確認する。診断実行時試験はrestore前outputの隔離reasonとrestore後outputの非隔離reasonを別々に検査し、無効時無出力・理由allowlist・語／sentinel漏出なしも検査する。
 - `python3 -m unittest tests/unit/test_span_diagnostics.py` は **4/4 PASS**。作業中に契約testが削除済みの一般reason `unexpected_output` をまだ要求していることも検出し、before／afterの固定reason契約へ合わせた後に再実行して成功した。初回CTestは関連実行ファイル3つをbuild対象に含めなかったため **133件成功・3件Not Run** だった。3 targetを追加buildして同一CTestを再実行し、136/136 PASSを確認した。初回のNot Runはテスト失敗ではなく実行ファイル未生成によるもので、最終結果と区別して記録する。ログは`/tmp/opencode/q27-audit-{cmake,build,build-missing,build-final,ctest-final,python-final}.log`（初回CTestは`q27-audit-ctest.log`）。
 - 実機・GUI操作は行っていない。これらは32bit Docker内の合成fixture／source契約試験であり、実LEや実GUIでの確認ではない。
+## 2026-11-21 校正span schema 2を通常機能化（未commit）
+
+- 校正対象spanのtype 26を常時schema 2の4 byte payload（flags=0）で問い合わせるようFEを変更した。候補なしEndのtype 22経路は変更していない。type 26の4 byte形式は隔離通知115のcapability opt-inではなく、通知が必要な利用者は従来どおり明示的な8 byte形式とbit 0を要する。FEは旧workerによるtype 26／27の`E_REQUEST`を詳細機能の失敗として扱い、通常入力を継続する。自動Escapeは送信しない。
+- CMake option／compile definition、desktop trial runnerのCMakeCache gateと環境変数を撤去した。関連Engine fixtureは環境変数を未設定にし、校正span queryのschema 2、4 byte、flags=0を検査する。既存の認証済みmultihop fixtureもこの既定経路を通る。旧worker fixtureの`E_REQUEST`後も入力処理を継続し、自動Escapeを送らないことを検査する。
+- 過去の固定hash snapshot trial artifactは履歴証跡であるため更新・再生成していない。過去artifactのhash検証記録は今回のsourceを含まない。
+- 検証状況: source反映前のREDを実行していないため、REDでの失敗確認は未実施。Debug CMake buildの`test_detail_engine` targetはDocker `atok-x3-fcitx5:resolute`内で成功した。CTestはfixture helper executableが`/work`配下にあるため安全検査で起動拒否となり、同じ29件をCTest経由でPASSさせられなかった。実行ファイルをDocker内`/tmp/opencode`のprivate directoryに複製して全29 modeを直接起動し、校正span基本表示、既定schema 2連鎖、multi-hop、旧worker `E_REQUEST`後の通常入力継続・Escape未送信、ack／malformed／audio／stale等の正例・負例を29/29 PASS。これはCTest登録経由とは区別する。desktop runner fake Python試験20/20 PASS。別途Docker CTestのdetail/electronic/resource/span-link/span-audio protocol等9/9 PASS。初回CTestは`/tmp/opencode`不在の`mkdtemp`失敗（29件）、次のPython試験もmode準備不足で17/20失敗しており、両方の環境条件を修正して再検証した。REDでの失敗確認は依然未実施。
+- 実LE、実daemon、実Fcitx、実GUI、native Wayland／XWayland入力は未確認。stage／commitなし。
+
+## 2026-11-21 独立監査指摘の修正・旧snapshot互換／回帰再確認（未commit）
+
+- IPCの現行説明を訂正した。4 byte schema 2／flags=0でも入力未証明ならworkerはsessionを隔離し得る。capability bit 0は115(reason 1)の隔離開始通知を送るかだけを制御し、隔離そのものの条件ではない。type 27の復元未証明も隔離し得るが115は送らない。隔離後の正確なEscape KEYによる手動復旧はcapability不要で、reason 2通知のみがcapabilityに従う。FEは自動Escapeを送らない。`current-spec.md`とHANDOFFの現況を同じ意味に更新し、HANDOFFの2026-11-18記述は当時点の記録として明示した。既存REPORT記録は書き換えず、ここへ訂正を追記する。
+- desktop trial runnerは固定addon hash `c8884cdaaaeff3aaf1a99dd0c5c1492e5b641df2455106c85c0e2ae68c8968aa`等の既存検査を維持し、その検査後に限りsnapshotの`build64/CMakeCache.txt`で旧compile gate ONを確認する。固定旧addonを起動する場合だけ`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`をFcitx環境allowlistへ渡す。これは現在のsource（常時schema 2）に追加する機能切替ではなく、ハッシュ固定された旧snapshotとの互換措置である。固定artifact自体は再生成・更新していない。fake testで環境変数伝達とgate欠落時の起動拒否を確認した。
+- obsolete fixtureを再設計した。correction cancelはroot page apply-ack欠落時にlink actionをcancelする負例、schema2 multiはentry count 11の上限超過負例とした。旧workerによるtype 27 `E_REQUEST`の後も通常入力が継続し自動Escapeが送信されないfixtureを追加し、既存type 26 `E_REQUEST`の継続試験も維持した。音声宣言/chunkを選択中の`span-only:1` entryに一致させ、異なるentry IDの負例も維持した。無効化した環境変数のdead `unsetenv`とtest-only opt-inコメントは削除した。
+- **RED**: HEAD `57c9f34`の旧実装を別の一時source copyへarchiveし、今回のdefault-schema2 Engine fixtureだけを載せてDocker内build／実行した。旧実装は環境変数未設定でschema 1を送信し、fixtureの「correction span cache query is fixed schema only」検査に失敗して異常終了（exit 134）。schema 2既定化前の失敗を確認した。archive copyは試験後に削除した。
+- **GREEN／回帰**: Docker `atok-x3-fcitx5:resolute`内で`test_detail_engine` target build成功。補正後Engine fixture 30 modeは`/tmp/opencode`のprivate pathから直接起動して30/30 PASS（CTest登録経由ではなく、helper executableを`/work`から起動すると既存安全検査に拒否されるため）。desktop runner fake Python 21/21 PASS。detail／electronic／resource／span-link／audio protocol系CTest 9/9 PASS。`git diff --check`とrunnerの`sh -n`もPASS。
+- 実LE・実daemon・実Fcitx・実GUI、native Wayland／XWayland、ユーザーデータ／store操作は未実施。stage／commitなし。既存の他者差分は変更・破棄していない。
+
+## 2026-11-21 訂正追記: 通常化の試験件数・runner互換・確認範囲
+
+本節は上記の既存記録を書き換えず、読み方を明確にする追記である。上から順に読むと矛盾して見える箇所があるため、時系列と最終結果をここで区別する。
+
+- **試験件数の推移**: 通常機能化直後の節にある「29 modeを直接起動し29/29 PASS」は、その時点のfixture集合に対する結果である。独立監査対応でfixtureを再設計・追加した後の最終集合は30 modeで、`/tmp/opencode`のprivate pathから直接起動した結果は30/30 PASSだった。29/29と30/30は同一時点の相反する結果ではなく、fixture追加前後の履歴であり、最終値は30/30である。どちらもCTest登録経由ではなく、helper executableを`/work`から起動すると既存安全検査に拒否されるための直接起動である。
+- **REDの状態**: 通常機能化直後の節にある「RED未実施」は当時の状態である。独立監査対応時にHEAD `57c9f34`の旧実装を一時copyへarchiveして同じfixtureを実行し、旧実装がschema 1を送って「correction span cache query is fixed schema only」検査に失敗することを確認した（exit 134）。最終的なRED確認は「実施済み（旧実装が失敗）」であり、未実施のままではない。
+- **過去節の「production FEはschema 1」「本番既定のopt-in」**: これらは各節を書いた時点の記録である。現行FEはtype 26をschema 2の4 byte（flags=0）で常時送信し、CMake optionや通常運用の環境変数による切替はない。過去節の記述を現行状態として引用しない。
+- **runner旧snapshot互換の履歴**: `ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`は、現sourceの機能切替でも通常運用の設定でもない。desktop trial runnerが固定旧addon hash `c8884cdaaaeff3aaf1a99dd0c5c1492e5b641df2455106c85c0e2ae68c8968aa`を起動する場合に限り、既存hash検査とsnapshotの`build64/CMakeCache.txt`で旧compile gate ONを確認したうえで渡す互換措置である。固定済みのsnapshot artifact／hashは再生成・更新していない。現sourceをbuildしたaddonにはこの環境変数は不要で、runnerも別hashではgate確認なしに渡さない。2026-11-19節の「snapshotのCMakeCacheでgate ONを確認」は、その固定旧artifactを対象にした履歴であり、現sourceの既定を表さない。
+- **確認範囲**: 利用者から受領した実GUIの動作確認報告は、通常化前の試験用opt-in導入版に対するものであり、通常化（commit `e622219`）後の実GUI成功を示さない。通常化後の実GUI、ビルド一式（clean buildや配布物全体）、実LE失敗系、隔離・復旧の失敗経路、native Wayland／XWaylandを分けた入力確認は未確認である。通常化前の試験版での成功を通常化後の状態へ拡張しない。
+- **store境界**: 上記の実LE・runner記録はfresh storeと製品資産read-onlyの条件下で得たものであり、実ユーザーstoreの内容変更や互換性を確認したものではない。fresh storeの操作差分についても、記録のある試行（例: 2026-11-18 R7の`store_changed_count=3`）以上に「無変更」や「安全」を断定しない。実ホーム・既存ユーザー辞書への接続は行っていない。
+
+## 2026-11-21 通常schema2 q26/q27隔離通知のFE接続（自動試験済み）
+
+- q26要求をschema2 8 byte payload（capability bit 0）へ変更し、workerで能力をsession単位に保持。q27で入力未証明として隔離する両経路にも、q26 capabilityが有効なら115 reason 1をERROR/DONEより先に送る。DESTROYで能力状態を消す。Escapeの自動送信は実装していない。
+- FEは115をstatus areaの状態表示に反映し、「ATOK: 入力を保護中 — Escapeで手動復旧」と表示する。正確なEscapeによる同sessionの復旧成功通知を受けると警告actionを取り除く。status actionはEscapeを送信せず、単なる案内である。
+- REDは`git archive HEAD`のrepo外copyに試験変更だけを移し、旧`async_client.cpp`で`--q27-quarantine-notice`を起動してexit 1（mock EOF）を確認。修正後GREENはDocker `atok-x3-fcitx5:resolute`（network none、read-only rootfs、UID 1000、`/tmp`と`/var/tmp` tmpfs）で実施。`test_fcitx_ipc`と`test_detail_engine`のbuild成功、`--q27-quarantine-notice`／`--schema2-115-tests`成功、関連CTest 5/5 PASS（q26/q27 status area表示、q27 E_STATE後のEscape自動送信なし、通常schema2、旧worker q27拒否を含む）。`test_fcitx_ipc`全体もPASS。既存q26 wire期待を28-byte frame／schema2＋flags bit 0へ更新した。`atok-x3-fcitx5-m32:resolute`（network none、read-only rootfs、UID 1000、IIIMF source RO）で`tests/unit/test_readonly_fop.sh`全体と`make worker`も成功。FOP内の`test_detail_dispatch`は復旧Escapeと隔離session以外のKEY継続をPASS。
+- Escape手動復旧はAsyncClient mockで正確なEscape tripleとreason 2通知を検査し、実workerの既存detail-dispatch fixtureでも成功・失敗経路を検査した。status actionのreason 1表示、reason 2後の解除、foreign-session reason 2による誤解除拒否、同sessionの古いepoch reason 2の受理、focus lossで非表示／同session focus復帰で再表示、およびq27 E_STATEでEscape自動送信なしをheadless Engine fixtureで確認した。session ID再利用時のFE capability消去も追加fixtureで確認。実LE、実GUI、native Wayland／XWayland、実storeは未使用。
+- 並行作業差分は保持。stage／commitなし。fixupは隔離基盤`5887461`またはspan link`00ef89a`（worker通知能力・隔離通知）と通常化`b6b9d3f`（FE opt-in、表示、schema 2 payload期待）への分割が可能。docsも各変更に対応して分割する案が自然だが、統合時に親側で履歴・変更範囲を照合すること。

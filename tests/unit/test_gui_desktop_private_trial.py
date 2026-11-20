@@ -734,6 +734,19 @@ exec /usr/bin/env "$@"
         finally:
             self._stop_test_process(proc)
 
+    def test_legacy_schema2_gate_is_required_before_fcitx_start(self):
+        (self.artifacts / "build64/CMakeCache.txt").unlink()
+        proc = subprocess.Popen(["sh", str(SCRIPT)], env=self.env,
+                                text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = self._communicate(proc, timeout=8)
+            self.assertEqual(proc.returncode, 1, stdout + stderr)
+            self.assertIn("legacy snapshot lacks its schema-2 compatibility build gate", stderr)
+            self.assertFalse(self.fcitx_started.exists())
+        finally:
+            self._stop_test_process(proc)
+
     def test_worker_stop_failure_uses_exact_name_kill_fallback(self):
         self._install_docker("stop-failure")
         proc = subprocess.Popen(["sh", str(SCRIPT)], env=self.env,

@@ -64,10 +64,15 @@ mode 0700であることを確認する。不在・所有者・mode不一致の�
 
 指定snapshotのaddon、worker、viewerは既知のSHA-256と照合する。viewerとworker snapshotの
 保存先はmode 0700、各実行ファイルは読み取り専用にする。実行worker build directoryも
-snapshotの`worker32`へ固定し、起動対象binaryのhashを検査する。試験用schema 2のFE opt-inは、
-snapshot buildのCMakeCacheが`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=ON`であることと、
-プロセス限定の環境変数`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`の両方を条件とする。
-この変数を通常利用の設定値として使わない。
+snapshotの`worker32`へ固定し、起動対象binaryのhashを検査する。現sourceでは校正span queryは通常機能で、
+CMake gateや実行時環境変数は不要。これに対し、このrunnerは旧addon hash
+`c8884cdaaaeff3aaf1a99dd0c5c1492e5b641df2455106c85c0e2ae68c8968aa`を固定しているため、
+全snapshot hash確認後に`build64/CMakeCache.txt`の旧compile gateがONであることを検査し、
+その固定旧addonを動かす場合に限り`ATOK_TEST_SCHEMA2_SPAN_OPT_IN=1`を渡す。
+これは現sourceの切替ではなく、旧artifactとの互換維持である。
+type 26はschema 2の4 byte（flags=0）で隔離通知115にopt-inしないが、入力未証明時の隔離は起こり得る。
+115 capabilityは通知のみを制御し、隔離後の手動Escape復旧には不要。FEは自動Escapeを送らない。
+過去の固定hash snapshotはその時点の証跡として保持し、今回のソース変更に合わせて書き換え・再生成しない。
 
 Fcitx addon探索用にprivateの検索directoryを構成し、システムaddonはsymlinkで参照するが、
 同名のシステム`atokx3.so`は検索対象から除く。ready判定はログやsocketだけでなく、同UIDの

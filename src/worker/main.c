@@ -153,26 +153,39 @@ static size_t prediction_select_expected_length;
 /* Deliberately dormant unless an explicit fixture/future caller sets a
  * session.  Ordinary query failures never enter this state. */
 static uint32_t input_quarantine[HOST_SESSIONS];
-static unsigned char input_quarantine_notice[HOST_SESSIONS];
+static uint32_t input_notice_session[HOST_SESSIONS];
+static unsigned char input_notice_capability[HOST_SESSIONS];
 static int quarantine_recovery;
 static int quarantine_recovery_output;
+static void set_notice_capability(uint32_t id,int enabled);
 static void worker_test_set_input_quarantine(uint32_t id,int enabled,int notice_capable)
 {
+    if(enabled) set_notice_capability(id,notice_capable);
     for(int i=0;i<HOST_SESSIONS;i++) if(input_quarantine[i]==id) {
-        if(!enabled) { input_quarantine[i]=0; input_quarantine_notice[i]=0; }
-        else input_quarantine_notice[i]=(unsigned char)(notice_capable!=0);
+        if(!enabled) input_quarantine[i]=0;
         return;
     }
     if(enabled&&id) for(int i=0;i<HOST_SESSIONS;i++) if(!input_quarantine[i]) {
         input_quarantine[i]=id;
-        input_quarantine_notice[i]=(unsigned char)(notice_capable!=0);
         return;
     }
 }
 static int input_is_quarantined(uint32_t id)
 { for(int i=0;i<HOST_SESSIONS;i++) if(id&&input_quarantine[i]==id)return 1; return 0; }
 static int quarantine_notice_capable(uint32_t id)
-{ for(int i=0;i<HOST_SESSIONS;i++) if(id&&input_quarantine[i]==id)return input_quarantine_notice[i]; return 0; }
+{ for(int i=0;i<HOST_SESSIONS;i++) if(id&&input_notice_session[i]==id)return input_notice_capability[i]; return 0; }
+static void set_notice_capability(uint32_t id,int enabled)
+{
+    for(int i=0;i<HOST_SESSIONS;i++) if(input_notice_session[i]==id) {
+        if(!enabled) input_notice_session[i]=0;
+        input_notice_capability[i]=(unsigned char)(enabled!=0);
+        if(!enabled) input_notice_capability[i]=0;
+        return;
+    }
+    if(enabled&&id) for(int i=0;i<HOST_SESSIONS;i++) if(!input_notice_session[i]) {
+        input_notice_session[i]=id; input_notice_capability[i]=1; return;
+    }
+}
 static int open_store_root(void)
 {
     static const char *parts[]={"var","lib","iiim","le","atokx3"};
@@ -1514,7 +1527,13 @@ static int span_link_reply(host_session *s,const wire_message *m)
         host_correction_abort(s,&c);
         worker_span_link_lease_release_session(s,lease_slot);
         host_span_link_invalidate(s);
-        worker_test_set_input_quarantine(s->id,1,0);
+        const int notify=quarantine_notice_capable(s->id);
+        worker_test_set_input_quarantine(s->id,1,notify);
+        if(notify) {
+            unsigned char notice[8];
+            wire_put(notice,1); wire_put(notice+4,1u);
+            send_message(W_INPUT_QUARANTINED,s->id,notice,sizeof notice);
+        }
         diag_reason="input_state_changed";
         err=E_STATE;
         goto done;
@@ -1526,7 +1545,13 @@ static int span_link_reply(host_session *s,const wire_message *m)
         host_correction_abort(s,&c);
         worker_span_link_lease_release_session(s,lease_slot);
         host_span_link_invalidate(s);
-        worker_test_set_input_quarantine(s->id,1,0);
+        const int notify=quarantine_notice_capable(s->id);
+        worker_test_set_input_quarantine(s->id,1,notify);
+        if(notify) {
+            unsigned char notice[8];
+            wire_put(notice,1); wire_put(notice+4,1u);
+            send_message(W_INPUT_QUARANTINED,s->id,notice,sizeof notice);
+        }
         diag_reason=output_seen?"unexpected_output_before_restore":"restore_failed";
         err=E_STATE;
         goto done;
@@ -2368,7 +2393,10 @@ static int dispatch(const wire_message *m)
             worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
             host_span_link_invalidate(s);
             if (host_destroy(m->session)<0) err=E_ENGINE;
-            else worker_test_set_input_quarantine(m->session,0,0);
+            else {
+                worker_test_set_input_quarantine(m->session,0,0);
+                set_notice_capability(m->session,0);
+            }
         }
         break;
     case W_STATE: if (n) err=E_REQUEST; break;
@@ -2387,6 +2415,7 @@ static int dispatch(const wire_message *m)
         }
         else if((n==4||n==8)&&wire_u32(p)==2&&
                 (n==4||!(wire_u32(p+4)&~1u))) {
+            set_notice_capability(s->id,n==8 && (wire_u32(p+4)&1u));
             err=correction_span_reply(s,n==8?wire_u32(p+4):0,m->request);
         }
         else err=E_REQUEST;
