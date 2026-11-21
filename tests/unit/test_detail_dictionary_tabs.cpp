@@ -12,6 +12,17 @@
 int main(int argc,char **argv)
 {
     QApplication app(argc,argv);
+    const std::vector<QString> reorderedViewerIds{
+        QStringLiteral("explain"),QStringLiteral("span-only:0"),QStringLiteral("span-only:1")};
+    const std::vector<QString> sourceDetailIds{
+        QStringLiteral("span-only:0"),QStringLiteral("span-only:1")};
+    assert(detailGroupIndexForViewerSlot(2,reorderedViewerIds,sourceDetailIds)==1);
+    const std::vector<QString> duplicateViewerIds{
+        QStringLiteral("electronic:0"),QStringLiteral("electronic:0"),QStringLiteral("explain")};
+    const std::vector<QString> duplicateDetailIds{
+        QStringLiteral("electronic:0"),QStringLiteral("electronic:0")};
+    assert(detailGroupIndexForViewerSlot(1,duplicateViewerIds,duplicateDetailIds)==1);
+    assert(detailGroupIndexForViewerSlot(0,reorderedViewerIds,sourceDetailIds)==-1);
     Viewer viewer;
     QJsonArray entries;
     entries.append(QJsonObject{{"id","homonym"},{"name","用例"},{"body","plain <b>literal</b>"}});
@@ -340,7 +351,7 @@ int main(int argc,char **argv)
     const auto spanAction=spanReverse.back();
     QJsonObject spanResult{{"version",1},{"action","navigation"},{"token",spanAction["token"]},
         {"requestToken",spanAction["requestToken"]},{"identity",spanAction["identity"]},
-        {"word",spanAction["word"]},{"miss",false},{"pageToken","opaque-new-page"},
+        {"word",spanAction["word"]},{"miss",false},{"pageToken","span-result-7-1-29"},
         {"revision",29},{"applyAck",true},
         {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Linked"},
             {"format","atok"},{"body","<A href=\"second\">Second link</A>"}}}};
@@ -349,14 +360,98 @@ int main(int argc,char **argv)
     assert(spanBrowser->toPlainText().contains(QStringLiteral("First link")));
     assert(spanViewer.message(spanResult));
     assert(spanReverse.size()==6&&spanReverse.back()["action"]=="navigation-applied"&&
-        spanReverse.back()["pageToken"]=="opaque-new-page"&&spanReverse.back()["revision"]==29&&
+        spanReverse.back()["pageToken"]=="span-result-7-1-29"&&spanReverse.back()["revision"]==29&&
         spanReverse.back()["word"]==spanAction["word"]);
+    assert(spanTabs->count()==2&&spanTabs->tabText(0)==QStringLiteral("Linked")&&
+        spanTabs->tabText(1)==QStringLiteral("Other source")&&spanTabs->currentIndex()==0);
     auto secondCursor=spanBrowser->document()->find(QStringLiteral("Second link"));assert(!secondCursor.isNull());
     auto secondHandle=QUrl(secondCursor.charFormat().anchorHref());
     assert(QMetaObject::invokeMethod(spanBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,secondHandle)));
     assert(spanReverse.size()==7&&spanReverse.back()["action"]=="navigate"&&
-        spanReverse.back()["pageToken"]=="opaque-new-page"&&spanReverse.back()["revision"]==29);
+        spanReverse.back()["pageToken"]=="span-result-7-1-29"&&spanReverse.back()["revision"]==29);
     spanViewer.close();
+    // Updating a non-primary span source must replace that exact source slot,
+    // even when q27 resolves to an electronic ID already used by another tab.
+    std::vector<QJsonObject> collisionReverse;
+    Viewer collisionViewer({},[&](const QJsonObject &request){collisionReverse.push_back(request);return true;});
+    auto collisionDisplay=spanDisplay;
+    collisionDisplay["token"]="31";
+    auto collisionIdentity=spanIdentity;
+    collisionIdentity["compositionGeneration"]=31;
+    collisionDisplay["identity"]=collisionIdentity;
+    collisionDisplay["pageToken"]="span-page-7-3-31";
+    collisionDisplay["revision"]=31;
+    assert(collisionViewer.message(collisionDisplay));
+    auto *collisionTabs=collisionViewer.findChild<QTabBar*>();assert(collisionTabs&&collisionTabs->count()==2);
+    auto *collisionBrowser=collisionViewer.findChild<QTextBrowser*>();assert(collisionBrowser);
+    auto clickText=[&](const QString &label) {
+        const auto cursor=collisionBrowser->document()->find(label);
+        assert(!cursor.isNull());
+        assert(QMetaObject::invokeMethod(collisionBrowser,"anchorClicked",Qt::DirectConnection,
+            Q_ARG(QUrl,QUrl(cursor.charFormat().anchorHref()))));
+    };
+    clickText(QStringLiteral("First link"));
+    auto firstCollisionAction=collisionReverse.back();
+    auto firstCollisionResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",firstCollisionAction["token"]},{"requestToken",firstCollisionAction["requestToken"]},
+        {"identity",firstCollisionAction["identity"]},{"word",firstCollisionAction["word"]},
+        {"miss",false},{"pageToken","span-result-7-0-32"},{"revision",32},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","First result"},
+            {"format","atok"},{"body","<A href=\"first-next\">First branch</A>"}}}};
+    assert(collisionViewer.message(firstCollisionResult)&&collisionTabs->count()==2);
+    assert(collisionReverse.back()["action"]=="navigation-applied"&&
+        collisionReverse.back()["pageToken"]=="span-result-7-0-32"&&
+        collisionReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0"&&
+        collisionReverse.back()["word"]==firstCollisionAction["word"]);
+    collisionTabs->setCurrentIndex(1);
+    assert(collisionBrowser->toPlainText().contains(QStringLiteral("Other link")));
+    assert(collisionReverse.back()["action"]=="navigation-applied"&&
+        collisionReverse.back()["pageToken"]=="span-page-7-3-31:span-only:1"&&
+        collisionReverse.back()["identity"].toObject()["dictionaryId"]=="span-only:1"&&
+        collisionReverse.back()["word"].toString().isEmpty());
+    clickText(QStringLiteral("Other link"));
+    const auto secondCollisionAction=collisionReverse.back();
+    // Deliberately collide with the already-present electronic:0 identity.
+    auto secondCollisionResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",secondCollisionAction["token"]},{"requestToken",secondCollisionAction["requestToken"]},
+        {"identity",secondCollisionAction["identity"]},{"word",secondCollisionAction["word"]},
+        {"miss",false},{"pageToken","span-result-7-1-33"},{"revision",33},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Second result"},
+            {"format","atok"},{"body","<A href=\"second-next\">Second branch</A>"}}}};
+    assert(collisionViewer.message(secondCollisionResult));
+    assert(collisionReverse.back()["action"]=="navigation-applied"&&
+        collisionReverse.back()["pageToken"]=="span-result-7-1-33"&&
+        collisionReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0"&&
+        collisionReverse.back()["word"]==secondCollisionAction["word"]);
+    assert(collisionTabs->count()==2&&collisionTabs->currentIndex()==1&&
+        collisionTabs->tabText(0)==QStringLiteral("First result")&&
+        collisionTabs->tabText(1)==QStringLiteral("Second result")&&
+        collisionBrowser->toPlainText().contains(QStringLiteral("Second branch")));
+    collisionTabs->setCurrentIndex(0);
+    assert(collisionBrowser->toPlainText().contains(QStringLiteral("First branch")));
+    const auto afterCollisionApply=collisionReverse.size();
+    collisionTabs->setCurrentIndex(1);
+    assert(collisionReverse.size()==afterCollisionApply);
+    assert(collisionBrowser->toPlainText().contains(QStringLiteral("Second branch")));
+    collisionTabs->setCurrentIndex(0);
+    clickText(QStringLiteral("First branch"));
+    const auto firstBranchAction=collisionReverse.back();
+    assert(firstBranchAction["action"]=="navigate"&&
+        firstBranchAction["pageToken"]=="span-result-7-0-32"&&
+        firstBranchAction["revision"]==32&&
+        firstBranchAction["identity"].toObject()["dictionaryId"]=="electronic:0");
+    const auto cancelFirstBranch=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",firstBranchAction["token"]},{"requestToken",firstBranchAction["requestToken"]},
+        {"identity",firstBranchAction["identity"]},{"word",firstBranchAction["word"]},
+        {"miss",false},{"cancel",true}};
+    assert(collisionViewer.message(cancelFirstBranch));
+    collisionTabs->setCurrentIndex(1);
+    clickText(QStringLiteral("Second branch"));
+    assert(collisionReverse.back()["action"]=="navigate"&&
+        collisionReverse.back()["pageToken"]=="span-result-7-1-33"&&
+        collisionReverse.back()["revision"]==33&&
+        collisionReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0");
+    collisionViewer.close();
     // A pre-negotiation engine omits page receipts. Keep its historical
     // one-result display and root-click request shape; do not require or emit
     // apply acknowledgments until the initial span display opts in.
@@ -457,7 +552,7 @@ int main(int argc,char **argv)
     auto linkZeroAction=explainLinkReverse.back();
     QJsonObject linkZeroResult{{"version",1},{"action","navigation"},{"token",linkZeroAction["token"]},
         {"requestToken",linkZeroAction["requestToken"]},{"identity",linkZeroAction["identity"]},
-        {"word",linkZeroAction["word"]},{"miss",false},{"pageToken","linked-page-80"},
+        {"word",linkZeroAction["word"]},{"miss",false},{"pageToken","span-result-7-0-81"},
         {"revision",81},{"applyAck",true},
         {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Linked page"},
             {"format","atok"},{"body","<A href=\"next-word\">Next link</A>"}}}};
@@ -465,21 +560,21 @@ int main(int argc,char **argv)
     auto explainHide=QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
         {"identity",explainIdentity}};
     assert(explainLinkViewer.message(explainHide));
-    assert(explainLinkTabs->count()==3);
-    assert(explainLinkTabs->currentIndex()==2);
+    assert(explainLinkTabs->count()==2);
+    assert(explainLinkTabs->currentIndex()==0);
     auto pageIdentity=linkZeroAction["identity"].toObject();
     pageIdentity["dictionaryId"]="electronic:0";
     pageIdentity["targetKind"]="span";
     const auto pageMessage=QJsonObject{{"version",1},{"action","next"},{"identity",pageIdentity}};
     assert(explainLinkViewer.message(pageMessage));
-    assert(explainLinkTabs->currentIndex()==0);
-    explainLinkTabs->setCurrentIndex(2);
+    assert(explainLinkTabs->currentIndex()==1);
+    explainLinkTabs->setCurrentIndex(0);
     auto nextCursor=explainLinkBrowser->document()->find(QStringLiteral("Next link"));assert(!nextCursor.isNull());
     assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
         Q_ARG(QUrl,QUrl(nextCursor.charFormat().anchorHref()))));
     assert(explainLinkReverse.back()["action"]=="navigate"&&
         explainLinkReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:0"&&
-        explainLinkReverse.back()["pageToken"]=="linked-page-80"&&
+        explainLinkReverse.back()["pageToken"]=="span-result-7-0-81"&&
         explainLinkReverse.back()["revision"]==81);
     auto explainDisplayAgain=explainDisplay;
     auto explainIdentityAgain=explainIdentity;
@@ -498,38 +593,36 @@ int main(int argc,char **argv)
             {"format","atok"},{"body","must not replace explanation"}}}};
     assert(explainLinkViewer.message(collisionResult));
     assert(explainLinkReverse.size()==reverseCountBeforeCollision);
-    assert(explainLinkTabs->count()==4&&explainLinkTabs->tabText(3)==QStringLiteral("Explanation"));
+    assert(explainLinkTabs->count()==3&&explainLinkTabs->tabText(2)==QStringLiteral("Explanation"));
     const auto validMultiHopResult=QJsonObject{{"version",1},{"action","navigation"},
         {"token",explainLinkReverse.back()["token"]},
         {"requestToken",explainLinkReverse.back()["requestToken"]},
         {"identity",explainLinkReverse.back()["identity"]},
         {"word",explainLinkReverse.back()["word"]},{"miss",false},
-        {"pageToken","span-page-multi-hop-82"},{"revision",82},{"applyAck",true},
+        {"pageToken","span-result-7-0-82"},{"revision",82},{"applyAck",true},
         {"dictionary",QJsonObject{{"id","electronic:1"},{"name","Second link page"},
             {"format","atok"},{"body","<A href=\"third-word\">Third link</A>"}}}};
     assert(explainLinkViewer.message(validMultiHopResult));
     assert(explainLinkReverse.size()==reverseCountBeforeCollision+1&&
         explainLinkReverse.back()["action"]=="navigation-applied"&&
-        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
+        explainLinkReverse.back()["pageToken"]=="span-result-7-0-82"&&
         explainLinkReverse.back()["revision"]==82);
     auto linkedPageIdentity=explainLinkReverse.back()["identity"].toObject();
     linkedPageIdentity["dictionaryId"]="electronic:1";
     linkedPageIdentity["targetKind"]="span";
     const auto linkedPageMessage=QJsonObject{{"version",1},{"action","next"},
         {"identity",linkedPageIdentity}};
-    assert(explainLinkViewer.message(linkedPageMessage)&&explainLinkTabs->currentIndex()==0);
-    explainLinkTabs->setCurrentIndex(4);
+    assert(explainLinkViewer.message(linkedPageMessage));
+    explainLinkTabs->setCurrentIndex(0);
+    explainLinkTabs->setCurrentIndex(2);
     assert(explainLinkBrowser->toPlainText().contains(QStringLiteral("Explanation body")));
-    explainLinkTabs->setCurrentIndex(3);
-    assert(explainLinkReverse.back()["action"]=="navigation-applied"&&
-        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
-        explainLinkReverse.back()["identity"].toObject()["dictionaryId"]=="electronic:1");
+    explainLinkTabs->setCurrentIndex(0);
     auto thirdCursor=explainLinkBrowser->document()->find(QStringLiteral("Third link"));
     assert(!thirdCursor.isNull());
     assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
         Q_ARG(QUrl,QUrl(thirdCursor.charFormat().anchorHref()))));
     assert(explainLinkReverse.back()["action"]=="navigate"&&
-        explainLinkReverse.back()["pageToken"]=="span-page-multi-hop-82"&&
+        explainLinkReverse.back()["pageToken"]=="span-result-7-0-82"&&
         explainLinkReverse.back()["revision"]==82);
     auto detailIdentityAgain=explainLinkIdentity;
     detailIdentityAgain["compositionGeneration"]=81;

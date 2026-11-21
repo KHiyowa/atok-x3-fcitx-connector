@@ -8438,3 +8438,25 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - `test_readonly_fop.sh`で`dispatch-missing-search-next`をASan/UBSan＋LSan有効でbuild/runするようにし、host probeの`detect_leaks=0`抑制を解除した。
 - Docker `atok-x3-test:bookworm`、network無効、capability全削除、no-new-privileges、IIIMF source read-only mountで64bit ASan/UBSan＋LSanを実測。host probe全15ケースと`dispatch-missing-search-next`がリークなしで成功し、`h-output-commit`を含むtype26/audio multi-mode 66ケースもLSan有効で二重解放／UAFなし。`tests/unit/test_readonly_fop.sh`全体は同Docker内32bitで実行し、213 PASS/GREENを確認した。実行にはNSSの`getpwuid`が試験UIDを解決できるようホスト`/etc/passwd`を読み取り専用で追加mountした。IIIMF sourceは検証済み抽出scriptで`/tmp/opencode/iiimf-trunk-r3104-sanitizer`へ展開し、コンテナへread-only mountした。
 - 初回の全script実行はUID名を解決できず`test_native_gui_scope`で停止した。passwdをread-only mountした再実行は全件成功。実LE・daemon・store・GUIは使用していない。Dockerログは`/tmp/opencode/readonly-fop-final.log`および`/tmp/opencode/type26-modes-final.log`。生成したテスト実行物はrepositoryのbuild/unit内のみ。stage／commitなし。
+
+## 2026-11-21 q26/q27リンク表示とInputContext破棄時のUI更新（未commit）
+
+- HEAD `4cd8bec`、作業開始時worktree clean。実機障害報告は校正span q26のID `span-only:N`からq27の結果ID `electronic:N`へ変わるためviewerが新タブを追加する問題、およびclassicui flush SIGSEGVの疑い。flush障害の原因は未確定。
+- RED: Qt tab fixtureにq27結果がsource tabを置換しtab数を増やさないassertを先に追加。旧viewerはtab数が増えるためassert失敗（Docker実行、exit 139/abort）。GREEN: 認証済みspanのpageTokenとsource slotを保った場合だけ、成功したq27結果をクリック元tabへ反映し、detailTabsのtab状態も同期。次のリンク操作で返すpageToken/revisionとmultihop処理は引き続き検査する。
+- `destroyContext()`から破棄中InputContextへのstatusArea remove／`updateUserInterface`呼出しを避け、quarantine状態だけを破棄する。他経路の状態表示、隔離・復元検査、自動Escape禁止に変更なし。SIGSEGVとの因果は推定に留める。
+- Docker `atok-x3-fcitx5:resolute`、network無効・capability削除でQt `test_detail_dictionary_tabs`、Debugのspan schema2 Engine関連CTest **12/12 PASS**、ASan/UBSan版同CTest **12/12 PASS**。RED／GREEN／sanitizerは同一fixtureの内容を記録。別にq27 `E_STATE`、旧worker拒否、stale、no-root-ack、bad/late-ack、multi-hop等を含むfixtureを通過。q27失敗後もEngineが後続キーイベントを受け付ける範囲は合成fixtureで確認したが、隔離workerがキーを処理できる証明ではない。復元完了・隔離解除は示しておらず、安全な通常入力継続は未確認。
+- 実LE・実Fcitx classicui・GUI・native Wayland／XWayland・store操作なし。実障害原因、status actionの破棄所有権、実GUIの誤用訂正リンク・multihop、同一辞典IDの別source slot重複時の選択挙動は未確認。stage／commitなし。
+
+## 2026-11-21 破棄中status UI flush REDとspan source slot衝突の追加回帰
+
+- 破棄時の既存headless Engine fixtureを拡張し、quarantine `SimpleAction`の装着状態でInputContextをdestroyし、destroy後の`InputContextFlushUI`イベントを監視する。Engineが保持するaction pointerの再利用、新規Contextへの古い隔離状態の非継承、detach後の同Context再activateでの再装着も検査する。
+- **RED**: status-only失効変更を一時的に旧`clearInputQuarantineStatus()`へ戻して同fixtureを実行。Docker Debug CTest `fcitx_ipc` は破棄後flush検査でabortし、0/1。**GREEN／回帰**: 修正を戻し、Debug／ASan/UBSanそれぞれで`fcitx_ipc`＋span schema2 Engine 12件の対象CTestを **13/13 PASS**。fixtureは複数InputContextとEngine寿命内のaction再利用を含む。Engine破棄後のaction manager内部参照は検査対象外。
+- Qt tab fixtureは、初期の選択辞典以外のsource tabからリンクし、q27結果IDが既存`electronic:0`と衝突してもクリック元slotを更新すること、複数結果後の切替と各本文からの次リンクpageToken／revisionを検査する。global slot 2→detail index 1と重複IDのgroup indexも直接検査した。2番目sourceのroot receipt、q27結果ごとのapply ack、重複ID後に各タブから別pageTokenで送るlink、非対象タブ切替が余分なroot ackを発生させないことも確認した。sourceSlotはviewer全体のtab indexでありdetail group indexとは同一と仮定せず、先行tabのgroup membership数からgroup indexを求める。不整合時は別entryへの更新を拒否する。最終変更後のDebug／ASan/UBSan両版のQt fixtureも成功。
+- `git diff --check`成功。破棄fixtureのRED/GREENは同じテスト源・同じDocker構成で確認した。変更前は旧status clear実装、変更後はstate-only失効実装である。
+- headless試験に限る。実Fcitxのstatus area解放順、classicui flush SIGSEGVの原因、実GUIの複数辞書タブ／multihopは未確定。worker、実LE、store、GUIは不使用。stage／commitなし。
+
+## 2026-11-21 統合確認：span link復元・viewerタブ・破棄UI（未commit）
+
+- 上記3修正を統合した作業ツリーで、Docker内Debug全CTest **414/414 PASS**、ASan/UBSan全CTest **414/414 PASS**を確認した。32bit readonly FOP全体も成功。個別fixtureのRED/GREEN記録は上記各項を参照し、同じ試験を重複して別件数として加算しない。
+- fresh storeの隔離実LEで報告された「まとをえる」からの誤用訂正リンクを再現し、修正後のリンク取得を確認した。実LEの確認はこの限定された経路に限る。実Fcitx/classicui、GUI、native Wayland／XWayland、storeの既存データ、通常環境での入力受入は対象外。
+- 変更範囲はspan linkのordered restore時の一時的provider集合変動、認証済みspan source slotへのq27結果反映、InputContext破棄時のstatus UI更新回避、および対応する回帰試験・文書である。既存の未stage変更を含め、今回対象外の差分がないことを確認してからコミットする。監査・差分検査・コミットおよび新HEADからの本番条件buildは後続手順として実施する。

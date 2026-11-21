@@ -27,7 +27,8 @@ enum {
     M_OK = 0, M_P1_OUTPUT, M_P1_RAWFAIL,
     M_SEL_OUTPUT, M_SEL_NOOP, M_SEL_INPUT, M_SEL_BADACT, M_SEL_RAWLOST,
     M_P2_OUTPUT, M_P2_BODY, M_P2_PREFIX, M_P2_RAWLOST,
-    M_PROVIDER_EXPANDED, M_P1_BADACT, M_P2_BADACT, M_NORMALIZED
+    M_PROVIDER_EXPANDED, M_P1_BADACT, M_P2_BADACT, M_NORMALIZED,
+    M_PROVIDER_TRANSIENT
 };
 
 static host_session *S;
@@ -116,6 +117,8 @@ static void fake_event(iml_session le,IMInputEvent *e)
         case M_SEL_NOOP: ++S->ui.electronic_metadata_revision; action(); break;
         default: select_root(); action(); break;
         }
+        if(mode==M_PROVIDER_TRANSIENT)
+            S->ui.electronic_raw_enabled[1]=0;
         return;
     }
     if(a->count_integer_values==6&&(uint32_t)v[2]==0x81001001u) {
@@ -131,6 +134,10 @@ static void fake_event(iml_session le,IMInputEvent *e)
             }
             S->ui.electronic_raw_enabled[root_slot]=
                 mode==M_P1_RAWFAIL?0:1;
+            if(mode==M_PROVIDER_TRANSIENT) {
+                S->ui.electronic_count=3;
+                S->ui.electronic_raw_enabled[3]=0;
+            }
             ++S->ui.electronic_metadata_revision;
             ++S->ui.electronic_body_revision;
             if(mode==M_P1_BADACT) bad_action(); else action();
@@ -261,7 +268,8 @@ static int run_case(const char *name,int m,int expected,
 {
     host_correction_capture c={0};
     setup();
-    if(m==M_PROVIDER_EXPANDED) S->ui.electronic_raw_enabled[2]=0;
+    if(m==M_PROVIDER_EXPANDED||m==M_PROVIDER_TRANSIENT)
+        S->ui.electronic_raw_enabled[2]=0;
     if(m==M_NORMALIZED) {
         S->ui.electronic_heading=text("a");
         S->ui.electronic_lookup_prefix=(atok_text){0};
@@ -356,6 +364,12 @@ static int pre_extra_provider(host_correction_capture *c,uint32_t *seq)
     S->ui.electronic_count=4;
     return 0;
 }
+static int pre_transient_provider(host_correction_capture *c,uint32_t *seq)
+{
+    after_nonroot_search();
+    pre_extra_provider(c,seq);
+    return 0;
+}
 static int pre_root_filtered_selected(host_correction_capture *c,uint32_t *seq)
 {
     (void)c;(void)seq;
@@ -385,8 +399,8 @@ int main(void)
                    pre_display_drift,0,0,0);
     fail|=run_case("forged-feedback",M_OK,HOST_SPAN_LINK_ERROR,
                    pre_forged_feedback,0,0,0);
-    fail|=run_case("extra-provider",M_OK,HOST_SPAN_LINK_ERROR,
-                   pre_extra_provider,0,0,0);
+    fail|=run_case("extra-provider",M_OK,HOST_SPAN_LINK_RESTORE_FAILED,
+                    pre_extra_provider,1,0,1);
     fail|=run_case("root-filtered-selected",M_OK,HOST_SPAN_LINK_ERROR,
                    pre_root_filtered_selected,0,0,0);
     fail|=run_case("p1-bad-action",M_P1_BADACT,HOST_SPAN_LINK_ERROR,
@@ -418,7 +432,9 @@ int main(void)
     fail|=run_case("success-rotated",M_OK,HOST_SPAN_LINK_EXACT,
                    NULL,3,1,2);
     fail|=run_case("provider-set-expanded",M_PROVIDER_EXPANDED,
-                   HOST_SPAN_LINK_RESTORE_FAILED,NULL,3,1,2);
+                    HOST_SPAN_LINK_RESTORE_FAILED,NULL,3,1,2);
+    fail|=run_case("provider-added-transient",M_PROVIDER_TRANSIENT,
+                    HOST_SPAN_LINK_EXACT,pre_transient_provider,3,1,2);
     fail|=run_case("empty-prefix-normalized",M_NORMALIZED,
                    HOST_SPAN_LINK_NORMALIZED,NULL,3,1,2);
     fail|=run_case("skip-p1-root-hit",M_OK,HOST_SPAN_LINK_EXACT,

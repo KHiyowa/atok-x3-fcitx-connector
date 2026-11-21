@@ -28,6 +28,33 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+
+namespace atok {
+struct EngineQuarantineTestAccess {
+    static uint32_t session(const Engine &engine) { return engine.session_; }
+    static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
+    static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
+    static void sync(Engine &engine) { engine.syncInputQuarantineStatus(); }
+    static void arm(Engine &engine) {
+        engine.inputQuarantined_=true;
+        engine.inputQuarantineSession_=engine.session_;
+        engine.syncInputQuarantineStatus();
+    }
+    static fcitx::SimpleAction *action(const Engine &engine) {
+        return engine.quarantineAction_.get();
+    }
+    static void deliver(Engine &engine,uint32_t sourceSession,uint32_t reason,uint64_t epoch) {
+        Request request{QuerySpanLink,engine.session_,{},epoch};
+        Reply notice;
+        notice.type=InputQuarantined;
+        notice.request=1;
+        notice.session=sourceSession;
+        notice.noticeSchema=1;
+        notice.noticeReason=reason;
+        engine.reply(request,notice);
+    }
+};
+}
 #include <unistd.h>
 
 #ifndef ATOK_DEFAULT_HELP_OPENER
@@ -1238,6 +1265,8 @@ void destroyingContextMustNotUpdateUITest() {
         bool destroyed=false;
         unsigned lateFlush=0;
         auto *target=ic.get();
+        fcitx::SimpleAction *ownedQuarantineAction=nullptr;
+        unsigned phase=0;
         auto flushWatcher=instance.watchEvent(fcitx::EventType::InputContextFlushUI,
             fcitx::EventWatcherPhase::PreInputMethod,[&](fcitx::Event &event) {
                 auto &contextEvent=static_cast<fcitx::InputContextEvent &>(event);
@@ -1246,16 +1275,63 @@ void destroyingContextMustNotUpdateUITest() {
         auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
             [&](fcitx::EventSourceTime *timer,uint64_t) {
                 if (!engine.busy()) {
-                    if (!destroyed) {
+                    if (phase==0) {
+                        atok::EngineQuarantineTestAccess::arm(engine);
+                        ownedQuarantineAction=atok::EngineQuarantineTestAccess::action(engine);
+                        check(ownedQuarantineAction!=nullptr,"quarantine action is owned by the engine");
+                        auto actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)!=actions.end(),
+                              "quarantine action is attached before context destruction");
                         destroyed=true; ic->destroyForTest();
                         check(!updates,"Engine must not update preedit on a context being destroyed");
-                    } else { check(!lateFlush,"destroyed context must not receive deferred UI flush"); instance.eventLoop().exit(); }
+                        phase=1;
+                    } else if(phase==1) {
+                        check(!lateFlush,"destroyed context must not receive deferred status-area UI flush");
+                        ic.reset();
+                        ic=std::make_unique<TestContext>(instance.inputContextManager());
+                        ic->destroyUpdates=&updates;
+                        target=ic.get(); destroyed=false; lateFlush=0;
+                        ic->focusIn();
+                        fcitx::InputContextEvent second(ic.get(),fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,second);
+                        phase=2;
+                    } else if(phase==2) {
+                        auto actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)==actions.end(),
+                              "a new context does not inherit the destroyed session's quarantine status");
+                        atok::EngineQuarantineTestAccess::arm(engine);
+                        check(atok::EngineQuarantineTestAccess::action(engine)==ownedQuarantineAction,
+                              "engine-owned quarantine action remains reusable across contexts");
+                        actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)!=actions.end(),
+                              "new quarantine status attaches to the new context");
+                        ic->focusOut();
+                        fcitx::InputContextEvent out(ic.get(),fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                        actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)==actions.end(),
+                              "deactivation detaches but does not destroy the engine-owned action");
+                        ic->focusIn();
+                        fcitx::InputContextEvent back(ic.get(),fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,back);
+                        actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)!=actions.end(),
+                              "same-context reactivation reuses the live action");
+                        phase=3;
+                    } else if(phase==3) {
+                        destroyed=true; ic->destroyForTest();
+                        check(!updates,"reactivated context is not updated while being destroyed");
+                        phase=4;
+                    } else {
+                        check(!lateFlush,"reactivated destroyed context receives no deferred UI flush");
+                        instance.eventLoop().exit();
+                    }
                 }
                 timer->setNextInterval(5000); timer->setOneShot(); return true;
             });
         run(instance.eventLoop());
     }
-    mock.wait(); std::cout << "PASS context destruction never requests a frontend preedit update\n";
+    mock.wait(); std::cout << "PASS quarantine action destruction, reuse and reactivation lifetime\n";
 }
 void ximPresentationAndFocusReturnTest(bool newActivationFirst) {
     Mock mock([](int fd) {

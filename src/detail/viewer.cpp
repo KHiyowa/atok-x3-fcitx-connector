@@ -223,6 +223,20 @@ private:
 
 struct DecodedImage { QImage image; bool copyRestricted=false; };
 namespace {
+int detailGroupIndexForViewerSlot(int sourceSlot,const std::vector<QString> &viewerIds,
+                                  const std::vector<QString> &detailIds) {
+    if(sourceSlot<0 || static_cast<std::size_t>(sourceSlot)>=viewerIds.size()) return -1;
+    std::size_t groupIndex=0;
+    for(int i=0;i<sourceSlot;++i) {
+        if(std::find(detailIds.begin(),detailIds.end(),
+                     viewerIds[static_cast<std::size_t>(i)])!=detailIds.end())
+            ++groupIndex;
+    }
+    if(groupIndex>=detailIds.size() ||
+       detailIds[groupIndex]!=viewerIds[static_cast<std::size_t>(sourceSlot)]) return -1;
+    return static_cast<int>(groupIndex);
+}
+
 class CompactTabBar final : public QTabBar {
 public:
     using QTabBar::QTabBar;
@@ -1233,6 +1247,11 @@ private:
         navSession_=displaySession_; navContext_=displayContext_;
         navGeneration_=displayGeneration_; navOrdinal_=displayOrdinal_;
         navDictionary_=ids_[static_cast<std::size_t>(current)];
+        const QString sourcePage=static_cast<std::size_t>(current)<tabPageTokens_.size()
+            ? tabPageTokens_[static_cast<std::size_t>(current)] : QString();
+        navSourceTab_=spanApplyAckNegotiated_ &&
+            (sourcePage.startsWith(QStringLiteral("span-page-")) ||
+             sourcePage.startsWith(QStringLiteral("span-result-"))) ? current : -1;
         armNavigationTimeout();
     }
     // Consume a navigation response only when it matches the outstanding
@@ -1295,8 +1314,32 @@ private:
         if(std::find(explainTabs_.ids.begin(),explainTabs_.ids.end(),id)!=explainTabs_.ids.end())
             return true;
         consumeNavigation();
+        const int sourceSlot=navSourceTab_;
+        int sourceGroupIndex=-1;
         int index=-1;
-        for (std::size_t i=0;i<ids_.size();++i) if (ids_[i]==id) { index=static_cast<int>(i); break; }
+        if(sourceSlot>=0) {
+            if(static_cast<std::size_t>(sourceSlot)>=ids_.size() ||
+               ids_[static_cast<std::size_t>(sourceSlot)]!=navDictionary_ ||
+               detailTabs_.ids.empty()) {
+                navSourceTab_=-1;
+                cancelNavigationAudio();
+                return true;
+            }
+            sourceGroupIndex=detailGroupIndexForViewerSlot(sourceSlot,ids_,detailTabs_.ids);
+            if(sourceGroupIndex<0) {
+                navSourceTab_=-1;
+                cancelNavigationAudio();
+                return true;
+            }
+            // A q26 span tab is a presentation slot, not a dictionary
+            // identity. Replace the clicked slot with q27's resolved entry;
+            // appending it would leave a duplicate-looking source tab behind.
+            index=sourceSlot;
+        } else {
+            for (std::size_t i=0;i<ids_.size();++i)
+                if (ids_[i]==id) { index=static_cast<int>(i); break; }
+        }
+        navSourceTab_=-1;
         const bool append=index<0;
         if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
         if(append) index=detailTabs_.ids.empty()
@@ -1398,7 +1441,10 @@ private:
         if(!detailTabs_.ids.empty()) {
             const auto groupIt=std::find(detailTabs_.ids.begin(),detailTabs_.ids.end(),id);
             std::size_t groupIndex;
-            if(groupIt==detailTabs_.ids.end()) {
+            if(sourceSlot>=0) {
+                groupIndex=static_cast<std::size_t>(sourceGroupIndex);
+                detailTabs_.ids[groupIndex]=id;
+            } else if(groupIt==detailTabs_.ids.end()) {
                 groupIndex=detailTabs_.ids.size();
                 detailTabs_.ids.push_back(id);
                 detailTabs_.titles.push_back(name);
@@ -1655,6 +1701,7 @@ private:
     std::uint64_t navigationSerial_=0;
     bool pendingNavigation_=false;
     bool spanApplyAckNegotiated_=false;
+    int navSourceTab_=-1;
     bool applyingDisplay_=false;
     // Set while a notification-driven tab select is applied, so the
     // currentChanged handler does not treat it as a user navigation boundary.

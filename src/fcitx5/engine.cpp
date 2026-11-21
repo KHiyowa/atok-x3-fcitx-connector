@@ -2144,7 +2144,10 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
-    clearInputQuarantineStatus();
+    // This observer runs before the InputContext's UI teardown. Do not remove
+    // actions or request a status-area refresh through the dying context.
+    inputQuarantined_=false;
+    inputQuarantineSession_=0;
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
     clearPrediction(false); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("destroy"); hideDetail(DetailReason::Destroy); ++detailDisplay_.contextGeneration;
     ++detailSettings_.generation; if (!detailSettings_.generation) ++detailSettings_.generation;

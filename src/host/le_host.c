@@ -1233,15 +1233,18 @@ host_span_link_result host_span_link_restore_root_ordered(host_session *s,
         if(correction_same(selected_path,&c->allowed_paths[i]))selected_allowed=1;
     if(!selected_allowed)return HOST_SPAN_LINK_ERROR;
     for(int i=0;i<a->electronic_count;i++)if(a->electronic_raw_enabled[i]) {
-        int allowed=0;
-        for(int j=0;j<c->allowed_count;j++)
-            if(correction_same(&a->electronic_paths[i],&c->allowed_paths[j]))
-                allowed=1;
-        if(!allowed)return HOST_SPAN_LINK_ERROR;
+        const atok_text *provider=&a->electronic_paths[i];
+        if(!provider->data||!provider->length||
+           !correction_utf16_valid(provider->data,provider->length))
+            return HOST_SPAN_LINK_ERROR;
         for(int j=0;j<i;j++)
             if(a->electronic_raw_enabled[j]&&
-               correction_same(&a->electronic_paths[i],&a->electronic_paths[j]))
+               correction_same(provider,&a->electronic_paths[j]))
                 return HOST_SPAN_LINK_ERROR;
+        /* An unselected provider can be temporarily re-enabled by the LE
+         * while a link lookup is being unwound.  It is not trusted as an
+         * allowed provider here; the exact captured set is required again
+         * after ordered restore below. */
     }
     int target=-1;
     for(int i=0;i<a->electronic_count&&i<HOST_CORRECTION_MAX_DICTS;i++)

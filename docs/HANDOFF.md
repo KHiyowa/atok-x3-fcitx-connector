@@ -1931,3 +1931,18 @@ fresh storeの隔離検証から始めてください。調査成果は docs/evi
 - fresh store、networkなし、rootfs read-only、capability全削除、no-new-privileges、UID/GID 1000、製品runtime読取専用、実home・GUI不使用はrunnerの設定記録で、独立測定ではない。store_changed_count=3。1試行限定である。
 - R6は同一q26 rootへの別々の一段要求2回であり、二段連鎖成功ではない。実GUI、実LE失敗系、type 27音声111は未確認。Docker32 FOP全体exit 0および合成試験成功は実LE結果と区別する。CMake clean buildはcmakeがなく未検証。FE page ledgerは対象外。
 - `docs/ipc-v1.md` のschema 2記述を現状へ更新。未commit。既存証跡は上書きしていない。
+## 2026-11-21 校正spanリンクの同一タブ反映／破棄時UI更新抑止（未commit）
+
+- HEAD `4cd8bec`、開始時worktree clean。実機報告は「まとをえる」End q26 schema2で、q26 `span-only:N`とq27 `electronic:N`のID差によりviewerが別タブを追加する症状、およびFcitx classicui flushのSIGSEGV疑い。後者は破棄中InputContextへのstatus-area UI更新が候補だが、原因確定ではない。
+- `destroyContext()`では破棄直前のInputContextに対しquarantine actionのremove／UI refreshを行わず、状態値だけを失効させる。他の解除経路は変更しない。Fcitx実機での解放順序・SIGSEGV再現は未確認。
+- q27成功結果のpageTokenが認証済みspan page (`span-page-`／`span-result-`)に由来し、クリック時のsource slotがまだ同一のときだけ、結果をそのタブ位置へ適用する。detailTabs側のtab情報も対応slotで更新する。通常辞典・explain link、legacy viewer、取消／miss、音声処理、Escape動作の変更はしない。root／multihopのpageToken・revision・branch認証は既存契約のまま。
+- 追加Qt fixtureは、span q27結果が新しい電子辞典IDでもクリック元タブ数・位置を維持し、結果ページから次リンクへ進めることを確認。旧実装REDは追加assertで別タブ数増加により失敗。Docker `atok-x3-fcitx5:resolute`内のDebug Qt fixtureと補正span schema2 Engine関連12 CTestは成功。ASan/UBSan版も同12件成功。コマンド出力は作業時のDocker一時領域内で、保存ログではない。
+- q27 `E_STATE`／旧worker `E_REQUEST`のfixtureではnavigation cancelと自動Escapeなしを確認。Engineは後続キーイベントを受け付けるが、`E_STATE`で入力隔離された実workerがそのキーを処理できる証明ではない。実workerでの復元証明・隔離解除を新たに試していないため、安全な通常入力継続は未確認。隔離境界、復元検査、worker復旧処理は緩めていない。
+- 実LE、実Fcitx／classicui、GUI、store操作なし。誤用訂正リンクの実機再現・修正確認、SIGSEGVの原因特定、隔離状態の実復元は未確認。残留リスクとして、破棄中status actionの実Fcitx所有権、同一辞典IDが別source slotに重複する場合のタブ選択挙動、実GUI上のbranch遷移がある。stage／commit禁止。
+
+## 2026-11-21 破棄UI flush REDとsource slot衝突回帰（未commit）
+
+- `test_client.cpp`の既存破棄fixtureを拡張し、隔離actionを実際にInputContextへ付けたうえで破棄を行う。破棄後の`InputContextFlushUI`通知、Engineのaction所有・新Contextへの誤継承、同一actionの新Contextでの再利用、deactivate／同Context再activate後の再装着を直接検査する。
+- **RED/GREEN**: `destroyContext()`を旧`clearInputQuarantineStatus()`に一時的に戻したDocker Debug版`fcitx_ipc`は、破棄後のstatus-area UI flush検査で失敗（CTest 0/1）。状態のみ失効する実装に戻した後はDebug／ASan/UBSanとも対象CTest（`fcitx_ipc`＋span schema2 Engine 12件）**13/13 PASS**。複数Context、action再利用、deactivate／同Context再activateも含む。
+- Qt fixtureに、初期選択でない2番目のspan辞典からのリンク、同じ`electronic:0`へ解決するsource slot衝突、2タブの反復・切替後にそれぞれ異なる本文／pageTokenから次リンクを送るケースを追加。global slotからdetail group indexへの対応が矛盾すれば別entryへ誤適用せず破棄する。独立index検査はglobal slot 2→detail index 1と重複IDを確認。実画面fixtureでは2番目sourceのroot receipt、各q27結果のack、重複ID生成後に両タブから別pageTokenでリンクすること、非対象タブ切替で余分なroot ackを出さないことを確認。最終変更後のQt Debug／ASan/UBSan fixtureは成功。
+- これらはheadless模擬InputContextとviewer試験であり、実Fcitxのstatus-area解放順やclassicui障害原因の確定ではない。実LE・GUI・store操作なし。workerは変更していない。stage／commit禁止。

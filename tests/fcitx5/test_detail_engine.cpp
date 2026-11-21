@@ -3,25 +3,6 @@
 #include "test_client.cpp"
 #undef main
 
-namespace atok {
-struct EngineQuarantineTestAccess {
-    static uint32_t session(const Engine &engine) { return engine.session_; }
-    static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
-    static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
-    static void sync(Engine &engine) { engine.syncInputQuarantineStatus(); }
-    static void deliver(Engine &engine,uint32_t sourceSession,uint32_t reason,uint64_t epoch) {
-        Request request{QuerySpanLink,engine.session_,{},epoch};
-        Reply notice;
-        notice.type=InputQuarantined;
-        notice.request=1;
-        notice.session=sourceSession;
-        notice.noticeSchema=1;
-        notice.noticeReason=reason;
-        engine.reply(request,notice);
-    }
-};
-}
-
 static void asciiText(Bytes &out, const std::string &s)
 {
     put(out, s.size());
