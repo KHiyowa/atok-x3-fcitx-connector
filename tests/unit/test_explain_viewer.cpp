@@ -33,30 +33,52 @@ int main(int argc,char **argv) {
         QJsonObject{{"type",3},{"text","例示"},{"spans","00"}},
         QJsonObject{{"type",4},{"text","注記"},{"spans","00"}}};
     {
+        Viewer order;
+        assert(order.message(detailDisplay(1)));
+        assert(order.message(display(1,lines)));
+        auto *orderedTabs=order.findChild<QTabBar*>(); assert(orderedTabs && orderedTabs->count()==3);
+        assert(orderedTabs->tabText(0)==QStringLiteral("校正解説"));
+        assert(orderedTabs->tabText(1)==QStringLiteral("同音語情報"));
+        assert(orderedTabs->tabText(2)==QStringLiteral("辞典"));
+        auto selectDictionary=QJsonObject{{"version",1},{"action","select"},{"scope","detail"},
+            {"identity",detailDisplay(1)["identity"]},{"family",2},{"targetDictionaryId","electronic:0"}};
+        assert(order.message(selectDictionary) && orderedTabs->currentIndex()==2);
+        auto page=QJsonObject{{"version",1},{"action","next"},{"identity",detailDisplay(1)["identity"]}};
+        assert(order.message(page) && orderedTabs->currentIndex()==1);
+        assert(order.message(page) && orderedTabs->currentIndex()==2);
+        assert(order.message(page) && orderedTabs->currentIndex()==1);
+        assert(order.message(QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
+            {"identity",display(1,lines)["identity"]}}));
+        assert(orderedTabs->count()==2 && orderedTabs->tabText(0)==QStringLiteral("同音語情報"));
+        assert(order.message(display(2,lines)));
+        assert(orderedTabs->count()==3 && orderedTabs->tabText(0)==QStringLiteral("校正解説"));
+    }
+    {
         Viewer notified;
         auto preferred=detailDisplay(1);
         auto identity=preferred["identity"].toObject();identity["dictionaryId"]="electronic:0";
         preferred["identity"]=identity;
         assert(notified.message(preferred));
         auto *notifiedTabs=notified.findChild<QTabBar*>();assert(notifiedTabs);
-        assert(notifiedTabs->currentIndex()==1); // LE-selected dictionary, not first tab.
+        assert(notifiedTabs->currentIndex()==1); // detail-only view
         assert(notified.message(display(1,lines)) && notifiedTabs->count()==3);
+        assert(notifiedTabs->currentIndex()==2); // LE-selected dictionary survives insertion at the front.
         auto next=QJsonObject{{"version",1},{"action","next"},{"identity",identity}};
-        assert(notified.message(next) && notifiedTabs->currentIndex()==0); // wrap within detail
+        assert(notified.message(next) && notifiedTabs->currentIndex()==1); // wrap within detail only.
+        assert(notified.message(next) && notifiedTabs->currentIndex()==2);
         assert(notified.message(next) && notifiedTabs->currentIndex()==1);
-        assert(notified.message(next) && notifiedTabs->currentIndex()==0);
         auto selectExplain=QJsonObject{{"version",1},{"action","select"},{"scope","explain"},
                                        {"identity",display(1,lines)["identity"]}};
-        assert(notified.message(selectExplain) && notifiedTabs->currentIndex()==2);
+        assert(notified.message(selectExplain) && notifiedTabs->currentIndex()==0);
         auto selectHomonym=QJsonObject{{"version",1},{"action","select"},{"scope","detail"},
                                        {"identity",identity},{"family",1}};
-        assert(notified.message(selectHomonym) && notifiedTabs->currentIndex()==0);
+        assert(notified.message(selectHomonym) && notifiedTabs->currentIndex()==1);
         auto selectElectronic=QJsonObject{{"version",1},{"action","select"},{"scope","detail"},
                                           {"identity",identity},{"family",2},{"targetDictionaryId","electronic:0"}};
-        assert(notified.message(selectElectronic) && notifiedTabs->currentIndex()==1);
+        assert(notified.message(selectElectronic) && notifiedTabs->currentIndex()==2);
         auto staleSelect=selectHomonym;
         auto staleIdentity=identity; staleIdentity["compositionGeneration"]=2; staleSelect["identity"]=staleIdentity;
-        assert(notified.message(staleSelect) && notifiedTabs->currentIndex()==1);
+        assert(notified.message(staleSelect) && notifiedTabs->currentIndex()==2);
         identity["ordinal"]=0;
         assert(notified.message(QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},{"identity",identity}}));
         assert(notifiedTabs->count()==1 && notified.isVisible()); // unrelated explanation remains
@@ -67,15 +89,15 @@ int main(int argc,char **argv) {
     auto *tabs=viewer.findChild<QTabBar*>();
     auto *browser=viewer.findChild<QTextBrowser*>();
     assert(tabs && browser && tabs->count()==3);
-    tabs->setCurrentIndex(0);
-    assert(browser->toPlainText().contains(QStringLiteral("用例本文")));
     tabs->setCurrentIndex(1);
-    assert(browser->toPlainText().contains(QStringLiteral("辞典本文")));
+    assert(browser->toPlainText().contains(QStringLiteral("用例本文")));
     tabs->setCurrentIndex(2);
+    assert(browser->toPlainText().contains(QStringLiteral("辞典本文")));
+    tabs->setCurrentIndex(0);
     assert(browser->toPlainText().contains(QStringLiteral("拝読いただきたい")));
     /* A later detail update must preserve the user's selected explanation tab. */
     assert(viewer.message(detailDisplay(2,QStringLiteral("更新辞典本文"))));
-    assert(tabs->currentIndex()==2 && browser->toPlainText().contains(QStringLiteral("拝読いただきたい")));
+    assert(tabs->currentIndex()==0 && browser->toPlainText().contains(QStringLiteral("拝読いただきたい")));
     auto staleDetailIdentity=detailDisplay(1)["identity"].toObject(); staleDetailIdentity["ordinal"]=0;
     auto staleDetailHide=QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},
         {"identity",staleDetailIdentity}};
@@ -88,12 +110,12 @@ int main(int argc,char **argv) {
     assert(viewer.message(detailDisplay(3,QStringLiteral("更新辞典本文"))));
     assert(tabs->count()==2); // A detail refresh must not resurrect hidden explanation.
     assert(viewer.message(display(2,lines)) && tabs->count()==3);
-    tabs->setCurrentIndex(1);
+    tabs->setCurrentIndex(2);
     assert(browser->toPlainText().contains(QStringLiteral("更新辞典本文")));
     /* Reverse update order also composes; an explain update preserves selection. */
-    tabs->setCurrentIndex(0);
+    tabs->setCurrentIndex(1);
     assert(viewer.message(display(3,lines)));
-    assert(tabs->currentIndex()==0 && browser->toPlainText().contains(QStringLiteral("用例本文")));
+    assert(tabs->currentIndex()==1 && browser->toPlainText().contains(QStringLiteral("用例本文")));
     auto hideIdentity=detailDisplay(3)["identity"].toObject(); hideIdentity["ordinal"]=0;
     auto scopedHide=QJsonObject{{"version",1},{"action","hide"},{"scope","detail"},
         {"identity",hideIdentity}};
@@ -159,15 +181,16 @@ int main(int argc,char **argv) {
     emit linkedBrowser->anchorClicked(QUrl(href));
     assert(navigationRequest.value("action").toString()=="navigate");
     assert(linked.message(display(1,lines)));
-    auto explainHideWhileNavigating=QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
-        {"identity",display(1,lines)["identity"]}};
-    assert(linked.message(explainHideWhileNavigating));
     QJsonObject responseIdentity{{"session",1},{"contextGeneration",1},
         {"compositionGeneration",1},{"ordinal",1},{"dictionaryId","electronic:0"}};
     auto response=QJsonObject{{"version",1},{"action","navigation"},{"identity",responseIdentity},
         {"token",navigationRequest.value("token")},{"requestToken",navigationRequest.value("requestToken")},
         {"word",navigationRequest.value("word")},{"miss",true}};
     assert(linked.message(response));
+    assert(linkedTabs->count()==3);
+    auto explainHideWhileNavigating=QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
+        {"identity",display(1,lines)["identity"]}};
+    assert(linked.message(explainHideWhileNavigating));
     assert(linkedTabs->count()==2);
     assert(linked.message(display(2,lines)) && linkedTabs->count()==3);
     // A new detail generation invalidates stale links and pending responses;
@@ -176,7 +199,7 @@ int main(int argc,char **argv) {
     linkedDetail["token"]="detail-2";
     linkedIdentity["compositionGeneration"]=2; linkedDetail["identity"]=linkedIdentity;
     assert(linked.message(linkedDetail));
-    linkedTabs->setCurrentIndex(1);
+    linkedTabs->setCurrentIndex(2);
     emit linkedBrowser->anchorClicked(QUrl(staleHref));
     assert(navigationRequest.value("identity").toObject().value("compositionGeneration").toDouble()==1);
     const auto gen2Anchor=linkedBrowser->document()->find("linked");
@@ -190,7 +213,7 @@ int main(int argc,char **argv) {
     assert(linked.message(response));
     // Even an explanation refresh while navigation is pending must leave the
     // detail request alive; scoped detail hide, in contrast, cancels it.
-    linkedTabs->setCurrentIndex(1);
+    linkedTabs->setCurrentIndex(2);
     const auto pendingAnchor=linkedBrowser->document()->find("linked");
     emit linkedBrowser->anchorClicked(QUrl(pendingAnchor.charFormat().anchorHref()));
     assert(navigationRequest.value("action").toString()=="navigate");
@@ -204,6 +227,40 @@ int main(int argc,char **argv) {
     response["requestToken"]=navigationRequest.value("requestToken");
     response["word"]=navigationRequest.value("word");
     assert(linked.message(response));
+    {
+        // Retain the original hide-before-response ordering as an independent
+        // regression: explanation lifecycle changes must not cancel navigation.
+        QJsonObject pending;
+        Viewer hideBeforeResponse({},[&](const QJsonObject &request) { pending=request; return true; });
+        auto detail=detailDisplay(1);
+        auto detailIdentity=detail["identity"].toObject();
+        detailIdentity["dictionaryId"]="electronic:0";
+        detail["identity"]=detailIdentity;
+        detail["format"]="atok";
+        auto entries=detail["dictionaries"].toArray();
+        auto entry=entries[1].toObject();
+        entry["format"]="atok"; entry["body"]="<A href=\"pending\">pending link</A>";
+        entries[1]=entry; detail["dictionaries"]=entries;
+        assert(hideBeforeResponse.message(detail));
+        auto *pendingTabs=hideBeforeResponse.findChild<QTabBar*>();
+        auto *pendingBrowser=hideBeforeResponse.findChild<QTextBrowser*>();
+        assert(pendingTabs&&pendingBrowser); pendingTabs->setCurrentIndex(1);
+        const auto cursor=pendingBrowser->document()->find(QStringLiteral("pending link"));
+        assert(!cursor.isNull());
+        emit pendingBrowser->anchorClicked(QUrl(cursor.charFormat().anchorHref()));
+        assert(pending.value("action")=="navigate");
+        assert(hideBeforeResponse.message(display(1,lines)));
+        auto hide=QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
+            {"identity",display(1,lines)["identity"]}};
+        assert(hideBeforeResponse.message(hide) && pendingTabs->count()==2);
+        QJsonObject responseId{{"session",1},{"contextGeneration",1},
+            {"compositionGeneration",1},{"ordinal",1},{"dictionaryId","electronic:0"}};
+        auto miss=QJsonObject{{"version",1},{"action","navigation"},{"identity",responseId},
+            {"token",pending["token"]},{"requestToken",pending["requestToken"]},
+            {"word",pending["word"]},{"miss",true}};
+        assert(hideBeforeResponse.message(miss));
+        assert(pendingTabs->count()==2);
+    }
     auto badLines=lines; auto bad=badLines[1].toObject(); bad["spans"]="1"; badLines[1]=bad;
     assert(!viewer.message(display(6,badLines)));
     assert(!viewer.isVisible());

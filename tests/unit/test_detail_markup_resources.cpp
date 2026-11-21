@@ -137,5 +137,53 @@ int main(int argc,char **argv){
     assert(absent.message(fallback));auto *body=absent.findChild<QTextBrowser*>();assert(body);
     assert(body->toPlainText().contains("fallback"));
     assert(body->toPlainText().contains("unsupported:"));
+    {
+        // A detail tab shifted to global slot 1 by the explanation tab must
+        // still resolve its image resource and KWIC copy replacement.
+        Viewer shifted;
+        auto shiftedEntry=entry;
+        shiftedEntry["body"]="before <KWIC subst=\"copied selection\">kwic sample</KWIC> "
+            "<IMG source=99 copycontrol=\"true\" /> after";
+        auto shiftedMessage=message;
+        shiftedMessage["scope"]="detail";
+        auto shiftedIdentity=message["identity"].toObject();
+        shiftedIdentity["contextGeneration"]=1;
+        shiftedIdentity["targetKind"]="candidate";
+        shiftedMessage["identity"]=shiftedIdentity;
+        shiftedMessage["dictionaries"]=QJsonArray{shiftedEntry};
+        assert(shifted.message(shiftedMessage));
+        QJsonObject explainIdentity{{"session",1},{"contextGeneration",1},
+            {"compositionGeneration",1},{"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}};
+        QJsonObject explain{{"version",1},{"action","display"},{"scope","explain"},{"token","shifted-explain"},
+            {"identity",explainIdentity},{"format","explain"},{"kind","校正解説"},{"heading","校正解説"},
+            {"dictionaries",QJsonArray{QJsonObject{{"id","explain"},{"name","校正解説"},
+                {"format","explain"},{"body","説明"},{"lines",QJsonArray{
+                    QJsonObject{{"type",0},{"text","説明"},{"spans","00"}}}}}}}};
+        assert(shifted.message(explain));
+        auto *shiftedTabs=shifted.findChild<QTabBar*>();
+        auto *shiftedBrowser=shifted.findChild<QTextBrowser*>();
+        assert(shiftedTabs&&shiftedTabs->count()==2&&shiftedTabs->tabText(0)==QStringLiteral("校正解説"));
+        shiftedTabs->setCurrentIndex(1);
+        assert(shiftedBrowser);
+        int shiftedImages=0;
+        QString shiftedImageUrl;
+        for(auto block=shiftedBrowser->document()->begin();block.isValid();block=block.next())
+            for(auto it=block.begin();!it.atEnd();++it) {
+                const auto fragment=it.fragment();
+                if(!fragment.isValid()||!fragment.charFormat().isImageFormat()) continue;
+                shiftedImageUrl=fragment.charFormat().toImageFormat().name();
+                const auto image=shiftedBrowser->document()->resource(
+                    QTextDocument::ImageResource,QUrl(shiftedImageUrl));
+                assert(image.isValid()&&!image.isNull());
+                ++shiftedImages;
+            }
+        assert(shiftedImages==1&&shiftedImageUrl.contains("-1-1"));
+        auto kwic=shiftedBrowser->document()->find(QStringLiteral("kwic sample"));
+        assert(!kwic.isNull());
+        QApplication::clipboard()->setText("shifted copy sentinel");
+        shiftedBrowser->setTextCursor(kwic);
+        shiftedBrowser->copy();
+        assert(QApplication::clipboard()->text()=="copied selection");
+    }
     return 0;
 }

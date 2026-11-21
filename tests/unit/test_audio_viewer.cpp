@@ -106,9 +106,6 @@ int main(int argc,char **argv)
     };
     assert(viewer.message(explanationDisplay(1)));
     assert(viewer.message(explanationDisplay(2)));
-    assert(viewer.message({{"version",1},{"action","hide"},{"scope","explain"},
-        {"identity",QJsonObject{{"session",2},{"contextGeneration",4},
-            {"compositionGeneration",2},{"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}}}}));
     for(int offset=65536;offset<audio.size();offset+=65536) assert(viewer.message(chunkFor(offset)));
     QJsonObject combined{{"version",1},{"action","display"},{"token","combined"},{"identity",identity},
         {"scope","detail"},
@@ -117,13 +114,19 @@ int main(int argc,char **argv)
             QJsonObject{{"id","electronic:0"},{"name","Dictionary"},{"format","atok"},
                 {"body","<SOUND source=17 type=MP3 />"},{"resources",QJsonArray{QJsonObject{{"type",3},{"key",17},{"format",17},{"text",""},{"data",""}}}}}}}};
     assert(viewer.message(combined)&&viewer.isVisible());
-    auto *tabBar=viewer.findChild<QTabBar*>();assert(tabBar&&tabBar->count()==2);tabBar->setCurrentIndex(1);
+    auto *tabBar=viewer.findChild<QTabBar*>();assert(tabBar&&tabBar->count()==3);
+    assert(tabBar->tabText(0)==QStringLiteral("校正解説"));
+    tabBar->setCurrentIndex(2);
     assert(browser->toHtml().contains("atok-sound:1"));
     assert(QFile::remove(path));
     QMetaObject::invokeMethod(browser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,QUrl("atok-sound:1")));
     assert(waitCapture(path));
     capture.setFileName(path);assert(capture.open(QIODevice::ReadOnly));data=capture.readAll();capture.close();
     const pid_t third=data.left(data.indexOf('\n')).toInt();assert(third>0);
+    assert(viewer.message({{"version",1},{"action","hide"},{"scope","explain"},
+        {"identity",QJsonObject{{"session",2},{"contextGeneration",4},
+            {"compositionGeneration",2},{"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}}}}));
+    assert(tabBar->count()==2&&tabBar->currentIndex()==1);
     viewer.close();assert(!viewer.isVisible()&&kill(third,0)<0);
     QJsonObject incomplete=combined; auto incompleteIdentity=identity; incompleteIdentity["compositionGeneration"]=4;
     incomplete.insert("identity",incompleteIdentity); incomplete.insert("token","partial");

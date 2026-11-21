@@ -1,5 +1,15 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-22 校正解説タブを左端へ（未commit）
+
+- 統合ビューアのタブを「校正解説→用例・辞典」に変更。辞典グループ内の順序とLE選択辞典の初期選択は維持する。PAGEは従来どおり用例・辞典グループ内だけで巡回し、校正解説は巡回しない。解説の追加／非表示、別scope更新時の選択保持も維持。
+- 左端への移動に伴うdetail indexのずれを修正。detail選択・PAGEのdetail範囲を解説tab数分offsetし、進行中q27応答はtab位置が変わっても辞典IDからsource slotを解決する。新規画像・リンク・KWIC copy handleを表示時のglobal tab indexへretargetする。
+- RED: `test_explain_viewer`に左端順序、初期選択、select、PAGE wrap、解説hide／再表示を追加。変更前viewerでtab順assertが失敗（Docker、exit 134）。GREEN: Docker `atok-x3-fcitx5:resolute`（network無効、UID 1000、capability削除）で対象CTest 8/8 PASS: `explain_viewer`、`detail_dictionary_tabs`、`detail_select_fallback`、`detail_viewer`、`detail_viewer_window`、`detail_viewer_stream`、`detail_markup_resources`、`detail_kwic_copy`。schema2 span q27応答待ちの間に解説tabを追加し、source slotを維持して結果を適用するfixtureも確認。
+- 親レビュー後、元の「解説hide→in-flight q27 response」fixtureを別ケースとして復元。schema2 span q27は解説tab追加後に応答するケースに加え、解説tab追加・hide後の応答ケースも追加し、両方で正しいtab・page ackを検査する。hide時のQt tab removalがcurrentChanged経由でpending navigationを取り消し得たため、説明tab削除中はdetail traversal cancelを抑制する。
+- 校正タブ先頭時に画像のQTextDocument resource URLがglobal tab indexへ更新され、資源実体を取得できること、KWIC copy markerが置換文言を返すことを追加確認。後者は初回追加試験で失敗し、HTML anchorのretargetがcopy boundary挿入より後だったため、順序を修正。辞典音声は解説tabを含む3 tab表示から音声helper processへchunk全体が渡り、解説hide後もdetail tabが残ることを確認（可聴再生の実環境確認ではない）。
+- Docker Debug関連CTest **8/8 PASS**。`ATOK_SANITIZE=ON`独立buildの関連CTest **4/4 PASS**。Docker内で`QT_QPA_PLATFORM=offscreen`としてDebug／ASanそれぞれの`test_audio_viewer`も直接実行成功。worktreeのGit metadataとsourceをread-only mountしたcontainer内で`audit_repository.py --working-tree`も944 files PASS。実GUI、実Fcitx、実LE／store、可聴出力は未確認。stage／commitなし。
+- 実GUI、実Fcitx、LE、storeは未使用。実機の見た目・入力確認は未確認。stage／commitなし。
+
 ## 2026-11-21 schema2 q26/q27隔離通知のFE接続（自動試験済み・実GUI未確認）
 
 - FEの通常q26 schema2要求を8 byte payload（capability bit 0）にし、q26の入力未証明隔離通知を有効化。workerは成功q26でsession単位の通知能力を記録し、同じsessionのq27復元未証明隔離にも115 reason 1を送る。DESTROYで能力を破棄し、正確なEscapeによる手動復旧時のreason 2は既存worker経路を維持。自動Escapeは追加していない。

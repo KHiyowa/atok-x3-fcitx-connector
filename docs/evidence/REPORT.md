@@ -8470,3 +8470,21 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - GREEN／回帰: Docker内Debug buildで`test_detail_visible_placement_viewer`、`test_detail_first_show_viewer`、`test_detail_placement_decision`、`test_detail_layer_surface_updates`、`test_detail_placement_controller`（private bus）に加え、既存`test_detail_dictionary_tabs`を実行し、CTest 6/6 PASS。新規の配置試験は表示中の非配置判定後も位置を保持し、新leaseで移動、hide後の次回表示でfallbackする経路を確認する。これは時間経過・実画面変更を実測する試験ではない。`git diff --check`成功。
 - 安全境界の査定: lease喪失後に表示を続ける限り最後の座標を保持するため、長時間後や画面構成変更後は位置が古くなり、画面外になる可能性がある。画面変更自体を検知する実装ではない。active false、lease失効、KWin owner交代等でleaseは従来どおり失効し、次の認証済みleaseは配置を更新する。非表示後の次回表示では初回待機後にfallbackする。geometryの取得元追加、lease期限延長、同一UID検査・単一画面条件・曖昧時拒否の緩和はない。
 - 未確認: 実GUIでの目視、BackSpace時のplacement trace、実KWinのleaseイベント、ASan/UBSan。設定・環境変数・store・Fcitx／workerの操作は行っていない。
+
+## 2026-11-22 親レビュー対応：in-flight hide・資源handle retarget回帰（未commit）
+
+- `test_explain_viewer`の従来の「in-flight navigation→explain hide→response」順序を独立fixtureとして復元。response後hideへ変更した試験は残しつつ、元経路を失わない形にした。
+- schema2 span q27について、解説tabを追加してからresponseを適用する既存fixtureに加えて、request後に解説tabを追加・hideし、その後にsuccess responseを適用するfixtureを追加。root/source tabの識別、`navigation-applied`のpageToken/revision、適用後本文および次のリンク操作に使うpage receiptを確認する。
+- REDで確認された失敗: 解説tabをpending q27中にhideすると、`QTabBar::removeTab`のcurrentChangedがpending navigationを取り消し、応答を破棄してpage ackを出さなかった。explain tab除去中は`selectingTab_`でtraversal cancelを抑制し、detailのhide時の既存cancel動作は変更しない。
+- 校正tabを先頭にした後のresource回帰を追加: embedded imageの`QTextDocument` resourceはglobal tab indexにretargetされ、実resource取得が有効であることを確認。KWICのcopy boundary markerもretargetして置換文言（`copied selection`）がclipboardへ入ることを確認。新fixtureで当初copy置換が失敗し、copy HTML markerのglobal-index変更をboundary処理より前へ移動して修正した。
+- audio fixtureを解説tab表示中のdetail合成へ変更し、解説0／用例1／辞典2の順で辞典音声リンクを実行。テストhelper processが4 MiB chunk全体を受信し、解説hide後もdetailが残ることを確認。これは音声処理／配送の合成検証であり、可聴出力の確認ではない。
+- Docker Debug関連CTest **8/8 PASS**、`ATOK_SANITIZE=ON`別buildの関連CTest **4/4 PASS**（explain、dictionary tabs、markup resources、KWIC copy）。Docker内で`QT_QPA_PLATFORM=offscreen`としてDebug／ASan各buildの`test_audio_viewer`も直接実行成功。network無効、capability削除、UID 1000。Git metadata・source read-only mountの`audit_repository.py --working-tree`は944 files PASS。`git diff --check`成功。
+- 未確認: 実GUI・native Wayland／XWayland・実Fcitx、実LE／store、実画像表示・KWICコピー、実際に聞こえる音声出力。関連fixtureは`ATOK_SANITIZE=ON`（ASan／UBSan）でも成功済み。stage／commitなし。
+
+## 2026-11-22 校正解説タブを左端へ（未commit）
+
+- 統合ビューアの表示順を「校正解説→用例・辞典」に変更。detailグループ内の辞典順と選択通知、選択辞典の初期選択は維持する。PAGEはdetailグループ内のみを巡回し、解説tabへ移動しない。解説hide後もdetail表示を維持し、後続の解説表示で左端に追加する。
+- tab index shiftを考慮し、detail select/PAGEのindexを解説グループ長で補正。q27処理中に先頭へtabが追加されても、source dictionary IDから現在slotを再解決する。表示HTML中のリンク・画像・atok-copy handleも、tab材料化時の現在global indexへ更新する。
+- **RED**: `test_explain_viewer`へ左端tab順序、detailの初期選択、detail select/PAGE wrap、explain hide・再表示を追加し、変更前viewerでtabText(0)のassertが失敗（Docker exit 134）。さらにq27応答待ちの間にexplain tabを挿入するfixtureを追加。
+- **GREEN**: Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・capability削除・UID 1000、source／worktree metadata read-only mountで関連8 CTestを実行し **8/8 PASS**（`explain_viewer`、`detail_dictionary_tabs`、`detail_select_fallback`、`detail_viewer`、`detail_viewer_window`、`detail_viewer_stream`、`detail_markup_resources`、`detail_kwic_copy`）。q27 schema2 span応答待ちの解説tab追加、source slot維持、リンク先保持、detail辞典のPAGE順を含む。`ATOK_SANITIZE=ON`（ASan／UBSan）の別buildでも`explain_viewer`、`detail_dictionary_tabs`、`detail_markup_resources`、`detail_kwic_copy`が **4/4 PASS**。`QT_QPA_PLATFORM=offscreen`でDebug／sanitizer両buildの`test_audio_viewer`を直接実行して成功。`audit_repository.py --working-tree`は944 files PASS、`git diff --check`も成功。
+- 合成Qt試験のみ。実GUI、native Wayland／XWayland、実Fcitx、実LE／storeは未確認。tab位置変更後の実機での画像表示・KWICコピーも未確認。関連CTestは`ATOK_SANITIZE=ON`（ASan／UBSan）で4/4 PASS。stage／commitなし。

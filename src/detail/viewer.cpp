@@ -570,6 +570,7 @@ private:
             if (index>=contents_.size() || index>=static_cast<std::size_t>(fullTitles_.size()) || index>=tabRevisions_.size() ||
                 index>=sounds_.size() || index>=links_.size() || index>=images_.size() || index>=copyRegions_.size()) return true;
             {
+                QScopedValueRollback<bool> suppressTraversalCancel(selectingTab_,true);
                 QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
                 ids_.erase(ids_.begin()+static_cast<std::ptrdiff_t>(index));
                 explainTabs_={};
@@ -645,7 +646,9 @@ private:
                 if(detailTabs_.ids.empty()) return true;
                 const int count=static_cast<int>(detailTabs_.ids.size());
                 const int current=tabs_->currentIndex();
-                tabs_->setCurrentIndex(current>=0 && current<count ? (current+1)%count : 0);
+                const int first=static_cast<int>(explainTabs_.ids.size());
+                const int detailCurrent=current>=first && current<first+count ? current-first : -1;
+                tabs_->setCurrentIndex(first+(detailCurrent>=0 ? (detailCurrent+1)%count : 0));
             } else {
                 tabs_->setCurrentIndex((tabs_->currentIndex()+1)%tabs_->count());
             }
@@ -862,7 +865,7 @@ private:
                 snapshot.pageRevisions.resize(snapshot.ids.size(),0);
                 explainTabs_=std::move(snapshot);
             }
-            const auto &groups={detailTabs_,explainTabs_};
+            const auto &groups={explainTabs_,detailTabs_};
             ids_.clear(); fullTitles_.clear(); contents_.clear(); links_.clear(); images_.clear();
             copyRegions_.clear(); sounds_.clear(); tabRevisions_.clear();
             tabPageTokens_.clear(); tabPageRevisions_.clear();
@@ -1041,9 +1044,10 @@ private:
     int detailSelectIndex(int family,const QString &targetDictionaryId) const {
         const auto &ids=detailTabs_.ids;
         if(ids.empty()) return -1;
+        const int first=static_cast<int>(explainTabs_.ids.size());
         auto find=[&](const QString &id) {
             const auto found=std::find(ids.begin(),ids.end(),id);
-            return found==ids.end() ? -1 : static_cast<int>(found-ids.begin());
+            return found==ids.end() ? -1 : first+static_cast<int>(found-ids.begin());
         };
         if(family==1) return find(QStringLiteral("homonym"));
         if(!targetDictionaryId.isEmpty()) {
@@ -1051,10 +1055,11 @@ private:
             if(found>=0) return found;
         }
         const int current=tabs_->currentIndex();
-        if(current>=0 && current<static_cast<int>(ids.size()) && ids[static_cast<std::size_t>(current)]!=QStringLiteral("homonym"))
-            return current;
-        for(std::size_t i=0;i<ids.size();++i) if(ids[i]!=QStringLiteral("homonym")) return static_cast<int>(i);
-        return ids.empty() ? -1 : 0;
+        if(current>=first && current<first+static_cast<int>(ids.size()) &&
+           ids[static_cast<std::size_t>(current-first)]!=QStringLiteral("homonym")) return current;
+        for(std::size_t i=0;i<ids.size();++i)
+            if(ids[i]!=QStringLiteral("homonym")) return first+static_cast<int>(i);
+        return ids.empty() ? -1 : first;
     }
     void setTabContent(std::size_t index) {
         if(index>=contents_.size() || index>=images_.size()) return;
@@ -1075,6 +1080,10 @@ private:
         QString html=contents_[index];
         const QString prefix=QStringLiteral("atok-copy:%1-%2-%3-").arg(static_cast<qulonglong>(generation_))
             .arg(static_cast<qulonglong>(tabRevisions_[index])).arg(static_cast<qulonglong>(index));
+        const auto copyHandles=QRegularExpression(
+            QStringLiteral("name=\"atok-copy:(\\d+)-(\\d+)-(\\d+)-"));
+        html.replace(copyHandles,QStringLiteral("name=\"atok-copy:\\1-\\2-%1-")
+            .arg(static_cast<qulonglong>(index)));
         // Choose an internal sentinel prefix absent from Qt's normalized body
         // text (entities decoded and markup boundaries resolved), so user
         // content can never be mistaken for a boundary and removed.
@@ -1095,11 +1104,13 @@ private:
                 QLatin1Char('_')+QLatin1String(edge)+QStringLiteral("_END");
         };
         for(const auto &region:copyRegions_[index]) {
+            const QString marker=QString::fromUtf8(region.marker.data(),static_cast<qsizetype>(region.marker.size()));
+            const QString markerTail=marker.startsWith(QStringLiteral("atok-copy:"))
+                ? marker.mid(QStringLiteral("atok-copy:").size()) : marker;
+            const QString markerId=markerTail.mid(markerTail.lastIndexOf(QLatin1Char('-'))+1);
             for(const char *edge:{"start","end"}) {
                 const QString anchor=QStringLiteral("<a name=\"")+prefix+
-                    QString::fromUtf8(region.marker.data()+std::string("atok-copy:").size(),
-                        static_cast<qsizetype>(region.marker.size()-std::string("atok-copy:").size()))+
-                    QLatin1Char(':')+QLatin1String(edge)+QStringLiteral("\"></a>");
+                    markerId+QLatin1Char(':')+QLatin1String(edge)+QStringLiteral("\"></a>");
                 html.replace(anchor,QStringLiteral("<span>")+boundaryToken(region,edge)+QStringLiteral("</span>"));
             }
         }
@@ -1109,6 +1120,10 @@ private:
         const auto linkHandles=QRegularExpression(
             QStringLiteral("href=\"atok-link:(\\d+)-(\\d+)-(\\d+)-(\\d+)\""));
         html.replace(linkHandles,QStringLiteral("href=\"atok-link:\\1-\\2-%1-\\4\"")
+            .arg(static_cast<qulonglong>(index)));
+        const auto imageHandles=QRegularExpression(
+            QStringLiteral("src=\"atok-image:(\\d+)-(\\d+)-(\\d+)-(\\d+)\""));
+        html.replace(imageHandles,QStringLiteral("src=\"atok-image:\\1-\\2-%1-\\4\"")
             .arg(static_cast<qulonglong>(index)));
         text_->setHtml(html);
         document->copyRegions.clear();
@@ -1261,6 +1276,7 @@ private:
         navSourceTab_=spanApplyAckNegotiated_ &&
             (sourcePage.startsWith(QStringLiteral("span-page-")) ||
              sourcePage.startsWith(QStringLiteral("span-result-"))) ? current : -1;
+        navSourceExplainCount_=static_cast<int>(explainTabs_.ids.size());
         armNavigationTimeout();
     }
     // Consume a navigation response only when it matches the outstanding
@@ -1323,7 +1339,11 @@ private:
         if(std::find(explainTabs_.ids.begin(),explainTabs_.ids.end(),id)!=explainTabs_.ids.end())
             return true;
         consumeNavigation();
-        const int sourceSlot=navSourceTab_;
+        // Explanation tabs are composed ahead of detail. Preserve the
+        // clicked source slot across explanation insertion/removal without
+        // resolving by ID (which may be duplicated across detail slots).
+        const int sourceSlot=navSourceTab_>=0
+            ? navSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_ : -1;
         int sourceGroupIndex=-1;
         int index=-1;
         if(sourceSlot>=0) {
@@ -1352,7 +1372,8 @@ private:
         const bool append=index<0;
         if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
         if(append) index=detailTabs_.ids.empty()
-            ? static_cast<int>(ids_.size()) : static_cast<int>(detailTabs_.ids.size());
+            ? static_cast<int>(ids_.size())
+            : static_cast<int>(explainTabs_.ids.size()+detailTabs_.ids.size());
         RenderedEntry rendered;
         QVector<DecodedImage> decodedImages;
         std::uint64_t revision=0;
@@ -1722,6 +1743,7 @@ private:
     bool pendingNavigation_=false;
     bool spanApplyAckNegotiated_=false;
     int navSourceTab_=-1;
+    int navSourceExplainCount_=0;
     bool applyingDisplay_=false;
     // Set while a notification-driven tab select is applied, so the
     // currentChanged handler does not treat it as a user navigation boundary.

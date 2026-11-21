@@ -541,8 +541,7 @@ int main(int argc,char **argv)
                 QJsonObject{{"type",0},{"text","Explanation body"},{"spans","0000000000000000"}},
                 QJsonObject{{"type",3},{"text","Ex"},{"spans","00"}},
                 QJsonObject{{"type",4},{"text","Nt"},{"spans","00"}}}}}}}};
-    assert(explainLinkViewer.message(explainDisplay));
-    auto *explainLinkTabs=explainLinkViewer.findChild<QTabBar*>();assert(explainLinkTabs&&explainLinkTabs->count()==3);
+    auto *explainLinkTabs=explainLinkViewer.findChild<QTabBar*>();assert(explainLinkTabs&&explainLinkTabs->count()==2);
     explainLinkTabs->setCurrentIndex(0);
     auto *explainLinkBrowser=explainLinkViewer.findChild<QTextBrowser*>();assert(explainLinkBrowser);
     auto linkZero=explainLinkBrowser->document()->find(QStringLiteral("First link"));assert(!linkZero.isNull());
@@ -550,6 +549,8 @@ int main(int argc,char **argv)
         Q_ARG(QUrl,QUrl(linkZero.charFormat().anchorHref()))));
     assert(explainLinkReverse.back()["action"]=="navigate");
     auto linkZeroAction=explainLinkReverse.back();
+    assert(explainLinkViewer.message(explainDisplay));
+    assert(explainLinkTabs->count()==3&&explainLinkTabs->tabText(0)==QStringLiteral("Explanation"));
     QJsonObject linkZeroResult{{"version",1},{"action","navigation"},{"token",linkZeroAction["token"]},
         {"requestToken",linkZeroAction["requestToken"]},{"identity",linkZeroAction["identity"]},
         {"word",linkZeroAction["word"]},{"miss",false},{"pageToken","span-result-7-0-81"},
@@ -593,7 +594,7 @@ int main(int argc,char **argv)
             {"format","atok"},{"body","must not replace explanation"}}}};
     assert(explainLinkViewer.message(collisionResult));
     assert(explainLinkReverse.size()==reverseCountBeforeCollision);
-    assert(explainLinkTabs->count()==3&&explainLinkTabs->tabText(2)==QStringLiteral("Explanation"));
+    assert(explainLinkTabs->count()==3&&explainLinkTabs->tabText(0)==QStringLiteral("Explanation"));
     const auto validMultiHopResult=QJsonObject{{"version",1},{"action","navigation"},
         {"token",explainLinkReverse.back()["token"]},
         {"requestToken",explainLinkReverse.back()["requestToken"]},
@@ -614,9 +615,8 @@ int main(int argc,char **argv)
         {"identity",linkedPageIdentity}};
     assert(explainLinkViewer.message(linkedPageMessage));
     explainLinkTabs->setCurrentIndex(0);
-    explainLinkTabs->setCurrentIndex(2);
     assert(explainLinkBrowser->toPlainText().contains(QStringLiteral("Explanation body")));
-    explainLinkTabs->setCurrentIndex(0);
+    explainLinkTabs->setCurrentIndex(1);
     auto thirdCursor=explainLinkBrowser->document()->find(QStringLiteral("Third link"));
     assert(!thirdCursor.isNull());
     assert(QMetaObject::invokeMethod(explainLinkBrowser,"anchorClicked",Qt::DirectConnection,
@@ -633,6 +633,63 @@ int main(int argc,char **argv)
     assert(explainLinkTabs->tabText(0)==QStringLiteral("Explanation"));
     assert(explainLinkBrowser->toPlainText().contains(QStringLiteral("Explanation body")));
     explainLinkViewer.close();
+    // A pending span q27 must also survive explanation insertion followed by
+    // hide before the response. Its original source slot and page receipt are
+    // retained despite the temporary front-tab shift.
+    std::vector<QJsonObject> hidePendingReverse;
+    Viewer hidePendingViewer({},[&](const QJsonObject &request) {
+        hidePendingReverse.push_back(request); return true;
+    });
+    auto hidePendingDisplay=spanDisplay;
+    hidePendingDisplay["token"]="82";
+    auto hidePendingIdentity=spanIdentity;
+    hidePendingIdentity["compositionGeneration"]=82;
+    hidePendingDisplay["identity"]=hidePendingIdentity;
+    hidePendingDisplay["pageToken"]="span-page-7-3-82";
+    hidePendingDisplay["revision"]=82;
+    assert(hidePendingViewer.message(hidePendingDisplay));
+    auto *hidePendingTabs=hidePendingViewer.findChild<QTabBar*>();
+    auto *hidePendingBrowser=hidePendingViewer.findChild<QTextBrowser*>();
+    assert(hidePendingTabs&&hidePendingBrowser&&hidePendingTabs->count()==2);
+    hidePendingTabs->setCurrentIndex(0);
+    auto hidePendingCursor=hidePendingBrowser->document()->find(QStringLiteral("First link"));
+    assert(!hidePendingCursor.isNull());
+    assert(QMetaObject::invokeMethod(hidePendingBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(hidePendingCursor.charFormat().anchorHref()))));
+    const auto hidePendingAction=hidePendingReverse.back();
+    assert(hidePendingAction["action"]=="navigate");
+    auto pendingExplain=explainDisplay;
+    auto pendingExplainIdentity=explainIdentity;
+    pendingExplainIdentity["compositionGeneration"]=82;
+    pendingExplain["identity"]=pendingExplainIdentity;
+    pendingExplain["token"]="explain-82";
+    assert(hidePendingViewer.message(pendingExplain)&&hidePendingTabs->count()==3);
+    assert(hidePendingViewer.message(QJsonObject{{"version",1},{"action","hide"},{"scope","explain"},
+        {"identity",pendingExplainIdentity}}));
+    assert(hidePendingTabs->count()==2&&hidePendingTabs->currentIndex()==0);
+    const QJsonObject hidePendingResult{{"version",1},{"action","navigation"},
+        {"token",hidePendingAction["token"]},{"requestToken",hidePendingAction["requestToken"]},
+        {"identity",hidePendingAction["identity"]},{"word",hidePendingAction["word"]},
+        {"miss",false},{"pageToken","span-result-7-0-83"},{"revision",83},{"applyAck",true},
+        {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Linked pending hide"},
+            {"format","atok"},{"body","<A href=\"after-hide\">After hide</A>"}}}};
+    assert(hidePendingViewer.message(hidePendingResult));
+    assert(hidePendingTabs->count()==2&&hidePendingTabs->currentIndex()==0);
+    assert(hidePendingReverse.back()["action"]=="navigation-applied"&&
+        hidePendingReverse.back()["pageToken"]=="span-result-7-0-83"&&
+        hidePendingReverse.back()["revision"]==83);
+    hidePendingTabs->setCurrentIndex(0);
+    assert(hidePendingBrowser->toPlainText().contains(QStringLiteral("After hide")));
+    auto afterHideIdentity=hidePendingAction["identity"].toObject();
+    afterHideIdentity["dictionaryId"]="electronic:0";
+    const auto afterHidePage=QJsonObject{{"version",1},{"action","next"},{"identity",afterHideIdentity}};
+    assert(hidePendingViewer.message(afterHidePage));
+    auto afterHideCursor=hidePendingBrowser->document()->find(QStringLiteral("After hide"));
+    assert(!afterHideCursor.isNull());
+    assert(QMetaObject::invokeMethod(hidePendingBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(afterHideCursor.charFormat().anchorHref()))));
+    assert(hidePendingReverse.back()["pageToken"]=="span-result-7-0-83"&&
+        hidePendingReverse.back()["revision"]==83);
     // Removing several scoped tabs and crossing an input context must retire
     // every tab's prior page token before Qt emits any currentChanged signal.
     std::vector<QJsonObject> lifecycleReverse;
