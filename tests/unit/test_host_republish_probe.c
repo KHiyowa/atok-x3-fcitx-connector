@@ -36,13 +36,27 @@ static const UTFCHAR *expect_select_path;
 enum prep_behavior { P_OK, P_EMPTY, P_BODY, P_NOREP, P_PREEDIT, P_OVERFLOW };
 static enum prep_behavior prep_behavior;
 
+static void *fixture_owned[4096];
+static size_t fixture_owned_count;
 static atok_text T(const char *s)
 {
     size_t n = strlen(s);
     UTFCHAR *p = calloc(n + 1, sizeof(*p));
     assert(p);
     for (size_t i = 0; i < n; ++i) p[i] = (UTFCHAR)(unsigned char)s[i];
+    assert(fixture_owned_count < sizeof fixture_owned / sizeof fixture_owned[0]);
+    fixture_owned[fixture_owned_count++] = p;
     return (atok_text){p, n};
+}
+static void free_fixture(void *p)
+{
+    for (size_t i = 0; i < fixture_owned_count; ++i)
+        if (fixture_owned[i] == p) {
+            fixture_owned[i] = fixture_owned[--fixture_owned_count];
+            free(p);
+            return;
+        }
+    assert(!"fixture pointer not tracked");
 }
 static int eq(const atok_text *t, const char *s)
 {
@@ -401,7 +415,7 @@ static int t_empty_original_must_not_republish(void)
 static int t_empty_to_nonempty_must_not_prepare(void)
 {
     setup();
-    free(S->ui.electronic_lookup_prefix.data);
+    free_fixture(S->ui.electronic_lookup_prefix.data);
     S->ui.electronic_lookup_prefix=(atok_text){0};
     S->ui.electronic_heading=T("a");
     host_correction_capture c={0};
@@ -516,6 +530,32 @@ static int t_rotation_select_restore(void)
     return (ok1 && ok2 && ok3) ? 0 : 1;
 }
 
+static void teardown(void)
+{
+    atok_adapter *a = &S->ui;
+    void *adapter_owned[5 + 20 + ATOK_WINDOW_ACTION_MAX];
+    size_t n = 0;
+    adapter_owned[n++] = a->preedit_feedback;
+    adapter_owned[n++] = a->preedit.data;
+    adapter_owned[n++] = a->electronic_heading.data;
+    adapter_owned[n++] = a->electronic_body.data;
+    adapter_owned[n++] = a->electronic_lookup_prefix.data;
+    for (int i = 0; i < 10 && i < a->electronic_count; ++i) {
+        adapter_owned[n++] = a->electronic_paths[i].data;
+        adapter_owned[n++] = a->electronic_names[i].data;
+    }
+    for (size_t i = 0; i < a->window_action_count && i < ATOK_WINDOW_ACTION_MAX; ++i)
+        adapter_owned[n++] = a->window_actions[i].selected_dictionary_id.data;
+    atok_adapter_destroy(a);
+    for (size_t i = 0; i < fixture_owned_count; ++i) {
+        int adopted = 0;
+        for (size_t j = 0; j < n; ++j)
+            if (fixture_owned[i] == adapter_owned[j]) adopted = 1;
+        if (!adopted) free(fixture_owned[i]);
+    }
+    fixture_owned_count = 0;
+}
+
 int main(void)
 {
     struct { const char *name; int (*fn)(void); } tests[] = {
@@ -540,6 +580,7 @@ int main(void)
         int rc = tests[i].fn();
         printf("%s %s\n", rc ? "RED" : "GREEN", tests[i].name);
         fail |= rc != 0;
+        teardown();
     }
     return fail ? 1 : 0;
 }

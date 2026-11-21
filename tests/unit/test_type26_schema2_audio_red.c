@@ -210,6 +210,19 @@ static void *owned_alloc(size_t bytes)
     owned[owned_count++] = p;
     return p;
 }
+static void own_pointer(void *p)
+{
+    assert(p && owned_count < sizeof owned / sizeof owned[0]);
+    owned[owned_count++] = p;
+}
+static void adapter_takes_pointer(void *p)
+{
+    for (unsigned i = 0; i < owned_count; ++i)
+        if (owned[i] == p) {
+            owned[i] = owned[--owned_count];
+            return;
+        }
+}
 static UTFCHAR *make_text(const char *ascii)
 {
     size_t n = strlen(ascii);
@@ -307,6 +320,18 @@ static void make_cmw(UTFCHAR *units, const unsigned char *bytes, size_t n)
         }
         units[2 + u] = (UTFCHAR)(0x1000 + packed);
     }
+}
+static void fixture_body_notification(int provider)
+{
+    atok_text *body = &S->ui.electronic_body;
+    if (body->data && body->data != prov_body[provider].data) {
+        int tracked = 0;
+        for (unsigned i = 0; i < owned_count; ++i)
+            if (owned[i] == body->data) tracked = 1;
+        if (!tracked) own_pointer(body->data);
+    }
+    *body = prov_body[provider];
+    adapter_takes_pointer(body->data);
 }
 
 static void fake_aux_get(IMInputEvent *event)
@@ -570,7 +595,7 @@ static void fake_send_event(iml_session session, IMInputEvent *event)
         install_slots();
         S->ui.electronic_selected=0;
     } else S->ui.electronic_selected = v[4];
-    S->ui.electronic_body = prov_body[provider];
+    fixture_body_notification(provider);
     if (behavior == B_ROTATE_PREFIX) S->ui.electronic_lookup_prefix.length=0;
     ++S->ui.electronic_metadata_revision;
     ++S->ui.electronic_body_revision;
@@ -777,6 +802,11 @@ static void setup(int count, const int *slot_order, int selected_provider)
         snprintf(buf, sizeof buf, "D%d", i); prov_name[i] = ascii_text(buf);
         if (setup_body[i]) prov_body[i] = ascii_text(setup_body[i]);
         else { snprintf(buf, sizeof buf, "B%d", i); prov_body[i] = ascii_text(buf); }
+        if (i >= count) {
+            own_pointer(prov_path[i].data);
+            own_pointer(prov_name[i].data);
+        }
+        if (i != selected_provider) own_pointer(prov_body[i].data);
     }
     atok_adapter *a = &S->ui;
     a->focused = 1; a->caret = 1;
@@ -791,7 +821,7 @@ static void setup(int count, const int *slot_order, int selected_provider)
     int slot = 0;
     for (int i = 0; i < provider_count; i++) if (order[i] == selected_provider) slot = i;
     a->electronic_selected = slot;
-    a->electronic_body = prov_body[selected_provider];
+    fixture_body_notification(selected_provider);
     /* first span: no published Query19 identity for this session */
     worker_dictionary_identity_clear(worker_dictionary_identity_slot(S));
     fake_methods = (if_methods_t){0};
@@ -1801,6 +1831,13 @@ static void teardown(host_correction_capture *c)
      * each one exactly once (including the ones clear_electronic() already
      * freed after an IMM_COMMIT callback).  Only the feedback array, which the
      * adapter never owns, stays in the fixture's owned list. */
+    for (unsigned i = 0; i < owned_count; ) {
+        if (owned[i] == a->electronic_body.data) {
+            owned[i] = owned[--owned_count];
+            continue;
+        }
+        ++i;
+    }
     a->preedit_feedback = NULL;
     atok_adapter_destroy(a);
     for (unsigned i = 0; i < owned_count; i++) free(owned[i]);

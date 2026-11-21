@@ -242,7 +242,7 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c src/ipc/kana_save_policy.c \
     src/ipc/native_save_policy.c src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
     -o build/unit/test_host_republish_probe_asan
-ASAN_OPTIONS=detect_leaks=0 build/unit/test_host_republish_probe_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_host_republish_probe_asan
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
@@ -434,13 +434,15 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
 build/unit/test_type26_schema2_audio_missing_ordered_restore dispatch-missing-ordered-restore
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DTEST_MISSING_SEARCH_NEXT \
-    -DWORKER_DICTIONARY_TESTING -Wl,--gc-sections \
+    -DWORKER_DICTIONARY_TESTING -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -g -fno-pie -no-pie -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/worker -Isrc/ipc \
     tests/unit/test_type26_schema2_audio_red.c src/worker/worker_dictionary.c \
     src/host/atok_adapter.c src/host/electronic_title.c src/worker/span_link_anchor.c src/ipc/aux_wire.c \
     src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_audio_missing_search_next
-build/unit/test_type26_schema2_audio_missing_search_next dispatch-missing-search-next
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_missing_search_next \
+    dispatch-missing-search-next
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -ffunction-sections -fdata-sections -DWORKER_DICTIONARY_TESTING \
     -fsanitize=address,undefined -g -fno-pie -no-pie -Wl,--gc-sections \
