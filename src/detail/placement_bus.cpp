@@ -236,8 +236,9 @@ void PlacementBus::poll()
 {
     if (!clock_.isValid()) return;
     if (hasNotified_ && !lease_.geometry(clock_.elapsed())) {
-        // Expiry is applied without any display/show/hide operation; the
-        // viewer only reapplies its fixed placement.
+        // Expiry never displays, hides or closes the viewer. An already
+        // visible viewer keeps its last authenticated adjacent position; the
+        // fixed placement applies again only after a display boundary.
         lease_.clear();
         notifyIfChanged();
     }

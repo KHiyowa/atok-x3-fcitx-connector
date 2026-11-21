@@ -513,6 +513,13 @@ if(BUILD_TESTING)
                 DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS} VIEWER)
             add_test(NAME detail_placement_viewer COMMAND test_detail_placement_viewer)
             set_tests_properties(detail_placement_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+            atok_add_detail_test(test_detail_visible_placement_viewer
+                SOURCES tests/unit/test_detail_visible_placement_viewer.cpp
+                INCLUDES src/detail src/fcitx5
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+                TESTING QRC VIEWER)
+            add_test(NAME detail_visible_placement_viewer COMMAND test_detail_visible_placement_viewer)
+            set_tests_properties(detail_visible_placement_viewer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
             atok_add_detail_test(test_detail_viewer_pane
                 SOURCES tests/unit/test_detail_viewer_pane.cpp
                 INCLUDES src/detail src/fcitx5

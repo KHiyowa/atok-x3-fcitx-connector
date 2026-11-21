@@ -378,6 +378,15 @@ public:
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
     void testStartPlacementReceiver() { testNoPlacementScript_=true; startPlacementReceiver(); }
     bool testPlacementReceiverStarted() const { return placementController_ && placementController_->started(); }
+    // Drive the real placement-update path without a compositor. The test
+    // supplies the decision that would normally come from the KWin lease.
+    void testConfigureLayerPlacement(std::function<atok::detail::PlacementDecision()> decision) {
+        testPlacementDecision_=std::move(decision);
+        layerShell_=true;
+        backend_=atok::detail::LayerShellSurface::Backend::Layer;
+    }
+    bool testUpdatePlacement() { return updateAdjacentPlacement(); }
+    bool testAdjacentApplied() const { return surface_.adjacentApplied(); }
 #endif
 #endif
     // The external opener handles validated user-clicked http/https anchors.
@@ -1541,7 +1550,18 @@ private:
         if (!layerShell_ || backend_!=atok::detail::LayerShellSurface::Backend::Layer || placementUpdating_) return false;
         QScopedValueRollback<bool> guard(placementUpdating_, true);
         auto *handle=windowHandle(); if(!handle) return false;
+#if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
+        const auto result=testPlacementDecision_ ? testPlacementDecision_() :
+            (placementController_ ? placementController_->decision(QSizeF(width(),height())) : atok::detail::PlacementDecision{});
+#else
         const auto result=placementController_ ? placementController_->decision(QSizeF(width(),height())) : atok::detail::PlacementDecision{};
+#endif
+        // Fallback is a pre-show placement, not a correction for a transient
+        // lease loss. Moving an already placed, visible window to the fixed
+        // corner makes one ambiguous KWin heartbeat visible as a flash. Keep
+        // the last authenticated adjacent position until a new lease or a real
+        // display boundary; the stale candidate rectangle is never reused.
+        if (!result.placed && isVisible() && surface_.adjacentApplied()) return false;
         surface_.applyPlacement(handle,result.placed,result.local);
         return result.placed && surface_.adjacentApplied();
     }
@@ -1718,6 +1738,9 @@ private:
     int firstShowTimeoutMs_=1000;
 #if defined(ATOK_DETAIL_VIEWER_TESTING) && ATOK_DETAIL_VIEWER_TESTING
     std::function<bool()> testPlacementApply_;
+#if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
+    std::function<atok::detail::PlacementDecision()> testPlacementDecision_;
+#endif
 #endif
     double generation_=0;
     double contextGeneration_=-1, contextSession_=0;

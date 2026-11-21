@@ -8460,3 +8460,13 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 上記3修正を統合した作業ツリーで、Docker内Debug全CTest **414/414 PASS**、ASan/UBSan全CTest **414/414 PASS**を確認した。32bit readonly FOP全体も成功。個別fixtureのRED/GREEN記録は上記各項を参照し、同じ試験を重複して別件数として加算しない。
 - fresh storeの隔離実LEで報告された「まとをえる」からの誤用訂正リンクを再現し、修正後のリンク取得を確認した。実LEの確認はこの限定された経路に限る。実Fcitx/classicui、GUI、native Wayland／XWayland、storeの既存データ、通常環境での入力受入は対象外。
 - 変更範囲はspan linkのordered restore時の一時的provider集合変動、認証済みspan source slotへのq27結果反映、InputContext破棄時のstatus UI更新回避、および対応する回帰試験・文書である。既存の未stage変更を含め、今回対象外の差分がないことを確認してからコミットする。監査・差分検査・コミットおよび新HEADからの本番条件buildは後続手順として実施する。
+
+## 2026-11-21 表示済み辞典窓の一時lease消失による右上移動
+
+- 利用者報告: 「まとをえる」変換→誤用訂正候補→Endで辞典窓→BackSpaceで窓が一瞬画面右上へ飛ぶ。リンク時のクリック元タブ保持とタブ往復の内容維持は利用者が成功確認済み。今回の変更は配置判定だけで、タブ・本文・リンク処理には触れていない。
+- 最新runは`ATOK_FCITX_TRACE_DETAIL`無効のためplacement診断行はない。journalではmanaged KWin scriptの`ATOK kwin-placement start`が約100秒間隔で記録され、`stop`／`fail`は見当たらなかった。この更新間隔と、scriptが可視input-method窓をちょうど1枚と確認できないサンプルに`active:false`を送る条件（`tools/probe/kwin_detail_placement.js`の`snapshot()`）から、次の経路を特定した。`active:false`→`PlacementBus`がleaseをclearして変更通知→`PlacementBus::poll()`の1500ms失効も同じ通知→viewerのchanged handlerが`updateAdjacentPlacement()`を呼ぶ→`decidePlacement()`の`placed=false`を`LayerShellSurface::applyPlacement`へ即適用し、右上固定（`AnchorTop|AnchorRight`、margins `0,12,12,0`）へ移動する。
+- RED: `tests/unit/test_detail_visible_placement_viewer.cpp`を追加。表示済み・隣接配置済みのviewerに非placed決定を与え、位置維持を要求する。旧実装では`assert(viewer.testAdjacentApplied())`が失敗した（Docker `atok-x3-fcitx5:detail-layer-qt6`、QT_QPA_PLATFORM=offscreen、exit 134）。
+- 修正: `src/detail/viewer.cpp`の`updateAdjacentPlacement()`で、`placed=false`かつ表示中かつ直近の適用が隣接配置の場合はsurfaceへ適用しない。新しい認証済み隣接leaseでは従来どおり移動し、非表示後の次回表示は最大1000msの初回待機後に右上固定へfallbackする。leaseの1500ms期限、KWin ownerの同一UID検査、単一画面条件、曖昧時の拒否は変更しない。古い候補矩形を新しい座標計算に再利用しない。診断上は`decision()`が`status=fixed reason=no-lease`を記録し得るが、その決定を適用しなかったことを示す行は追加していない。
+- GREEN／回帰: Docker内Debug buildで`test_detail_visible_placement_viewer`、`test_detail_first_show_viewer`、`test_detail_placement_decision`、`test_detail_layer_surface_updates`、`test_detail_placement_controller`（private bus）に加え、既存`test_detail_dictionary_tabs`を実行し、CTest 6/6 PASS。新規の配置試験は表示中の非配置判定後も位置を保持し、新leaseで移動、hide後の次回表示でfallbackする経路を確認する。これは時間経過・実画面変更を実測する試験ではない。`git diff --check`成功。
+- 安全境界の査定: lease喪失後に表示を続ける限り最後の座標を保持するため、長時間後や画面構成変更後は位置が古くなり、画面外になる可能性がある。画面変更自体を検知する実装ではない。active false、lease失効、KWin owner交代等でleaseは従来どおり失効し、次の認証済みleaseは配置を更新する。非表示後の次回表示では初回待機後にfallbackする。geometryの取得元追加、lease期限延長、同一UID検査・単一画面条件・曖昧時拒否の緩和はない。
+- 未確認: 実GUIでの目視、BackSpace時のplacement trace、実KWinのleaseイベント、ASan/UBSan。設定・環境変数・store・Fcitx／workerの操作は行っていない。
