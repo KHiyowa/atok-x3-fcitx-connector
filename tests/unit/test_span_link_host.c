@@ -151,6 +151,11 @@ static void fake_event(iml_session le,IMInputEvent *e)
     if(prep_mode==8)S->ui.electronic_selected=1;
     if(prep_mode==12)S->ui.electronic_lookup_prefix=text("ab");
     if(prep_mode==15)S->ui.electronic_lookup_prefix=text("a");
+    if(S->span_link_root.snapshot.capture_class==1) {
+        ++S->ui.electronic_metadata_revision;
+        ++S->ui.electronic_body_revision;
+        S->ui.electronic_lookup_prefix=text("a");
+    }
     if(prep_mode==10)host_output_observed(S,ATOK_FORWARD_KEY,NULL);
     if(prep_mode==11)bad_action();
     else if(prep_mode==13)S->ui.electronic_heading=text("wrong");
@@ -670,6 +675,121 @@ static int output_and_select_contract(void)
     bad_select_action=0;done(&c);
     return !(sticky&&select_output_stops&&bad_action_stops);
 }
+static int type22_capture_and_mapping_contract(void)
+{
+    setup();
+    host_correction_capture c={0},linked={0};
+    S->ui.preedit=text("a");
+    S->ui.caret=1;
+    S->ui.preedit_feedback[0]=1;
+    S->ui.electronic_heading=text("a");
+    S->ui.electronic_lookup_prefix=text("a");
+    S->ui.electronic_key_granted=0;
+    S->ui.electronic_key_active=0;
+    S->ui.electronic_key_granted=1;
+    int grant_rejected=host_type22_capture_begin(S,&c)<0&&!c.active;
+    S->ui.electronic_key_granted=0;
+    S->ui.preedit_feedback[0]=2;
+    int feedback_rejected=host_type22_capture_begin(S,&c)<0&&!c.active;
+    S->ui.preedit_feedback[0]=1;
+    S->ui.caret=2;
+    int caret_rejected=host_type22_capture_begin(S,&c)<0&&!c.active;
+    S->ui.caret=1;
+    int captured=host_type22_capture_begin(S,&c)==0&&c.active&&
+        c.capture_class==1&&c.feedback_count==1&&
+        host_correction_verify(S,&c,0)==HOST_CORRECTION_EXACT;
+    host_type22_publish_token token={
+        HOST_TYPE22_PUBLISH_TOKEN_MAGIC,0,1,1,1};
+    IMText slots[2]={path0(),{.encoding=UTF16_CODESET,.char_length=3}};
+    static UTFCHAR p1[]={'/','D','1'};
+    slots[1].text.utf_chars=p1;
+    static UTFCHAR forged[]={'/','X'};
+    IMText bad_slots[2]={{.encoding=UTF16_CODESET,.char_length=2},
+        {.encoding=UTF16_CODESET,.char_length=3}};
+    bad_slots[0].text.utf_chars=forged;
+    bad_slots[1].text.utf_chars=p1;
+    int forged_rejected=captured&&host_span_link_publish_type22_root(
+        S,&c,&token,88,0,bad_slots,2)<0&&!S->span_link_root.valid;
+    host_type22_publish_token failed_token=token;
+    failed_token.audio_succeeded=0;
+    int audio_rejected=captured&&host_span_link_publish_type22_root(
+        S,&c,&failed_token,88,0,slots,2)<0&&!S->span_link_root.valid;
+    failed_token=token;failed_token.reply_succeeded=0;
+    int reply_rejected=captured&&host_span_link_publish_type22_root(
+        S,&c,&failed_token,88,0,slots,2)<0&&!S->span_link_root.valid;
+    int wrong_root_rejected=captured&&host_span_link_publish_type22_root(
+        S,&c,&token,88,1,slots,2)<0&&!S->span_link_root.valid;
+    int published=captured&&host_span_link_publish_type22_root(
+        S,&c,&token,88,0,slots,2)==0;
+    host_span_link_lease lease={0};
+    int leased=published&&host_span_link_lease_acquire(S,&lease)==0&&
+        lease.origin_request==88&&
+        host_span_link_lease_capture(S,&lease,&linked)==0&&
+        linked.capture_class==1&&linked.link_slot_count==2&&
+        linked.link_source_index==0&&linked.link_slot_allowed[0]>=0&&
+        linked.link_slot_allowed[1]>=0;
+    uint32_t origin=0;
+    leased=leased&&host_span_link_lease_origin_request(S,&lease,&origin)==0&&origin==88;
+    if(leased) {
+        S->ui.preedit_feedback[0]=2;
+        leased=host_span_link_lease_revalidate(S,&lease)<0;
+    }
+    host_span_link_lease_clear(&lease);
+    host_correction_clear(&linked);
+    done(&c);
+    int output_stops=0;
+    setup();
+    S->ui.preedit=text("a");S->ui.preedit_feedback[0]=1;
+    S->ui.electronic_heading=text("a");S->ui.electronic_lookup_prefix=text("a");
+    S->ui.electronic_key_granted=0;S->ui.electronic_key_active=0;
+    slots[0]=path0();
+    host_correction_capture out_capture={0};
+    int out_ok=host_type22_capture_begin(S,&out_capture)==0;
+    host_type22_publish_token out_token={
+        HOST_TYPE22_PUBLISH_TOKEN_MAGIC,0,1,1,1};
+    out_ok=out_ok&&host_span_link_publish_type22_root(
+        S,&out_capture,&out_token,89,0,slots,2)==0;
+    host_span_link_lease out_lease={0};
+    out_ok=out_ok&&host_span_link_lease_acquire(S,&out_lease)==0;
+    if(out_ok) {
+        host_output_observed(S,ATOK_COMMIT,NULL);
+        output_stops=host_span_link_lease_revalidate(S,&out_lease)<0&&
+            !S->span_link_root.valid;
+    }
+    host_span_link_lease_clear(&out_lease);
+    done(&out_capture);
+    int restore_fail=0;
+    setup();
+    S->ui.preedit=text("a");S->ui.preedit_feedback[0]=1;
+    S->ui.electronic_heading=text("a");S->ui.electronic_lookup_prefix=text("a");
+    S->ui.electronic_key_granted=0;S->ui.electronic_key_active=0;
+    slots[0]=path0();
+    host_correction_capture root={0},operation={0};
+    int restore_setup=host_type22_capture_begin(S,&root)==0&&
+        host_span_link_publish_type22_root(S,&root,&token,90,0,slots,2)==0;
+    host_span_link_lease restore_lease={0};
+    restore_setup=restore_setup&&host_span_link_lease_acquire(S,&restore_lease)==0&&
+        host_span_link_lease_capture(S,&restore_lease,&operation)==0;
+    if(restore_setup) {
+        IMText w=word(),p=path0();
+        event_mode=5;expected_seq=200;
+        host_span_link_result searched=host_span_link_search(S,&operation,200,&w,&p,0);
+        expected_seq=203;prep_mode=5;
+        host_span_link_result restored=searched==HOST_SPAN_LINK_EXACT?
+            host_span_link_restore_root_ordered(S,&operation,202,0):searched;
+        restore_fail=searched==HOST_SPAN_LINK_EXACT&&
+            restored==HOST_SPAN_LINK_RESTORE_FAILED&&prepare_calls==1&&
+            !operation.active&&!S->output_sequence_overflow;
+    }
+    host_span_link_lease_clear(&restore_lease);
+    host_correction_clear(&operation);
+    host_span_link_invalidate(S);
+    done(&root);
+    return !(grant_rejected&&feedback_rejected&&caret_rejected&&captured&&
+        forged_rejected&&audio_rejected&&reply_rejected&&wrong_root_rejected&&
+        published&&leased&&out_ok&&output_stops&&
+        restore_setup&&restore_fail);
+}
 int main(void)
 {
     int fail=0,rc;
@@ -697,6 +817,7 @@ int main(void)
     RUN("sequence-range",sequence_range_contract());
     RUN("output-sequence-overflow",output_sequence_overflow_contract());
     RUN("output-select",output_and_select_contract());
+    RUN("type22-capture-mapping",type22_capture_and_mapping_contract());
 #undef RUN
     return fail?1:0;
 }

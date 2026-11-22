@@ -46,6 +46,9 @@
  *   dispatch-schema2-resource-input-drift  input drift emits no partial 114.
  *   dispatch-schema2-resource-output sticky output emits no partial 114.
  *   dispatch-schema2-entry-budgets  each entry gets its own fixed 96 KiB blob cap.
+ *   dispatch-type22-*  schema-1 compatibility, schema-2 notice negotiation,
+ *                       root publication, q27 mapping/origin, quarantine,
+ *                       and manual-only Escape recovery.
  *   renderer-*          malformed schema-2 resource blobs fail closed.
  *   render-over-8m      renderer rejects aggregate staging above 8 MiB.
  *   send-audio-*        staged chunks must match declarations and stay <=8 MiB.
@@ -303,6 +306,7 @@ static int proof_at_snapshot;
 static int wire_114_seen;
 static int publish_fail_after_114;
 static int fake_link_target_active;
+static int type22_tamper_path_after_send;
 
 static void make_cmw(UTFCHAR *units, const unsigned char *bytes, size_t n)
 {
@@ -485,7 +489,10 @@ static void fake_send_event(iml_session session, IMInputEvent *event)
         if(fake_link_ordered)
             ordered_seq[target==0?3:0]=(uint32_t)aux->integer_values[3];
         S->ui.electronic_selected=target;
-        S->ui.electronic_heading=fixture_replace_text(&S->ui.electronic_heading,"ax");
+        const char *root_heading=
+            S->span_link_root.snapshot.capture_class==1?"ab":"ax";
+        S->ui.electronic_heading=fixture_replace_text(
+            &S->ui.electronic_heading,root_heading);
         S->ui.electronic_body=fixture_replace_text(&S->ui.electronic_body,
             fake_link_ordered && target==0 ? "B0" : "<a href=\"word\">link</a>");
         ++S->ui.electronic_metadata_revision;
@@ -541,6 +548,17 @@ static void fake_send_event(iml_session session, IMInputEvent *event)
        event->aux.aux->count_integer_values==6 &&
        (uint32_t)event->aux.aux->integer_values[2]==0x81001001u) {
         IMAuxDrawCallbackStruct *prep=event->aux.aux;
+        if(prep->integer_values[4]==0x0e) {
+            assert(session==&S->le&&current_span_scope_id==S->id);
+            S->ui.electronic_heading=fixture_replace_text(
+                &S->ui.electronic_heading,"ab");
+            S->ui.electronic_lookup_prefix=fixture_replace_text(
+                &S->ui.electronic_lookup_prefix,"a");
+            ++S->ui.electronic_metadata_revision;
+            ++S->ui.electronic_body_revision;
+            emit_window_action();
+            return;
+        }
         assert(session==&S->le&&prep->integer_values[4]==17);
         if(fake_link_chain&&chain_seq_count<CHAIN_SEQ_MAX)
             chain_seq_log[chain_seq_count++]=(uint32_t)prep->integer_values[3];
@@ -556,9 +574,19 @@ static void fake_send_event(iml_session session, IMInputEvent *event)
             ordered_seq[4]=(uint32_t)prep->integer_values[3];
         if(fake_link_target_active) {
             if (!fake_link_restore_bad) {
-                S->ui.electronic_heading=fixture_replace_text(&S->ui.electronic_heading,"ax");
-                S->ui.electronic_body=fixture_replace_text(&S->ui.electronic_body,
-                    fake_link_nonroot ? "B0" : "<a href=\"word\">link</a>");
+                if(S->span_link_root.snapshot.capture_class==1) {
+                    S->ui.electronic_heading=fixture_replace_text(
+                        &S->ui.electronic_heading,"ab");
+                    int root_provider=order[
+                        S->span_link_root.snapshot.selected_at_capture];
+                    fixture_body_notification(root_provider);
+                } else {
+                    S->ui.electronic_heading=fixture_replace_text(
+                        &S->ui.electronic_heading,"ax");
+                    S->ui.electronic_body=fixture_replace_text(
+                        &S->ui.electronic_body,fake_link_nonroot?"B0":
+                        "<a href=\"word\">link</a>");
+                }
             }
             ++S->ui.electronic_metadata_revision;
             ++S->ui.electronic_body_revision;
@@ -730,6 +758,11 @@ int wire_send(int fd, uint32_t type, uint32_t req, uint32_t sid,
     }
     if (trace_publish_proof && type == W_SNAPSHOT &&
         S && S->span_link_root.valid) proof_at_snapshot = 1;
+    if(type==W_CURRENT_SPAN_REPLY&&type22_tamper_path_after_send&&S) {
+        type22_tamper_path_after_send=0;
+        S->ui.electronic_paths[1]=fixture_replace_text(
+            &S->ui.electronic_paths[1],"/OUTSIDE.DRT");
+    }
     wire_types[wire_count]=type; wire_requests[wire_count]=req;
     wire_sessions[wire_count]=sid; wire_lengths[wire_count]=n;
     if (n) memcpy(wire_payloads[wire_count],data,n);
@@ -780,6 +813,7 @@ static void setup(int count, const int *slot_order, int selected_provider)
     memset(audio_length, 0, sizeof audio_length);
     trace_publish_proof = 0;
     fake_link_target_active=0;
+    type22_tamper_path_after_send=0;
     title_fixture_value=NULL;
     title_fixture_fail=0;
     title_fixture_calls=0;
@@ -2410,6 +2444,266 @@ static int dispatch_span_link_one_hop(int resources, int nonroot, int ordered,
     return ok ? 0 : 1;
 }
 
+static unsigned wire_count_type(uint32_t type)
+{
+    unsigned count=0;
+    for(unsigned i=0;i<wire_count;i++)count+=wire_types[i]==type;
+    return count;
+}
+
+static void setup_type22_dispatch_count(int count,int selected_provider)
+{
+    int ord[4]={0,1,2,3};
+    setup_body[0]="<IMG source=5 />";
+    setup_body[1]="<a href=\"word\"><IMG source=6 /></a>";
+    if(count>2)setup_body[2]="<a href=\"word\"><IMG source=7 /></a>";
+    setup(count,ord,selected_provider);
+    setup_body[0]=setup_body[1]=setup_body[2]=NULL;
+    dictionary_ops=g_ops;
+    dictionary_ops.ensure_page0=dictionary_ensure_page0;
+    dictionary_ops.send_message=send_message;
+    dictionary_ops.publish_type22_root=dictionary_publish_type22_root;
+    S->ui.output=worker_dispatch_output;S->ui.user=S;
+    S->ui.visible=0;S->ui.total=S->ui.ordinal=0;
+    S->ui.page_count=S->ui.page_ordinal=S->ui.page_start=0;
+    S->ui.preedit_feedback[0]=S->ui.preedit_feedback[1]=1;
+    peer=1;request_id=101;gui_role[0]=ROLE_NORMAL;wire_count=0;
+    resource_mode=1;
+    fake_link_nonroot=0;fake_link_ordered=0;fake_link_resources=0;
+    fake_link_restore_bad=0;fake_link_target_active=0;
+    type22_tamper_path_after_send=0;
+    set_notice_capability(7,0);
+}
+
+static void setup_type22_dispatch(int selected_provider)
+{
+    setup_type22_dispatch_count(2,selected_provider);
+}
+
+static int dispatch_type22_query(uint32_t schema,uint32_t flags,
+                                uint32_t request)
+{
+    unsigned char payload[8];
+    wire_put(payload,schema);
+    uint32_t length=4;
+    if(schema==2) { wire_put(payload+4,flags);length=8; }
+    request_id=request;wire_count=0;
+    wire_message q22={W_QUERY_CURRENT_SPAN,request,7,length,payload};
+    return dispatch(&q22);
+}
+
+static int dispatch_type22_case(const char *mode)
+{
+    if(!strcmp(mode,"dispatch-type22-omitted-selected-schema1")||
+       !strcmp(mode,"dispatch-type22-omitted-selected-schema2")) {
+        setup_type22_dispatch(0);
+        S->ui.electronic_names[0].length=0;
+        title_fixture_fail=1;
+        uint32_t schema=!strcmp(mode,"dispatch-type22-omitted-selected-schema1")?
+            1u:2u;
+        int rc=dispatch_type22_query(schema,schema==2?1u:0u,101);
+        int reply=-1;
+        for(unsigned i=0;i<wire_count;i++)
+            if(wire_types[i]==W_CURRENT_SPAN_REPLY)reply=(int)i;
+        int ok=rc==0&&reply>=0&&wire_count_type(W_ERROR)==0&&
+            !S->span_link_root.valid&&!input_is_quarantined(7)&&
+            S->ui.electronic_selected==0&&
+            text_matches(&S->ui.electronic_body,"<IMG source=5 />");
+        if(ok) {
+            const unsigned char *p=wire_payloads[reply];
+            size_t off=4;char headword[16],id[32],name[64],body[256];
+            ok=wire_u32(p)==1&&
+               read_text114(p,wire_lengths[reply],&off,headword,
+                            sizeof headword)==0&&
+               !strcmp(headword,"ab")&&off+4<=wire_lengths[reply]&&
+               wire_u32(p+off)==1;
+            off+=4;
+            ok=ok&&read_text114(p,wire_lengths[reply],&off,id,
+                                sizeof id)==0&&
+               read_text114(p,wire_lengths[reply],&off,name,
+                            sizeof name)==0&&
+               read_text114(p,wire_lengths[reply],&off,body,
+                            sizeof body)==0&&
+               !strcmp(id,"electronic:0")&&!strcmp(name,"D1")&&
+               !strcmp(body,"<a href=\"word\"><IMG source=6 /></a>");
+        }
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-schema1")) {
+        setup_type22_dispatch(0);
+        int rc=dispatch_type22_query(1,0,101);
+        int ok=rc==0&&wire_count_type(W_CURRENT_SPAN_REPLY)==1&&
+            !S->span_link_root.valid&&!quarantine_notice_capable(7)&&
+            !input_is_quarantined(7);
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-root-q27")) {
+        setup_type22_dispatch(0);
+        int rc=dispatch_type22_query(2,1,101);
+        int ok=rc==0&&wire_count_type(W_CURRENT_SPAN_REPLY)==1&&
+            S->span_link_root.valid&&S->span_link_root.origin_request==101&&
+            S->span_link_root.snapshot.capture_class==1&&
+            S->span_link_root.slot_count==2&&quarantine_notice_capable(7);
+        fake_link_nonroot=1;wire_count=0;request_id=102;
+        unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,
+                              0,'w',0,'o',0,'r',0,'d'};
+        wire_message q27={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+        rc=dispatch(&q27);
+        ok=ok&&rc==0&&wire_count_type(W_SPAN_LINK_REPLY)==1&&
+            wire_count_type(W_ERROR)==0&&S->span_link_root.valid&&
+            !input_is_quarantined(7)&&
+            text_matches(&S->ui.electronic_body,"<IMG source=5 />")&&
+            text_matches(&S->ui.electronic_heading,"ab");
+        fake_link_nonroot=0;
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-flags0-key")) {
+        setup_type22_dispatch(0);
+        int rc=dispatch_type22_query(2,1,101);
+        int ok=rc==0&&S->span_link_root.valid;
+        rc=dispatch_type22_query(2,0,102);
+        ok=ok&&rc==0&&wire_count_type(W_CURRENT_SPAN_REPLY)==1&&
+            !S->span_link_root.valid&&!quarantine_notice_capable(7)&&
+            !input_is_quarantined(7);
+        unsigned char link[]={0,0,0,1,0,0,0,102,0,0,0,1,0,0,0,4,
+                              0,'w',0,'o',0,'r',0,'d'};
+        wire_count=0;request_id=103;
+        wire_message q27={W_QUERY_SPAN_LINK,103,7,sizeof link,link};
+        rc=dispatch(&q27);
+        ok=ok&&rc==0&&wire_count_type(W_ERROR)==1&&
+            !wire_count_type(W_SPAN_LINK_REPLY)&&!input_is_quarantined(7);
+        unsigned before=key_events;
+        unsigned char key[]={0,0,0,1,0,0,0,0,0,0,0,0};
+        wire_count=0;request_id=104;
+        wire_message key_request={W_KEY,104,7,sizeof key,key};
+        rc=dispatch(&key_request);
+        ok=ok&&rc==0&&key_events==before+1&&!input_is_quarantined(7);
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-origin-mismatch-key")) {
+        setup_type22_dispatch(0);
+        int rc=dispatch_type22_query(2,1,101);
+        int ok=rc==0&&S->span_link_root.valid;
+        unsigned before=event_calls;
+        unsigned char link[]={0,0,0,1,0,0,0,222,0,0,0,1,0,0,0,4,
+                              0,'w',0,'o',0,'r',0,'d'};
+        wire_count=0;request_id=102;
+        wire_message q27={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+        rc=dispatch(&q27);
+        ok=ok&&rc==0&&wire_count_type(W_ERROR)==1&&
+            !wire_count_type(W_SPAN_LINK_REPLY)&&event_calls==before&&
+            S->span_link_root.valid&&!input_is_quarantined(7);
+        unsigned before_key=key_events;
+        unsigned char key[]={0,0,0,1,0,0,0,0,0,0,0,0};
+        wire_count=0;request_id=103;
+        wire_message key_request={W_KEY,103,7,sizeof key,key};
+        rc=dispatch(&key_request);
+        ok=ok&&rc==0&&key_events==before_key+1&&!input_is_quarantined(7);
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-id-gap")) {
+        setup_type22_dispatch(1);
+        S->ui.electronic_raw_enabled[0]=0;
+        int rc=dispatch_type22_query(2,1,101);
+        int reply=-1;
+        for(unsigned i=0;i<wire_count;i++)
+            if(wire_types[i]==W_CURRENT_SPAN_REPLY)reply=(int)i;
+        int ok=rc==0&&reply>=0&&S->span_link_root.valid&&
+            !input_is_quarantined(7);
+        if(ok) {
+            const unsigned char *p=wire_payloads[reply];size_t off=4;
+            char word[16],id[32],name[64],body[256];
+            ok=wire_u32(p)==1&&
+               read_text114(p,wire_lengths[reply],&off,word,sizeof word)==0&&
+               !strcmp(word,"ab")&&off+4<=wire_lengths[reply]&&
+               wire_u32(p+off)==1;
+            off+=4;
+            ok=ok&&
+               read_text114(p,wire_lengths[reply],&off,id,sizeof id)==0&&
+               read_text114(p,wire_lengths[reply],&off,name,sizeof name)==0&&
+               read_text114(p,wire_lengths[reply],&off,body,sizeof body)==0&&
+               !strcmp(id,"electronic:0");
+        }
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-middle-skip")) {
+        setup_type22_dispatch_count(3,0);
+        S->ui.electronic_raw_enabled[1]=0;
+        int rc=dispatch_type22_query(2,1,101);
+        int reply=-1;
+        for(unsigned i=0;i<wire_count;i++)
+            if(wire_types[i]==W_CURRENT_SPAN_REPLY)reply=(int)i;
+        int ok=rc==0&&reply>=0&&S->span_link_root.valid&&
+            S->span_link_root.slot_count==2&&S->span_link_root.source_index==1&&
+            !input_is_quarantined(7);
+        if(ok) {
+            const unsigned char *p=wire_payloads[reply];size_t off=4;
+            char word[16],id0[32],name[64],body[256];
+            ok=wire_u32(p)==1&&
+               read_text114(p,wire_lengths[reply],&off,word,sizeof word)==0&&
+               !strcmp(word,"ab")&&off+4<=wire_lengths[reply]&&
+               wire_u32(p+off)==2;
+            off+=4;
+            ok=ok&&read_text114(p,wire_lengths[reply],&off,id0,sizeof id0)==0&&
+               !strcmp(id0,"electronic:0")&&
+               read_text114(p,wire_lengths[reply],&off,name,sizeof name)==0&&
+               read_text114(p,wire_lengths[reply],&off,body,sizeof body)==0;
+        }
+        fake_link_nonroot=1;wire_count=0;request_id=102;
+        unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,0,0,0,0,4,
+                              0,'w',0,'o',0,'r',0,'d'};
+        wire_message q27={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+        rc=dispatch(&q27);
+        ok=ok&&rc==0&&wire_count_type(W_SPAN_LINK_REPLY)==1&&
+            wire_count_type(W_ERROR)==0&&S->span_link_root.valid&&
+            !input_is_quarantined(7);
+        fake_link_nonroot=0;teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-capture-outside")) {
+        setup_type22_dispatch(0);
+        type22_tamper_path_after_send=1;
+        int rc=dispatch_type22_query(2,1,101);
+        int ok=rc==0&&wire_count_type(W_CURRENT_SPAN_REPLY)==1&&
+            !S->span_link_root.valid&&!input_is_quarantined(7)&&
+            wire_count_type(W_ERROR)==0;
+        teardown(NULL);return ok?0:1;
+    }
+    if(!strcmp(mode,"dispatch-type22-restore-failure-notice")) {
+        setup_type22_dispatch(0);
+        int rc=dispatch_type22_query(2,1,101);
+        int ok=rc==0&&S->span_link_root.valid;
+        fake_link_nonroot=1;fake_link_restore_bad=1;
+        unsigned key_before=key_events;wire_count=0;request_id=102;
+        unsigned char link[]={0,0,0,1,0,0,0,101,0,0,0,1,0,0,0,4,
+                              0,'w',0,'o',0,'r',0,'d'};
+        wire_message q27={W_QUERY_SPAN_LINK,102,7,sizeof link,link};
+        rc=dispatch(&q27);
+        int notice=-1,error=-1,done=-1;
+        for(unsigned i=0;i<wire_count;i++) {
+            if(wire_types[i]==W_INPUT_QUARANTINED)notice=(int)i;
+            if(wire_types[i]==W_ERROR)error=(int)i;
+            if(wire_types[i]==W_DONE)done=(int)i;
+        }
+        ok=ok&&rc==0&&notice>=0&&error>notice&&done>error&&
+            wire_u32(wire_payloads[notice])==1&&
+            wire_u32(wire_payloads[notice]+4)==1&&
+            wire_u32(wire_payloads[error])==E_STATE&&
+            wire_u32(wire_payloads[done])==E_STATE&&
+            input_is_quarantined(7)&&!S->span_link_root.valid&&
+            key_events==key_before;
+        fake_link_restore_bad=0;fake_link_nonroot=0;
+        if(ok) {
+            unsigned char escape[]={0,0,0,27,0,0,0xff,0x1b,0,0,0,0};
+            wire_count=0;request_id=103;
+            wire_message esc={W_KEY,103,7,sizeof escape,escape};
+            ok=dispatch(&esc)==0&&!input_is_quarantined(7)&&
+                key_events==key_before+1;
+        }
+        teardown(NULL);return ok?0:1;
+    }
+    return -1;
+}
+
 /* Reuse the delivered root, never republish it or mint another KEY grant. */
 static int dispatch_span_link_lease_reuse(void)
 {
@@ -2766,6 +3060,8 @@ static int dispatch_missing_search_next(void)
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "h-order";
+    if(!strncmp(mode,"dispatch-type22-",16))
+        return dispatch_type22_case(mode);
 #ifdef TEST_MISSING_ORDERED_RESTORE
     if (!strcmp(mode,"dispatch-missing-ordered-restore")) return dispatch_missing_ordered_restore();
 #endif

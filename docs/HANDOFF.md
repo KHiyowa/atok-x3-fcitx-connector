@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-22 type 22／27辞典リンク仕様・実LE再確認（未commit）
+
+- 候補なしEndのtype 22は現行FEがschema 2、8 byte（flags bit 0）で要求する。通知能力を持つsessionだけにq22 rootを公開する。legacy 4-byte schema 1は局所`E_STATE`で拒否し、session隔離やLE復元を行わない。応答type 110はschema 1のまま。
+- type 27のoriginはtype 22または26。viewerの`navigation-applied` ackがある可視ページだけを後続link sourceとして認め、同じrootを起点とする最大4語のchainを行う。復元を証明できない失敗はsession隔離。FEは自動Escapeを送らず、古いworkerの任意機能`E_REQUEST`後も通常入力を継続する。
+- 実LE fresh-store試験でschema 2 q22→root、非root q27、2-hop linkを実施し、Escape前に`a` KEYが受理されたことを確認。legacy schema 1は局所`E_STATE`、非隔離を確認。証跡は`/tmp/opencode/recon-type22-chain-restore/`。これは隔離fresh-storeの限定試験で、実GUI・実storeではない。
+- Debug／sanitizer CTest各419/419実測。audit全runnerはexit 1であり、CTest成功とは分離する。実GUI、native Wayland／XWayland、実ユーザーstoreは未確認。編集はdocsのみ、stage／commitなし。
+
 ## 2026-11-22 校正解説タブを左端へ（未commit）
 
 - 統合ビューアのタブを「校正解説→用例・辞典」に変更。辞典グループ内の順序とLE選択辞典の初期選択は維持する。PAGEは従来どおり用例・辞典グループ内だけで巡回し、校正解説は巡回しない。解説の追加／非表示、別scope更新時の選択保持も維持。
@@ -1956,3 +1963,18 @@ fresh storeの隔離検証から始めてください。調査成果は docs/evi
 - **RED/GREEN**: `destroyContext()`を旧`clearInputQuarantineStatus()`に一時的に戻したDocker Debug版`fcitx_ipc`は、破棄後のstatus-area UI flush検査で失敗（CTest 0/1）。状態のみ失効する実装に戻した後はDebug／ASan/UBSanとも対象CTest（`fcitx_ipc`＋span schema2 Engine 12件）**13/13 PASS**。複数Context、action再利用、deactivate／同Context再activateも含む。
 - Qt fixtureに、初期選択でない2番目のspan辞典からのリンク、同じ`electronic:0`へ解決するsource slot衝突、2タブの反復・切替後にそれぞれ異なる本文／pageTokenから次リンクを送るケースを追加。global slotからdetail group indexへの対応が矛盾すれば別entryへ誤適用せず破棄する。独立index検査はglobal slot 2→detail index 1と重複IDを確認。実画面fixtureでは2番目sourceのroot receipt、各q27結果のack、重複ID生成後に両タブから別pageTokenでリンクすること、非対象タブ切替で余分なroot ackを出さないことを確認。最終変更後のQt Debug／ASan/UBSan fixtureは成功。
 - これらはheadless模擬InputContextとviewer試験であり、実Fcitxのstatus-area解放順やclassicui障害原因の確定ではない。実LE・GUI・store操作なし。workerは変更していない。stage／commit禁止。
+## 2026-11-23 Type 22 出力ID欠番の修正（未commit）
+
+- WorkerのType 22 (110) の応答において、表示不可能な辞書をスキップした後のIDを、設定順のインデックスではなく、実際の応答内での位置に基づいて採番するように変更しました。Slot IDも同様に、表示位置に対応させています。通常候補、Type 21、`main.c`のwire ID連番検証、およびFEの連番検証は変更していません。
+- RED/GREENテスト結果: 先頭の辞書をスキップするfixtureにおいて、以前はIDが `electronic:1` となるため root が公開できない問題がありましたが、修正後は `electronic:0` として root を公開できることを確認しました。中央の辞書をスキップする3辞書fixtureにおいても、表示ID `electronic:0` および `electronic:1`、2件のroot slot、および source index 1 からの q27 成功を確認しました。既存のFEにおける契約外ID欠番拒否のfixtureは維持しています。
+- Docker `atok-x3-fcitx5-m32:resolute`（ネットワーク無効、UID 1000、IIIMF source read-only）にて、`tests/unit/test_readonly_fop.sh` 全体が正常終了（exit 0）することを確認しました（plainおよびASan/UBSan loopを含む）。別の Docker `atok-x3-fcitx5:resolute` Debug build では、`test_detail_engine --end-hidden-span-q22-gap` もPASSしました。`git diff --check`成功。
+- 本修正適用後のfresh隔離実LE (`type22-midskip` / `type22-realish-mid`) における実存anchorの確認、およびEscape前KEYは未実施です。過去の `/tmp/opencode/recon-type22-chain-restore-final` 証跡は再利用・上書きしていません。実GUI、実ユーザーstore、stage、commitは未実施です。
+## 2026-11-23 Type 22 欠番修正後のfresh隔離実LE確認
+
+- 既存証跡を上書きせず、runner/probeを `/tmp/opencode/recon-type22-dictionary-gap-followup-20261123/`、`...-retry/`、`...-nonroot/` へ新規コピーし、probe変更はrepo外だけで実施した。各runはfresh tmpfs storeを使用。runner設定はnetwork none、read-only rootfs、UID 1000、cap-drop ALL、no-new-privileges、repo・製品・辞典・runtime・IIIMF sourceのread-only mount。GUI、Fcitx、実ユーザーstoreは使用していない。これはrunner設定記録であり、独立測定ではない。
+- source SHA-256: `worker_dictionary.c` `7cb9cc523ecfb085cefdb90ec95581f8bb7eaa4e0c800ca49517352411d33a11`、`main.c` `6b2dc1b82b4e6bc08cbd54ba80ef205e77f1ca8dc7dd6a07efc83c23bc68f7e3`。両成功runのworker SHA-256は `7a699f20c7967dd3594b9f63c3f00f56de7e39127724be781452fe82710c3357`。LE/core hashは `ada9d83d...`／`b4f1f555...`。詳細なpreflight/result/logは各runnerの `out-type22-{midskip,realish-mid}/` に保存した。
+- `type22-midskip`ではschema 2／flags 1のq22が表示ID `electronic:0`（広辞苑）・`electronic:1`（新明解）の2件を返した。実在anchor「的[4]」を使ったsource index 1のq27はresult=1で、同じrootの「的[4]→的[2]」2-hopも成功。別のfresh runではsource index 0・anchor「的所」のq27もresult=1。selected root sourceとの関係は独立に観測していないため、非rootとは断定しない。
+- 同modeの各q22/q27、Escape前の`a` KEY、EscapeはDONE 0で、quarantine_countは0。`a` KEYはCOMMIT 1で受理された。
+- `type22-realish-mid`ではatokki/KOUJIEN/MYPAEDIA/SINMEIKAI/NIKKOKU/GENIUSJEを設定し、MYPAEDIAを中央slotに置いた。schema 2／flags 1のq22は5件を `electronic:0`〜`electronic:4` で返した。実在anchor「的所」を使ったsource index 1のq27はresult=1、DONE 0、quarantine_count 0。別fresh runでEscape前の`a` KEY（DONE 0、COMMIT 1）とEscape（DONE 0）も確認した。
+- `realish-mid`の別試行ではq27自体はresult=1だったが、結果本文に後続anchorがなく、chain actionがAssertionErrorで停止した。この失敗runでは後続KEY/Escapeを実施していない。別runner copy／fresh storeのretryでchainを外し、q22→q27 1-hop→`a` KEY→Escapeを確認した。midskipでは2-hop chainに成功している。いずれのrunでも115は未観測。
+- q22/q27のstore diffは追加・削除・変更なし。`a` KEY後に変更されたのは各隔離tmpfs store内の `users/probe/atok20u1.dic`。実GUI、実ユーザーstore操作、stage、commitは行っていない。

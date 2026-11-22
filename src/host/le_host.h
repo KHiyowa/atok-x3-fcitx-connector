@@ -23,6 +23,10 @@ typedef enum {
 } host_span_link_result;
 typedef struct host_correction_capture {
     int active;
+    /* 0: correction span (reverse + underline), 1: candidate-less type22
+     * span (all reverse). The class is host-owned and copied with a lease. */
+    int capture_class;
+    uint64_t capture_output_sequence;
     uint32_t session_id;
     uint32_t span_link_sequence_high_water;
     int span_link_sequence_valid;
@@ -32,7 +36,7 @@ typedef struct host_correction_capture {
     int selected_at_capture;
     atok_text original_path, original_heading, original_body, original_prefix;
     struct {
-        atok_text path, heading, body;
+        atok_text path, heading, body, prefix;
         unsigned metadata_revision, body_revision;
         uint64_t output_sequence;
         uint32_t depth;
@@ -77,6 +81,7 @@ typedef struct {
 } host_span_link_root;
 typedef struct {
     uint32_t session_id;
+    uint32_t origin_request;
     uint64_t generation;
     uint64_t nonce;
     uint64_t owner_nonce;
@@ -88,7 +93,8 @@ typedef struct {
  * integration must validate those raw results at correction_span_reply's
  * single caller before constructing it. */
 #define HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC UINT32_C(0x5132364c)
-enum { HOST_SPAN_LINK_Q26_STATUS_OK = 0 };
+#define HOST_TYPE22_PUBLISH_TOKEN_MAGIC UINT32_C(0x5432324c)
+enum { HOST_SPAN_LINK_Q26_STATUS_OK = 0, HOST_TYPE22_STATUS_OK = 0 };
 typedef struct {
     uint32_t magic;
     int q26_status;
@@ -96,6 +102,15 @@ typedef struct {
     int audio_succeeded;
     int reply_succeeded;
 } host_span_link_publish_token;
+typedef struct {
+    /* Caller self-attestation, not a capability. Production caller must derive
+     * each flag from the same q22 transaction's checked result. */
+    uint32_t magic;
+    int query_status;
+    int render_succeeded;
+    int audio_succeeded;
+    int reply_succeeded;
+} host_type22_publish_token;
 typedef struct host_session {
     uint32_t id;
     uint64_t output_sequence;
@@ -126,6 +141,10 @@ typedef struct host_session {
  * Abort clears the capture but intentionally preserves any newer KEY grant:
  * this differs from the broader revoke wording in docs/ipc-v1.md. */
 int host_correction_capture_begin(host_session *, host_correction_capture *);
+/* Capture the post-type22 all-reverse state. This does not consume a KEY
+ * grant; the caller must invoke it only after successful 110 construction and
+ * before publishing the response. */
+int host_type22_capture_begin(host_session *, host_correction_capture *);
 int host_correction_select(host_session *, host_correction_capture *, uint32_t, const IMText *);
 int host_correction_restore(host_session *, host_correction_capture *, uint32_t);
 /* Re-run the fixed page-0 BasicAux prepare inside both current-span scopes;
@@ -195,6 +214,17 @@ void host_correction_abort(host_session *, host_correction_capture *);
  * This API has no production caller yet. */
 int host_span_link_publish_root(host_session *, const host_correction_capture *,
                                 const host_span_link_publish_token *);
+/* Invalidate the prior root when accepting q22, then capture only after its
+ * selected-entry prepare. Publish a type22 root only after 110 was sent.
+ * slot_paths binds each 110
+ * displayed entry to one unique raw-enabled provider path; entries must form
+ * the complete captured provider set. root_source_index is the selected entry
+ * in the displayed 110 order. A lease exposes origin_request; a capture made
+ * from that lease exposes the source-slot map for worker-side q27 checks. */
+int host_span_link_publish_type22_root(host_session *,
+        const host_correction_capture *, const host_type22_publish_token *,
+        uint32_t origin_request, uint32_t root_source_index,
+        const IMText *slot_paths, uint32_t slot_count);
 /* Explicitly revoke this session's root, including q26 failure/quarantine. */
 void host_span_link_invalidate(host_session *);
 /* One-shot root provenance consumption. dst must be zero-initialized or
@@ -212,6 +242,10 @@ int host_span_link_capture_root(host_session *, host_correction_capture *);
  * zero-initialized or host_correction_clear()'d. */
 int host_span_link_lease_acquire(host_session *, host_span_link_lease *);
 int host_span_link_lease_revalidate(host_session *, host_span_link_lease *);
+/* Returns the type22 originating request ID bound to a live lease; generic
+ * type26 roots have no such ID in this API. */
+int host_span_link_lease_origin_request(host_session *, host_span_link_lease *,
+                                        uint32_t *);
 int host_span_link_lease_capture(host_session *, host_span_link_lease *,
                                 host_correction_capture *);
 /* clear() is local handle destruction only; it does not release server ownership.

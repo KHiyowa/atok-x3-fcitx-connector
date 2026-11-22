@@ -5,6 +5,7 @@ static int fixture_rawdic_decode_reply(const uint32_t *,size_t,const aux_value *
     const uint16_t *,size_t,const rawdic_key *,size_t,size_t,rawdic_result *);
 static int rich_markup;
 #define rawdic_decode_reply fixture_rawdic_decode_reply
+#define WORKER_DICTIONARY_TESTING
 #define atok_electronic_title_read fixture_electronic_title_read
 #define main electronic_collection_worker_main
 #include "../../src/worker/main.c"
@@ -32,6 +33,58 @@ static int search_calls,search_fault;
 static int fault, selected, calls;
 static int ensure_calls, select_calls, empty_select_paths, last_select_index;
 static int span_scope;
+static int type22_host_capture_calls,type22_host_publish_calls;
+static uint32_t type22_host_origin,type22_host_selected;
+static int type22_host_invalidations;
+static int type22_host_allowed_count_override,type22_host_publish_fail;
+static int type22_host_expected_count=2,type22_expect_sparse;
+void host_correction_clear(host_correction_capture *c)
+{ if(c)memset(c,0,sizeof *c); }
+int host_type22_capture_begin(host_session *s,host_correction_capture *c)
+{
+    assert(s==&fixture&&c);
+    ++type22_host_capture_calls;
+    c->active=1;c->capture_class=1;c->session_id=s->id;
+    c->original_path=s->ui.electronic_paths[s->ui.electronic_selected];
+    c->original_heading=s->ui.electronic_heading;
+    c->original_body=s->ui.electronic_body;
+    c->original_prefix=s->ui.electronic_lookup_prefix;
+    if(type22_host_allowed_count_override)
+        c->allowed_count=type22_host_allowed_count_override;
+    else {
+        c->allowed_count=0;
+        for(int i=0;i<s->ui.electronic_count;i++)
+            if(atok_adapter_electronic_raw_enabled(&s->ui,i))
+                c->allowed_paths[c->allowed_count++]=s->ui.electronic_paths[i];
+    }
+    return 0;
+}
+int host_span_link_publish_type22_root(host_session *s,
+        const host_correction_capture *c,const host_type22_publish_token *token,
+        uint32_t origin,uint32_t selected,const IMText *paths,uint32_t count)
+{
+    assert(s==&fixture&&c&&token&&paths&&count==(uint32_t)type22_host_expected_count);
+    assert(reply_type==W_CURRENT_SPAN_REPLY);
+    assert((uint32_t)c->allowed_count==count);
+    assert(token->magic==HOST_TYPE22_PUBLISH_TOKEN_MAGIC&&
+           token->query_status==HOST_TYPE22_STATUS_OK&&token->render_succeeded&&
+           token->audio_succeeded&&token->reply_succeeded);
+    ++type22_host_publish_calls;type22_host_origin=origin;
+    type22_host_selected=selected;
+    for(uint32_t i=0;i<count;i++) {
+        assert(paths[i].encoding==UTF16_CODESET&&paths[i].char_length==1);
+        if(type22_expect_sparse)
+            assert(paths[i].text.utf_chars[0]=='b');
+        else assert(paths[i].text.utf_chars[0]==(UTFCHAR)('a'+i));
+    }
+    return type22_host_publish_fail?-1:0;
+}
+void host_span_link_invalidate(host_session *s)
+{ assert(s==&fixture);++type22_host_invalidations; }
+int host_span_link_lease_acquire(host_session *s,host_span_link_lease *lease)
+{ assert(s==&fixture&&lease);lease->valid=1;return 0; }
+void host_span_link_lease_clear(host_span_link_lease *lease)
+{ if(lease)memset(lease,0,sizeof *lease); }
 void host_current_span_scope(uint32_t sid,int active)
 { assert(sid==7);span_scope=active; }
 static int logical_empty_name[2], logical_empty_path[2], logical_enabled[2];
@@ -257,6 +310,8 @@ int host_basic_dictionary_select(uint32_t sid,uint32_t ordinal,uint32_t seq,int 
     ++calls;++select_calls;last_select_index=index;
     selected=c=='b';publish();
     if(span_scope&&span_fault==2&&c=='b')return -1;
+    if(span_scope&&span_fault==3&&c=='a'&&fixture.ui.electronic_body.length)
+        fixture.ui.electronic_body.data[0]^=1;
     return 0;
 }
 int host_basic_dictionary_availability(uint32_t sid,uint32_t ordinal,uint32_t seq,IMAuxDrawCallbackStruct **reply) {
@@ -346,6 +401,33 @@ static void expect_diagnostics(int empty,int failing,int enabled,const char *exp
     ipc_diag=0;
 }
 int main(void) {
+    {
+        unsigned char q22_v1[4],q22_v2[8],q22_short[4];
+        wire_put(q22_v1,1);
+        wire_put(q22_v2,2);wire_put(q22_v2+4,1);
+        set_notice_capability(7,1);
+        assert(current_span_request_decode(7,q22_v1,sizeof q22_v1)==0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_v2,1);
+        assert(current_span_request_decode(7,q22_v2,sizeof q22_v2)<0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_v2,2);
+        assert(current_span_request_decode(7,q22_v1,3)<0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_short,2);
+        assert(current_span_request_decode(7,q22_short,sizeof q22_short)<0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_v2+4,0);
+        assert(current_span_request_decode(7,q22_v2,sizeof q22_v2)==0&&
+               !quarantine_notice_capable(7));
+        wire_put(q22_v2+4,1);
+        assert(current_span_request_decode(7,q22_v2,sizeof q22_v2)==0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_v2+4,2);
+        assert(current_span_request_decode(7,q22_v2,sizeof q22_v2)<0&&
+               quarantine_notice_capable(7));
+        wire_put(q22_v2+4,0);
+    }
     /* subst is fallback text, NOT permission to skip resource retrieval.
        Attribute parsing must not confuse quoted text with resource ids. */
     {
@@ -634,8 +716,10 @@ int main(void) {
     fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
     fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
     fixture.ui.preedit_feedback[0]=1;
+    set_notice_capability(7,1);
+    dictionary_ops.publish_type22_root=dictionary_publish_type22_root;
     assert(current_span_reply(&fixture)==0 && reply_type==110 && !span_scope);
-    size_t span_offset=4;expect_text(&span_offset,"w");
+    size_t span_offset=4,sparse_offset;expect_text(&span_offset,"w");
     assert(wire_u32(reply_data+span_offset)==2);span_offset+=4;
     for(int entry=0;entry<2;++entry) {
         expect_text(&span_offset,entry?"electronic:1":"electronic:0");
@@ -644,17 +728,97 @@ int main(void) {
         expect_retained_resources(&span_offset,0,0);
     }
     assert(span_offset==reply_size && select_calls>=1 && leaked_commits==0);
+    assert(type22_host_capture_calls==1&&type22_host_publish_calls==1&&
+           type22_host_origin==42&&type22_host_selected==0&&
+           worker_span_link_leases[0].valid);
     assert(host_readonly_begin(0xdeadbeefu)==0 && host_readonly_end()==0);
-    /* A later dictionary failure must restore the still-enabled original. */
-    for(int mode=1;mode<=2;++mode) {
+    /* A partial host capture cannot authorize the displayed 110 entries. The
+     * reply already sent remains successful, but no link lease is retained. */
+    worker_span_link_lease_release_session(&fixture,0);
+    base_reset();rich_markup=1;fixture.ui.visible=0;
+    fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+    fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+    fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+    fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+    fixture.ui.preedit_feedback[0]=1;type22_host_allowed_count_override=1;
+    int publishes_before=type22_host_publish_calls;
+    int invalidations_before=type22_host_invalidations;
+    assert(current_span_reply(&fixture)==0&&reply_type==W_CURRENT_SPAN_REPLY);
+    assert(type22_host_publish_calls==publishes_before&&
+           type22_host_invalidations>invalidations_before&&
+           !worker_span_link_leases[0].valid);
+    type22_host_allowed_count_override=0;
+    /* A publish failure after 110 is intentionally non-fatal; the old root
+     * was invalidated at q22 acceptance and the failed root stays unusable. */
+    base_reset();rich_markup=1;fixture.ui.visible=0;
+    fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+    fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+    fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+    fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+    fixture.ui.preedit_feedback[0]=1;type22_host_publish_fail=1;
+    invalidations_before=type22_host_invalidations;
+    assert(current_span_reply(&fixture)==0&&reply_type==W_CURRENT_SPAN_REPLY);
+    assert(type22_host_publish_calls==publishes_before+1&&
+           type22_host_invalidations>invalidations_before&&
+           !worker_span_link_leases[0].valid);
+    type22_host_publish_fail=0;
+    worker_span_link_lease_release_session(&fixture,0);
+    base_reset();rich_markup=1;fixture.ui.visible=0;
+    fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+    fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+    fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+    fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+    fixture.ui.preedit_feedback[0]=1;set_notice_capability(7,0);
+    int captures_before=type22_host_capture_calls;
+    assert(current_span_reply(&fixture)==0&&reply_type==W_CURRENT_SPAN_REPLY);
+    assert(type22_host_capture_calls==captures_before&&
+           !worker_span_link_leases[0].valid);
+    /* Compact 110 source slot zero binds the remaining enabled provider's
+     * path, even when the selected provider is not metadata slot zero. */
+    base_reset();rich_markup=1;fixture.ui.visible=0;selected=1;
+    logical_enabled[0]=0;logical_enabled[1]=1;
+    fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
+    fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
+    fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
+    fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
+    fixture.ui.preedit_feedback[0]=1;set_notice_capability(7,1);
+    type22_host_expected_count=1;type22_expect_sparse=1;
+    assert(current_span_reply(&fixture)==0&&reply_type==W_CURRENT_SPAN_REPLY);
+    sparse_offset=4;expect_text(&sparse_offset,"w");
+    assert(wire_u32(reply_data+sparse_offset)==1);sparse_offset+=4;
+    expect_text(&sparse_offset,"electronic:0");
+    expect_text(&sparse_offset,"B");expect_text(&sparse_offset,"<EXT0A>synthetic rich text</EXT0A>");
+    expect_retained_resources(&sparse_offset,0,0);
+    assert(sparse_offset==reply_size&&type22_host_selected==0&&
+           type22_host_publish_calls==publishes_before+2);
+    type22_host_expected_count=2;type22_expect_sparse=0;
+    worker_span_link_lease_release_session(&fixture,0);
+    atok_text only_path=fixture.ui.electronic_paths[fixture.ui.electronic_selected];
+    uint32_t gap_id=1;
+    int publish_count_before=type22_host_publish_calls;
+    invalidations_before=type22_host_invalidations;
+    assert(dictionary_publish_type22_root(&fixture,&only_path,&gap_id,1,0)<0);
+    assert(type22_host_publish_calls==publish_count_before&&
+           type22_host_invalidations>invalidations_before&&
+           !worker_span_link_leases[0].valid);
+    /* Selection/output failures still suppress 110. A restored-body mismatch
+     * only suppresses link-root publication; the legacy 110 display survives. */
+    for(int mode=1;mode<=3;++mode) {
         base_reset();rich_markup=1;fixture.ui.visible=0;
         fixture.ui.total=fixture.ui.ordinal=fixture.ui.page_count=fixture.ui.page_ordinal=0;
         fixture.ui.preedit.data=calloc(1,sizeof(UTFCHAR));assert(fixture.ui.preedit.data);
         fixture.ui.preedit.data[0]='w';fixture.ui.preedit.length=1;
         fixture.ui.preedit_feedback=calloc(1,sizeof(uint32_t));assert(fixture.ui.preedit_feedback);
         fixture.ui.preedit_feedback[0]=1;span_fault=mode;reply_size=0;reply_type=0;
-        assert(current_span_reply(&fixture)<0);
-        assert(reply_size==0&&reply_type!=110&&!span_scope&&leaked_commits==0);
+        int captures_before=type22_host_capture_calls;
+        int rc=current_span_reply(&fixture);
+        if(mode<3) {
+            assert(rc<0&&reply_size==0&&reply_type!=110);
+        } else {
+            assert(rc==0&&reply_size>0&&reply_type==110&&
+                   type22_host_capture_calls==captures_before);
+        }
+        assert(!span_scope&&leaked_commits==0);
         assert(fixture.ui.electronic_selected==0&&selected==0);
         assert(host_readonly_begin(0xdeadbeefu)==0&&host_readonly_end()==0);
         span_fault=0;atok_adapter_destroy(&fixture.ui);

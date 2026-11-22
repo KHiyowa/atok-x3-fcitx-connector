@@ -219,23 +219,25 @@ FE実装契約（2026-10-28実装）:
 
 - `QUERY_SPAN_LINK=27` は表示検索21とは別type。要求payloadは
   `schema:u32=1, origin_request:u32, root_source_index:u32, word_units:u32, word_utf16be[]`。
-  `origin_request`は起点となったtype 26のrequest ID。type 27自体は新しい通常wire request IDを使い、
+  `origin_request`は起点となったtype 22または26のrequest ID。type 27自体は新しい通常wire request IDを使い、
   envelope IDと起点IDを混同しない。
-- この要求形式(schema 1)はq26 rootから表示source位置を指定する一段参照を表す。`root_source_index` 0..9はq26の応答内の
+- schema 1はtype 22／26 rootからの一段参照を表す。type 22 rootではsource index 0を指定する。
+  `root_source_index` 0..9はq26の応答内の
   source表示位置であり、選択sourceに限定されず非選択sourceも指定できる。これは辞典の認可情報でもpathでもない。
   数値以外のsource namespace、`span-only:N`など別source種別はこのcodecでは表現しない。
-  リンク先を新たなrootとする連続リンク、別ページを起点とする連鎖リンク、過去ページの再開は未実装。
-  現行rootはsession当たり1件のsnapshot slotで、page表を持たない。
+  schema 1 rootでの要求は旧形式互換であり、復元失敗等の入力未証明時も隔離せず`E_STATE`で局所拒否する。
+  この場合、以降の通常入力継続を保証しない。schema 1による連鎖は未対応。
 - 要求schema 2（同一root起点の連鎖）: payloadは
   `schema:u32=2, origin_request:u32, root_source_index:u32, chain_count:u32(2..4),
   (word_units:u32 1..256, word_utf16be[])*chain_count`。各語はschema 1と同一の文字policyを検査される。
   schema 2の要求処理はworkerに接続済みであり、`chain_count` が0・1・5以上、
   語の欠落・切詰め・余分byte・不正文字をdecode段で拒否しLE操作を行わないこと、hop深さ上限4
   （`HOST_SPAN_LINK_MAX_HOP_DEPTH`）はcodec／host側の実装済み範囲である。
-  q26 rootを起点にhop iの語をhop i−1の本文anchorとして現LE表示上で検証し、
+  q22／26 rootを起点にhop iの語をhop i−1の本文anchorとして現LE表示上で検証し、
   116の`word`に最終語をechoして最終ページの情報を返す。中間ページの資源・音声は送らない。
   LE出力を観測した後は、表示を戻す操作を含む追加LE操作を一切行わない。出力が観測されない失敗時に限り、
   安全性を確認できる方法でrootへの復元を試みる。復元が証明できない場合は対象sessionを隔離する。
+  FEは隔離sessionへ自動Escapeを送らない。
 - 語はUTF-16BE 1..256 code units、正しいsurrogate pairに限る。NUL/U+0001..U+001F/U+007Fと
   ASCII `\ / : * ? " < > |`は拒否し、それ以外のunitは許可する。したがってU+0020 space、
   U+0080..U+009F、`; & %`等は現実装で許可される。これはhost/visible-word契約と同一との主張ではなく、
@@ -253,12 +255,15 @@ FE実装契約（2026-10-28実装）:
   適用しない）。余分なbyte・切れたfield・不正UTF-16・部分identityは拒否する。
   `root_source_index`は応答内の表示位置であり、認可・辞典選択・pathとして使用しない。
   type 21のwire契約・検索動作は変更しない。
-- worker dispatchはq26 schema2の成功応答で公開されたrootから、指定されたsource位置への取得に接続済み。
+- worker dispatchはq22／q26で公開されたrootから指定source位置への取得に接続済み。
+  q22 rootは通知能力を持つsessionに限ってpublishし、q22要求4-byte schema 1は従来互換として
+  局所`E_STATE`で拒否し、隔離・復元を行わない。
   FEはviewerからのページ適用ack（表示identity、page token、revision、対象語）を照合し、
   ack済みの可視ページだけをtype 27のsourceとして受け付ける。連鎖はroot source indexを維持して
   語列をschema 2で再生する（最大4語）。ackのない旧viewerでは一段目とrootページの再クリックまでで、
   連鎖は拒否される。ページ台帳上限は16件で、同一IDタブの置換は旧tokenを退役させる。
   FEは校正span cache queryにschema 2（8 byte、capability flags bit 0）を通常機能として送る。
+  4-byte schema 2（flags=0）は通知能力なしであり、q22 rootの公開対象にはならない。
   schema 2の表示・span link連鎖は通常の詳細表示操作に接続される。
   type 27を送らないclientに116は送らない。旧workerはtype 26／27を`E_REQUEST`で拒否する。
    FEは詳細機能だけを失敗扱いとし、通常入力を継続する。失敗後に自動Escapeを送らない。
@@ -338,11 +343,15 @@ FE実装契約（2026-10-28実装）:
 
 ### 2026-10-24 追加: 候補ページのない現在変換語の明示取得
 
-- `QUERY_CURRENT_SPAN=22`: payloadは `schema:u32=1` のみ。通常roleの明示End用で、任意の語・AUX index／event・候補番号は受け取らない。既存17〜21の候補page認可とは別操作とする。
+- `QUERY_CURRENT_SPAN=22`: legacy payloadは4-byte `schema:u32=1`。現行要求は8-byte
+  `schema:u32=2, capability_flags:u32`（bit 0のみ許可）で、隔離通知能力を明示する。
+  通知能力のないsessionにはrootを公開しない。4-byte schema 1は互換受理後、局所`E_STATE`で拒否し、
+  sessionを隔離せずLE照会・復元もしない。通常入力の継続は別途保証されない。
+  任意の語・AUX index／event・候補番号は受け取らず、既存17〜21の候補page認可とは別操作とする。
 - 対象はfocused、lookup非表示、total／ordinal／page_count／page_ordinal／page_startすべて0、preedit非空、全UTF-16単位のfeedbackがreverseのみ（1）の状態。FEはManual／Automatic設定のEndだけで要求し、raw・mixed decoration・不整合・設定無効では発行しない。workerも独立に対象条件を検査する。
 - workerが固定BasicAux evt14を発行してLEの現在spanを照会する。COMMIT／FORWARDを抑止し入力状態不変を確認する。今回の要求で得た電子辞典見出しが現在preedit全文と一致し、metadata／body revisionが新しく、session／入力世代が一致した場合だけ返す。dedupは同一状態として以前に検証したcacheのみ再利用でき、それ以外は空応答または局所エラーとし古い本文を出さない。曖昧な複数文節は全文一致を確認できなければ表示しない。
 - `CURRENT_SPAN_REPLY=110`: `schema:u32=1, headword:text, entry_count:u32, entries[entry_count]`。entryは108 schema2と同じ `id:text,name:text,body:text,resource_count:u32,resources[]`、上限・検証・辞典順序・読取専用資源取得の規則も同じ。見出しは現在preedit全文の正確なechoであり、候補番号は含めない。本文なしはentry_count=0。通常のSNAPSHOT／DONEを伴う。
-- FEは要求時のpreedit／feedback／世代と完了時を照合し、DONE成功前・古い応答で表示しない。viewerのidentityは明示的なspan種別とordinal0を使い、候補pageのordinal1以上と混同しない。既存page snapshotの番号や候補を捏造せず、snapshot schema2の候補別flagsへpage0用bitを追加しない。
+- FEは8-byte schema 2／flags bit 0で要求し、要求時のpreedit／feedback／世代と完了時を照合し、DONE成功前・古い応答で表示しない。viewerのidentityは明示的なspan種別とordinal0を使い、候補pageのordinal1以上と混同しない。既存page snapshotの番号や候補を捏造せず、snapshot schema2の候補別flagsへpage0用bitを追加しない。
 - これは状態作用を伴う取得であり、GET_DETAILのreadonly cache要求を拡張するものではない。GUI／DicUT roleは拒否する。製品storeや入力状態を変更して検索成功に見せることはしない。
 
 全整数は32bit unsigned big-endian。メッセージは次の順序。
@@ -384,7 +393,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
 | 20 | QUERY_DICTIONARY_AVAILABILITY | 通常role専用、`schema:u32=1, expected_ordinal:u32`。現在pageの電子辞典availabilityを固定BasicAuxで更新し、SNAPSHOT metadataへ反映。本文取得なし |
 | 21 | SEARCH_DICTIONARY | 通常role専用、`schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。viewerの認証済みクリック限定の辞典内検索。応答109 |
-| 22 | QUERY_CURRENT_SPAN | 通常role専用、`schema:u32=1` のみ。候補pageのない現在変換語を固定BasicAuxで明示取得。応答110 |
+| 22 | QUERY_CURRENT_SPAN | 通常role専用。4-byte `schema:u32=1` はlegacy互換として局所`E_STATE`（隔離なし）。8-byte `schema:u32=2, capability_flags:u32`（bit 0のみ）は通知能力opt-inで候補pageのない現在変換語を取得。応答110 |
 | 23 | QUERY_PREDICTION | 通常role専用、`schema:u32=2` のみ。省入力・校正候補集合を既存cacheから広告。schema 1は拒否。応答112 |
 | 24 | SELECT_PREDICTION | 通常role専用、`schema:u32=2, revision_hi:u32, revision_lo:u32, index:u32`。広告済み候補集合の明示選択 |
 | 25 | QUERY_EXPLAIN | 通常role専用、`schema:u32=1` のみ。adapterが保持する校正解説cacheを読み取る。LE呼出し・AUX送信・COMMIT生成なし |

@@ -96,10 +96,11 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
                 lastCursorSample_.clear(); cursorSamples_=0;
                 traceCursor("display",context_.get());
                 detailDisplay_.ordinal=0; detailDisplay_.dictionary=displayDictionary;
-                detailDisplay_.spanLinkOriginRequest=correction ? detailFetch_.requestId : 0;
+                detailDisplay_.spanLinkOriginRequest=detailFetch_.requestId;
                 detailDisplay_.spanLinkRootSourceIndex=correction ? schema2Selected : 0;
-                detailDisplay_.spanLinkInputGeneration=correction ? detailFetch_.spanInputGeneration : 0;
-                detailDisplay_.spanLinkEpoch=correction ? epoch_ : 0;
+                detailDisplay_.spanLinkInputGeneration=detailFetch_.spanInputGeneration;
+                detailDisplay_.spanLinkEpoch=epoch_;
+                detailDisplay_.spanLinkCorrection=correction;
                 retainDisplayedDictionaries(detailFetch_.dictionaries.entries,false);
                 applyDetailSelection();
                 detailDisplay_.preferredDictionary.clear();
@@ -569,7 +570,9 @@ void Engine::handleSearchDictionaryReply(const Request &q,const Reply &r) {
             if(ticketMatches && r.session==session_ && epoch_==dictionarySearch_.epoch && active_ &&
                !resetChecking_ && context_.get() && context_.get()->hasFocus()) {
                  if(spanLink) {
-                     if(!coherentCorrectionSpan(r.state) || !detailDisplay_.snapshotValid ||
+                      if(!(detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(r.state)
+                                                              : coherentCurrentSpan(r.state)) ||
+                         !detailDisplay_.snapshotValid ||
                         r.state.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8) {
                          clearSpanLinkLedger();
                          clearDictionarySearch();
@@ -655,7 +658,8 @@ void Engine::handleSearchDictionaryReply(const Request &q,const Reply &r) {
                                dictionarySearch_.spanLinkInputGeneration==dictionaryAvailability_.inputGeneration &&
                                detailDisplay_.spanLinkInputGeneration==dictionaryAvailability_.inputGeneration &&
                                detailDisplay_.spanLinkEpoch==epoch_ &&
-                              coherentCorrectionSpan(latestSnapshot_) &&
+                               (detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(latestSnapshot_)
+                                                                  : coherentCurrentSpan(latestSnapshot_)) &&
                               latestSnapshot_.preedit.utf8==detailDisplay_.snapshot.preedit.utf8 &&
                               latestSnapshot_.cursor==detailDisplay_.snapshot.cursor &&
                               latestSnapshot_.feedback==detailDisplay_.snapshot.feedback) :

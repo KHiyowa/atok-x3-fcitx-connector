@@ -741,6 +741,7 @@ if(BUILD_TESTING)
                  dispatch-span-link-empty-name
                  dispatch-span-link-empty-name-fail
                  dispatch-span-link-nonroot-restore-failure
+                 dispatch-type22-id-gap dispatch-type22-middle-skip
                  dispatch-span-link-nonroot-resource-output
                  dispatch-span-link-nonroot-ordered
                  dispatch-span-link-resource-input-drift
@@ -1060,6 +1061,11 @@ if(BUILD_TESTING)
         set_tests_properties(detail_engine_end_hidden_change_${hidden_change} PROPERTIES TIMEOUT 15)
     endforeach()
     add_test(NAME detail_engine_end_hidden_span COMMAND test_detail_engine --end-hidden-span)
+    add_test(NAME detail_engine_end_hidden_span_q22_link
+        COMMAND test_detail_engine --end-hidden-span-q22-link)
+    add_test(NAME detail_engine_end_hidden_span_q22_gap
+        COMMAND test_detail_engine --end-hidden-span-q22-gap)
+    set_tests_properties(detail_engine_end_hidden_span_q22_link detail_engine_end_hidden_span_q22_gap PROPERTIES TIMEOUT 20)
     add_test(NAME detail_engine_end_hidden_span_cancel COMMAND test_detail_engine --end-hidden-span-cancel)
     add_test(NAME detail_engine_end_hidden_span_correction COMMAND test_detail_engine --end-hidden-span-correction)
     add_test(NAME detail_engine_end_hidden_span_correction_cancel
@@ -1140,6 +1146,9 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_resource_budget COMMAND test_detail_engine --resource-budget)
     add_test(NAME detail_engine_navigation COMMAND test_detail_engine --navigation)
     add_test(NAME detail_engine_navigation_stale COMMAND test_detail_engine --navigation-stale)
+    add_test(NAME detail_engine_navigation_outside COMMAND test_detail_engine --navigation-outside)
+    add_test(NAME detail_engine_navigation_chain COMMAND test_detail_engine --navigation-chain)
+    add_test(NAME detail_engine_navigation_outside_miss COMMAND test_detail_engine --navigation-outside-miss)
     add_test(NAME detail_engine_unsupported COMMAND test_detail_engine --unsupported)
     add_test(NAME detail_engine_crash COMMAND test_detail_engine --crash)
     add_test(NAME detail_engine_stale COMMAND test_detail_engine --stale)
@@ -1163,7 +1172,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
     add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
     add_test(NAME detail_engine_homonym_suppressed COMMAND test_detail_engine --homonym-suppressed)
-    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_unsupported detail_engine_crash detail_engine_stale
+    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_navigation_outside detail_engine_navigation_chain detail_engine_navigation_outside_miss detail_engine_unsupported detail_engine_crash detail_engine_stale
         detail_engine_configured detail_engine_atok_manual detail_engine_atok_disabled
         detail_engine_settings_missing detail_engine_settings_reordered detail_engine_settings_invalid
         detail_engine_settings_error detail_engine_settings_malformed detail_engine_settings_wrong_token

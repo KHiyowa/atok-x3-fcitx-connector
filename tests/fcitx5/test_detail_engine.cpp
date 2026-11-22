@@ -130,12 +130,52 @@ static int helperCapture()
     char data[4096];
     std::string pending;
     bool navigationSent=false;
+    bool navigationChainSecondSent=false;
+    std::string navigationChainPending;
     bool navigationSecondSent=false;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         if (write(fd, data, n) != n) { close(fd); return 3; }
+        if((std::getenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN") ||
+            std::getenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN"))&&!navigationChainSecondSent) {
+            navigationChainPending.append(data,n);
+            while(navigationChainPending.size()>=4) {
+                const auto length=u32(reinterpret_cast<const uint8_t *>(navigationChainPending.data()));
+                if(navigationChainPending.size()<length+4)break;
+                const auto json=navigationChainPending.substr(4,length);
+                navigationChainPending.erase(0,length+4);
+                if(json.find("\"action\":\"navigation\"")==std::string::npos ||
+                   (std::getenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN")
+                        ? json.find("\"miss\":true")==std::string::npos
+                        : json.find("\"id\":\"electronic:1\"")==std::string::npos))continue;
+                const auto identityBegin=json.find("\"identity\":{");
+                const auto identityEnd=json.find('}',identityBegin);
+                check(identityBegin!=std::string::npos&&identityEnd!=std::string::npos,
+                      "resolved navigation identity");
+                auto identity=json.substr(identityBegin,identityEnd-identityBegin+1);
+                const std::string oldSource="\"dictionaryId\":\"electronic:0\"";
+                const auto source=identity.find(oldSource);
+                check(source!=std::string::npos,"first result echoes electronic:0 source");
+                identity.replace(source,oldSource.size(),"\"dictionaryId\":\"electronic:1\"");
+                const auto tokenBegin=json.find("\"token\":\"")+9;
+                const auto tokenEnd=json.find('"',tokenBegin);
+                check(tokenBegin>=9&&tokenEnd!=std::string::npos,"navigation chain display token");
+                const auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                    json.substr(tokenBegin,tokenEnd-tokenBegin)+
+                    "\",\"requestToken\":\"fixture-chain-2\","+identity+",\"word\":\"next\"}";
+                Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                      static_cast<ssize_t>(framed.size()),"second explicit navigation action");
+                if(const char *marker=std::getenv("ATOK_TEST_DETAIL_CHAIN_ACTION_MARKER")) {
+                    int actionFd=open(marker,O_WRONLY|O_APPEND|O_CLOEXEC);
+                    check(actionFd>=0&&write(actionFd,"N",1)==1,"record explicit second navigation click");
+                    close(actionFd);
+                }
+                navigationChainSecondSent=true;
+            }
+        }
         if(std::getenv("ATOK_TEST_DETAIL_NAVIGATION")&&!navigationSent) {
             pending.append(data,n);
             while(pending.size()>=4) {
@@ -165,15 +205,19 @@ static int helperCapture()
             }
         }
         if((std::getenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION") ||
-            std::getenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL"))&&!navigationSent) {
+            std::getenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL") ||
+            std::getenv("ATOK_TEST_DETAIL_Q22_NAVIGATION"))&&!navigationSent) {
             pending.append(data,n);
             while(pending.size()>=4) {
                 auto length=u32(reinterpret_cast<const uint8_t *>(pending.data()));
                 if(pending.size()<length+4)break;
                 auto json=pending.substr(4,length);pending.erase(0,length+4);
                 const bool schema1=std::getenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL");
-                if(json.find(schema1 ? "\"id\":\"electronic:1\"" :
-                                      "\"id\":\"span-only:1\"")==std::string::npos)continue;
+                const bool q22=std::getenv("ATOK_TEST_DETAIL_Q22_NAVIGATION");
+                const bool q22Gap=std::getenv("ATOK_TEST_DETAIL_Q22_GAP");
+                if(json.find(q22Gap ? "\"id\":\"electronic:2\"" :
+                             (schema1||q22) ? "\"id\":\"electronic:1\"" :
+                                             "\"id\":\"span-only:1\"")==std::string::npos)continue;
                 auto identityBegin=json.find("\"identity\":{");
                 auto identityEnd=json.find('}',identityBegin);
                 auto tokenBegin=json.find("\"token\":\"")+9;
@@ -217,7 +261,7 @@ static int helperCapture()
                 const bool legacy=std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")!=nullptr;
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
                     json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\""+
-                    (supersede?"supersede-old":"schema2-link")+"\","+
+                    (q22?"q22-link":supersede?"supersede-old":"schema2-link")+"\","+
                     identity+(legacy?"":",\"pageToken\":\""+sourcePageToken+"\",\"revision\":"+revision)+",\"word\":\""+
                     (std::getenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD")?"bad*word":"linked-word")+"\"}";
                 Bytes actionFrame;put(actionFrame,action.size());actionFrame.insert(actionFrame.end(),action.begin(),action.end());
@@ -317,6 +361,9 @@ int main(int argc, char **argv)
     const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
     hiddenSpanFixture=cursorDiagnostics || mode.rfind("--end-hidden-span",0)==0;
+    const bool q22SpanLinkFixture=mode=="--end-hidden-span-q22-link";
+    const bool q22SpanGapFixture=mode=="--end-hidden-span-q22-gap";
+    const bool q22SpanNavigationFixture=q22SpanLinkFixture||q22SpanGapFixture;
     correctionSpanFixture=mode.rfind("--end-hidden-span-correction",0)==0;
     const bool correctionSpanNonroot=mode=="--end-hidden-span-correction-schema2-nonroot";
     const bool correctionSpanBadWord=mode=="--end-hidden-span-correction-schema2-badword";
@@ -385,8 +432,11 @@ int main(int argc, char **argv)
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool suppressedFixture = argc > 1 && std::string(argv[1]) == "--homonym-suppressed";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
+    const bool navigationOutside = argc > 1 && std::string(argv[1]) == "--navigation-outside";
+    const bool navigationChain = argc > 1 && std::string(argv[1]) == "--navigation-chain";
+    const bool navigationMiss = argc > 1 && std::string(argv[1]) == "--navigation-outside-miss";
     const bool audioNavigationMode = mode=="--audio-navigation";
-    const bool navigationMode = navigationStale || mode=="--navigation" || audioNavigationMode;
+    const bool navigationMode = navigationStale || navigationOutside || navigationChain || navigationMiss || mode=="--navigation" || audioNavigationMode;
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
     duplicateOpeningShowFixture=endImmediate;
@@ -403,7 +453,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationMiss,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -426,6 +476,7 @@ int main(int argc, char **argv)
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
+            unsigned navigationSearchCount=0;
             unsigned spanLinkCount=0;
             bool spanLinkFailureSeen=false;
             escapeKeyObserved=false;
@@ -524,7 +575,8 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
                     writeBytes(fd,response(q,Done,integers({0})));continue;
                 }
-                if(correctionSpanSchema2 && type==27) {
+                if((correctionSpanSchema2 || q22SpanNavigationFixture) && type==27) {
+                    check(!q22SpanGapFixture,"q22 identity gaps must not authorize q27");
                     ++spanLinkCount;
                     check(spanLinkCount==((correctionSpanMultiHop || correctionSpanLegacyViewer) &&
                         spanLinkCount>1?2u:1u),
@@ -569,7 +621,7 @@ int main(int argc, char **argv)
                             rootRepeat ? (u32(q.data()+20)==1 && wireWord(32,"root-again")) :
                             wireWord(32,"linked-word"));
                     check(requestMatches,
-                          "span link request matches selected root and q26");
+                          "span link request matches selected root and q26/q22");
                     Bytes payload; put(payload,1); put(payload,correctionRequest);
                     put(payload,correctionSpanNonroot?0:1); put(payload,1);
                     asciiText(payload,secondHop?"second-word":rootRepeat?"root-again":"linked-word");
@@ -589,14 +641,15 @@ int main(int argc, char **argv)
                 if(type==22) {
                     dictionariesLoaded=true;
                     check(hiddenSpanFixture && shown,"current-span request only after explicit hidden End");
-                    check(q.size()==24 && u32(q.data()+20)==1,
-                        "current-span request is schema only, no arbitrary AUX or search word");
+                    check(q.size()==28 && u32(q.data()+20)==2 && u32(q.data()+24)==1,
+                        "current-span request opts into quarantine notice, no arbitrary AUX or search word");
                     check(++dictionaryCount==1,"repeated opening End must not duplicate span consult");
+                    correctionRequest=u32(q.data()+12);
                     usleep(250000);
                     auto b=integers({1});asciiText(b,hiddenSpanFailure==1?"b":"a");put(b,2);
                     asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
                     asciiText(b,audioFixture?"dictionary-body-A<SOUND source=17 />":"dictionary-body-A");syntheticResources(b,false);
-                    asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
+                     asciiText(b,q22SpanGapFixture?"electronic:2":"electronic:1");asciiText(b,"Dictionary B");
                     asciiText(b,"dictionary-body-B");syntheticResources(b,true);
                     if(audioFixture)syntheticAudio(fd,q,"electronic:0");
                     writeBytes(fd,response(q,110,b));
@@ -756,7 +809,8 @@ int main(int argc, char **argv)
                     }
                     if(endImmediate) check(++dictionaryCount==1,"repeated opening End must not duplicate dictionary queries");
                     check(u32(q.data()+20)==2,"rich dictionary request schema");
-                    auto b=integers({2,1});asciiText(b,"a");put(b,dictionaryMode?2:0);
+                    auto b=integers({2,1});asciiText(b,"a");
+                    put(b,dictionaryMode?((navigationOutside||navigationChain||navigationMiss)?1:2):0);
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
                         std::u16string first=u"dictionary-body-A<A href=\"紀　 \">reference</A>";
@@ -764,10 +818,12 @@ int main(int argc, char **argv)
                         if(resourceBudgetMode)first+=std::u16string(30000,u'字');
                         utf16Text(b,first);
                         syntheticResources(b,false);
-                        asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
-                        if(resourceBudgetMode)utf16Text(b,u"dictionary-body-B"+std::u16string(30000,u'字'));
-                        else asciiText(b,"dictionary-body-B");
-                        syntheticResources(b,true,resourceBudgetMode);
+                        if(!navigationOutside&&!navigationChain&&!navigationMiss) {
+                            asciiText(b,"electronic:1");asciiText(b,"Dictionary B");
+                            if(resourceBudgetMode)utf16Text(b,u"dictionary-body-B"+std::u16string(30000,u'字'));
+                            else asciiText(b,"dictionary-body-B");
+                            syntheticResources(b,true,resourceBudgetMode);
+                        }
                     }
                     writeBytes(fd,response(q,108,b));
                 }
@@ -786,9 +842,23 @@ int main(int argc, char **argv)
                 }
                 if(type==21) {
                     check(navigationMode,"search only after explicit helper action");
-                    auto expected=integers({2,1});asciiText(expected,"electronic:0");
-                    put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
-                    check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
+                    ++navigationSearchCount;
+                    if(navigationChain) {
+                        const auto source=navigationSearchCount==1?"electronic:0":"electronic:1";
+                        Bytes sourceBytes,wordBytes;
+                        asciiText(sourceBytes,source);
+                        if(navigationSearchCount==1) utf16Text(wordBytes,u"紀　 ");
+                        else utf16Text(wordBytes,u"next");
+                        const Bytes payload(q.begin()+20,q.end());
+                        check(std::search(payload.begin(),payload.end(),sourceBytes.begin(),sourceBytes.end())!=payload.end() &&
+                              std::search(payload.begin(),payload.end(),wordBytes.begin(),wordBytes.end())!=payload.end(),
+                              "each explicit request searches its clicked electronic id and exact word");
+                        check(navigationSearchCount<=2,"no implicit extra search occurs");
+                    } else {
+                        auto expected=integers({2,1});asciiText(expected,"electronic:0");
+                        put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
+                        check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
+                    }
                     // Send the actual CLOCK_MONOTONIC acceptance timestamp to
                     // the parent. A marker byte would make the resolved-phase
                     // start depend on when the parent happened to poll.
@@ -804,14 +874,29 @@ int main(int argc, char **argv)
                         char signal='S';check(write(readyWrite,&signal,1)==1,"signal pending traversal");
                         check(read(gateRead,&signal,1)==1,"release obsolete traversal after new input");
                     }
-                    auto b=integers({2,1});put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});asciiText(b,"electronic:1");
-                    asciiText(b,"Dictionary B");asciiText(b,audioFixture?
-                        "navigation-resolved-body<SOUND source=17 />":"navigation-resolved-body");
+                    auto b=integers({2,1});
+                    if(navigationMiss) {
+                        put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
+                        asciiText(b,"");asciiText(b,"");asciiText(b,"");put(b,0);
+                    } else if(navigationChain&&navigationSearchCount==2) {
+                        put(b,4);b.insert(b.end(),{0x00,0x6e,0x00,0x65,0x00,0x78,0x00,0x74});
+                    } else {
+                        put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
+                    }
+                    if(!navigationMiss) {
+                        asciiText(b,"electronic:1");
+                        asciiText(b,navigationChain&&navigationSearchCount==2?"Resolved again":"Dictionary B");
+                        asciiText(b,audioFixture?"navigation-resolved-body<SOUND source=17 />":
+                            navigationChain&&navigationSearchCount==1
+                                ?"navigation-resolved-body<A href=\"next\">Next link</A>":
+                            navigationChain?"navigation-second-hop-body":"navigation-resolved-body");
+                    }
                     // Inject slow worker output only in the dedicated phase-deadline regression.
                     if(audioFixture && std::getenv("ATOK_TEST_DETAIL_AUDIO_SLOW_TAIL"))
                         usleep(1200000);
                     if(audioFixture)syntheticAudio(fd,q,"electronic:1");
-                    syntheticResources(b,!audioFixture);
+                    if(navigationMiss) { /* miss has no resources */ }
+                    else syntheticResources(b,!audioFixture);
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if(type==QueryExplain) {
@@ -844,6 +929,15 @@ int main(int argc, char **argv)
                     writeBytes(fd,responseSession(q,Snapshot,99,selectedDetailState(false)));
                 writeBytes(fd, response(q, Done, integers({0})));
             }
+            if(navigationChain) {
+                if(navigationSearchCount!=2)
+                    std::cerr<<"chain ended after searches="<<navigationSearchCount<<"\n";
+                check(navigationSearchCount==2,
+                      "successful non-miss response publishes electronic:1 for the explicit second search");
+            }
+            if(navigationMiss)
+                check(navigationSearchCount==1,
+                      "miss must not publish an ID that enables a second worker search");
             if(correctionSpanLinkEState) {
                 check(spanLinkFailureSeen&&!escapeKeyObserved,
                       "type-27 quarantine state never synthesizes an Escape KEY");
@@ -863,8 +957,14 @@ int main(int argc, char **argv)
         if(navigationPipe[1]>=0) close(navigationPipe[1]);
         std::string capture = mock.directory + "/capture.bin";
         const std::string helperStarts=mock.directory+"/helper-starts";
+        const std::string chainActionMarker=mock.directory+"/chain-action";
         int startFile=open(helperStarts.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
         check(startFile>=0,"helper start marker"); close(startFile);
+        if(navigationMiss) {
+            int marker=open(chainActionMarker.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
+            check(marker>=0,"miss-chain action marker");close(marker);
+            setenv("ATOK_TEST_DETAIL_CHAIN_ACTION_MARKER",chainActionMarker.c_str(),1);
+        }
         int file = open(capture.c_str(), O_CREAT|O_EXCL|O_WRONLY, 0600);
         check(file >= 0, "capture open"); close(file);
         const std::string executable = privateTestHelper();
@@ -880,6 +980,8 @@ int main(int argc, char **argv)
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
         setenv("ATOK_TEST_DETAIL_STARTS",helperStarts.c_str(),1);
         if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
+        if(navigationChain)setenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN","1",1);
+        if(navigationMiss)setenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN","1",1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
         const std::string cursorLog=mock.directory+"/cursor.log";
         int savedStderr=-1;
@@ -904,6 +1006,10 @@ int main(int argc, char **argv)
         if(correctionSpanBadWord) setenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD","1",1);
         if(hiddenSpanCancel)
             setenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL","1",1);
+        if(q22SpanNavigationFixture)
+            setenv("ATOK_TEST_DETAIL_Q22_NAVIGATION","1",1);
+        if(q22SpanGapFixture)
+            setenv("ATOK_TEST_DETAIL_Q22_GAP","1",1);
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
@@ -1135,9 +1241,9 @@ int main(int argc, char **argv)
                                  injected=true;
                              }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
-                                bool displayed=bytes.find(correctionSpanFixture?"correction-span-body":
-                                    dictionaryMode ? "dictionary-body-B" :
-                                    (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                                 bool displayed=bytes.find(correctionSpanFixture?"correction-span-body":
+                                     dictionaryMode ? ((navigationOutside||navigationChain||navigationMiss)?"dictionary-body-A":"dictionary-body-B") :
+                                     (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
                                 if(correctionSpanResources&&displayed)
                                     check(bytes.find("R0lGODlh")!=std::string::npos,
                                           "correction dictionary image reaches helper");
@@ -1195,9 +1301,13 @@ int main(int argc, char **argv)
                                   }
                                  check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
                                  if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
-                                 else check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
+                                   else if(!navigationMiss && !navigationChain)
+                                       check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
                              }
-                              if(navigationMode&&!navigationStale)displayed=displayed&&bytes.find("navigation-resolved-body")!=std::string::npos;
+                               if(navigationMode&&!navigationStale)displayed=displayed&&
+                                   (navigationMiss?bytes.find("\"miss\":true")!=std::string::npos:
+                                    navigationChain?bytes.find("navigation-second-hop-body")!=std::string::npos:
+                                    bytes.find("navigation-resolved-body")!=std::string::npos);
                               if(audioNavigationMode && !navigationResolvedObserved &&
                                  bytes.find("navigation-resolved-body")!=std::string::npos) {
                                   navigationResolvedObserved=true;
@@ -1277,7 +1387,9 @@ int main(int argc, char **argv)
                                       check(now<=navigationPhaseDeadline(),
                                             "no structured detail delivered to helper before phase deadline");
                                   else
-                                      check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 : stale ? 4500000 : 2500000),"no structured detail delivered to helper before deadline");
+                                    check(now-ready<(atokManual ? 4500000 : endImmediate ? 1000000 :
+                                          (stale||navigationChain) ? 4500000 : 2500000),
+                                          "no structured detail delivered to helper before deadline");
                               } else if (now-ready>(disabledMode||atokManual?1800000u:100000u)) {
                                  if(disabledMode)check(disabledEndObserved,"disabled mode End pass-through exercised");
                                 if(endImmediate) {
@@ -1337,8 +1449,8 @@ int main(int argc, char **argv)
                                    "only the expected pass-through release may be forwarded");
                                if(!unsupported && !crash && !expectNoDetail && !hiddenSpanFailure && !correctionSpanFailure) {
                                 const auto &bytes=readCapture();
-                                 const auto lastBody=bytes.rfind(correctionSpanFixture?"correction-span-body":
-                                     dictionaryMode?"dictionary-body-B":"detail-only");
+                                  const auto lastBody=bytes.rfind(correctionSpanFixture?"correction-span-body":
+                                      dictionaryMode?((navigationOutside||navigationChain||navigationMiss)?"dictionary-body-A":"dictionary-body-B"):"detail-only");
                                 if(audioFixture)check(bytes.find("\"action\":\"stop-audio\"")!=std::string::npos,
                                     "commit boundary must stop retained audio");
                                 if(audioFixture&&navigationMode) {
@@ -1370,6 +1482,26 @@ int main(int argc, char **argv)
                 });
             run(instance.eventLoop(),10000000);
             check(stage==2,"detail lifecycle incomplete");
+            if(navigationChain) {
+                std::ifstream stream(capture,std::ios::binary);
+                const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+                const auto firstNavigation=frames.find("\"action\":\"navigation\"");
+                const auto outsideId=frames.find("\"id\":\"electronic:1\"");
+                check(firstNavigation!=std::string::npos&&outsideId>firstNavigation,
+                      "electronic:1 is first observed only as a resolved result, not an initial tab");
+                check(frames.find("\"requestToken\":\"fixture-chain-2\"")!=std::string::npos &&
+                      frames.find("\"body\":\"navigation-second-hop-body\"")!=std::string::npos,
+                      "the resolved external id receives and returns the explicit second link search");
+            }
+            if(navigationMiss) {
+                std::ifstream stream(capture,std::ios::binary);
+                const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+                std::ifstream markerStream(chainActionMarker);
+                const std::string marker((std::istreambuf_iterator<char>(markerStream)),{});
+                check(marker=="N"&&frames.find("\"miss\":true")!=std::string::npos &&
+                      frames.find("\"id\":\"electronic:1\"")==std::string::npos,
+                      "miss does not register electronic:1; its later explicit request never reaches worker");
+            }
             if(correctionSpanEState || correctionSpanLinkEState) {
                 auto *quarantine=instance.userInterfaceManager().lookupAction("atokx3-input-quarantine");
                 check(quarantine && quarantine->shortText(&ic)=="ATOK: 入力を保護中 — Escapeで手動復旧",
@@ -1440,6 +1572,8 @@ int main(int argc, char **argv)
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_STARTS"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION");
+        unsetenv("ATOK_TEST_DETAIL_Q22_NAVIGATION");
+        unsetenv("ATOK_TEST_DETAIL_Q22_GAP");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP");
         unsetenv("ATOK_TEST_DETAIL_NO_ROOT_ACK");
         unsetenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK");
@@ -1450,6 +1584,9 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL");
         unsetenv("ATOK_TEST_DETAIL_NAVIGATION");
+        unsetenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN");
+        unsetenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN");
+        unsetenv("ATOK_TEST_DETAIL_CHAIN_ACTION_MARKER");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED");
         unsetenv("FCITX_CONFIG_HOME");
@@ -1465,7 +1602,20 @@ int main(int argc, char **argv)
                   frames.find("\"requestToken\":\"schema2-link\"")!=std::string::npos,
                   "current-span navigation without provenance must be canceled");
         }
-        if(correctionSpanSchema2 && !correctionSpanFailure) {
+        if(q22SpanNavigationFixture) {
+            std::ifstream stream(capture,std::ios::binary);
+            const std::string frames((std::istreambuf_iterator<char>(stream)),{});
+            if(q22SpanLinkFixture)
+                check(frames.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                  frames.find("\"id\":\"electronic:1\"")!=std::string::npos &&
+                  frames.find("\"requestToken\":\"q22-link\"")!=std::string::npos &&
+                  frames.find("span-linked-body")!=std::string::npos,
+                  "type-22 reverse-span root acknowledgement authorizes the exact electronic source index");
+            else
+                check(frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("span-linked-body")==std::string::npos,
+                      "q22 electronic source index with a compact identity gap fails closed");
+        } else if(correctionSpanSchema2 && !correctionSpanFailure) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             if(!correctionSpanLinkStale) {

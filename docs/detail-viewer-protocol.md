@@ -264,9 +264,13 @@ verbatim, including U+3000. It is not a relative URL or file path. For ordinary
 candidate dictionary navigation, Engine checks the current display and input
 identity before issuing worker request 21 and again after a matching successful
 DONE. Current-span navigation instead uses the type 27 span-link request.
-The FE supports schema 2 span display and link chains in the normal path;
-type 26 uses the four-byte schema 2 payload with flags=0, so this does not
-opt in to quarantine notification 115.
+The FE supports schema 2 span display and link chains in the normal path.
+Type 26 uses the eight-byte schema 2 payload with capability bit 0, opting in
+to notification 115. A type 22 root is published only for a session with this
+notification capability. Legacy four-byte type 22 schema 1 is locally rejected
+with `E_STATE` without quarantine or LE restore; old workers may reject newer
+optional requests with `E_REQUEST`, after which the FE keeps ordinary input
+available and sends no automatic Escape.
 
 ```json
  {"version":1,"action":"navigation","token":"display-token",
@@ -290,6 +294,7 @@ result's complete resources are validated, rendered, selected in the visible
 window, and applied to the tab. It echoes the request/display identity, target
 word, `pageToken`, and `revision`; only that receipt makes the new page a valid
 source for a later link. Sending the reply is not proof that it was applied.
+The root may originate from a current-span type 22 or type 26 request.
 The engine retains a bounded set of acknowledged pages (at most 16) and replays
 the exact root-source word chain, capped at four words. Missing, stale, duplicate,
 or mismatched receipts never authorize a link. Older viewers that omit receipts

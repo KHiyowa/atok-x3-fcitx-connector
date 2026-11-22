@@ -145,6 +145,11 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
     -o build/unit/test_electronic_collection
 build/unit/test_electronic_collection
 ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_type22_weak_host.c src/worker/worker_dictionary.c \
+    -o build/unit/test_type22_weak_host
+build/unit/test_type22_weak_host
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc \
     tests/unit/test_audio_chunks.c src/worker/worker_dictionary.c -o build/unit/test_audio_chunks
 build/unit/test_audio_chunks
@@ -379,6 +384,12 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_audio
 for mode in dispatch-span-link-restore-failed dispatch-span-link-published-map \
+     dispatch-type22-schema1 dispatch-type22-root-q27 \
+     dispatch-type22-flags0-key dispatch-type22-origin-mismatch-key \
+     dispatch-type22-id-gap dispatch-type22-middle-skip dispatch-type22-capture-outside \
+     dispatch-type22-restore-failure-notice \
+     dispatch-type22-omitted-selected-schema1 \
+     dispatch-type22-omitted-selected-schema2 \
      dispatch-span-link-nonroot dispatch-span-link-nonroot-resources \
      dispatch-span-link-nonroot-restore-failure dispatch-span-link-nonroot-resource-output \
      dispatch-span-link-nonroot-ordered \
@@ -452,6 +463,12 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     src/ipc/span_link_wire.c src/ipc/kana_save_policy.c src/ipc/native_save_policy.c src/ipc/kana_baseline.c -ldl \
     -o build/unit/test_type26_schema2_audio_asan
 for mode in dispatch-span-link-restore-failed dispatch-span-link-published-map \
+     dispatch-type22-schema1 dispatch-type22-root-q27 \
+     dispatch-type22-flags0-key dispatch-type22-origin-mismatch-key \
+     dispatch-type22-id-gap dispatch-type22-middle-skip dispatch-type22-capture-outside \
+     dispatch-type22-restore-failure-notice \
+     dispatch-type22-omitted-selected-schema1 \
+     dispatch-type22-omitted-selected-schema2 \
      dispatch-span-link-nonroot dispatch-span-link-nonroot-resources \
      dispatch-span-link-nonroot-restore-failure dispatch-span-link-nonroot-resource-output \
      dispatch-span-link-nonroot-ordered \

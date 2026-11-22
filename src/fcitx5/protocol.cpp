@@ -122,7 +122,10 @@ Bytes encode(const Request &r, uint32_t id) {
     // worker must still observe. No AUX index, event or string crosses here.
     if (r.type==EnsureDetail && (!r.session || r.payload.size()!=8 || u32(r.payload.data())!=1 ||
         u32(r.payload.data()+4)<1 || u32(r.payload.data()+4)>65535)) throw std::runtime_error("invalid detail ensure request");
-    if (r.type==QueryCurrentSpan && (!r.session || r.payload.size()!=4 || u32(r.payload.data())!=1))
+    if (r.type==QueryCurrentSpan && (!r.session ||
+        !((r.payload.size()==4 && u32(r.payload.data())==1) ||
+          (r.payload.size()==8 && u32(r.payload.data())==2 &&
+           u32(r.payload.data()+4)==1))))
         throw std::runtime_error("invalid current-span request");
     if (r.type==QueryCurrentSpanCache && (!r.session ||
         (r.payload.size()!=4&&r.payload.size()!=8) ||

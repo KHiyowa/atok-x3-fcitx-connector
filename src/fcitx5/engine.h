@@ -270,6 +270,7 @@ private:
         uint32_t spanLinkRootSourceIndex=0;
         uint64_t spanLinkInputGeneration=0;
         uint64_t spanLinkEpoch=0;
+        bool spanLinkCorrection=false;
         struct AppliedPage {
             std::string pageToken;
             std::string displayToken;

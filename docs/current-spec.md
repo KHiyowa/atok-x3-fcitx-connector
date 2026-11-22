@@ -64,7 +64,7 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 | worker辞典schema | schema 1と2の両方を解釈する。新要求を旧workerが`E_REQUEST`で拒否した場合は、その任意機能だけを無効化し通常入力を継続する。 |
 | 予測・校正 | schema 2の要求・応答を維持。旧schema 1の予測要求は受理しない。 |
 | 解説 | 固定query schema 1と応答113を維持。旧workerの拒否では解説だけを無効化する。 |
-| 校正span | FEはtype 26 schema 2を8 byteで送り、115のcapability bit 0にopt-in。隔離時はstatus areaに入力保護中／Escape手動復旧の表示を出し、正確なEscape KEYによる復旧成功通知で表示を解除する。EscapeはFEから自動送信しない。q26 capabilityは同じsessionの後続q27隔離にも適用され、DESTROYまで保持する。4 byteしか受け付けない旧workerは8 byte q26を`E_REQUEST`で拒否するため、そのspan詳細は失敗し、FEは4 byteへfallbackしない（通知が使えない曖昧な入力状態を避けるため）。その要求だけを失敗として通常入力は継続する。 |
+| 校正span | FEはtype 26 schema 2を8 byteで送り、115のcapability bit 0にopt-in。隔離時はstatus areaに入力保護中／Escape手動復旧の表示を出し、正確なEscape KEYによる復旧成功通知で表示を解除する。EscapeはFEから自動送信しない。q26 capabilityは同じsessionの後続q27隔離にも適用され、DESTROYまで保持する。4 byteしか受け付けない旧workerは8 byte q26を`E_REQUEST`で拒否するため、その詳細要求だけを失敗として通常入力を継続する。候補なしEndのtype 22はschema 2／flags bit 0を使い、通知能力のあるsessionに限りrootを公開する。legacy 4-byte schema 1は局所`E_STATE`で拒否し、隔離・復元を行わない。schema 1のtype 110応答形式は維持する。q22／q26 rootからのq27はFEのapply ack済みページのみをsourceにし、最大4語の連鎖を行う。入力未証明の復元失敗は対象sessionを隔離するが、FEは自動Escapeを送らない。旧workerの`E_REQUEST`後も通常入力を継続する。 |
 | 旧AUX／設定 | 既存の読み取り経路、role別権限、readonly FOPを維持する。共通化を理由に検査条件を緩めない。 |
 
 同音語グループの**20件上限**は、connectorがメモリ・応答サイズを守るためのlocal safety capacityで

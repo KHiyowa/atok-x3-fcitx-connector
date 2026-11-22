@@ -867,6 +867,80 @@ void spanLinkQuarantineNoticeIsDeliveredTest() {
     check(!failures&&notices==1&&recoveries==1&&errors==1&&done==1&&keyDone==2,
           "q27 isolation, manual Escape recovery, and later ordinary input stay correlated");
 }
+void currentSpanQuarantineCapabilityTest() {
+    // Legacy requests remain representable, while the new opt-in must be the
+    // exact schema-2/flags-1 shape and authorize notices for q22/q27.
+    check(!encode({QueryCurrentSpan,7,integers({1})},1).empty(),
+          "legacy q22 schema-1 request remains encodable");
+    check(!encode({QueryCurrentSpan,7,integers({2,1})},2).empty(),
+          "q22 schema-2 notice opt-in request is encodable");
+    bool rejected=false;
+    try { (void)encode({QueryCurrentSpan,7,integers({2,2})},3); }
+    catch (...) { rejected=true; }
+    check(rejected,"q22 rejects unknown capability bits");
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpan && u32(q.data()+20)==2 &&
+              u32(q.data()+24)==1,"q22 explicitly opts into quarantine notices");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
+        writeBytes(fd,response(q,Error,integers({3})));
+        writeBytes(fd,response(q,Done,integers({3})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==QuerySpanLink,"q27 follows q22 opt-in");
+        writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
+        writeBytes(fd,response(q,Error,integers({3})));
+        writeBytes(fd,response(q,Done,integers({3})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"ordinary input remains schedulable after q22/q27 quarantine");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after q22 notice test");
+    });
+    fcitx::EventLoop loop; unsigned notices=0, done=0, keys=0, failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if ((q.type==QueryCurrentSpan || q.type==QuerySpanLink) && r.type==InputQuarantined) {
+            ++notices;
+            check(r.session==q.session && r.noticeSchema==1 && r.noticeReason==1,
+                  "q22/q27 notice is correlated to the opted-in session");
+        }
+        if(q.type==QueryCurrentSpan && r.type==Done)++done;
+        if(q.type==QuerySpanLink && r.type==Done)++done;
+        if(q.type==Key && r.type==Done && ++keys==1)loop.exit();
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"q22 capability connect");
+    check(client.enqueue({QueryCurrentSpan,7,integers({2,1})}),"enqueue q22 capability");
+    Bytes link=integers({1,1,0,1});link.push_back(0x30);link.push_back(0x42);
+    check(client.enqueue({QuerySpanLink,7,std::move(link)}),"enqueue q27");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue following key");
+    run(loop);client.close();mock.wait();
+    check(!failures&&notices==2&&done==2&&keys==1,
+          "q22 opt-in authorizes notices across q27 and preserves later input");
+}
+void currentSpanSchema2UnsupportedWorkerIsLocalTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd);
+        check(u32(q.data()+8)==QueryCurrentSpan && u32(q.data()+20)==2 &&
+              u32(q.data()+24)==1,"new q22 capability request reaches worker");
+        writeBytes(fd,response(q,Error,integers({1})));
+        writeBytes(fd,response(q,Done,integers({1})));
+        q=readFrame(fd);
+        check(u32(q.data()+8)==Key,"q22 E_REQUEST drains before ordinary input");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"unexpected request after old q22 worker test");
+    });
+    fcitx::EventLoop loop; unsigned errors=0, keys=0, failures=0;
+    AsyncClient client(loop,[&](const Request &q,const Reply &r) {
+        if(q.type==QueryCurrentSpan&&r.type==Error) {
+            ++errors;check(r.code==1,"old worker rejects q22 opt-in as E_REQUEST");
+        }
+        if(q.type==Key&&r.type==Done&&++keys==1)loop.exit();
+    },[&](const std::string &){++failures;loop.exit();});
+    check(client.connect(mock.path),"old q22 worker connect");
+    check(client.enqueue({QueryCurrentSpan,7,integers({2,1})}),"enqueue q22 capability");
+    check(client.enqueue({Key,7,integers({65,97,0})}),"enqueue ordinary key after q22 rejection");
+    run(loop);client.close();mock.wait();
+    check(!failures&&errors==1&&keys==1,
+          "old q22 worker rejection stays detail-local and ordinary input continues");
+}
 void quarantineCapabilityIsClearedOnSessionDestroyTest() {
     Mock mock([](int fd) {
         auto q=readFrame(fd);
@@ -4107,6 +4181,8 @@ int main(int argc, char **argv) {
         schema2UnsupportedWorkerErrorIsLocalTest();
         escapeQuarantineNoticeIsBestEffortTest();
         spanLinkQuarantineNoticeIsDeliveredTest();
+        currentSpanQuarantineCapabilityTest();
+        currentSpanSchema2UnsupportedWorkerIsLocalTest();
         malformedCorrectionMustNotSwallowInputRepliesTest();
         currentSpanCacheTypeMismatchMustFailTest();
         malformedCurrentSpanDoneMustRemainFatalTest();

@@ -281,24 +281,66 @@ int main(int argc,char **argv)
     assert(internalBrowser->toPlainText().contains(QStringLiteral("Second record")));
     assert(QMetaObject::invokeMethod(internalBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,internalHandle)));
     assert(navigations.size()==2); // replaced record, same tab and sender generation
-    auto *internalTabs=internal.findChild<QTabBar*>();assert(internalTabs&&internalTabs->count()==2);
-    internalTabs->setCurrentIndex(0);
-    internalCursor=internalBrowser->document()->find(QStringLiteral("Variant"));assert(!internalCursor.isNull());
-    internalHandle=QUrl(internalCursor.charFormat().anchorHref());
-    assert(QMetaObject::invokeMethod(internalBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,internalHandle)));
-    assert(navigations.size()==3&&navigations.back()["word"].toString()==QStringLiteral("齋"));
-    auto missResult=navigationResult;missResult["identity"]=navigations.back()["identity"];
-    missResult["requestToken"]=navigations.back()["requestToken"];missResult["word"]=navigations.back()["word"];
-    missResult["miss"]=true;
-    missResult["dictionary"]=QJsonObject{{"id",""},{"name",""},{"format","atok"},{"body",""}};
-    assert(internal.message(missResult)&&internal.isVisible());
-    assert(internalBrowser->toPlainText().contains(QStringLiteral("Variant")));
-    bool missVisible=false;
-    for(auto *label:internal.findChildren<QLabel*>())
-        missVisible|=label->isVisible()&&label->text().contains(QStringLiteral("該当"));
-    assert(missVisible&&internal.windowTitle()==QStringLiteral("Kanji"));
+    auto *internalTabs=internal.findChild<QTabBar*>();assert(internalTabs&&internalTabs->count()==1);
     auto internalHide=linkedHide;assert(internal.message(internalHide));
     assert(internal.message(navigationResult)&&!internal.isVisible()); // stale success cannot reopen
+    // Ordinary candidate navigation must update the clicked source tab, not
+    // hijack another tab merely because the worker resolves to its ID.
+    std::vector<QJsonObject> ordinaryActions;
+    Viewer ordinary({},[&](const QJsonObject &request) {
+        ordinaryActions.push_back(request); return true;
+    });
+    auto ordinaryDisplay=linked;
+    ordinaryDisplay["identity"]=QJsonObject{{"session",3},{"contextGeneration",4},
+        {"compositionGeneration",5},{"ordinal",2},{"dictionaryId","homonym"}};
+    ordinaryDisplay["dictionaries"]=QJsonArray{
+        QJsonObject{{"id","homonym"},{"name","Candidate"},{"body","candidate context"}},
+        QJsonObject{{"id","source-a"},{"name","Source A"},{"format","atok"},
+            {"body","<A href=\"first-target\">First source link</A>"}},
+        QJsonObject{{"id","resolved-id"},{"name","Source B"},{"format","atok"},
+            {"body","<A href=\"untouched-target\">Untouched source link</A>"}}};
+    assert(ordinary.message(ordinaryDisplay));
+    auto *ordinaryTabs=ordinary.findChild<QTabBar*>();assert(ordinaryTabs&&ordinaryTabs->count()==3);
+    auto *ordinaryBrowser=ordinary.findChild<QTextBrowser*>();assert(ordinaryBrowser);
+    ordinaryTabs->setCurrentIndex(1);
+    auto ordinaryFirst=ordinaryBrowser->document()->find(QStringLiteral("First source link"));
+    assert(!ordinaryFirst.isNull());
+    const auto ordinaryFirstHandle=QUrl(ordinaryFirst.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,ordinaryFirstHandle)));
+    const auto ordinaryAction=ordinaryActions.back();
+    auto ordinaryResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",ordinaryAction["token"]},{"requestToken",ordinaryAction["requestToken"]},
+        {"identity",ordinaryAction["identity"]},{"word",ordinaryAction["word"]},{"miss",false},
+        {"dictionary",QJsonObject{{"id","resolved-id"},{"name","Resolved source"},
+            {"format","atok"},{"body","<A href=\"next-target\">Retained source link</A>"}}}};
+    assert(ordinary.message(ordinaryResult));
+    assert(ordinaryTabs->count()==3&&ordinaryTabs->currentIndex()==1);
+    assert(ordinaryTabs->tabText(1)==QStringLiteral("Resolved source"));
+    assert(ordinaryTabs->tabText(2)==QStringLiteral("Source B"));
+    assert(ordinaryBrowser->toPlainText().contains(QStringLiteral("Retained source link")));
+    ordinaryTabs->setCurrentIndex(2);
+    assert(ordinaryBrowser->toPlainText().contains(QStringLiteral("Untouched source link")));
+    auto untouchedCursor=ordinaryBrowser->document()->find(QStringLiteral("Untouched source link"));
+    assert(!untouchedCursor.isNull());
+    const auto untouchedHandle=QUrl(untouchedCursor.charFormat().anchorHref());
+    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,untouchedHandle)));
+    assert(ordinaryActions.back()["identity"].toObject()["dictionaryId"]=="resolved-id");
+    ordinaryTabs->setCurrentIndex(1);
+    auto retainedCursor=ordinaryBrowser->document()->find(QStringLiteral("Retained source link"));
+    assert(!retainedCursor.isNull());
+    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(retainedCursor.charFormat().anchorHref()))));
+    assert(ordinaryActions.back()["identity"].toObject()["dictionaryId"]=="resolved-id");
+    const auto retryAction=ordinaryActions.back();
+    auto ordinaryMiss=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",retryAction["token"]},{"requestToken",retryAction["requestToken"]},
+        {"identity",retryAction["identity"]},{"word",retryAction["word"]},{"miss",true},
+        {"dictionary",QJsonObject{{"id",""},{"name",""},{"format","atok"},{"body",""}}}};
+    assert(ordinary.message(ordinaryMiss));
+    assert(ordinaryTabs->currentIndex()==1&&ordinaryTabs->tabText(2)=="Source B"&&
+        ordinaryBrowser->toPlainText().contains(QStringLiteral("Retained source link")));
     // Current-span pages require an explicit receipt only after the complete
     // display/navigation result has been applied to a visible tab.
     std::vector<QJsonObject> spanReverse;

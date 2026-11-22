@@ -28,6 +28,14 @@ extern int host_span_link_lease_release(host_session *,host_span_link_lease *)
     __attribute__((weak));
 extern void host_span_link_lease_clear(host_span_link_lease *)
     __attribute__((weak));
+extern int host_type22_capture_begin(host_session *,host_correction_capture *)
+    __attribute__((weak));
+extern void host_correction_clear(host_correction_capture *)
+    __attribute__((weak));
+extern int host_span_link_publish_type22_root(host_session *,
+    const host_correction_capture *,const host_type22_publish_token *,
+    uint32_t,uint32_t,const IMText *,uint32_t) __attribute__((weak));
+extern void host_span_link_invalidate(host_session *) __attribute__((weak));
 extern host_span_link_result host_span_link_search_entry(host_session *,
     host_correction_capture *,uint32_t,const IMText *,uint32_t,int)
     __attribute__((weak));
@@ -1025,6 +1033,81 @@ static uint32_t dictionary_request_id(void)
 {
     return request_id;
 }
+static int dictionary_publish_type22_root(host_session *s,
+        const atok_text *slot_paths,const uint32_t *wire_ids,
+        uint32_t slot_count,uint32_t selected_slot)
+{
+    __typeof__(host_type22_capture_begin) *volatile capture_fn=
+        host_type22_capture_begin;
+    __typeof__(host_span_link_publish_type22_root) *volatile publish_fn=
+        host_span_link_publish_type22_root;
+    __typeof__(host_span_link_invalidate) *volatile invalidate_fn=
+        host_span_link_invalidate;
+    __typeof__(host_correction_clear) *volatile clear_capture_fn=
+        host_correction_clear;
+    if(!quarantine_notice_capable(s?s->id:0)) {
+        if(invalidate_fn&&s)invalidate_fn(s);
+        return -1;
+    }
+    if(!s||!slot_paths||!wire_ids||!slot_count||
+       slot_count>HOST_CORRECTION_MAX_DICTS||selected_slot>=slot_count||
+       !capture_fn||!publish_fn||!invalidate_fn||!clear_capture_fn) return -1;
+    host_correction_capture capture={0};
+    if(capture_fn(s,&capture)<0) {
+        if(clear_capture_fn)clear_capture_fn(&capture);
+        else memset(&capture,0,sizeof capture);
+        return -1;
+    }
+    int valid=capture.allowed_count>0&&
+        (uint32_t)capture.allowed_count==slot_count&&
+        text_equal(&slot_paths[selected_slot],&capture.original_path);
+    IMText host_paths[HOST_CORRECTION_MAX_DICTS];
+    memset(host_paths,0,sizeof host_paths);
+    for(uint32_t i=0;valid&&i<slot_count;i++) {
+        int index=-1;
+        if(!slot_paths[i].data||!slot_paths[i].length||
+           wire_ids[i]!=i||
+           wire_ids[i]>=HOST_CORRECTION_MAX_DICTS) { valid=0;break; }
+        for(int j=0;j<capture.allowed_count;j++)
+            if(text_equal(&slot_paths[i],&capture.allowed_paths[j])) {
+                if(index>=0) { valid=0;break; }
+                index=j;
+            }
+        if(index<0) { valid=0;break; }
+        for(uint32_t j=0;j<i;j++)
+            if(text_equal(&slot_paths[i],&slot_paths[j])) { valid=0;break; }
+        host_paths[i].encoding=UTF16_CODESET;
+        host_paths[i].char_length=slot_paths[i].length;
+        host_paths[i].text.utf_chars=slot_paths[i].data;
+    }
+    const host_type22_publish_token token={
+        HOST_TYPE22_PUBLISH_TOKEN_MAGIC,HOST_TYPE22_STATUS_OK,1,1,1
+    };
+    uint32_t origin=dictionary_request_id();
+    if(valid&&origin&&
+       publish_fn(s,&capture,&token,origin,
+              selected_slot,host_paths,slot_count)==0) {
+        int lease_slot=dictionary_identity_slot(s);
+        __typeof__(host_span_link_lease_acquire) *volatile acquire_fn=
+            host_span_link_lease_acquire;
+        __typeof__(host_span_link_lease_clear) *volatile clear_fn=
+            host_span_link_lease_clear;
+        if(lease_slot>=0&&lease_slot<HOST_SESSIONS&&acquire_fn&&clear_fn&&
+           acquire_fn(s,&worker_span_link_leases[lease_slot])==0) {
+            if(clear_capture_fn)clear_capture_fn(&capture);
+            else memset(&capture,0,sizeof capture);
+            return 0;
+        }
+        worker_span_link_lease_release_session(s,lease_slot);
+        invalidate_fn(s);
+    } else {
+        /* Publication failure must not leave an older root usable. */
+        invalidate_fn(s);
+    }
+    if(clear_capture_fn)clear_capture_fn(&capture);
+    else memset(&capture,0,sizeof capture);
+    return -1;
+}
 #ifdef WORKER_DICTIONARY_TESTING
 static worker_dictionary_ops dictionary_ops={
 #else
@@ -1046,7 +1129,8 @@ static const worker_dictionary_ops dictionary_ops={
     electronic_diag_enabled,
     put_text,
     send_message,
-    send_audio_chunks
+    send_audio_chunks,
+    dictionary_publish_type22_root
 };
 /* The provider-order utility only needs profile reading and UTF-8 decoding;
  * keeping a separate table avoids pulling transport/LE hooks into fixtures
@@ -1087,6 +1171,22 @@ static int query_availability(host_session *s,uint32_t ordinal)
 static int current_span_reply(host_session *s)
 {
     return worker_dictionary_current_span_reply(s,&dictionary_ops);
+}
+/* Type22 keeps its original four-byte schema-1 query.  The optional schema-2
+ * form negotiates only the per-session quarantine notice; schema-1 must leave
+ * any already-negotiated capability unchanged. */
+static int current_span_request_decode(uint32_t session,
+                                       const unsigned char *payload,size_t n)
+{
+    if(!session||!payload)return -1;
+    if(n==4&&wire_u32(payload)==1)return 0;
+    if(n==8&&wire_u32(payload)==2) {
+        uint32_t flags=wire_u32(payload+4);
+        if(flags&~1u)return -1;
+        set_notice_capability(session,(flags&1u)!=0);
+        return 0;
+    }
+    return -1;
 }
 static int current_span_cache_reply(host_session *s)
 {
@@ -2482,8 +2582,18 @@ static int dispatch(const wire_message *m)
         break;
     }
     case W_QUERY_CURRENT_SPAN:
-        if (n!=4 || wire_u32(p)!=1) err=E_REQUEST;
-        else {
+        {
+            if(current_span_request_decode(s->id,p,n)<0) {
+                err=E_REQUEST;
+                break;
+            }
+            /* A well-formed accepted type22 query supersedes the previous
+             * link root even when its state check, collection, or send fails. */
+            worker_span_link_lease_release_session(s,
+                dictionary_identity_slot(s));
+            __typeof__(host_span_link_invalidate) *volatile invalidate_fn=
+                host_span_link_invalidate;
+            if(invalidate_fn)invalidate_fn(s);
             atok_adapter *a=&s->ui;
             int valid=a->focused && !a->visible && a->total==0 && a->ordinal==0 &&
                 a->page_count==0 && a->page_ordinal==0 && a->page_start==0 &&

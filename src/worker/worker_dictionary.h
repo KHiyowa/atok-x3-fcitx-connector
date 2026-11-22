@@ -38,8 +38,19 @@ typedef struct worker_dictionary_ops {
     void (*send_message)(uint32_t type, uint32_t session, const void *data,
                          uint32_t length);
     int (*send_audio_chunks)(uint32_t session, const char *dictionary_id,
-                             uint32_t key, uint32_t format,
-                             const unsigned char *data, size_t length);
+                              uint32_t key, uint32_t format,
+                              const unsigned char *data, size_t length);
+    /* Called only after a complete type22 reply has been sent and the
+     * original selected dictionary has been restored. Paths are borrowed in
+     * exact emitted/display order; IDs preserve the wire's electronic:N
+     * numbering. The host callback refuses publication unless those IDs are
+     * zero-based contiguous, so the displayed source position cannot alias a
+     * different wire identity. */
+    int (*publish_type22_root)(host_session *session,
+                               const atok_text *slot_paths,
+                               const uint32_t *wire_ids,
+                               uint32_t slot_count,
+                               uint32_t selected_slot);
 } worker_dictionary_ops;
 
 /* Read-only stage-1 transaction used by the opt-in schema-2 path.  The

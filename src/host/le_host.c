@@ -59,6 +59,7 @@ static void span_link_hop_clear(host_correction_capture *c)
     correction_text_clear(&c->link_hop.path);
     correction_text_clear(&c->link_hop.heading);
     correction_text_clear(&c->link_hop.body);
+    correction_text_clear(&c->link_hop.prefix);
     memset(&c->link_hop,0,sizeof(c->link_hop));
 }
 static int correction_utf16_valid(const UTFCHAR *p,size_t n)
@@ -110,7 +111,8 @@ void host_correction_clear(host_correction_capture *c)
     correction_text_clear(&c->preedit);
     for(int i=0;i<HOST_CORRECTION_MAX_DICTS;i++)correction_text_clear(&c->allowed_paths[i]);
     free(c->feedback); c->feedback=NULL; c->feedback_count=0;
-    c->allowed_count=0; c->active=0;
+    c->allowed_count=0; c->active=0;c->capture_class=0;
+    c->capture_output_sequence=0;
     c->link_page_generation=0; c->link_page_index=0; c->link_page_is_root=0;
     c->link_page_nonce=0;c->link_page_owner_nonce=0;
     c->link_page_output_sequence=0;
@@ -138,6 +140,8 @@ static int span_link_capture_copy(host_correction_capture *dst,
     if(!dst||!src||dst==src||!src->active)return -1;
     host_correction_clear(dst);
     dst->session_id=src->session_id;
+    dst->capture_class=src->capture_class;
+    dst->capture_output_sequence=src->capture_output_sequence;
     dst->span_link_sequence_high_water=src->span_link_sequence_high_water;
     dst->span_link_sequence_valid=src->span_link_sequence_valid;
     dst->key_generation=src->key_generation; dst->key_selected=src->key_selected;
@@ -164,7 +168,8 @@ static int span_link_capture_copy(host_correction_capture *dst,
      if(src->link_hop.valid&&
         (correction_copy(&dst->link_hop.path,&src->link_hop.path)<0||
          correction_copy(&dst->link_hop.heading,&src->link_hop.heading)<0||
-         correction_copy(&dst->link_hop.body,&src->link_hop.body)<0))goto fail;
+          correction_copy(&dst->link_hop.body,&src->link_hop.body)<0||
+          correction_copy(&dst->link_hop.prefix,&src->link_hop.prefix)<0))goto fail;
     for(int i=0;i<src->allowed_count;i++)
         if(correction_copy(&dst->allowed_paths[i],&src->allowed_paths[i])<0)goto fail;
     if(src->feedback_count>SIZE_MAX/sizeof(*dst->feedback))goto fail;
@@ -182,6 +187,7 @@ void host_span_link_invalidate(host_session *s)
 static int correction_resolve(const atok_adapter *,const atok_text *);
 static int correction_same(const atok_text *,const atok_text *);
 static int span_link_prefix_restore_ok(const host_correction_capture *,const atok_adapter *);
+static int correction_body_valid(const atok_text *);
 int host_span_link_publish_root(host_session *s,const host_correction_capture *c,
                                 const host_span_link_publish_token *token)
 {
@@ -190,7 +196,7 @@ int host_span_link_publish_root(host_session *s,const host_correction_capture *c
     if(!token||token->magic!=HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC||
        token->q26_status!=HOST_SPAN_LINK_Q26_STATUS_OK||
        !token->render_succeeded||!token->audio_succeeded||
-       !token->reply_succeeded||!c||!c->active||
+        !token->reply_succeeded||!c||!c->active||c->capture_class!=0||
        c->link_page_generation||c->link_page_is_root||c->link_page_index||
        s->output_sequence_overflow||s->ui.electronic_key_active||s->ui.electronic_key_granted||
        host_correction_verify(s,c,0)!=HOST_CORRECTION_EXACT)return -1;
@@ -230,6 +236,64 @@ int host_span_link_publish_root(host_session *s,const host_correction_capture *c
     s->span_link_root.nonce=++span_link_root_nonce_counter;
     s->span_link_last_nonce=s->span_link_root.nonce;
     s->span_link_root.valid=1;
+    return 0;
+}
+int host_span_link_publish_type22_root(host_session *s,
+        const host_correction_capture *c,const host_type22_publish_token *token,
+        uint32_t origin_request,uint32_t root_source_index,
+        const IMText *slot_paths,uint32_t slot_count)
+{
+    if(s&&s->id&&host_find(s->id)==s&&s->span_link_root.valid)
+        host_span_link_invalidate(s);
+    if(!s||!c||!token||token->magic!=HOST_TYPE22_PUBLISH_TOKEN_MAGIC||
+       token->query_status!=HOST_TYPE22_STATUS_OK||!token->render_succeeded||
+       !token->reply_succeeded||
+       !token->audio_succeeded||
+       c->capture_class!=1||!origin_request||!slot_paths||
+       !slot_count||slot_count>HOST_CORRECTION_MAX_DICTS||
+       root_source_index>=slot_count||c->allowed_count<1||
+       slot_count!=(uint32_t)c->allowed_count)return -1;
+    int8_t mapping[HOST_CORRECTION_MAX_DICTS];
+    memset(mapping,-1,sizeof mapping);
+    for(uint32_t i=0;i<slot_count;i++) {
+        const IMText *t=&slot_paths[i];
+        if(t->encoding!=UTF16_CODESET||t->char_length<1||!t->text.utf_chars||
+           !correction_utf16_valid(t->text.utf_chars,(size_t)t->char_length))
+            return -1;
+        atok_text requested={t->text.utf_chars,(size_t)t->char_length};
+        int found=-1;
+        for(int j=0;j<c->allowed_count;j++)
+            if(correction_same(&requested,&c->allowed_paths[j])) {
+                if(found>=0)return -1;
+                found=j;
+            }
+        if(found<0)return -1;
+        for(uint32_t j=0;j<i;j++)if(mapping[j]==found)return -1;
+        mapping[i]=(int8_t)found;
+    }
+    if(!correction_same(&c->original_path,
+                        &c->allowed_paths[(unsigned)mapping[root_source_index]]))
+        return -1;
+    host_span_link_publish_token common={
+        .magic=HOST_SPAN_LINK_PUBLISH_TOKEN_MAGIC,
+        .q26_status=HOST_SPAN_LINK_Q26_STATUS_OK,
+        .render_succeeded=token->render_succeeded,
+        .audio_succeeded=token->audio_succeeded,
+        .reply_succeeded=token->reply_succeeded
+    };
+    host_correction_capture legacy_view=*c;
+    legacy_view.capture_class=0;
+    if(host_span_link_publish_root(s,&legacy_view,&common)<0)return -1;
+    host_span_link_root *r=&s->span_link_root;
+    if(!r->valid||r->generation!=s->span_link_generation) {
+        host_span_link_invalidate(s);
+        return -1;
+    }
+    r->origin_request=origin_request;
+    r->snapshot.capture_class=1;
+    r->source_index=root_source_index;
+    r->slot_count=slot_count;
+    memcpy(r->slot_allowed,mapping,sizeof mapping);
     return 0;
 }
 int host_span_link_capture_root(host_session *s,host_correction_capture *c)
@@ -327,9 +391,10 @@ int host_span_link_lease_release(host_session *s,host_span_link_lease *lease)
     if(!s||!lease||!lease->valid)return -1;
     if(s->id!=lease->session_id||host_find(s->id)!=s)return -1;
     if(s->span_link_root.valid&&s->span_link_root.lease_held&&lease->owner_nonce&&
-       s->span_link_root.generation==lease->generation&&
-       s->span_link_root.nonce==lease->nonce&&
-       s->span_link_root.owner_nonce==lease->owner_nonce) {
+        s->span_link_root.generation==lease->generation&&
+        s->span_link_root.nonce==lease->nonce&&
+        s->span_link_root.origin_request==lease->origin_request&&
+        s->span_link_root.owner_nonce==lease->owner_nonce) {
         s->span_link_root.lease_held=0;
         s->span_link_root.owner_nonce=0;
         host_span_link_lease_clear(lease);
@@ -343,9 +408,10 @@ int host_span_link_lease_acquire(host_session *s,host_span_link_lease *lease)
     if(lease->valid) {
         if(s&&s->id==lease->session_id&&host_find(s->id)==s&&
            s->span_link_root.valid&&s->span_link_root.lease_held&&
-           s->span_link_root.generation==lease->generation&&
-            s->span_link_root.nonce==lease->nonce&&
-            s->span_link_root.owner_nonce==lease->owner_nonce)
+            s->span_link_root.generation==lease->generation&&
+             s->span_link_root.nonce==lease->nonce&&
+             s->span_link_root.origin_request==lease->origin_request&&
+             s->span_link_root.owner_nonce==lease->owner_nonce)
             return -1;
         host_span_link_lease_clear(lease);
         return -1;
@@ -358,6 +424,7 @@ int host_span_link_lease_acquire(host_session *s,host_span_link_lease *lease)
         return -1;
     }
     lease->session_id=s->id;
+    lease->origin_request=s->span_link_root.origin_request;
     lease->generation=s->span_link_root.generation;
     lease->nonce=s->span_link_root.nonce;
     lease->owner_nonce=++span_link_owner_nonce_counter;
@@ -377,7 +444,8 @@ int host_span_link_lease_revalidate(host_session *s,host_span_link_lease *lease)
     if(!s->span_link_root.valid||
        s->span_link_root.generation!=lease->generation||
        s->span_link_generation!=lease->generation||
-       s->span_link_root.nonce!=lease->nonce||!lease->owner_nonce||
+       s->span_link_root.nonce!=lease->nonce||
+       s->span_link_root.origin_request!=lease->origin_request||!lease->owner_nonce||
        !s->span_link_root.lease_held||
        s->span_link_root.owner_nonce!=lease->owner_nonce) {
         if(s->span_link_root.valid&&s->span_link_root.generation==lease->generation&&
@@ -439,6 +507,14 @@ invalid:
     host_span_link_lease_clear(lease);
     return -1;
 }
+int host_span_link_lease_origin_request(host_session *s,host_span_link_lease *lease,
+                                        uint32_t *origin_request)
+{
+    if(!origin_request||host_span_link_lease_revalidate(s,lease)<0)return -1;
+    if(lease->origin_request==0)return -1;
+    *origin_request=lease->origin_request;
+    return 0;
+}
 int host_span_link_lease_capture(host_session *s,host_span_link_lease *lease,
                                  host_correction_capture *dst)
 {
@@ -479,6 +555,7 @@ int host_correction_capture_begin(host_session *s,host_correction_capture *c)
        !atok_adapter_current_span_cache_fresh(a,0))return -1;
     memset(c,0,sizeof(*c));
     c->session_id=s->id; c->focused=a->focused; c->caret=a->caret;
+    c->capture_output_sequence=s->output_sequence;
     c->key_generation=a->electronic_key_generation; c->key_selected=a->electronic_key_selected;
     c->metadata_revision=a->electronic_metadata_revision; c->body_revision=a->electronic_body_revision;
     c->selected_at_capture=a->electronic_selected;
@@ -524,6 +601,81 @@ int host_correction_capture_begin(host_session *s,host_correction_capture *c)
     c->active=1; return 0;
 fail: host_correction_clear(c); return -1;
 }
+int host_type22_capture_begin(host_session *s,host_correction_capture *c)
+{
+    if(!s||!c||c->active||!s->id||host_find(s->id)!=s)return -1;
+    atok_adapter *a=&s->ui;
+    if(!a->focused||a->visible||a->total||a->ordinal||a->page_count||
+       a->page_ordinal||a->page_start||!a->preedit.length||!a->preedit.data||
+       !a->preedit_feedback||a->caret<0||
+       (size_t)a->caret>a->preedit.length||
+       a->electronic_count<1||a->electronic_count>HOST_CORRECTION_MAX_DICTS||
+       !a->electronic_metadata_revision||!a->electronic_body_revision||
+       a->electronic_selected<0||a->electronic_selected>=a->electronic_count||
+       !a->electronic_raw_enabled[a->electronic_selected]||
+       !a->electronic_heading.data||!a->electronic_heading.length||
+       !a->electronic_body.data||!a->electronic_body.length||
+       !correction_utf16_valid(a->preedit.data,a->preedit.length)||
+       !correction_utf16_valid(a->electronic_heading.data,a->electronic_heading.length)||
+       !correction_body_valid(&a->electronic_body)||
+       (a->electronic_lookup_prefix.length&&
+        (!a->electronic_lookup_prefix.data||
+         !correction_utf16_valid(a->electronic_lookup_prefix.data,
+                                 a->electronic_lookup_prefix.length))))
+        return -1;
+    for(size_t i=0;i<a->preedit.length;i++)
+        if(a->preedit_feedback[i]!=1u)return -1;
+    if((a->electronic_lookup_prefix.length&&
+        (a->electronic_lookup_prefix.length>a->preedit.length||
+         memcmp(a->electronic_lookup_prefix.data,a->preedit.data,
+                a->electronic_lookup_prefix.length*sizeof(UTFCHAR))))||
+       (!a->electronic_lookup_prefix.length&&
+        (a->electronic_heading.length>a->preedit.length||
+         memcmp(a->electronic_heading.data,a->preedit.data,
+                a->electronic_heading.length*sizeof(UTFCHAR))))||
+       s->output_sequence_overflow||a->electronic_key_active||
+       a->electronic_key_granted)
+        return -1;
+    memset(c,0,sizeof(*c));
+    c->session_id=s->id;c->capture_class=1;c->focused=a->focused;c->caret=a->caret;
+    c->capture_output_sequence=s->output_sequence;
+    c->key_generation=a->electronic_key_generation;
+    c->key_selected=a->electronic_key_selected;
+    c->metadata_revision=a->electronic_metadata_revision;
+    c->body_revision=a->electronic_body_revision;
+    c->selected_at_capture=a->electronic_selected;
+    c->display_hash=correction_display_hash(a);
+    if(!c->display_hash||
+       correction_copy(&c->original_path,&a->electronic_paths[a->electronic_selected])<0||
+       correction_copy(&c->original_heading,&a->electronic_heading)<0||
+       correction_copy(&c->original_body,&a->electronic_body)<0||
+       correction_copy(&c->original_prefix,&a->electronic_lookup_prefix)<0||
+       correction_copy(&c->preedit,&a->preedit)<0)goto type22_fail;
+    c->feedback_count=a->preedit.length;
+    if(c->feedback_count>SIZE_MAX/sizeof(*c->feedback))goto type22_fail;
+    c->feedback=malloc(c->feedback_count*sizeof(*c->feedback));
+    if(!c->feedback)goto type22_fail;
+    memcpy(c->feedback,a->preedit_feedback,c->feedback_count*sizeof(*c->feedback));
+    for(int i=0;i<a->electronic_count;i++)if(a->electronic_raw_enabled[i]) {
+        if(!a->electronic_paths[i].data||!a->electronic_paths[i].length||
+           !correction_utf16_valid(a->electronic_paths[i].data,
+                                   a->electronic_paths[i].length))goto type22_fail;
+        for(int j=0;j<c->allowed_count;j++)
+            if(correction_same(&c->allowed_paths[j],&a->electronic_paths[i]))
+                goto type22_fail;
+        if(c->allowed_count>=HOST_CORRECTION_MAX_DICTS||
+           correction_copy(&c->allowed_paths[c->allowed_count],
+                           &a->electronic_paths[i])<0)goto type22_fail;
+        c->allowed_count++;
+    }
+    if(!c->allowed_count||correction_resolve(a,&c->original_path)!=a->electronic_selected)
+        goto type22_fail;
+    c->active=1;
+    return 0;
+type22_fail:
+    host_correction_clear(c);
+    return -1;
+}
 host_correction_result host_correction_verify(const host_session *s,const host_correction_capture *c,int output_seen)
 {
     if(!s||!c||!c->active||s->id!=c->session_id||
@@ -534,12 +686,20 @@ host_correction_result host_correction_verify(const host_session *s,const host_c
         return HOST_CORRECTION_ERROR;
     if(host_find(s->id)!=s)return HOST_CORRECTION_ERROR;
     if(output_seen)return HOST_CORRECTION_OUTPUT_SEEN;
+    if(s->output_sequence_overflow||
+       s->output_sequence!=c->capture_output_sequence)
+        return HOST_CORRECTION_OUTPUT_SEEN;
     const atok_adapter *a=&s->ui;
     if(a->focused!=c->focused||a->caret!=c->caret||a->preedit.length!=c->preedit.length||
        !a->preedit.data||memcmp(a->preedit.data,c->preedit.data,c->preedit.length*sizeof(UTFCHAR))||
        !a->preedit_feedback||memcmp(a->preedit_feedback,c->feedback,c->feedback_count*sizeof(uint32_t))||
        a->electronic_key_generation!=c->key_generation||a->electronic_key_selected!=c->key_selected||
-       a->electronic_key_active)return HOST_CORRECTION_INPUT_UNPROVEN;
+        a->electronic_key_active)return HOST_CORRECTION_INPUT_UNPROVEN;
+    if(c->capture_class==1) {
+        if(c->preedit.length<1)return HOST_CORRECTION_INPUT_UNPROVEN;
+        for(size_t i=0;i<c->feedback_count;i++)
+            if(c->feedback[i]!=1u)return HOST_CORRECTION_INPUT_UNPROVEN;
+    } else if(c->capture_class!=0) return HOST_CORRECTION_ERROR;
     if(a->electronic_metadata_revision<c->metadata_revision||
        a->electronic_body_revision<c->body_revision)
         return HOST_CORRECTION_INPUT_UNPROVEN;
@@ -624,6 +784,17 @@ static int correction_action_only(const atok_adapter *a,size_t mark)
         if(a->window_actions[i].family!=2||a->window_actions[i].kind!=1||
            a->window_actions[i].origin!=3)return 0;
     return 1;
+}
+static int span_link_target_prefix_valid(const host_correction_capture *c,
+                                         const atok_text *heading,
+                                         const atok_text *prefix)
+{
+    if(c->capture_class!=1)return 1;
+    if(!prefix->length)return 1;
+    if(!correction_body_valid(prefix))return 0;
+    if(correction_same(prefix,&c->original_prefix))return 1;
+    return prefix->length<=heading->length&&heading->data&&
+        !memcmp(prefix->data,heading->data,prefix->length*sizeof(UTFCHAR));
 }
 static int correction_move(host_session *s,host_correction_capture *c,uint32_t seq,
                            const atok_text *path,int restore)
@@ -715,30 +886,46 @@ static int span_link_capture_ready_internal(host_session *s,host_correction_capt
                                              uint32_t seq,int restoring,
                                              int allow_unresolved_root)
 {
-    if(!s||!c||!seq||!c->active||!c->session_id||s->id!=c->session_id||
-       host_find(s->id)!=s||!c->original_path.data||!c->original_path.length||
-       !c->preedit.data||c->preedit.length<2||!c->feedback||
+     if(!s||!c||!seq||!c->active||!c->session_id||s->id!=c->session_id||
+        host_find(s->id)!=s||!c->original_path.data||!c->original_path.length||
+        !c->preedit.data||!c->preedit.length||
+        (c->capture_class==0&&c->preedit.length<2)||
+        (c->capture_class!=0&&c->capture_class!=1)||!c->feedback||
        c->feedback_count!=c->preedit.length||c->allowed_count<1||
        c->allowed_count>HOST_CORRECTION_MAX_DICTS||
-         !correction_input_equal(s,c)||correction_display_hash(&s->ui)!=c->display_hash||
+          !correction_input_equal(s,c)||correction_display_hash(&s->ui)!=c->display_hash||
          !span_link_capture_incarnation_valid(s,c))return 0;
     size_t reverse_span=0;
     while(reverse_span<c->feedback_count&&c->feedback[reverse_span]==1u)++reverse_span;
-    if(!reverse_span||reverse_span==c->feedback_count||
-       !correction_body_valid(&c->original_heading)||
-       !correction_body_valid(&c->original_body)||
-       (!c->original_prefix.length&&
-        (c->original_heading.length>reverse_span||
-         memcmp(c->original_heading.data,c->preedit.data,
-                c->original_heading.length*sizeof(UTFCHAR))))||
-       (c->original_prefix.length&&
-        (!correction_body_valid(&c->original_prefix)||
-         c->original_prefix.length>reverse_span||
-         memcmp(c->original_prefix.data,c->preedit.data,
-                c->original_prefix.length*sizeof(UTFCHAR)))))return 0;
-    for(size_t i=reverse_span;i<c->feedback_count;i++)
-        if(c->feedback[i]!=2u)return 0;
-    if(reverse_span<c->preedit.length&&
+     if(!correction_body_valid(&c->original_heading)||
+        !correction_body_valid(&c->original_body)||
+        (c->original_prefix.length&&!correction_body_valid(&c->original_prefix)))
+         return 0;
+     if(c->capture_class==1) {
+         if(reverse_span!=c->feedback_count||
+            (c->original_prefix.length&&
+             (c->original_prefix.length>c->preedit.length||
+              memcmp(c->original_prefix.data,c->preedit.data,
+                     c->original_prefix.length*sizeof(UTFCHAR))))||
+            (!c->original_prefix.length&&
+             (c->original_heading.length>c->preedit.length||
+              memcmp(c->original_heading.data,c->preedit.data,
+                     c->original_heading.length*sizeof(UTFCHAR)))))
+             return 0;
+     } else {
+         if(!reverse_span||reverse_span==c->feedback_count||
+            (!c->original_prefix.length&&
+             (c->original_heading.length>reverse_span||
+              memcmp(c->original_heading.data,c->preedit.data,
+                     c->original_heading.length*sizeof(UTFCHAR))))||
+            (c->original_prefix.length&&
+             (c->original_prefix.length>reverse_span||
+              memcmp(c->original_prefix.data,c->preedit.data,
+                     c->original_prefix.length*sizeof(UTFCHAR)))))return 0;
+         for(size_t i=reverse_span;i<c->feedback_count;i++)
+             if(c->feedback[i]!=2u)return 0;
+     }
+     if(c->capture_class==0&&reverse_span<c->preedit.length&&
        c->preedit.data[reverse_span-1]>=0xd800&&c->preedit.data[reverse_span-1]<=0xdbff&&
        c->preedit.data[reverse_span]>=0xdc00&&c->preedit.data[reverse_span]<=0xdfff)return 0;
     int path_allowed=0,selected_path_allowed=0;
@@ -836,16 +1023,19 @@ static int span_link_hop_record(host_session *s,host_correction_capture *c,
 {
     atok_adapter *a=&s->ui;
     int i=a->electronic_selected;
-    atok_text p={0},h={0},b={0};
+    atok_text p={0},h={0},b={0},prefix={0};
     if(i<0||i>=a->electronic_count||
        correction_copy(&p,&a->electronic_paths[i])<0||
        correction_copy(&h,&a->electronic_heading)<0||
-       correction_copy(&b,&a->electronic_body)<0) {
+       correction_copy(&b,&a->electronic_body)<0||
+       correction_copy(&prefix,&a->electronic_lookup_prefix)<0) {
         correction_text_clear(&p);correction_text_clear(&h);
-        correction_text_clear(&b);span_link_hop_clear(c);return -1;
+        correction_text_clear(&b);correction_text_clear(&prefix);
+        span_link_hop_clear(c);return -1;
     }
     span_link_hop_clear(c);
     c->link_hop.path=p;c->link_hop.heading=h;c->link_hop.body=b;
+    c->link_hop.prefix=prefix;
     c->link_hop.metadata_revision=a->electronic_metadata_revision;
     c->link_hop.body_revision=a->electronic_body_revision;
     c->link_hop.output_sequence=s->output_sequence;
@@ -903,6 +1093,8 @@ host_span_link_result host_span_link_search(host_session *s,host_correction_capt
         a->electronic_metadata_revision>metadata&&a->electronic_body_revision>body&&
         correction_same(&a->electronic_heading,&(atok_text){word->text.utf_chars,
                                                                (size_t)word->char_length})&&
+        span_link_target_prefix_valid(c,&a->electronic_heading,
+                                      &a->electronic_lookup_prefix)&&
         correction_body_valid(&a->electronic_body);
     if(ok) {
         if(span_link_hop_record(s,c,c->link_hop.valid?c->link_hop.depth+1u:1u)<0)
@@ -933,10 +1125,15 @@ host_span_link_result host_span_link_search_next(host_session *s,
     if(selected<0||selected>=a->electronic_count||
        !a->electronic_raw_enabled[selected]||
        correction_resolve(a,&a->electronic_paths[selected])!=selected||
-       !correction_same(&a->electronic_paths[selected],&c->link_hop.path)||
-       !correction_same(&a->electronic_heading,&c->link_hop.heading)||
-       !correction_same(&a->electronic_body,&c->link_hop.body)||
-       a->electronic_metadata_revision!=c->link_hop.metadata_revision||
+        !correction_same(&a->electronic_paths[selected],&c->link_hop.path)||
+        !correction_same(&a->electronic_heading,&c->link_hop.heading)||
+        !correction_same(&a->electronic_body,&c->link_hop.body)||
+        a->electronic_lookup_prefix.length!=c->link_hop.prefix.length||
+        (c->link_hop.prefix.length&&
+         (!a->electronic_lookup_prefix.data||!c->link_hop.prefix.data||
+          memcmp(a->electronic_lookup_prefix.data,c->link_hop.prefix.data,
+                 c->link_hop.prefix.length*sizeof(UTFCHAR))))||
+        a->electronic_metadata_revision!=c->link_hop.metadata_revision||
        a->electronic_body_revision!=c->link_hop.body_revision||
        s->output_sequence!=c->link_hop.output_sequence||
        span_link_anchor_contains(c->link_hop.body.data,c->link_hop.body.length,
@@ -978,10 +1175,12 @@ host_span_link_result host_span_link_search_next(host_session *s,
     int ok=actions&&span_link_capture_ready_internal(s,c,seq,0,1)&&
        a->electronic_selected==selected&&
        correction_same(&a->electronic_paths[selected],&c->link_hop.path)&&
-       a->electronic_metadata_revision>mr&&a->electronic_body_revision>br&&
-       correction_same(&a->electronic_heading,&(atok_text){
-           word->text.utf_chars,(size_t)word->char_length})&&
-       correction_body_valid(&a->electronic_body);
+        a->electronic_metadata_revision>mr&&a->electronic_body_revision>br&&
+        correction_same(&a->electronic_heading,&(atok_text){
+            word->text.utf_chars,(size_t)word->char_length})&&
+        span_link_target_prefix_valid(c,&a->electronic_heading,
+                                      &a->electronic_lookup_prefix)&&
+        correction_body_valid(&a->electronic_body);
     if(!ok){span_link_hop_clear(c);return HOST_SPAN_LINK_SEARCH_FAILED;}
     if(span_link_hop_record(s,c,c->link_hop.depth+1u)<0)
         return HOST_SPAN_LINK_SEARCH_FAILED;
@@ -1104,6 +1303,11 @@ host_span_link_result host_span_link_search_entry(host_session *s,
 static int span_link_prefix_restore_ok(const host_correction_capture *c,const atok_adapter *a)
 {
     const atok_text *cur=&a->electronic_lookup_prefix;
+    if(c->capture_class==1)
+        return cur->length==c->original_prefix.length&&
+            (!cur->length||(cur->data&&c->original_prefix.data&&
+             !memcmp(cur->data,c->original_prefix.data,
+                     cur->length*sizeof(UTFCHAR))));
     if(cur->length==c->original_prefix.length&&
        (!cur->length||(cur->data&&c->original_prefix.data&&
         !memcmp(cur->data,c->original_prefix.data,cur->length*sizeof(UTFCHAR)))))return 1;
@@ -1183,7 +1387,9 @@ host_span_link_result host_span_link_restore_root_ordered(host_session *s,
      * here, but do not require the root display hash/body to still be current. */
      if(!s||!c||!c->active||!c->session_id||s->id!=c->session_id||
         host_find(s->id)!=s||!c->original_path.data||!c->original_path.length||
-        !c->preedit.data||c->preedit.length<2||!c->feedback||
+         !c->preedit.data||!c->preedit.length||
+         (c->capture_class==0&&c->preedit.length<2)||
+         (c->capture_class!=0&&c->capture_class!=1)||!c->feedback||
         c->feedback_count!=c->preedit.length||c->allowed_count<1||
         c->allowed_count>HOST_CORRECTION_MAX_DICTS||
         !span_link_capture_incarnation_valid(s,c)||
@@ -1200,24 +1406,37 @@ host_span_link_result host_span_link_restore_root_ordered(host_session *s,
     size_t reverse_span=0;
     while(reverse_span<c->feedback_count&&c->feedback[reverse_span]==1u)
         reverse_span++;
-    if(!reverse_span||reverse_span==c->feedback_count||
-       (reverse_span<c->preedit.length&&
-        c->preedit.data[reverse_span-1]>=0xd800&&
-        c->preedit.data[reverse_span-1]<=0xdbff&&
-        c->preedit.data[reverse_span]>=0xdc00&&
-        c->preedit.data[reverse_span]<=0xdfff))return HOST_SPAN_LINK_ERROR;
-    for(size_t i=reverse_span;i<c->feedback_count;i++)
-        if(c->feedback[i]!=2u)return HOST_SPAN_LINK_ERROR;
-    if((c->original_prefix.length&&
-        (!correction_body_valid(&c->original_prefix)||
-         c->original_prefix.length>reverse_span||
-         memcmp(c->original_prefix.data,c->preedit.data,
-                c->original_prefix.length*sizeof(UTFCHAR))))||
-       (!c->original_prefix.length&&
-        (!c->original_heading.length||c->original_heading.length>reverse_span||
-         memcmp(c->original_heading.data,c->preedit.data,
-                c->original_heading.length*sizeof(UTFCHAR)))))
-        return HOST_SPAN_LINK_ERROR;
+     if(c->capture_class==1) {
+         if(reverse_span!=c->feedback_count||
+            (c->original_prefix.length&&
+             (c->original_prefix.length>c->preedit.length||
+              memcmp(c->original_prefix.data,c->preedit.data,
+                     c->original_prefix.length*sizeof(UTFCHAR))))||
+            (!c->original_prefix.length&&
+             (!c->original_heading.length||
+              c->original_heading.length>c->preedit.length||
+              memcmp(c->original_heading.data,c->preedit.data,
+                     c->original_heading.length*sizeof(UTFCHAR)))))
+             return HOST_SPAN_LINK_ERROR;
+     } else {
+         if(!reverse_span||reverse_span==c->feedback_count||
+            (reverse_span<c->preedit.length&&
+             c->preedit.data[reverse_span-1]>=0xd800&&
+             c->preedit.data[reverse_span-1]<=0xdbff&&
+             c->preedit.data[reverse_span]>=0xdc00&&
+             c->preedit.data[reverse_span]<=0xdfff))return HOST_SPAN_LINK_ERROR;
+         for(size_t i=reverse_span;i<c->feedback_count;i++)
+             if(c->feedback[i]!=2u)return HOST_SPAN_LINK_ERROR;
+         if((c->original_prefix.length&&
+             (c->original_prefix.length>reverse_span||
+              memcmp(c->original_prefix.data,c->preedit.data,
+                     c->original_prefix.length*sizeof(UTFCHAR))))||
+            (!c->original_prefix.length&&
+             (!c->original_heading.length||c->original_heading.length>reverse_span||
+              memcmp(c->original_heading.data,c->preedit.data,
+                     c->original_heading.length*sizeof(UTFCHAR)))))
+             return HOST_SPAN_LINK_ERROR;
+     }
     for(int i=0;i<c->allowed_count;i++)
         if(!c->allowed_paths[i].data||!c->allowed_paths[i].length||
            !correction_utf16_valid(c->allowed_paths[i].data,c->allowed_paths[i].length))
@@ -1305,17 +1524,24 @@ host_span_link_result host_span_link_restore_root_ordered(host_session *s,
     host_span_link_result r=span_link_ordered_prepare(s,c,seq+2u);
     if(r!=HOST_SPAN_LINK_EXACT)return r;
     target=correction_resolve(a,&c->original_path);
-    if(!span_link_provider_set_equal(s,c)||target<0||
-       a->electronic_selected!=target||!a->electronic_raw_enabled[target]||
-       !correction_input_equal(s,c)||
-       correction_display_hash(a)!=c->display_hash||
+     if(!span_link_provider_set_equal(s,c)||target<0||
+        a->electronic_selected!=target||!a->electronic_raw_enabled[target]||
+        !correction_input_equal(s,c)||
+        a->electronic_metadata_revision<c->metadata_revision||
+        a->electronic_body_revision<c->body_revision||
+        (c->capture_class==1&&
+         (a->electronic_metadata_revision<=c->metadata_revision||
+          a->electronic_body_revision<=c->body_revision))||
+        s->output_sequence_overflow||s->output_sequence!=c->capture_output_sequence||
+        correction_display_hash(a)!=c->display_hash||
        !correction_same(&a->electronic_heading,&c->original_heading)||
        !correction_same(&a->electronic_body,&c->original_body)||
        !span_link_prefix_restore_ok(c,a)) {
         host_correction_clear(c);
         return HOST_SPAN_LINK_RESTORE_FAILED;
     }
-    int normalized=!c->original_prefix.length&&a->electronic_lookup_prefix.length;
+     int normalized=c->capture_class==0&&!c->original_prefix.length&&
+         a->electronic_lookup_prefix.length;
     span_link_record_verified_restore(s,c);
     host_correction_clear(c);
     return normalized?HOST_SPAN_LINK_NORMALIZED:HOST_SPAN_LINK_EXACT;
@@ -1379,11 +1605,14 @@ host_span_link_result host_span_link_restore_root(host_session *s,host_correctio
             host_correction_clear(c);
             return HOST_SPAN_LINK_OUTPUT_SEEN;
         }
-        prepared=correction_action_only(a,mark)&&span_link_capture_ready(s,c,seq)&&
-            a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&
-            a->electronic_raw_enabled[a->electronic_selected]&&
-            correction_same(&a->electronic_paths[a->electronic_selected],&c->original_path)&&
-            correction_same(&a->electronic_heading,&c->original_heading)&&
+    prepared=correction_action_only(a,mark)&&span_link_capture_ready(s,c,seq)&&
+        a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&
+        a->electronic_raw_enabled[a->electronic_selected]&&
+        correction_same(&a->electronic_paths[a->electronic_selected],&c->original_path)&&
+        (c->capture_class==0||
+         (a->electronic_metadata_revision>c->metadata_revision&&
+          a->electronic_body_revision>c->body_revision))&&
+        correction_same(&a->electronic_heading,&c->original_heading)&&
             correction_same(&a->electronic_body,&c->original_body)&&
             span_link_prefix_restore_ok(c,a);
     }
@@ -1393,7 +1622,8 @@ host_span_link_result host_span_link_restore_root(host_session *s,host_correctio
         host_correction_clear(c);
         return HOST_SPAN_LINK_RESTORE_FAILED;
     }
-    int normalized=!c->original_prefix.length&&a->electronic_lookup_prefix.length;
+    int normalized=c->capture_class==0&&!c->original_prefix.length&&
+        a->electronic_lookup_prefix.length;
     span_link_record_verified_restore(s,c);
     host_correction_clear(c);
     return normalized?HOST_SPAN_LINK_NORMALIZED:HOST_SPAN_LINK_EXACT;

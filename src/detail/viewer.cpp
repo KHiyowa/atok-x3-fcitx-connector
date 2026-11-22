@@ -363,6 +363,16 @@ void replaceBrokenImageTags(QString &html,const QVector<DecodedImage> &images,st
     }
 }
 
+bool canonicalElectronicId(const QString &id)
+{
+    const QString prefix=QStringLiteral("electronic:");
+    if(!id.startsWith(prefix)) return false;
+    const auto suffix=id.mid(prefix.size());
+    if(suffix.isEmpty()) return false;
+    bool ok=false;
+    const auto value=suffix.toUInt(&ok);
+    return ok && QString::number(value)==suffix;
+}
 
 }
 
@@ -443,8 +453,8 @@ public:
                    static_cast<std::size_t>(index)<tabPageTokens_.size() &&
                    tabPageTokens_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-page-")) &&
                    static_cast<std::size_t>(index)<tabPageRevisions_.size() &&
-                   (ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-only:")) ||
-                    ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("electronic:"))))
+                    (ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-only:")) ||
+                     canonicalElectronicId(ids_[static_cast<std::size_t>(index)])))
                     sendPageApplied(tabPageTokens_[static_cast<std::size_t>(index)],
                         tabPageRevisions_[static_cast<std::size_t>(index)],
                         ids_[static_cast<std::size_t>(index)],{});
@@ -1018,12 +1028,15 @@ private:
             firstShowTimer_->stop();
             show();
             const auto index=tabs_->currentIndex();
+            const auto appliedId=index>=0 && static_cast<std::size_t>(index)<ids_.size()
+                ? ids_[static_cast<std::size_t>(index)] : QString{};
+            const bool canonicalElectronic=canonicalElectronicId(appliedId);
             if(displayTargetKind_==QStringLiteral("span") && index>=0 &&
                static_cast<std::size_t>(index)<ids_.size() &&
                static_cast<std::size_t>(index)<tabPageTokens_.size() &&
                static_cast<std::size_t>(index)<tabPageRevisions_.size() &&
                tabPageTokens_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-page-")) &&
-               ids_[static_cast<std::size_t>(index)].startsWith(QStringLiteral("span-only:")))
+               (appliedId.startsWith(QStringLiteral("span-only:")) || canonicalElectronic))
                 sendPageApplied(tabPageTokens_[static_cast<std::size_t>(index)],
                     tabPageRevisions_[static_cast<std::size_t>(index)],
                     ids_[static_cast<std::size_t>(index)],{});
@@ -1276,6 +1289,9 @@ private:
         navSourceTab_=spanApplyAckNegotiated_ &&
             (sourcePage.startsWith(QStringLiteral("span-page-")) ||
              sourcePage.startsWith(QStringLiteral("span-result-"))) ? current : -1;
+        // Candidate navigation also replaces the clicked slot. Resolved IDs
+        // may already belong to a different tab; that tab must stay untouched.
+        navCandidateSourceTab_=spanApplyAckNegotiated_ ? -1 : current;
         navSourceExplainCount_=static_cast<int>(explainTabs_.ids.size());
         armNavigationTimeout();
     }
@@ -1343,22 +1359,38 @@ private:
         // clicked source slot across explanation insertion/removal without
         // resolving by ID (which may be duplicated across detail slots).
         const int sourceSlot=navSourceTab_>=0
-            ? navSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_ : -1;
+            ? navSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_
+            : navCandidateSourceTab_>=0
+                ? navCandidateSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_
+                : -1;
         int sourceGroupIndex=-1;
         int index=-1;
         if(sourceSlot>=0) {
             if(static_cast<std::size_t>(sourceSlot)>=ids_.size() ||
-               ids_[static_cast<std::size_t>(sourceSlot)]!=navDictionary_ ||
-               detailTabs_.ids.empty()) {
+               ids_[static_cast<std::size_t>(sourceSlot)]!=navDictionary_) {
                 navSourceTab_=-1;
                 cancelNavigationAudio();
                 return true;
             }
-            sourceGroupIndex=detailGroupIndexForViewerSlot(sourceSlot,ids_,detailTabs_.ids);
-            if(sourceGroupIndex<0) {
-                navSourceTab_=-1;
-                cancelNavigationAudio();
-                return true;
+            if(spanApplyAckNegotiated_) {
+                if(detailTabs_.ids.empty()) {
+                    navSourceTab_=-1;
+                    cancelNavigationAudio();
+                    return true;
+                }
+                sourceGroupIndex=detailGroupIndexForViewerSlot(sourceSlot,ids_,detailTabs_.ids);
+                if(sourceGroupIndex<0) {
+                    navSourceTab_=-1;
+                    cancelNavigationAudio();
+                    return true;
+                }
+            } else if(!detailTabs_.ids.empty()) {
+                sourceGroupIndex=detailGroupIndexForViewerSlot(sourceSlot,ids_,detailTabs_.ids);
+                if(sourceGroupIndex<0) {
+                    navSourceTab_=-1;
+                    cancelNavigationAudio();
+                    return true;
+                }
             }
             // A q26 span tab is a presentation slot, not a dictionary
             // identity. Replace the clicked slot with q27's resolved entry;
@@ -1369,6 +1401,7 @@ private:
                 if (ids_[i]==id) { index=static_cast<int>(i); break; }
         }
         navSourceTab_=-1;
+        navCandidateSourceTab_=-1;
         const bool append=index<0;
         if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
         if(append) index=detailTabs_.ids.empty()
@@ -1405,7 +1438,8 @@ private:
             }
             if(hadNavigationAudio && !navigationAudioValid) {
                 audioPlayer_.stop();
-                for(std::size_t i=0;i<ids_.size();++i) if(ids_[i]==id) sounds_[i].clear();
+                if(index>=0 && static_cast<std::size_t>(index)<sounds_.size())
+                    sounds_[static_cast<std::size_t>(index)].clear();
                 return true;
             }
             revision=++renderSerial_;
@@ -1471,8 +1505,12 @@ private:
         if(!detailTabs_.ids.empty()) {
             const auto groupIt=std::find(detailTabs_.ids.begin(),detailTabs_.ids.end(),id);
             std::size_t groupIndex;
-            if(sourceSlot>=0) {
+            if(sourceSlot>=0 && spanApplyAckNegotiated_) {
                 groupIndex=static_cast<std::size_t>(sourceGroupIndex);
+                detailTabs_.ids[groupIndex]=id;
+            } else if(sourceSlot>=0) {
+                groupIndex=static_cast<std::size_t>(sourceGroupIndex);
+                if(groupIndex>=detailTabs_.ids.size()) return true;
                 detailTabs_.ids[groupIndex]=id;
             } else if(groupIt==detailTabs_.ids.end()) {
                 groupIndex=detailTabs_.ids.size();
@@ -1743,6 +1781,7 @@ private:
     bool pendingNavigation_=false;
     bool spanApplyAckNegotiated_=false;
     int navSourceTab_=-1;
+    int navCandidateSourceTab_=-1;
     int navSourceExplainCount_=0;
     bool applyingDisplay_=false;
     // Set while a notification-driven tab select is applied, so the

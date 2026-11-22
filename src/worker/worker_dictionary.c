@@ -1254,7 +1254,10 @@ int worker_dictionary_current_span_reply(host_session *s,
         !ops->text_equal(&a->electronic_heading,&span_headword)) goto done;
     int count=atok_adapter_electronic_count(a),sel=a->electronic_selected;
     if(count<0||count>10||sel<0||sel>=count) goto done;
-    atok_text names[10]={{0}},paths[10]={{0}}; int enabled[10]={0};
+    atok_text names[10]={{0}},paths[10]={{0}},selected_body={0};
+    atok_text slot_paths[10]={{0}};
+    uint32_t slot_ids[10]={0},selected_slot=UINT32_MAX;
+    int enabled[10]={0};
     for(int i=0;i<count;i++) {
         const atok_text *p=atok_adapter_electronic_path(a,i),*nm=atok_adapter_electronic_name(a,i);
         if(!p||!nm||!ops->valid_text(p)||!ops->valid_text(nm)) goto span_free;
@@ -1287,23 +1290,50 @@ int worker_dictionary_current_span_reply(host_session *s,
         }
         const atok_text *body=atok_adapter_electronic_body(a);
         if(!body||!body->length||!ops->valid_text(body)||!ops->text_equal(&a->electronic_heading,&span_headword)) goto span_payload_fail;
-        char id[32]; int idn=snprintf(id,sizeof id,"electronic:%d",i); UTFCHAR iu[32]; for(int k=0;k<idn;k++)iu[k]=(uint8_t)id[k];
+        char id[32]; int idn=snprintf(id,sizeof id,"electronic:%u",emitted); UTFCHAR iu[32]; for(int k=0;k<idn;k++)iu[k]=(uint8_t)id[k];
         if(n+4+2*(size_t)idn+4+2*names[i].length+4+2*body->length+4>WIRE_MAX-16)goto span_payload_fail;
         atok_text ident={iu,(size_t)idn}; n+=ops->put_text(payload+n,ident.data,ident.length); n+=ops->put_text(payload+n,names[i].data,names[i].length); n+=ops->put_text(payload+n,body->data,body->length);
         atok_text bodycopy={0}; if(ops->copy_text(body,&bodycopy)<0)goto span_payload_fail;
+        if(ops->text_equal(&paths[i],&original)) {
+            if(ops->copy_text(body,&selected_body)<0) {
+                free(bodycopy.data);
+                goto span_payload_fail;
+            }
+            selected_slot=emitted;
+        }
+        slot_paths[emitted]=paths[i];
+        slot_ids[emitted]=emitted;
         if(append_raw_resources(ops,s->id,&paths[i],&bodycopy,payload,&n,&budget,a,before,&raw_calls,id,&audio_total,0,NULL,NULL)<0){free(bodycopy.data);goto span_payload_fail;} free(bodycopy.data); emitted++;
     }
     { int restore=-1; for(int j=0;j<a->electronic_count;j++)if(ops->text_equal(&original,&a->electronic_paths[j])){restore=j;break;} if(restore<0)goto span_payload_fail;
       int already=a->electronic_selected>=0&&a->electronic_selected<a->electronic_count&&ops->text_equal(&original,&a->electronic_paths[a->electronic_selected]);
        if(!already){uint32_t seq=dictionary_sequence(ops);IMText pt={.encoding=UTF16_CODESET,.char_length=original.length};pt.text.utf_chars=original.data;unsigned sm=a->electronic_metadata_revision,sb=a->electronic_body_revision;dictionary_query_begin();int sr=host_basic_dictionary_select(s->id,0,seq,restore,&pt);dictionary_query_end();if(worker_dictionary_query_output_seen()||sr<0||ops->detail_state_hash(a)!=before||a->electronic_metadata_revision==sm||a->electronic_body_revision==sb||!ops->text_equal(&a->electronic_heading,&span_headword)||a->electronic_selected<0||a->electronic_selected>=a->electronic_count||!atok_adapter_electronic_raw_enabled(a,a->electronic_selected)||!ops->text_equal(&original,&a->electronic_paths[a->electronic_selected]))goto span_payload_fail;} }
-    wire_put(payload+count_at,emitted);
-    if(ops->detail_state_hash(a)!=before) goto span_payload_fail;
-    ops->send_message(W_CURRENT_SPAN_REPLY,s->id,payload,(uint32_t)n);
-    free(payload);rc=0;
+     wire_put(payload+count_at,emitted);
+     const atok_text *restored_body=atok_adapter_electronic_body(a);
+     if(ops->detail_state_hash(a)!=before||
+        !ops->text_equal(&a->electronic_heading,&span_headword))
+         goto span_payload_fail;
+     ops->send_message(W_CURRENT_SPAN_REPLY,s->id,payload,(uint32_t)n);
+     /* Root publication is an optional continuation of the delivered 110,
+      * not a precondition for showing it. In particular, the selected
+      * provider can be absent from the displayed set because its name/path
+      * was unavailable. Keep the old display behavior and simply do not
+      * authorize q27 unless the selected 110 body was restored exactly. */
+     int root_candidate=selected_slot<emitted&&restored_body&&
+        restored_body->length&&selected_body.length&&
+        ops->valid_text(restored_body)&&
+        ops->text_equal(restored_body,&selected_body);
+     if(root_candidate&&ops->publish_type22_root)
+         (void)ops->publish_type22_root(s,slot_paths,slot_ids,emitted,
+                                        selected_slot);
+     free(selected_body.data);selected_body.data=NULL;
+     free(payload);rc=0;
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);}goto done;
- span_payload_fail:
-    free(payload);payload=NULL;
- span_free:
+  span_payload_fail:
+     free(selected_body.data);selected_body.data=NULL;
+     free(payload);payload=NULL;
+  span_free:
+     free(selected_body.data);selected_body.data=NULL;
     for(int i=0;i<count;i++){free(names[i].data);free(paths[i].data);}
     goto done;
 done:

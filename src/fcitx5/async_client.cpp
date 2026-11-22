@@ -163,6 +163,11 @@ void AsyncClient::pump() {
             (u32(current_->payload.data()+4)&1u) &&
             !(u32(current_->payload.data()+4)&~1u))
             quarantineCapableSessions_.insert(current_->session);
+        if (current_->type==QueryCurrentSpan && current_->payload.size()==8 &&
+            u32(current_->payload.data())==2 &&
+            (u32(current_->payload.data()+4)&1u) &&
+            !(u32(current_->payload.data()+4)&~1u))
+            quarantineCapableSessions_.insert(current_->session);
         outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;
     }
     if (hadWork && alive() && !connecting_ && !current_ && queue_.empty()) {
@@ -225,11 +230,15 @@ void AsyncClient::frames() {
         // unsolicited instance locally rather than tearing down input IPC.
         if (wireType==SpanLinkReply && current_->type!=QuerySpanLink) continue;
         const bool quarantineCapableRequest=current_ &&
-             ((current_->type==QueryCurrentSpanCache &&
+              ((current_->type==QueryCurrentSpanCache &&
+                 current_->payload.size()==8 && u32(current_->payload.data())==2 &&
+                 (u32(current_->payload.data()+4)&1u) &&
+                 !(u32(current_->payload.data()+4)&~1u)) ||
+               (current_->type==QueryCurrentSpan &&
                 current_->payload.size()==8 && u32(current_->payload.data())==2 &&
                 (u32(current_->payload.data()+4)&1u) &&
                 !(u32(current_->payload.data()+4)&~1u)) ||
-              (current_->type==QuerySpanLink &&
+               (current_->type==QuerySpanLink &&
                quarantineCapableSessions_.count(current_->session)!=0) ||
               (current_->type==Key && current_->payload.size()==12 &&
                u32(current_->payload.data())==27 &&

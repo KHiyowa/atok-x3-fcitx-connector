@@ -311,7 +311,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                             const std::uint32_t spanSchema=
                                 type==QueryCurrentSpanCache ? 2u : 1u;
                             Request span{type,session_,type==QueryCurrentSpanCache ?
-                                integers({spanSchema,1u}) : integers({spanSchema}),epoch_};
+                                integers({spanSchema,1u}) : integers({2u,1u}),epoch_};
                             span.auxTag=detailFetch_.ticket;
                             if(!client_.enqueue(std::move(span))) clearDetailFetch();
                         } else {

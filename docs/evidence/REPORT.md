@@ -8481,6 +8481,14 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - Docker Debug関連CTest **8/8 PASS**、`ATOK_SANITIZE=ON`別buildの関連CTest **4/4 PASS**（explain、dictionary tabs、markup resources、KWIC copy）。Docker内で`QT_QPA_PLATFORM=offscreen`としてDebug／ASan各buildの`test_audio_viewer`も直接実行成功。network無効、capability削除、UID 1000。Git metadata・source read-only mountの`audit_repository.py --working-tree`は944 files PASS。`git diff --check`成功。
 - 未確認: 実GUI・native Wayland／XWayland・実Fcitx、実LE／store、実画像表示・KWICコピー、実際に聞こえる音声出力。関連fixtureは`ATOK_SANITIZE=ON`（ASan／UBSan）でも成功済み。stage／commitなし。
 
+## 2026-11-22 通常候補辞典リンクのクリック元タブ保持
+
+- 通常候補（非span）の辞典リンク応答は、解決先IDが別タブに既にあってもIDでそのタブを更新せず、クリック元の表示slotを更新する。結果タブからの次リンクは結果IDをsource identityとして送る。scope付き詳細ではglobal tab slotを説明tabの増減分補正し、対応するdetail group slotも同期する。span経路のpageToken/revision認証とsource-slot処理は分離して維持する。
+- RED: `test_detail_dictionary_tabs`へ、通常候補のSource Aからリンクし、既存Source Bと同じresolved IDを返すケースを追加。旧実装でクリック元slotに結果を適用せず、タブ数／選択slotの期待に失敗することを確認。新しい試験はA側の結果とリンクを維持し、Bの名前・本文・次リンクsourceが不変であること、miss時にAの表示本文を保つことを検査する。
+- worker／FEの相関確認: viewerはクリック中の表示slot IDをaction identityへ設定する。Engineは候補ordinal・session/context/generation/tokenと現在のfocused snapshotを要求前後に照合し、canonical electronic IDかつ現在のdetail displayに含まれるsource IDだけをtype 21検索へ渡す。成功時の結果IDはworkerの辞典応答entry由来であり、source identityとは区別される。先の「初期dictionaryIds外の結果は次リンクで拒否される」との記述は誤りである。`engine_reply_detail.cpp` は`sent && !miss`の成功時に解決IDを`detailDisplay_.dictionaryIds`へ登録し、missでは登録しない。worker側も公開済みpath identityを照合し、capture内でpathが解決した場合だけpublished bitを更新する。詳細は次回追記の往復Engine／worker fixtureで検証する。spanは別途ack済みpage ledgerとsourceIndexで照合する。
+- 同ID衝突と他タブ不変は通常候補fixtureおよび既存span collision fixtureで検査。画像・音声のresource配列はsource slotのtab配列と同位置に適用され、ID一致だけで他slotの音声資源を消去しないよう、不正navigation audio時のclear対象もクリック元slotに限定した。音声helperへchunk全体を渡す回帰は既存`detail_audio_viewer`で実行。
+- Docker `atok-x3-fcitx5:resolute`（networkなし、capability全削除、UID 1000、source/IIIMF read-only）でDebug関連CTest `detail_dictionary_tabs`、`explain_viewer`、`detail_select_fallback`、`detail_audio_viewer` **4/4 PASS**。別の`ATOK_SANITIZE=ON`（ASan/UBSan）buildでも同4件 **4/4 PASS**。変更前HEADの実GUI、native Wayland／XWayland、実Fcitx・実LE・storeは使用していない。実タブ往復・可聴音声は未確認。stage／commitなし。
+
 ## 2026-11-22 校正解説タブを左端へ（未commit）
 
 - 統合ビューアの表示順を「校正解説→用例・辞典」に変更。detailグループ内の辞典順と選択通知、選択辞典の初期選択は維持する。PAGEはdetailグループ内のみを巡回し、解説tabへ移動しない。解説hide後もdetail表示を維持し、後続の解説表示で左端に追加する。
@@ -8488,3 +8496,33 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - **RED**: `test_explain_viewer`へ左端tab順序、detailの初期選択、detail select/PAGE wrap、explain hide・再表示を追加し、変更前viewerでtabText(0)のassertが失敗（Docker exit 134）。さらにq27応答待ちの間にexplain tabを挿入するfixtureを追加。
 - **GREEN**: Docker `atok-x3-fcitx5:detail-layer-qt6`、network無効・capability削除・UID 1000、source／worktree metadata read-only mountで関連8 CTestを実行し **8/8 PASS**（`explain_viewer`、`detail_dictionary_tabs`、`detail_select_fallback`、`detail_viewer`、`detail_viewer_window`、`detail_viewer_stream`、`detail_markup_resources`、`detail_kwic_copy`）。q27 schema2 span応答待ちの解説tab追加、source slot維持、リンク先保持、detail辞典のPAGE順を含む。`ATOK_SANITIZE=ON`（ASan／UBSan）の別buildでも`explain_viewer`、`detail_dictionary_tabs`、`detail_markup_resources`、`detail_kwic_copy`が **4/4 PASS**。`QT_QPA_PLATFORM=offscreen`でDebug／sanitizer両buildの`test_audio_viewer`を直接実行して成功。`audit_repository.py --working-tree`は944 files PASS、`git diff --check`も成功。
 - 合成Qt試験のみ。実GUI、native Wayland／XWayland、実Fcitx、実LE／storeは未確認。tab位置変更後の実機での画像表示・KWICコピーも未確認。関連CTestは`ATOK_SANITIZE=ON`（ASan／UBSan）で4/4 PASS。stage／commitなし。
+
+## 2026-11-22 type 22 root・type 27 chain fresh-store実LE再確認（未commit）
+
+- fresh storeの隔離実LEで、schema 2 type 22によるroot取得、非root sourceからのtype 27取得、同一root起点の2-hop linkを実施した。Escapeを送る前に`a` KEYが受理された。legacy 4-byte type 22 schema 1は局所`E_STATE`で拒否され、sessionは隔離されなかった。
+- 条件・run metadata・ログは`/tmp/opencode/recon-type22-chain-restore/`に保存。これはfresh storeのworker実LE確認であり、実GUIや実ユーザーstoreの確認ではない。
+- 作業ツリーでDebug／ASan・UBSan CTest各419/419を実測した。audit全runnerはexit 1となったため、CTest成功とは別の結果として扱う（audit runner全体の成功とは記載しない）。
+- `ipc-v1.md`、`current-spec.md`、`detail-viewer-protocol.md`、HANDOFFの現況記述を修正。編集対象はdocsのみ。実GUI、native Wayland／XWayland、実storeは未確認。stage／commitなし。
+
+## 2026-11-22 辞典リンクsource一貫性・type 22連鎖修正の最終確認
+
+- 今回の対象差分は候補辞典リンクのsource slot維持、viewer apply-ackとFEのpage ledger、type 22 schema 2 root公開・type 27 chainと復元境界、workerのschema 1 type 110応答、および関連テスト・仕様文書。未追跡`tests/unit/test_type22_weak_host.c`もoptional host symbolがない場合の失敗閉鎖を確認する同一変更のfixtureとして含めた。
+- Debug／ASan・UBSanの対象CTestは各 **245/245 PASS**。type 22 weak-host fixtureの最終修正後、該当する3試験を両構成で各8回実行し、各回 **3/3 PASS**。32-bit Docker readonly FOPは成功。これらの結果は今回の最終差分に対する結果であり、先行HANDOFFに記録した419/419（前段のtree）とは区別する。
+- fresh-store隔離実LEではschema 2 type 22 root、非root sourceからのtype 27、同一root起点2-hop linkを確認し、Escape前の通常`a` KEYを確認。legacy 4-byte type 22 schema 1は局所`E_STATE`で拒否され、session隔離なし。ログ・条件は`/tmp/opencode/recon-type22-chain-restore/`。実GUI・native Wayland／XWayland・実Fcitx・実ユーザーstoreは未確認。
+- `git diff --check`成功。Docker `atok-x3-test:bookworm`内の`audit_repository.py --working-tree`は945 files PASS（worktree Git metadataとsourceをread-only mount）。Docker CTest／FOP等の合成・隔離検証結果を実GUI受入と扱わない。
+- 関連source・test・docsをcommit `d69e8ee`（`Fix dictionary link source consistency`）へまとめた。push／merge・Fcitx/store/GUI/installer操作は行っていない。HEADからRelease bundleを`/home/khiyowa/atokx3-links-production-20261122T133340Z/build/`へ新規構築。設定は`BUILD_TESTING=OFF`、Release、viewer・LayerShell・KWin placement ON、multiarch、native 32-bit worker。Docker build成功。worker `atok-worker` SHA-256 `4cffe866b7c9ef91c3b6fcf864ebfffb2f07281019f40d5e3986d067225be2c4`（ELF i386）、addon `atokx3.so` SHA-256 `8d230db9f0bd29ede4d905d44c10a3697f3591490a35097e483ced6d8e15b84a`、viewer `atok-detail-viewer` SHA-256 `72f6fa329ebab6e6da19074af717fb6716511ea7d1b9f4bb57dc56f16e36f4e9`。実GUI、native Wayland／XWaylandは未確認。
+## 2026-11-23 Type 22 出力ID欠番の修正（未commit）
+
+- WorkerのType 22 (110) の応答において、表示不可能な辞書をスキップした後のIDを、設定順のインデックスではなく、実際の応答内での位置に基づいて採番するように変更しました。Slot IDも同様に、表示位置に対応させています。なお、通常の候補およびType 21については変更していません。
+- RED/GREENテスト結果: 先頭の辞書をスキップするfixtureにおいて、以前はIDが `electronic:1` となるため root が公開できない問題がありましたが、修正後は `electronic:0` として root を公開できることを確認しました。中央の辞書をスキップする3辞書fixtureにおいても、表示ID `electronic:0` および `electronic:1`、2件のroot slot、および source index 1 からの q27 成功を確認しました。既存のFEにおける契約外ID欠番拒否のfixtureは維持しています。
+- Docker `atok-x3-fcitx5-m32:resolute`（ネットワーク無効、UID 1000、IIIMF source read-only）にて、`tests/unit/test_readonly_fop.sh` 全体が正常終了（exit 0）することを確認しました（plainおよびASan/UBSan loopを含む）。また、別の Docker `atok-x3-fcitx5:resolute` Debug build においても、`test_detail_engine --end-hidden-span-q22-gap` がパスしました。`git diff --check` も成功しています。
+- 本修正適用後の fresh 隔離実LE (`type22-midskip` / `type22-realish-mid`) における、実存 anchor の確認、および Escape キー押下前のキー入力に関する確認は未実施です。過去の `/tmp/opencode/recon-type22-chain-restore-final` 証跡は再利用・上書きしていません。実GUI、実ユーザーの store、stage、および commit は行っていません。
+## 2026-11-23 Type 22 欠番修正後のfresh隔離実LE確認
+
+- 既存証跡を上書きせず、runner/probeを `/tmp/opencode/recon-type22-dictionary-gap-followup-20261123/`、`...-retry/`、`...-nonroot/` へ新規コピーし、probe変更はrepo外だけで実施した。各runはfresh tmpfs storeを使用。runner設定はnetwork none、read-only rootfs、UID 1000、cap-drop ALL、no-new-privileges、repo・製品・辞典・runtime・IIIMF sourceのread-only mount。GUI、Fcitx、実ユーザーstoreは使用していない。これはrunner設定記録であり、独立測定ではない。
+- source SHA-256: `worker_dictionary.c` `7cb9cc523ecfb085cefdb90ec95581f8bb7eaa4e0c800ca49517352411d33a11`、`main.c` `6b2dc1b82b4e6bc08cbd54ba80ef205e77f1ca8dc7dd6a07efc83c23bc68f7e3`。両成功runのworker SHA-256は `7a699f20c7967dd3594b9f63c3f00f56de7e39127724be781452fe82710c3357`。LE/core hashは `ada9d83d...`／`b4f1f555...`。詳細なpreflight/result/logは各runnerの `out-type22-{midskip,realish-mid}/` に保存した。
+- `type22-midskip`ではschema 2／flags 1のq22が表示ID `electronic:0`（広辞苑）・`electronic:1`（新明解）の2件を返した。実在anchor「的[4]」を使ったsource index 1のq27はresult=1で、同じrootの「的[4]→的[2]」2-hopも成功。別のfresh runではsource index 0・anchor「的所」のq27もresult=1。これらのq27がselected root sourceに対して非rootかどうかは独立に観測していないため、非rootとは断定しない。
+- 同modeの各q22/q27、Escape前の`a` KEY、EscapeはDONE 0で、quarantine_countは0。`a` KEYはCOMMIT 1で受理された。
+- `type22-realish-mid`ではatokki/KOUJIEN/MYPAEDIA/SINMEIKAI/NIKKOKU/GENIUSJEを設定し、MYPAEDIAを中央slotに置いた。schema 2／flags 1のq22は5件を `electronic:0`〜`electronic:4` で返した。実在anchor「的所」を使ったsource index 1のq27はresult=1、DONE 0、quarantine_count 0。別fresh runでEscape前の`a` KEY（DONE 0、COMMIT 1）とEscape（DONE 0）も確認した。
+- `realish-mid`の別試行ではq27自体はresult=1だったが、結果本文に後続anchorがなく、chain actionがAssertionErrorで停止した。この失敗runでは後続KEY/Escapeを実施していない。別runner copy／fresh storeのretryでchainを外し、q22→q27 1-hop→`a` KEY→Escapeを確認した。midskipでは2-hop chainに成功している。いずれのrunでも115は未観測。
+- q22/q27のstore diffは追加・削除・変更なし。`a` KEY後に変更されたのは各隔離tmpfs store内の `users/probe/atok20u1.dic`。実GUI、実ユーザーstore操作、stage、commitは行っていない。

@@ -1307,6 +1307,7 @@ void Engine::clearSpanLinkLedger() {
     detailDisplay_.spanLinkRootSourceIndex=0;
     detailDisplay_.spanLinkInputGeneration=0;
     detailDisplay_.spanLinkEpoch=0;
+    detailDisplay_.spanLinkCorrection=false;
     detailDisplay_.appliedPages.clear();
 }
 void Engine::navigationApplied(const DetailNavigationApplied &applied) {
@@ -1320,8 +1321,11 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
        detailDisplay_.spanLinkEpoch!=epoch_ ||
        !context_.get() || !context_.get()->hasFocus()) return;
     if(!latestSnapshotValid_ || !latestSnapshot_.focused ||
-       !coherentCorrectionSpan(latestSnapshot_) ||
-       latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8) return;
+        !(detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(latestSnapshot_)
+                                             : coherentCurrentSpan(latestSnapshot_)) ||
+        latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8 ||
+        latestSnapshot_.cursor!=detailDisplay_.snapshot.cursor ||
+        latestSnapshot_.feedback!=detailDisplay_.snapshot.feedback) return;
     auto &pages=detailDisplay_.appliedPages;
     if(applied.requestToken=="root" && applied.word.empty()) {
         const std::string expected="span-page-"+std::to_string(session_)+"-"+
@@ -1329,9 +1333,11 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
             std::to_string(detailDisplay_.generation)+":"+applied.dictionaryId;
         if(applied.token!=std::to_string(detailDisplay_.generation) ||
            applied.pageToken!=expected || applied.revision!=detailDisplay_.generation ||
-           applied.dictionaryId.size()!=11 ||
-           applied.dictionaryId.compare(0,10,"span-only:")!=0 ||
-           applied.dictionaryId.back()<'0' || applied.dictionaryId.back()>'9') return;
+            (detailDisplay_.spanLinkCorrection
+                ? (applied.dictionaryId.size()!=11 ||
+                   applied.dictionaryId.compare(0,10,"span-only:")!=0 ||
+                   applied.dictionaryId.back()<'0' || applied.dictionaryId.back()>'9')
+                : !canonicalElectronicDictionaryId(applied.dictionaryId))) return;
         if(std::any_of(pages.begin(),pages.end(),[&](const auto &p) {
             return p.pageToken==applied.pageToken && p.revision==applied.revision &&
                    p.dictionaryId==applied.dictionaryId && p.applied;
@@ -1346,11 +1352,21 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
         root.expectedDictionaryId=applied.dictionaryId;
         root.revision=applied.revision; root.originRequest=detailDisplay_.spanLinkOriginRequest;
         root.epoch=detailDisplay_.spanLinkEpoch;
-        try {
-            root.sourceIndex=static_cast<uint32_t>(std::stoul(applied.dictionaryId.substr(10)));
-        } catch (...) { return; }
-        if(root.sourceIndex>9 || root.sourceIndex>=detailDisplay_.dictionaryIds.size() ||
-           detailDisplay_.dictionaryIds[root.sourceIndex]!=applied.dictionaryId) return;
+        if(detailDisplay_.spanLinkCorrection) {
+            try {
+                root.sourceIndex=static_cast<uint32_t>(std::stoul(applied.dictionaryId.substr(10)));
+            } catch (...) { return; }
+            if(root.sourceIndex>9 || root.sourceIndex>=detailDisplay_.dictionaryIds.size() ||
+               detailDisplay_.dictionaryIds[root.sourceIndex]!=applied.dictionaryId) return;
+        } else {
+            const auto position=std::find(detailDisplay_.dictionaryIds.begin(),
+                                          detailDisplay_.dictionaryIds.end(),applied.dictionaryId);
+            if(position==detailDisplay_.dictionaryIds.end()) return;
+            root.sourceIndex=static_cast<uint32_t>(position-detailDisplay_.dictionaryIds.begin());
+            if(root.sourceIndex>9) return;
+            for(std::uint32_t i=0;i<detailDisplay_.dictionaryIds.size();++i)
+                if(detailDisplay_.dictionaryIds[i]!="electronic:"+std::to_string(i)) return;
+        }
         root.applied=true;
         if(pages.size()>=16) { clearSpanLinkLedger(); return; }
         pages.push_back(std::move(root));
@@ -1461,7 +1477,8 @@ void Engine::navigationAction(const DetailNavigationAction &action) {
            detailDisplay_.spanLinkInputGeneration!=dictionaryAvailability_.inputGeneration ||
            detailDisplay_.spanLinkEpoch!=epoch_ ||
            action.ordinal ||
-           !coherentCorrectionSpan(latestSnapshot_) ||
+            !(detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(latestSnapshot_)
+                                                 : coherentCurrentSpan(latestSnapshot_)) ||
            !detailDisplay_.snapshotValid ||
            latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8 ||
            latestSnapshot_.cursor!=detailDisplay_.snapshot.cursor ||
