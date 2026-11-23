@@ -15,7 +15,8 @@
 
 Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み込まず、
 32bit workerとのローカルIPC越しに利用するconnectorである。製品資産はリポジトリ外に置き、
-隔離したfresh storeでだけ検証する。実ホームの設定・ユーザー辞書には接続しない。
+隔離したfresh storeでの検証に加え、利用者報告による限定的な通常storeでの実環境利用実績がある。
+通常storeでの利用は製品設定・ユーザー辞書に関わり、隔離検証とは区別する。
 
 対象Fcitx5は5.1.19系で確認している。Ubuntu/Kubuntu 26.04の隔離Dockerを主な検証環境とし、
 実デスクトップでの動作は利用者による手動確認に分ける。バージョン・distributionの一般互換は
@@ -79,8 +80,8 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
   native settings／native DicUTは専用argvとprivate storeを要求し、通常roleへ権限を広げない。
 - 辞典照会は読み取り専用で、出力callback中のCOMMIT／FORWARDを抑止し、不一致はqueryを
   fail closedにする。製品辞書・設定・ユーザーデータへの書込みは行わない。
-- 実LE試験はnetwork無効、read-only rootfs、製品mount読取専用、capability削除、UID 1000、
-  fresh storeを維持する。実ホーム、過去のnamed store、既存ユーザー辞書へ接続しない。
+- 隔離実LE試験はnetwork無効、read-only rootfs、製品mount読取専用、capability削除、UID 1000、
+  fresh storeを維持する。通常storeでの本番利用実績とは試験条件を混同しない。
 - 製品バイナリ、辞書、設定、配布アーカイブ、同梱IIIMFソース／ヘッダをリポジトリへ入れない。
 - 新規stageのヘルプ公開先は`/usr/share/doc/atokx3`のみ。既存`/opt/atokx3/doc`は変更しない。
 - hostへのinstall、システム設定、Fcitx設定、環境変数、自動起動の変更は、利用者の明示承認なしに行わない。
@@ -111,9 +112,9 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 
 ## 6. 未確認・既知の制約
 
-- 今回のリファクタリング後の実GUI入力・表示は未確認。native Wayland／XWayland、KWin、
-  実Fcitx5、実アプリでの受入は利用者の手動確認待ちである。
-- 実ホームの設定・ユーザー辞書、長時間安定性、全設定項目、全キー再割当、汎用reset、
+- 利用者報告による個別の実GUI操作確認はあるが、native Wayland／XWayland別、
+  KWin・実Fcitx5・実アプリ全般の受入は未確認である。
+- 実ホームの設定・ユーザー辞書の全挙動、長時間安定性、全設定項目、全キー再割当、汎用reset、
   並行dispatchは未確認または対象外。
 - 通常入力をactiveにできるcontextは同時に1つで、同時multi-context入力は未対応。直列handoffは
   Engine合成試験（2 contextのpass-through・A→B→A handoff）で確認済みだが、実GUIでの
@@ -123,12 +124,12 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 - worker補助ASanの一部fixture（`test_electronic_order`／`test_audio_chunks`）は、
   ops tableの未使用symbolによりリンクできず未実施。通常C32実行は成功している。
   これは未確認であり、成功として扱わない。
-- repository working-tree auditの既存5ファイルUnapprovedは未修正。baseline成功判定に含めない。
-- 既存のASan flake **DETAIL-002** は未修正。[`backlog.md`](backlog.md)に残す。
+- repository working-tree auditの最新結果は947 PASS。以前の既存5ファイルUnapprovedは解消済み。
+- 過去に記録されたASan flake **DETAIL-002** は[`backlog.md`](backlog.md)で2026-11-06解決済み。
 - 候補一覧表示前の同音語用例（**DETAIL-001**）と、校正支援の長文解説取得
   （**PROOFREAD-001**）は未完了。推測で本文やordinalを作らない。
-- 実GUI未確認のため、「実装済み」「コンテナ内で確認済み」「実デスクトップで確認済み」を
-  同一視しない。
+- 限定的な実GUI確認を「全機能の受入」と同一視せず、「実装済み」「コンテナ内で確認済み」
+  「実デスクトップで確認済み」を区別する。
 
 ## 7. 文書の役割
 

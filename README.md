@@ -3,9 +3,10 @@
 Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから利用するconnectorである。
 64bitのFcitx5 addon、32bit C worker、Qt6詳細viewer、純正GTK2設定／辞書GUIの橋渡しで構成する。
 
-**これは試作であり、常用環境への導入や実ホームの設定・ユーザー辞書への接続を前提にしない。**
-今回のリファクタリング後の実GUI入力（native Wayland／XWayland、KWin、実Fcitx5、実アプリ）は
-未確認である。コンテナ内のbuild・CTest・CLI成功を実GUIの成功とは扱わない。
+**これは試作であり、全体の安定性や再配布可能性を保証しない。**
+利用者報告に基づく限定的な実環境確認はあるが、全機能・全設定・全入力経路の受入ではない。
+通常storeでの本番利用とfresh storeの隔離検証を区別し、コンテナ内のbuild・CTest・CLI成功を
+実GUIの成功とは扱わない。
 
 ## まず読む文書
 
@@ -34,22 +35,23 @@ Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから�
 
 | 領域 | 現行の範囲 |
 |---|---|
-| 入力・キー | 通常入力をactiveにできるcontextは同時に1つ。context切替は安全なidle後の直列handoffで、2 contextの同時多重化はしない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、候補一覧・クリック・ページ移動、部分確定、inline preedit、reset。固定End横取りは廃止し、ATOKのSHOW/PAGE/HIDE通知を使う。 |
+| 入力・キー | 通常入力をactiveにできるcontextは同時に1つ。context切替は安全なidle後の直列handoffで、2 contextの同時多重化はしない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、候補一覧・クリック・ページ移動、部分確定、inline preedit、reset。変換／無変換キーは各4択の独立設定で配送を制御する。固定End横取りは廃止し、ATOKのSHOW/PAGE/HIDE通知を使う。 |
 | 予測・校正 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 |
 | 詳細表示 | 同音語用例、電子辞典本文・検索・リンク参照、校正解説、音声、タブ、KWin/LayerShell配置。 |
 | 設定・辞書GUI | インストール済みGTK2設定GUIとDicUTを隔離環境で確認。全設定項目の解放ではない。 |
-| 入力文字種 | 保存値に応じた英数／かなキーマップの連動。キー操作による一時変更の常時追跡は対象外。 |
+| 入力文字種 | Fcitx設定のかな配列指定（空欄時は標準jp(kana)）を利用する。ATOKの入力方法設定とは別で、キー操作による一時変更の常時追跡は対象外。 |
 | ヘルプ | 新規stageは`/usr/share/doc/atokx3`のみ。既存`/opt/atokx3/doc`は変更しない。 |
 
 現行でも残る主な制約:
 
-- 実ホームの設定・ユーザー辞書へ接続しない。fresh storeの隔離検証に限定する。
+- 通常storeで本番利用した実績がある。製品設定・ユーザー辞書に関わるため、隔離fresh storeでの
+  検証とは区別し、未確認の設定・入力を試す際はデータ保護に注意する。
 - 同時にactiveな複数input contextの並行入力は対象外。直列handoffはEngine合成試験で確認済みだが、実GUIでのcontext切替は未確認。
 - 複数候補の表示・クリックはEngine試験（2件）とprotocolの1..8件範囲で確認済みだが、実LE・実GUIでの複数候補受入は未確認。
 - 汎用reset、長時間安定性、全設定項目、全キー再割当は未完了または対象外。
 - KWin/LayerShell横配置は、layer-shell非対応環境で通常windowへ自動的に切り替える保証がない。
 - 候補一覧表示前の同音語用例（DETAIL-001）、校正支援の長文解説（PROOFREAD-001）は未完了。
-- ASanの`detail_engine_audio_navigation`断続失敗（DETAIL-002）は既存flakeとして残る。
+- `detail_engine_audio_navigation`の過去のASan flake（DETAIL-002）はbacklogで解決済み。
 - 旧IPC schema、旧viewerのscopeなし形式は互換維持のため残しており、廃止時期は未決定。
 
 ### Shift+Enter／Ctrl+Enterがアプリへ届かない場合
@@ -159,10 +161,11 @@ python3 tools/package/install_system.py --assets-root "<external parent>" \
 
 既知の未確認・未修正:
 
-- 実GUI（native Wayland／XWayland、KWin、実Fcitx5、実アプリ）は未確認。
+- 利用者報告による限定的な実GUI確認はあるが、native Wayland／XWayland別、全設定・全機能、
+  長時間安定性は未確認。
 - worker補助ASanの2 fixture（`test_electronic_order`／`test_audio_chunks`）はリンク未解決で未実施。
-- working-tree auditの既存5ファイルUnapprovedは未修正で、baseline成功判定に含めない。
-- `detail_engine_audio_navigation`のASan断続失敗（DETAIL-002）は未修正。
+- working-tree auditの最新結果は947 PASS。既存5ファイルUnapprovedは解消済み。
+- `detail_engine_audio_navigation`の過去のASan flake（DETAIL-002）はbacklogで解決済み。
 - 実ホーム、全設定項目、長時間安定性、全キー再割当は未確認。
 
 証跡は[`docs/evidence/REPORT.md`](docs/evidence/REPORT.md)へ追記し、保存済みの記録を上書きしない。
