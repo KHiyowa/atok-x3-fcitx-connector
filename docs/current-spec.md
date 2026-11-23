@@ -26,7 +26,7 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 | 領域 | 現行の動作 | 専門文書 |
 |---|---|---|
 | 入力 | 通常入力をactiveにできるcontextは同時に1つ。context切替は旧frontendとLEのFOCUS=0がidleになった後の直列handoffで、2 contextを同時に多重化しない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、preedit、候補一覧、候補クリック、ページ移動、部分確定、focus/handoff、reset、古い応答の破棄。inline preeditは標準。 | [`fcitx5-prototype.md`](fcitx5-prototype.md)、[`ipc-v1.md`](ipc-v1.md) |
-| キー配送 | ATOKへKEYを渡し、返却されたFORWARDだけを元キーへ戻す。詳細窓は固定End横取りではなく、成功したKEYに付くSHOW/PAGE/HIDE通知を使う。PageUp/PageDown等も固定の候補操作へ変換しない。 | [`ipc-v1.md`](ipc-v1.md)、[`window-actions-desktop-test.md`](window-actions-desktop-test.md) |
+| キー配送 | ATOKへKEYを渡し、返却されたFORWARDだけを元キーへ戻す。Henkan／Muhenkanは独立したアドオン設定の各4択で配送を制御し、既定では常にATOKを優先する。Fcitx選択時はglobal割当後、未処理ならアプリへ渡す。詳細窓は固定End横取りではなく、成功したKEYに付くSHOW/PAGE/HIDE通知を使う。PageUp/PageDown等も固定の候補操作へ変換しない。 | [`key-routing-desktop-test.md`](key-routing-desktop-test.md)、[`ipc-v1.md`](ipc-v1.md)、[`window-actions-desktop-test.md`](window-actions-desktop-test.md) |
 | 予測・校正候補 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 | [`prediction-investigation.md`](prediction-investigation.md)、[`ipc-v1.md`](ipc-v1.md) |
 | 詳細表示 | 別プロセスのQt6 `atok-detail-viewer` に、同音語用例・電子辞典本文・校正解説を表示。校正対象spanの辞典表示・認証済みページを起点とした最大4語のspan-link連鎖も通常機能。`detail`/`explain` scope、タブ、辞典内参照、外部リンクの明示クリック、KWin/LayerShell配置、明示クリックの音声再生。 | [`electronic-dictionary-popup-design.md`](electronic-dictionary-popup-design.md)、[`detail-window-desktop-test.md`](detail-window-desktop-test.md) |
 | 設定GUI | インストール済みGTK2 PropertyAuxをnative settings roleで起動し、Save/readbackを中継。全設定項目の解放ではない。 | [`propertyaux-runtime.md`](propertyaux-runtime.md)、[`settings-coverage.md`](settings-coverage.md) |

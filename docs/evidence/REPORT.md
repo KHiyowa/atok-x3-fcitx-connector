@@ -8532,3 +8532,12 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - `KanaKeymap`が空欄、または指定ファイルが読めない／不正な場合は、新たに生成した標準`jp(kana)`配列を使う。修復可能なよう指定パスは保存し、不正パスへの再読込や、カスタム適用後の不正パス指定で以前のカスタム配列が残らないようにした。標準配列自体を生成できない場合は、安全のためカナ漢入力を停止する。この標準配列生成失敗条件自体は試験環境から注入できず、未試験。
 - 試験経緯: 最初の全環境読み戻し試行は、読み戻しを想定しない既存モックの要求順を崩しDebug CTest 79/272失敗したため、その変更を戻した。続く全体Debug試験は`fcitx_ipc`内の新規不正配列ケースが期待値を誤り1/272失敗。期待値を標準配列へ修正後、隔離Docker（network無効、repo読取専用、製品資産・GUI・実Fcitxなし）で対象`fcitx_ipc` CTestをDebug **1/1**、ASan/UBSan **1/1** PASS。両構成で、旧`KanaMode`無視、ATOKモード読み戻し、通常／カスタム配列、指定不可配列の標準fallback、カスタム適用後の不正パスfallback、永続化再読込を含む。全272件の再実行は未実施。
 - `tests/unit/test_no_settings_prototype.py`、`tests/settings/test_kana_template.py`、`git diff --check`もPASS。実GUI、実Fcitx、製品store、ユーザー設定の操作なし。stage／commitなし。
+
+## 2026-11-23 変換・無変換キー配送方針（未commit）
+
+- base HEAD `8c4d1376bebaade1df6a21fcf3edfc2f7cf3dd19`（XKB修正）。Henkan／Muhenkanそれぞれに独立したenum設定を追加し、既定は1「常にATOKを優先」とした。1は未確定文字列の有無を問わずATOKへ送り、Fcitxのグローバル割当より優先する。2は未確定文字列なしならFcitx／ありならATOK、3は未確定文字列なしならFcitx／ありなら押下・リピート・解放を消費、4は常にFcitxのグローバル処理を選ぶ。Fcitx側が未処理ならATOKへフォールバックせず、元のキーをアプリへ渡す。
+- 方針判定は既存ordered queue上で先行KEY等の完了後に行い、その時点のcomposition状態を使う。Fcitx経路はglobal-onlyで通常のkey pipelineへ再投入する。押下時の配送先を解放まで保持し、リピート／解放の対、focus／epochによる無効化、FORWARD、native modifier guardを維持する。キュー予約に失敗したpressは消費し、対応するreleaseも消費して別経路へ漏らさない。
+- Fcitx標準enum設定のメタデータはコンボボックス用であり、ラジオボタン表示ではない。実装確認で`FCITX_CONFIG_ENUM_NAME_WITH_I18N`にASCII名4件と日本語名4件を渡すと、日本語名もenum値として扱われる不具合を確認したため、ASCII値4件のみを`FCITX_CONFIG_ENUM_NAME`へ渡し、日本語表示名を`EnumI18n/0..3`として独立記述する形に修正した。4択は標準UIから選択可能だが、ラジオボタン表示が必須ならカスタム設定UIが別途必要で、今回の変更には含まれない。実GUIで設定画面を表示しての確認は未実施。
+- 旧`BlockIdleConversionKeys=True`を新しい選択肢3へ機械変換しない。旧値は無視され、新しい両設定はともに1を既定とする。REDではpolicy helperのテストが新header未実装でコンパイル失敗し、helper実装後に単体テストが成功した。
+- Docker隔離環境（network none、source read-only）で`atokx3`製品用アドオン、`test_fcitx_ipc`、`test_conversion_key_policy`をDebug／ASan・UBSan両構成でbuild。関連CTest各 **39/39 PASS**。設定説明中のASCII enum／EnumI18n各4件、ASCII保存値全4件の保存・再読込、日本語表示名の保存値拒否、4択×未確定文字列なし／あり×両キー、設定の独立性、グローバル割当あり／なし、アプリへのフォールバック、修飾キー、選択肢3のリピート・解放、既存の順序／focus失効fixtureを含む。これはmock試験であり、実GUI・実Fcitx・実storeの受入ではない。stage／commit／実機操作なし。
+- 試験範囲の区別: 上記39/39は変換キー設定に関係するsubset。全CTestはDebug **286/286 PASS**、sanitizer **286/286 PASS**。`make test`も成功したが、このMakefileの`test`ターゲットではLSanは無効であり、LSan有効試験の結果とは扱わない。32bit FOP試験は別途実施済み。`check.sh`による実LE試験は未実施であり、mock結果を実LE試験の成功と扱わない。実GUI／Fcitx設定画面／入力経路も未確認。実機操作・実store操作なし。

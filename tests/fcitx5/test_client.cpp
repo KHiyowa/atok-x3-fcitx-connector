@@ -10,6 +10,7 @@
 #include <fcitx/userinterfacemanager.h>
 #include <fcitx/statusarea.h>
 #include <fcitx-utils/event.h>
+#include <array>
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
@@ -1868,24 +1869,29 @@ public:
     }
 };
 void conversionTriggerTest(const std::string &mode) {
-    const bool optionCase=mode.rfind("block-",0)==0;
-    const bool block=optionCase && mode!="block-off-idle-henkan";
-    const bool blockFollowing=mode=="block-pending-following";
-    const bool blockIdle=mode=="block-idle-henkan" || mode=="block-idle-muhenkan" ||
-        mode=="block-off-idle-henkan";
-    const bool blocked=block && (blockIdle || mode=="block-pending-clear" || mode=="block-mode" || blockFollowing);
+    const bool policyCase=mode.rfind("policy-",0)==0;
+    const int policy=policyCase ? mode[7]-'0' : 2;
+    const bool policyComposing=policyCase && mode.find("-compose")!=std::string::npos;
+    const bool policyAtok=policyCase && (policy==1 || (policy==2 && policyComposing));
+    const bool policyConsume=policyCase && policy==3 && policyComposing;
+    const bool policyGlobal=policyCase && !policyAtok && !policyConsume;
+    const bool blocked=policyConsume;
     const bool nativePrefix=mode=="native-prefix-barrier";
     const bool remapped=mode=="idle-remapped";
-    const bool unassigned=mode=="idle-unassigned" || mode=="pending-unassigned" || mode=="block-idle-muhenkan";
+    const bool shiftedTrigger=mode=="idle-unassigned-shift";
+    const bool unassigned=mode=="idle-unassigned" || mode=="idle-unassigned-shift" ||
+        mode=="pending-unassigned" || (policyCase && mode.find("-unassigned")!=std::string::npos);
     const bool offFollowing=mode=="pending-off-following";
-    const bool following=mode=="pending-order" || mode=="pending-unassigned" || offFollowing || blockFollowing;
+    const bool following=mode=="pending-order" || mode=="pending-unassigned" || offFollowing;
     const bool refocused=mode=="pending-refocus";
     const bool cancelled=mode=="pending-cancel" || refocused;
-    const bool modeGate=mode=="mode-deferred" || mode=="block-mode";
-    const bool idle=mode=="idle-cycle" || remapped || mode=="idle-unassigned" || modeGate || blockIdle || mode=="block-global";
-    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled || nativePrefix || mode=="block-pending-compose";
-    const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing || mode=="block-pending-clear" || blockFollowing || mode=="block-pending-global";
-    const bool henkan=mode=="compose-henkan" || remapped || (optionCase && mode!="block-idle-muhenkan" && mode!="block-global" && mode!="block-pending-global");
+    const bool modeGate=mode=="mode-deferred";
+    const bool idle=policyCase ? !policyComposing :
+        mode=="idle-cycle" || remapped || mode=="idle-unassigned" || shiftedTrigger || modeGate;
+    const bool pending=mode=="pending-compose" || mode=="pending-clear" || following || cancelled || nativePrefix;
+    const bool clear=mode=="pending-clear" || mode=="pending-unassigned" || offFollowing;
+    const bool henkan=policyCase ? mode.find("-henkan")!=std::string::npos :
+        mode=="compose-henkan" || remapped;
     const auto sym=henkan ? FcitxKey_Henkan : FcitxKey_Muhenkan;
     auto empty=[] { return integers({1,0,0,0,0,0,0,0,0,0}); };
     Mock mock([=](int fd) {
@@ -1916,15 +1922,14 @@ void conversionTriggerTest(const std::string &mode) {
             writeBytes(fd,response(q,Done,integers({0})));
         }
         if (blocked) {
-            // No idle Henkan/Muhenkan KEY may reach the worker.  This includes
-            // the ordered decision after Enter and the initial readback gate.
+            // Choice 3 consumes both halves while composition is active.
         } else if (unassigned) {
-            auto q=readFrame(fd);
-            check(u32(q.data()+8)==Key && u32(q.data()+20)==0x1d && u32(q.data()+24)==0xff22,
-                  "unassigned empty Muhenkan retains the normal engine path");
-            writeBytes(fd,response(q,Forward,integers({0x1d,0xff22,0})));
-            writeBytes(fd,response(q,Done,integers({0})));
-        } else if ((idle && !blockIdle) || clear || cancelled) {
+            // A Fcitx-global-only policy must not fall through to ATOK when
+            // the global key is unassigned; the engine forwards the pair to
+            // the focused application.
+        } else if (policyCase
+                       ? (policyGlobal && mode.find("muhenkan")!=std::string::npos)
+                       : (idle || clear || cancelled)) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Focus && (u32(q.data()+20)==0 || refocused),
                   "empty conversion trigger must retain Fcitx deactivation");
@@ -1936,20 +1941,24 @@ void conversionTriggerTest(const std::string &mode) {
                 writeBytes(fd,response(focus,Snapshot,empty()));
                 writeBytes(fd,response(focus,Done,integers({0})));
             }
-        } else {
+        } else if (policyAtok || (!policyCase && !idle)) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)==(henkan ? 0x1cu : 0x1du) &&
                   u32(q.data()+24)==uint32_t(sym) && u32(q.data()+28)==0,
                   "composing trigger must reach LE exactly once with IIIMF code/keyChar");
             if (following) writeBytes(fd,response(q,Forward,integers({henkan ? 0x1cu : 0x1du,uint32_t(sym),0})));
-            writeBytes(fd,response(q,Snapshot,state()));
+            writeBytes(fd,response(q,Snapshot,policyCase && !policyComposing ? empty() : state()));
             writeBytes(fd,response(q,Done,integers({0})));
+        } else if (policyGlobal) {
+            // The global replay was unhandled by the configured key binding;
+            // no worker KEY may be generated.
+        } else {
+            check(false,"conversion policy fixture reached an unmodeled route");
         }
         if (following && !offFollowing) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)=='B',
                   "conversion decision must retain its queue position before following input");
-            if (blockFollowing) writeBytes(fd,response(q,Forward,integers({'B','b',0})));
             writeBytes(fd,response(q,Commit,text({'b'})));
             writeBytes(fd,response(q,Snapshot,empty()));
             writeBytes(fd,response(q,Done,integers({0})));
@@ -1959,11 +1968,13 @@ void conversionTriggerTest(const std::string &mode) {
     setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1); setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
     if (modeGate) setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
     const std::filesystem::path home=std::getenv("FCITX_CONFIG_HOME");
-    if (optionCase) {
-        std::filesystem::create_directories(home/"conf");
-        std::ofstream config(home/"conf/atokx3.conf");
-        config << "BlockIdleConversionKeys=" << (block ? "True" : "False") << '\n';
-    }
+    std::filesystem::create_directories(home/"conf");
+    { std::ofstream config(home/"conf/atokx3.conf");
+      const char *policyName=policy==1 ? "AlwaysAtok" :
+          policy==2 ? "IdleFcitxComposingAtok" :
+          policy==3 ? "IdleFcitxComposingConsume" : "AlwaysFcitx";
+      config << (henkan ? "HenkanKeyPolicy=" : "MuhenkanKeyPolicy=")
+             << policyName << '\n'; }
     const auto data=home/"trigger-data";
     std::filesystem::create_directories(data/"fcitx5/addon");
     std::filesystem::create_directories(data/"fcitx5/inputmethod");
@@ -2053,10 +2064,17 @@ void conversionTriggerTest(const std::string &mode) {
                             fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
                             check(ic.keyEvent(enter),"Enter before trigger accepted");
                         }
-                        fcitx::KeyEvent trigger(&ic,fcitx::Key(sym));
+                        const fcitx::KeyStates triggerModifiers=shiftedTrigger
+                            ? fcitx::KeyStates(fcitx::KeyState::Shift) : fcitx::KeyStates();
+                        fcitx::KeyEvent trigger(&ic,fcitx::Key(sym,triggerModifiers));
                         check(ic.keyEvent(trigger),"conversion trigger accepted through core pipeline");
-                        if (!idle) check(instance.state()==2,"composition/pending trigger must not immediately switch IME off");
-                        fcitx::KeyEvent release(&ic,fcitx::Key(sym),true); ic.keyEvent(release);
+                        if (!idle && (!policyCase || !policyGlobal))
+                            check(instance.state()==2,"composition/pending trigger must not immediately switch IME off");
+                        if (policyCase && mode.find("-repeat")!=std::string::npos) {
+                            fcitx::KeyEvent repeated(&ic,fcitx::Key(sym,fcitx::KeyState::Repeat));
+                            check(ic.keyEvent(repeated),"conversion-key repeat is accepted for the same policy action");
+                        }
+                        fcitx::KeyEvent release(&ic,fcitx::Key(sym,triggerModifiers),true); ic.keyEvent(release);
                         if (following) {
                             fcitx::KeyEvent b(&ic,fcitx::Key(FcitxKey_b,fcitx::KeyStates(),56),false,333);
                             check(ic.keyEvent(b),"following input accepted after cleared conversion decision");
@@ -2073,17 +2091,26 @@ void conversionTriggerTest(const std::string &mode) {
                             ic.destroyForTest();
                             instance.eventLoop().exit(); return true;
                         }
-                        check(instance.state()==(((idle || clear) && !unassigned && !blocked && !blockIdle) ? 1 : 2),
+                        const bool policyDeactivates=policyCase && policyGlobal &&
+                            mode.find("muhenkan")!=std::string::npos && !unassigned;
+                        const bool expectedInactive=policyCase ? policyDeactivates :
+                            ((idle || clear) && !unassigned && !blocked);
+                        check(instance.state()==(expectedInactive ? 1 : 2),
                               "trigger disposition must use state at its ordered queue position");
                         check(ic.commits==(clear && following && !offFollowing ? std::vector<std::string>{"x","b"} :
                               clear ? std::vector<std::string>{"x"} :
                               following ? std::vector<std::string>{"b"} : std::vector<std::string>{}),
                               "trigger routing must not synthesize a commit");
-                        if (!idle && !clear) check(ic.releases==(following ? std::vector<bool>{false,true} : std::vector<bool>{true}),
+                        if (!idle && !clear && (!policyCase || policyAtok)) check(ic.releases==(following ? std::vector<bool>{false,true} : std::vector<bool>{true}),
                               "captured composing trigger release must pass once without a second LE KEY");
                         if (unassigned && !blocked) check(ic.releases==std::vector<bool>{false,true} &&
                               ic.forwards.size()==2 && ic.forwards[0].sym()==sym && ic.forwards[1].sym()==sym,
-                              "unassigned conversion key must preserve worker FORWARD and paired release once");
+                              "unassigned conversion key must reach the app with its paired release exactly once");
+                        if (shiftedTrigger) check(ic.forwards[0].states().test(fcitx::KeyState::Shift) &&
+                              ic.forwards[1].states().test(fcitx::KeyState::Shift),
+                              "Fcitx-unhandled modified conversion pair preserves modifiers to the application");
+                        if (policyConsume) check(instance.state()==2 && ic.forwards.empty() && ic.releases.empty(),
+                              "choice 3 composition consumes press/repeat/release without ATOK or application delivery");
                         if (offFollowing) {
                             check(ic.forwards.size()>=2 && ic.releases[ic.releases.size()-2]==false && ic.releases.back(),
                                   "input following deferred IME OFF must reach the application, not be lost or sent to LE");
@@ -2093,10 +2120,7 @@ void conversionTriggerTest(const std::string &mode) {
                             check(ic.forwardTimes[ic.forwardTimes.size()-2]==333 && ic.forwardTimes.back()==334,
                                   "input after OFF preserves press/release timestamps");
                         }
-                        if (blockFollowing) check(std::count_if(ic.forwards.begin(),ic.forwards.end(),[](const fcitx::Key &key) {
-                            return key.sym()==FcitxKey_b;
-                        })==1,"blocked conversion must not corrupt the following worker FORWARD key reservation");
-                        if (following && !offFollowing && !blockFollowing) check(ic.deliveryOrder==(clear ? std::vector<std::string>{"commit:x","press","release","commit:b"} :
+                        if (following && !offFollowing) check(ic.deliveryOrder==(clear ? std::vector<std::string>{"commit:x","press","release","commit:b"} :
                               std::vector<std::string>{"press","release","commit:b"}),
                               "conversion release must stay before following input output");
                         ic.destroyForTest();
@@ -2112,28 +2136,87 @@ void conversionTriggerTest(const std::string &mode) {
     mock.wait();
     std::cout << "PASS real Fcitx global conversion trigger routing " << mode << '\n';
 }
-void conversionBlockConfigTest() {
+void conversionPolicyConfigTest() {
     char a0[]="atok-conversion-config",a1[]="--disable=all"; char *args[]={a0,a1}; optind=0;
     fcitx::Instance instance(2,args); instance.initialize();
     Engine engine(&instance);
-    auto value=[](Engine &target) {
+    auto value=[](Engine &target,const char *name) {
         fcitx::RawConfig raw; target.getConfig()->save(raw);
-        auto node=raw.get("BlockIdleConversionKeys");
-        check(bool(node),"idle conversion blocking must be exposed as an addon option");
+        auto node=raw.get(name);
+        check(bool(node),"each conversion key must have an addon policy option");
         return node->value();
     };
-    check(value(engine)=="False","idle conversion blocking must default to legacy behavior");
+    check(value(engine,"HenkanKeyPolicy")=="AlwaysAtok" &&
+          value(engine,"MuhenkanKeyPolicy")=="AlwaysAtok",
+          "both keys default to choice 1 and prioritize ATOK");
     fcitx::RawConfig description; engine.getConfig()->dumpDescription(description);
     std::ostringstream output; check(fcitx::writeAsIni(description,output),"conversion option UI description");
-    check(output.str().find("未確定文字列がないとき")!=std::string::npos,
-          "conversion blocking needs a visible Japanese addon setting");
-    fcitx::RawConfig changed; changed.setValueByPath("BlockIdleConversionKeys","True");
-    engine.setConfig(changed); check(value(engine)=="True","enable idle conversion blocking");
-    engine.reloadConfig(); check(value(engine)=="True","reload persists conversion option");
-    { Engine restarted(&instance); check(value(restarted)=="True","restart persists conversion option"); }
-    changed.setValueByPath("BlockIdleConversionKeys","False"); engine.setConfig(changed);
-    engine.reloadConfig(); check(value(engine)=="False","conversion option can be disabled again");
-    std::cout << "PASS conversion blocking addon config default/save/reload/restart/disable\n";
+    const auto descriptionText=output.str();
+    auto enumSectionMatches=[&](const std::string &path,const std::array<const char *,4> &values) {
+        const std::string header="["+path+"]\n";
+        const auto start=descriptionText.find(header);
+        if (start==std::string::npos) return false;
+        const auto bodyStart=start+header.size();
+        const auto end=descriptionText.find("\n\n",bodyStart);
+        if (end==std::string::npos) return false;
+        std::string expected;
+        for (size_t i=0;i<values.size();++i) {
+            if (i) expected+='\n';
+            expected+=std::to_string(i)+"="+values[i];
+        }
+        return descriptionText.substr(bodyStart,end-bodyStart)==expected;
+    };
+    const std::array<const char *,4> enumValues={
+        "AlwaysAtok","IdleFcitxComposingAtok","IdleFcitxComposingConsume","AlwaysFcitx"};
+    const std::array<const char *,4> localizedValues={
+        "常にATOKを優先","未確定なしはFcitx／ありはATOK",
+        "未確定なしはFcitx／ありは消費","常にFcitxを優先"};
+    const bool enumMetadataCorrect=descriptionText.find("IsEnum=True")!=std::string::npos &&
+        enumSectionMatches("ConnectorConfig/HenkanKeyPolicy/Enum",enumValues) &&
+        enumSectionMatches("ConnectorConfig/HenkanKeyPolicy/EnumI18n",localizedValues) &&
+        enumSectionMatches("ConnectorConfig/MuhenkanKeyPolicy/Enum",enumValues) &&
+        enumSectionMatches("ConnectorConfig/MuhenkanKeyPolicy/EnumI18n",localizedValues);
+    check(enumMetadataCorrect,
+          "each conversion setting must expose exactly four ASCII enum values and four localized labels");
+    fcitx::RawConfig legacy; legacy.setValueByPath("BlockIdleConversionKeys","True");
+    engine.setConfig(legacy);
+    check(value(engine,"HenkanKeyPolicy")=="AlwaysAtok" &&
+          value(engine,"MuhenkanKeyPolicy")=="AlwaysAtok",
+          "legacy boolean must not be mechanically translated to the semantically different choice 3");
+    fcitx::RawConfig changed;
+    changed.setValueByPath("HenkanKeyPolicy","IdleFcitxComposingConsume");
+    changed.setValueByPath("MuhenkanKeyPolicy","AlwaysFcitx");
+    engine.setConfig(changed);
+    check(value(engine,"HenkanKeyPolicy")=="IdleFcitxComposingConsume" &&
+          value(engine,"MuhenkanKeyPolicy")=="AlwaysFcitx","select independent policy 3 and policy 4");
+    engine.reloadConfig();
+    check(value(engine,"HenkanKeyPolicy")=="IdleFcitxComposingConsume" &&
+          value(engine,"MuhenkanKeyPolicy")=="AlwaysFcitx","reload persists independent conversion policies");
+    { Engine restarted(&instance);
+      check(value(restarted,"HenkanKeyPolicy")=="IdleFcitxComposingConsume" &&
+            value(restarted,"MuhenkanKeyPolicy")=="AlwaysFcitx","restart persists independent conversion policies"); }
+    changed.setValueByPath("HenkanKeyPolicy","AlwaysAtok");
+    changed.setValueByPath("MuhenkanKeyPolicy","IdleFcitxComposingAtok");
+    engine.setConfig(changed); engine.reloadConfig();
+    check(value(engine,"HenkanKeyPolicy")=="AlwaysAtok" &&
+          value(engine,"MuhenkanKeyPolicy")=="IdleFcitxComposingAtok",
+          "each key can independently select other policies");
+    for (const auto *serializedValue : enumValues) {
+        fcitx::RawConfig roundTrip;
+        roundTrip.setValueByPath("HenkanKeyPolicy",serializedValue);
+        engine.setConfig(roundTrip);
+        check(value(engine,"HenkanKeyPolicy")==serializedValue,
+              "each ASCII enum value must survive config serialization");
+        engine.reloadConfig();
+        check(value(engine,"HenkanKeyPolicy")==serializedValue,
+              "each ASCII enum value must survive config reload");
+    }
+    fcitx::RawConfig localizedValue;
+    localizedValue.setValueByPath("HenkanKeyPolicy","常にATOKを優先");
+    engine.setConfig(localizedValue);
+    check(value(engine,"HenkanKeyPolicy")=="AlwaysAtok",
+          "localized display labels must not be accepted as serialized enum values");
+    std::cout << "PASS independent conversion policy config default/save/reload/restart";
 }
 void engineTest() {
     Mock mock([](int fd) {
@@ -4102,7 +4185,7 @@ int main(int argc, char **argv) {
         if (argc==4 && std::string(argv[1])=="--character-type") {
             propertyAuxCharacterTypeTest(argv[2],std::string(argv[3])=="kana"); return 0;
         }
-        if (argc==2 && std::string(argv[1])=="--conversion-block-config") { conversionBlockConfigTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--conversion-policy-config") { conversionPolicyConfigTest(); return 0; }
         if (argc==3 && std::string(argv[1])=="--native-forward-modifiers") {
             const std::string mode=argv[2];
             check(mode=="forward" || mode=="prefix" || mode=="consume" || mode=="composing" ||
@@ -4116,10 +4199,20 @@ int main(int argc, char **argv) {
                   mode=="pending-compose" || mode=="pending-clear" || mode=="pending-order" ||
                   mode=="idle-remapped" || mode=="idle-unassigned" || mode=="pending-cancel" ||
                   mode=="pending-unassigned" || mode=="pending-off-following" || mode=="pending-refocus" ||
-                  mode=="mode-deferred" || mode=="native-prefix-barrier" || mode=="block-idle-henkan" ||
-                  mode=="block-idle-muhenkan" || mode=="block-off-idle-henkan" || mode=="block-compose-henkan" ||
-                  mode=="block-pending-clear" || mode=="block-pending-compose" || mode=="block-mode" || mode=="block-global" ||
-                  mode=="block-pending-following" || mode=="block-pending-global",
+                  mode=="mode-deferred" || mode=="native-prefix-barrier" || mode=="idle-unassigned-shift" ||
+                  mode=="policy-1-empty-muhenkan" || mode=="policy-1-empty-henkan" ||
+                  mode=="policy-1-compose-muhenkan" || mode=="policy-1-compose-henkan" ||
+                  mode=="policy-2-empty-muhenkan" || mode=="policy-2-empty-henkan" ||
+                  mode=="policy-2-compose-muhenkan" || mode=="policy-2-compose-henkan" ||
+                  mode=="policy-3-empty-muhenkan" || mode=="policy-3-empty-henkan" ||
+                  mode=="policy-3-compose-muhenkan" || mode=="policy-3-compose-henkan" ||
+                  mode=="policy-3-compose-repeat-muhenkan" || mode=="policy-3-compose-repeat-henkan" ||
+                  mode=="policy-4-empty-muhenkan" || mode=="policy-4-empty-henkan" ||
+                  mode=="policy-4-compose-muhenkan" || mode=="policy-4-compose-henkan" ||
+                  mode=="policy-2-empty-unassigned-muhenkan" ||
+                  mode=="policy-3-empty-unassigned-muhenkan" ||
+                  mode=="policy-4-empty-unassigned-muhenkan" ||
+                  mode=="policy-4-compose-unassigned-muhenkan",
                   "unknown conversion trigger test mode");
             conversionTriggerTest(mode); return 0;
         }

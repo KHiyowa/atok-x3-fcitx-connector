@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-23 変換・無変換キー配送方針（未commit）
+
+- base HEAD `8c4d1376bebaade1df6a21fcf3edfc2f7cf3dd19`（XKB修正）。Henkan／Muhenkanそれぞれに独立した4択を追加し、既定は1「常にATOKを優先」。1は未確定文字列の有無を問わず、Fcitxのグローバル割当より先にATOKへ送る。2は未確定文字列なしならFcitx／ありならATOK、3は未確定文字列なしならFcitx／ありなら押下・リピート・解放を消費、4は常にFcitxのグローバル処理を選ぶ。Fcitx側で未処理のキーはATOKへフォールバックせず、元のキーをアプリへ渡す。
+- 判定は既存の順序付きキュー上で、先行KEY等の結果を反映したcomposition状態に基づいて行う。Fcitx経路はFcitxのキー処理へグローバル専用で再投入し、未処理ならアプリへ転送する。押下時の配送先を解放まで保持し、リピート／解放の対、focus／epochによる無効化、既存のFcitx replay・FORWARD・native modifier guardを維持する。キュー予約に失敗したpressは消費し、対応するreleaseも消費する。
+- Fcitx標準enum設定はコンボボックス向けメタデータであり、ラジオボタン表示ではない。enumの保存値はASCIIの4件だけを`FCITX_CONFIG_ENUM_NAME`に列挙し、日本語表示名は独立した`EnumI18n/0..3`へ記述する。以前の`FCITX_CONFIG_ENUM_NAME_WITH_I18N`利用では日本語名もenum値として登録される不具合があったため修正し、説明にEnum／EnumI18nが各4件だけ含まれること、ASCII値の全4件保存・再読込、日本語名の保存値拒否を設定試験に追加した。ラジオ表示が必須ならカスタム設定UIが別途必要。今回の差分にラジオ表示は含まれず、実GUIで設定画面を表示しての確認も行っていない。
+- 旧`BlockIdleConversionKeys=True`を新しい選択肢3へ機械変換しない。旧値は無視し、新しいHenkan／Muhenkan設定はともに1を既定とする。REDでは新しいpolicy helperのテストがヘッダー未実装でコンパイル失敗し、helper実装後に成功。
+- Dockerで`atokx3`製品用アドオンをDebug／ASan・UBSan構成でbuild。関連するmock CTestはDebug **39/39 PASS**、ASan/UBSan **39/39 PASS**。4択×未確定文字列なし／あり×Henkan／Muhenkan、設定の独立保存、グローバル割当あり／なし、アプリへのフォールバック、選択肢3のリピート、修飾キー、既存の順序／focus失効fixtureを含む。sourceはread-only、network無効。実GUI／実Fcitx／実store未使用、stage／commitなし。
+
 ## 2026-11-22 type 22／27辞典リンク仕様・実LE再確認（未commit）
 
 - 候補なしEndのtype 22は現行FEがschema 2、8 byte（flags bit 0）で要求する。通知能力を持つsessionだけにq22 rootを公開する。legacy 4-byte schema 1は局所`E_STATE`で拒否し、session隔離やLE復元を行わない。応答type 110はschema 1のまま。

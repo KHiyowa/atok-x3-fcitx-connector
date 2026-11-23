@@ -13,6 +13,7 @@
 #include <fcitx/inputcontext.h>
 #include <fcitx/instance.h>
 #include <fcitx/action.h>
+#include <unordered_map>
 
 namespace atok {
 class Engine : public fcitx::InputMethodEngine {
@@ -411,6 +412,8 @@ private:
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> conversionTriggerWatcher_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> focusInWatcher_, focusOutWatcher_;
     bool replayingConversionTrigger_=false;
+    bool replayingConversionGlobalOnly_=false;
+    std::unordered_map<uint32_t, ConversionKeyAction> conversionPressActions_;
     uint64_t conversionReplayToken_=0;
     std::optional<Request> conversionReplayRequest_;
     size_t conversionBarrierPending_=0;

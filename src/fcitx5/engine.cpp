@@ -439,6 +439,7 @@ Engine::Engine(fcitx::Instance *instance)
             if (static_cast<fcitx::InputContextEvent &>(event).inputContext()==context_.get()) {
                 if (++focusGeneration_==0) ++focusGeneration_;
                 nativeForwardedCodes_.clear();
+                conversionPressActions_.clear();
             }
         });
     conversionTriggerWatcher_=instance_->watchEvent(fcitx::EventType::InputContextKeyEvent,
@@ -463,17 +464,10 @@ Engine::Engine(fcitx::Instance *instance)
                     return;
                 }
                 if (!session_) return;
-                const bool readbackPending=modeQueryPending_ || detailSettings_.pending ||
-                    (modeReadbackEnabled() && !modeKnown_) || (auxService_ && auxService_->savePending());
-                // Preserve the frontend's normal dispatch when there is no
-                // preceding input whose completion could change composition.
-                if (!compositionActive_ && !client_.busy() && keys_.empty() &&
-                    startupKeys_.empty() && deferredKeys_.empty() && !readbackPending && !resetChecking_ &&
-                    !conversionBarrierPending_) return;
-                if (conversionBarrierPending_) {
-                    routeQueuedFrontendKey(key);
-                    return;
-                }
+                // Route every active conversion key through the serialized
+                // decision point. In particular, the default policy must beat
+                // Fcitx global shortcuts, while the other policies replay
+                // through Fcitx only after earlier KEYs settle.
                 routeConversionTrigger(key);
                 return;
             }
@@ -531,9 +525,43 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
             ~BarrierRelease() { if (pending) --pending; }
         } barrier(conversionBarrierPending_);
         auto *target=ref.get();
+        const auto sym=static_cast<uint32_t>(raw.sym());
+        const auto policyForKey=sym==FcitxKey_Henkan
+            ? config_.henkanKeyPolicy.value()
+            : config_.muhenkanKeyPolicy.value();
+        auto held=conversionPressActions_.find(sym);
+        ConversionKeyAction action=held!=conversionPressActions_.end()
+            ? held->second
+            : conversionKeyAction(policyForKey,compositionActive_);
         if (release) {
+            if (held!=conversionPressActions_.end()) conversionPressActions_.erase(held);
+            if (!target || target!=context_.get() || sid!=session_ ||
+                focusGeneration!=focusGeneration_ || !target->hasFocus()) {
+                erasePlaceholder();
+                return std::nullopt;
+            }
+            if (action==ConversionKeyAction::Consume) {
+                erasePlaceholder();
+                return std::nullopt;
+            }
+            if (action==ConversionKeyAction::Fcitx) {
+                struct ReplayGuard {
+                    bool &flag, &globalOnly;
+                    uint64_t &token;
+                    std::optional<Request> &request;
+                    ReplayGuard(bool &f,bool &g,uint64_t &t,std::optional<Request> &r)
+                        : flag(f),globalOnly(g),token(t),request(r) {
+                        flag=true; globalOnly=true; token=0; request.reset();
+                    }
+                    ~ReplayGuard() { flag=false; globalOnly=false; }
+                } guard(replayingConversionTrigger_,replayingConversionGlobalOnly_,conversionReplayToken_,conversionReplayRequest_);
+                fcitx::KeyEvent replay(target,raw,true,time);
+                if (!target->keyEvent(replay)) forwardRawKey(target,raw,true,time);
+                erasePlaceholder();
+                return std::nullopt;
+            }
             // The release belongs to the original focused context even if the
-            // preceding trigger caused Fcitx to deactivate this Engine.
+            // preceding trigger changed composition state.
             if (target && target==context_.get() && sid==session_ &&
                 focusGeneration==focusGeneration_ && target->hasFocus())
                 forwardRawKey(target,raw,true,time);
@@ -548,7 +576,16 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
         auto placeholder=std::find_if(keys_.begin(),keys_.end(),[token](const PendingKey &key) {
             return token && key.token==token;
         });
-        if (compositionActive_) {
+        const bool repeat=raw.states().test(fcitx::KeyState::Repeat);
+        action=(repeat && held!=conversionPressActions_.end())
+            ? held->second
+            : conversionKeyAction(policyForKey,compositionActive_);
+        conversionPressActions_[sym]=action;
+        if (action==ConversionKeyAction::Consume) {
+            erasePlaceholder();
+            return std::nullopt;
+        }
+        if (action==ConversionKeyAction::Atok || action==ConversionKeyAction::AlwaysAtokFallback) {
             auto mapped=mapKey(raw);
             if (!mapped) {
                 if (placeholder!=keys_.end()) keys_.erase(placeholder);
@@ -561,19 +598,22 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
             } else keys_.push_back({raw,time,*mapped,false});
             return Request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),epoch};
         }
-        // Empty state: replay through Fcitx's normal key pipeline so its current
-        // Henkan/Muhenkan global assignments (including user overrides) remain authoritative.
+        // Replay through Fcitx's normal pipeline so current global assignments
+        // remain authoritative. If none handles the key, deliver it to the app,
+        // never back to ATOK.
         struct ReplayGuard {
             bool &flag;
+            bool &globalOnly;
             uint64_t &token;
             std::optional<Request> &request;
-            ReplayGuard(bool &f,uint64_t &t,std::optional<Request> &r,uint64_t value)
-                : flag(f),token(t),request(r) { flag=true; token=value; request.reset(); }
-            ~ReplayGuard() { flag=false; token=0; }
-        } guard(replayingConversionTrigger_,conversionReplayToken_,conversionReplayRequest_,token);
+            ReplayGuard(bool &f,bool &g,uint64_t &t,std::optional<Request> &r)
+                : flag(f),globalOnly(g),token(t),request(r) {
+                flag=true; globalOnly=true; token=0; request.reset();
+            }
+            ~ReplayGuard() { flag=false; globalOnly=false; token=0; }
+        } guard(replayingConversionTrigger_,replayingConversionGlobalOnly_,conversionReplayToken_,conversionReplayRequest_);
         fcitx::KeyEvent replay(target,raw,release,time);
         const bool accepted=target->keyEvent(replay);
-        if (conversionReplayRequest_) return std::move(conversionReplayRequest_);
         if (!accepted) {
             erasePlaceholder();
             forwardRawKey(target,raw,false,time);
@@ -586,8 +626,12 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
                 return key.token==token;
             });
             if (placeholder!=keys_.end()) keys_.erase(placeholder);
+            conversionPressActions_[static_cast<uint32_t>(raw.sym())]=ConversionKeyAction::Consume;
         }
         if (conversionBarrierPending_) --conversionBarrierPending_;
+        // Do not let a queue failure silently fall through to a different
+        // destination (ATOK or a Fcitx global binding).
+        event.filterAndAccept();
         return;
     }
     event.filterAndAccept();
@@ -2101,7 +2145,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     if (context_.get()!=event.inputContext() || !session_) return;
     if (workerStarting_) {
         clearInputQuarantineStatus();
-        workerStarting_=false; active_=false; startupKeys_.clear(); conversionBarrierPending_=0;
+        workerStarting_=false; active_=false; startupKeys_.clear(); conversionPressActions_.clear(); conversionBarrierPending_=0;
         ++epoch_; session_=0; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); return;
     }
@@ -2109,7 +2153,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     const auto deactivatedFromEpoch=epoch_;
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); conversionPressActions_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     detachInputQuarantineStatus();
     conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
     conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
@@ -2188,24 +2232,20 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // down its UI. Invalidate callbacks/state, but never schedule UI work on it.
     ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
-    resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); ++epoch_;
+    resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); conversionPressActions_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     const auto incoming=event.rawKey();
     if (nativeWayland(event.inputContext()) && nativeModifierKey(incoming.sym())) return;
+    if (replayingConversionGlobalOnly_) return;
     if (workerStarting_ && context_.get()==event.inputContext()) {
         if (startupKeys_.size()>=256) { if (client_.alive()) client_.abort("native worker startup input queue limit exceeded"); return; }
         startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
-    const auto conversionSym=incoming.sym();
-    if (config_.blockIdleConversionKeys.value() && !compositionActive_ &&
-        (conversionSym==FcitxKey_Henkan || conversionSym==FcitxKey_Muhenkan)) {
-        event.filterAndAccept(); return;
-    }
     if (replayingConversionTrigger_ && conversionReplayToken_ && !event.isRelease()) {
         auto mapped=mapKey(event.rawKey());
         if (!mapped) return;

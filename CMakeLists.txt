@@ -271,6 +271,10 @@ if(BUILD_TESTING)
     target_include_directories(test_detail_anchor_policy PRIVATE src/fcitx5)
     target_compile_options(test_detail_anchor_policy PRIVATE -Wall -Wextra -Werror)
     add_test(NAME detail_anchor_policy COMMAND test_detail_anchor_policy)
+    add_executable(test_conversion_key_policy tests/fcitx5/test_conversion_key_policy.cpp)
+    target_include_directories(test_conversion_key_policy PRIVATE src/fcitx5)
+    target_compile_options(test_conversion_key_policy PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME conversion_key_policy COMMAND test_conversion_key_policy)
     if(ATOK_DETAIL_KWIN_PLACEMENT)
         add_executable(test_detail_anchor_connection tests/fcitx5/test_detail_anchor_connection.cpp)
         target_link_libraries(test_detail_anchor_connection PRIVATE atok_wayland_detail_anchor)
@@ -922,10 +926,28 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_character_type_wide-alpha-no-code COMMAND test_fcitx_ipc --character-type wide-alpha-no-code kana)
     add_test(NAME fcitx_character_type_focus-cancel COMMAND test_fcitx_ipc --character-type focus-cancel kana)
     add_test(NAME fcitx_character_type_save COMMAND test_fcitx_ipc --character-type-save)
-    add_test(NAME fcitx_conversion_block_config COMMAND test_fcitx_ipc --conversion-block-config)
-    foreach(conversion_trigger_mode IN ITEMS idle-cycle compose-henkan compose-muhenkan pending-compose pending-clear pending-order idle-remapped idle-unassigned pending-cancel pending-unassigned mode-deferred pending-off-following pending-refocus native-prefix-barrier block-idle-henkan block-idle-muhenkan block-off-idle-henkan block-compose-henkan block-pending-clear block-pending-compose block-mode block-global block-pending-following block-pending-global)
+    add_test(NAME fcitx_conversion_policy_config COMMAND test_fcitx_ipc --conversion-policy-config)
+    foreach(conversion_trigger_mode IN ITEMS idle-cycle compose-henkan compose-muhenkan pending-compose pending-clear pending-order idle-remapped idle-unassigned idle-unassigned-shift pending-cancel pending-unassigned mode-deferred pending-off-following pending-refocus native-prefix-barrier)
         add_test(NAME fcitx_conversion_trigger_${conversion_trigger_mode} COMMAND test_fcitx_ipc --conversion-trigger ${conversion_trigger_mode})
         set_tests_properties(fcitx_conversion_trigger_${conversion_trigger_mode} PROPERTIES TIMEOUT 15)
+    endforeach()
+    foreach(conversion_policy_mode IN ITEMS
+            policy-1-empty-muhenkan policy-1-empty-henkan
+            policy-1-compose-muhenkan policy-1-compose-henkan
+            policy-2-empty-muhenkan policy-2-empty-henkan
+            policy-2-compose-muhenkan policy-2-compose-henkan
+            policy-3-empty-muhenkan policy-3-empty-henkan
+            policy-3-compose-muhenkan policy-3-compose-henkan
+            policy-3-compose-repeat-muhenkan policy-3-compose-repeat-henkan
+            policy-4-empty-muhenkan policy-4-empty-henkan
+            policy-4-compose-muhenkan policy-4-compose-henkan
+            policy-2-empty-unassigned-muhenkan
+            policy-3-empty-unassigned-muhenkan
+            policy-4-empty-unassigned-muhenkan
+            policy-4-compose-unassigned-muhenkan)
+        add_test(NAME fcitx_conversion_${conversion_policy_mode}
+            COMMAND test_fcitx_ipc --conversion-trigger ${conversion_policy_mode})
+        set_tests_properties(fcitx_conversion_${conversion_policy_mode} PROPERTIES TIMEOUT 15)
     endforeach()
     add_test(NAME fcitx_conversion_keymap COMMAND test_fcitx_ipc --conversion-keymap)
     foreach(native_forward_mode IN ITEMS forward prefix consume composing copy-consume shift multiple delayed no-code legacy focus-cancel repeat)
@@ -1219,7 +1241,7 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_loader COMMAND test_fcitx_loader)
     set_tests_properties(fcitx_loader PROPERTIES TIMEOUT 10)
     if(ATOK_SANITIZE)
-        foreach(target test_fcitx_ipc test_fcitx_aux_service test_installed_gui test_installed_scope test_prediction_engine test_correction_queries test_detail_engine test_detail_lifetime_engine test_detail_save_engine test_fcitx_loader)
+        foreach(target test_fcitx_ipc test_conversion_key_policy test_fcitx_aux_service test_installed_gui test_installed_scope test_prediction_engine test_correction_queries test_detail_engine test_detail_lifetime_engine test_detail_save_engine test_fcitx_loader)
             target_compile_options(${target} PRIVATE -fno-pie)
             target_link_options(${target} PRIVATE -no-pie)
         endforeach()
