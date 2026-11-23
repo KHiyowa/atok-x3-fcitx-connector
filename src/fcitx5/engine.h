@@ -25,11 +25,8 @@ public:
     void reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &) override;
     void keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &) override;
     bool busy() const { return client_.busy(); }
-    // True whenever the Engine must read the LE input mode back: the explicit
-    // kana/native-save trials and the installed settings GUI (which owns the
-    // real save role without any environment opt-in).  This is the Engine-side
-    // readback permission and is deliberately separate from the service-only
-    // native-save payload permission passed to startAuxService().
+    // Kana/native-save trials and the installed settings GUI require an LE
+    // readback. Keep this separate from native-save payload permission.
     bool modeReadbackEnabled() const {
         return propertyModeOptIn_ || propertyNativeSaveOptIn_ || installedGui_;
     }
@@ -204,7 +201,6 @@ private:
     bool compositionActive_=false;
     ConnectorConfig config_;
     std::unique_ptr<KanaLayout> kanaLayout_=std::make_unique<KanaLayout>();
-    bool layoutConfigValid_=true;
     bool kanaMode_=false;
     bool alphabetCharacterType_=false, characterTypeKnown_=false, characterTypeQueryPending_=false, characterTypeReplySeen_=false, characterTypeFailed_=false;
     Bytes characterTypeReplyBytes_;

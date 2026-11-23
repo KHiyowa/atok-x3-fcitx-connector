@@ -20,5 +20,5 @@ for path in ("src/fcitx5/settings_broker.cpp", "src/fcitx5/settings_broker.h",
 
 config = (ROOT / "src/fcitx5/connector_config.h").read_text()
 engine = (ROOT / "src/fcitx5/engine.cpp").read_text()
-assert "KanaMode" in config and "KanaKeymap" in config
+assert "KanaMode" not in config and "KanaKeymap" in config
 assert "kanaLayout_->map" in engine and "kanaMode_" in engine

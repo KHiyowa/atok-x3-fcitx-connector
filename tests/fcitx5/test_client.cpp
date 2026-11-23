@@ -2513,10 +2513,14 @@ void connectorConfigTest() {
         };
         fcitx::RawConfig description; engine.getConfig()->dumpDescription(description);
         std::ostringstream output; check(fcitx::writeAsIni(description,output),"native configuration description");
-        check(output.str().find("KanaMode")!=std::string::npos &&
+        check(output.str().find("KanaMode")==std::string::npos &&
               output.str().find("KanaKeymap")!=std::string::npos &&
               output.str().find("カナ漢入力用XKB")!=std::string::npos,"native UI kana mode and keymap options exported");
         check(current().empty(),"default standard layout");
+        fcitx::RawConfig legacy; legacy.setValueByPath("KanaMode","True");
+        legacy.setValueByPath("KanaKeymap","");
+        engine.setConfig(legacy);
+        check(current().empty(),"legacy KanaMode setting ignored");
         fcitx::RawConfig raw; raw.setValueByPath("KanaKeymap",custom);
         engine.setConfig(raw); check(current()==custom,"Fcitx setConfig");
         engine.reloadConfig(); check(current()==custom,"Fcitx persisted reload");
@@ -2525,22 +2529,30 @@ void connectorConfigTest() {
             check(saved.get("KanaKeymap")->value()==custom,"new engine restores Fcitx option");
         }
         raw.setValueByPath("KanaKeymap",invalid); engine.setConfig(raw);
-        check(current()==custom,"invalid Fcitx setting not accepted");
+        check(current()==invalid,"invalid Fcitx setting falls back and is persisted");
+        engine.reloadConfig(); check(current()==invalid,"invalid persisted path is restored without retaining old layout");
         raw.setValueByPath("KanaKeymap",""); engine.setConfig(raw);
         check(current().empty(),"restore standard through Fcitx");
     }
     unlink(custom.c_str()); unlink(invalid.c_str()); rmdir(dir);
     std::cout << "PASS Fcitx native connector config / custom template / validation / save-reload-restart / standard restore\n";
 }
-void kanaStartupTest(bool kana,bool custom=false) {
+void kanaStartupTest(bool kana,bool custom=false,bool invalid=false) {
     std::string originalConfigHome=std::getenv("FCITX_CONFIG_HOME") ? std::getenv("FCITX_CONFIG_HOME") : "";
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
     Mock mock([&](int fd) {
         auto q=readFrame(fd); check(u32(q.data()+8)==Create,"startup CREATE");
         writeBytes(fd,response(q,Done,integers({0})));
         q=readFrame(fd); check(u32(q.data()+8)==Focus,"startup FOCUS");
         writeBytes(fd,response(q,Snapshot,state())); writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==AuxGet,"automatic mode readback before first key");
+        check(u32(q.data()+40)==0x04200003,"mode readback is read-only");
+        writeBytes(fd,inputModeReply(q,kana)); writeBytes(fd,response(q,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
         q=readFrame(fd); check(u32(q.data()+8)==Key,"startup physical KEY");
-        check(u32(q.data()+20)=='A' && u32(q.data()+24)==(kana ? (custom ? 0xff76u : 0xff81u) : uint32_t('a')),"configured mode maps first key");
+        check(u32(q.data()+20)=='A' &&
+              u32(q.data()+24)==(kana ? (custom && !invalid ? 0xff76u : 0xff81u) : uint32_t('a')),
+              "readback mode maps first key");
         writeBytes(fd,response(q,Done,integers({0})));
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"startup extra request");
     });
@@ -2552,7 +2564,7 @@ void kanaStartupTest(bool kana,bool custom=false) {
     {
         fcitx::Instance instance(2,args); instance.initialize();
         TestContext ic(instance.inputContextManager()); Engine engine(&instance); ic.focusIn();
-        fcitx::RawConfig customConfig; customConfig.setValueByPath("KanaMode",kana ? "True" : "False");
+        fcitx::RawConfig customConfig;
         if (custom) {
             std::ifstream input(ATOK_TEST_KANA_TEMPLATE);
             std::string data((std::istreambuf_iterator<char>(input)),{});
@@ -2560,8 +2572,14 @@ void kanaStartupTest(bool kana,bool custom=false) {
             auto path=mock.directory+"/custom.xkb";
             { std::ofstream out(path); out << data; }
             customConfig.setValueByPath("KanaKeymap",path);
+        } else if (invalid) {
+            customConfig.setValueByPath("KanaKeymap",mock.directory+"/missing.xkb");
         }
         engine.setConfig(customConfig);
+        if (custom && invalid) {
+            fcitx::RawConfig broken; broken.setValueByPath("KanaKeymap",mock.directory+"/missing.xkb");
+            engine.setConfig(broken);
+        }
         fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
         fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
         engine.activate(entry,activation);
@@ -2578,11 +2596,12 @@ void kanaStartupTest(bool kana,bool custom=false) {
         if (custom) unlink((mock.directory+"/custom.xkb").c_str());
     }
     setenv("FCITX_CONFIG_HOME",originalConfigHome.c_str(),1);
-    fcitx::RawConfig resetConfig; resetConfig.setValueByPath("KanaMode","False");
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    fcitx::RawConfig resetConfig;
     resetConfig.setValueByPath("KanaKeymap","");
     check(fcitx::safeSaveAsIni(resetConfig,"conf/atokx3.conf"),"restore isolated test kana config");
     mock.wait();
-    std::cout << "PASS explicit kana mode config before first physical key; kana=" << kana << " custom=" << custom << '\n';
+    std::cout << "PASS ATOK mode readback before first physical key; kana=" << kana << " custom=" << custom << " invalid=" << invalid << '\n';
 }
 void securityTest() {
     Mock mock([](int) {});
@@ -4187,7 +4206,8 @@ int main(int argc, char **argv) {
         currentSpanCacheTypeMismatchMustFailTest();
         malformedCurrentSpanDoneMustRemainFatalTest();
         protocolTests(); macKanaSampleTest(); connectorConfigTest(); normalTest(); diagnosticIdTest(); kanaStartupTest(false); kanaStartupTest(true);
-        kanaStartupTest(false,true); kanaStartupTest(true,true);
+        kanaStartupTest(false,true); kanaStartupTest(true,true); kanaStartupTest(true,false,true);
+        kanaStartupTest(true,true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
         queueTest(); cancelQueuedAuxTest(); coreLifecycleTest();
         for (int mode=0;mode<=8;++mode) emptyResetTest(mode);

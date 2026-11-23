@@ -8526,3 +8526,9 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - `type22-realish-mid`ではatokki/KOUJIEN/MYPAEDIA/SINMEIKAI/NIKKOKU/GENIUSJEを設定し、MYPAEDIAを中央slotに置いた。schema 2／flags 1のq22は5件を `electronic:0`〜`electronic:4` で返した。実在anchor「的所」を使ったsource index 1のq27はresult=1、DONE 0、quarantine_count 0。別fresh runでEscape前の`a` KEY（DONE 0、COMMIT 1）とEscape（DONE 0）も確認した。
 - `realish-mid`の別試行ではq27自体はresult=1だったが、結果本文に後続anchorがなく、chain actionがAssertionErrorで停止した。この失敗runでは後続KEY/Escapeを実施していない。別runner copy／fresh storeのretryでchainを外し、q22→q27 1-hop→`a` KEY→Escapeを確認した。midskipでは2-hop chainに成功している。いずれのrunでも115は未観測。
 - q22/q27のstore diffは追加・削除・変更なし。`a` KEY後に変更されたのは各隔離tmpfs store内の `users/probe/atok20u1.dic`。実GUI、実ユーザーstore操作、stage、commitは行っていない。
+# 2026-11-23 FcitxかなXKB配列の入力モード連動
+
+- 手動設定項目`KanaMode`を削除。モード読み戻しが有効なセッションでは、最初のキーを変換する前にATOK本体の入力モードを読み戻す。入力コンテキスト破棄時は次のセッションでの読み戻しまで実効モードを無効にする。古い設定の`KanaMode`値は無視される。
+- `KanaKeymap`が空欄、または指定ファイルが読めない／不正な場合は、新たに生成した標準`jp(kana)`配列を使う。修復可能なよう指定パスは保存し、不正パスへの再読込や、カスタム適用後の不正パス指定で以前のカスタム配列が残らないようにした。標準配列自体を生成できない場合は、安全のためカナ漢入力を停止する。この標準配列生成失敗条件自体は試験環境から注入できず、未試験。
+- 試験経緯: 最初の全環境読み戻し試行は、読み戻しを想定しない既存モックの要求順を崩しDebug CTest 79/272失敗したため、その変更を戻した。続く全体Debug試験は`fcitx_ipc`内の新規不正配列ケースが期待値を誤り1/272失敗。期待値を標準配列へ修正後、隔離Docker（network無効、repo読取専用、製品資産・GUI・実Fcitxなし）で対象`fcitx_ipc` CTestをDebug **1/1**、ASan/UBSan **1/1** PASS。両構成で、旧`KanaMode`無視、ATOKモード読み戻し、通常／カスタム配列、指定不可配列の標準fallback、カスタム適用後の不正パスfallback、永続化再読込を含む。全272件の再実行は未実施。
+- `tests/unit/test_no_settings_prototype.py`、`tests/settings/test_kana_template.py`、`git diff --check`もPASS。実GUI、実Fcitx、製品store、ユーザー設定の操作なし。stage／commitなし。

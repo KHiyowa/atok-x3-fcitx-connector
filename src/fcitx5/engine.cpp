@@ -745,14 +745,12 @@ void Engine::setConfig(const fcitx::RawConfig &raw) {
     }
     ConnectorConfig next=config_; next.load(raw);
     auto layout=std::make_unique<KanaLayout>(); std::string error;
-    if (!layout->loadFile(*next.kanaKeymap,error)) {
-        FCITX_ERROR() << "ATOK connector configuration rejected: " << error; return;
-    }
+    bool loaded=layout->loadFile(*next.kanaKeymap,error);
+    if (!loaded) FCITX_WARN() << "ATOK custom kana keymap unavailable; using standard layout: " << error;
     if (!fcitx::safeSaveAsIni(next,"conf/atokx3.conf")) {
         FCITX_ERROR() << "ATOK connector configuration could not be saved"; return;
     }
-    config_=next; kanaLayout_=std::move(layout); layoutConfigValid_=true;
-    kanaMode_=config_.kanaMode.value();
+    config_=next; kanaLayout_=std::move(layout);
     syncDetailFeature();
     FCITX_INFO() << "ATOK connector kana keymap updated; ATOK input mode unchanged";
 }
@@ -763,10 +761,9 @@ void Engine::reloadConfig() {
     ConnectorConfig next; fcitx::readAsIni(next,"conf/atokx3.conf");
     auto layout=std::make_unique<KanaLayout>(); std::string error;
     config_=next;
-    layoutConfigValid_=layout->loadFile(*next.kanaKeymap,error);
-    kanaMode_=config_.kanaMode.value();
-    if (layoutConfigValid_) kanaLayout_=std::move(layout);
-    else FCITX_ERROR() << "ATOK connector custom keymap unavailable: " << error;
+    bool loaded=layout->loadFile(*next.kanaKeymap,error);
+    kanaLayout_=std::move(layout);
+    if (!loaded) FCITX_WARN() << "ATOK custom kana keymap unavailable; using standard layout: " << error;
     syncDetailFeature();
 }
 void Engine::traceLifecycle(const char *name, fcitx::InputContext *ic, fcitx::EventType type) {
@@ -2180,7 +2177,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     modeKnown_=false; modeQueryPending_=false; modeReplySeen_=false; queriedMode_=-1;
     modeReplyBytes_.clear();
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
-    kanaMode_=config_.kanaMode.value();
+    kanaMode_=false;
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
@@ -2279,8 +2276,8 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
 }
 bool Engine::submitKey(const DeferredKey &event) {
     const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
-    if (effectiveKana && !layoutConfigValid_) {
-        client_.abort("configured kana keymap unavailable"); return true;
+    if (effectiveKana && (!kanaLayout_ || !kanaLayout_->available())) {
+        client_.abort("standard kana XKB layout unavailable"); return true;
     }
     if (effectiveKana && !event.release && !event.raw.code()) {
         client_.abort("kana input requires a frontend XKB hardware keycode"); return true;
