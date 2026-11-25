@@ -396,8 +396,8 @@ bool jsonStringField(const JsonValue &object,const char *key,std::size_t maxByte
     out=member->text; return true;
 }
 // The target is the href payload verbatim: 1..256 UTF-16 code units, no trim,
-// but no C0 ASCII, DEL, backslash, colon or slash. ASCII space and trailing
-// U+3000 are preserved.
+// but no C0 ASCII, DEL, backslash or slash. Colon is reserved for the exact
+// nonempty "分類:" namespace; ASCII space and trailing U+3000 are preserved.
 bool navigationWord(const std::string &word,std::uint32_t &units) {
     units=0;
     for (std::size_t i=0;i<word.size();) {
@@ -415,7 +415,9 @@ bool navigationWord(const std::string &word,std::uint32_t &units) {
             cp=(cp<<6)|(cc&0x3f);
         }
         i+=std::size_t(n);
-        if (cp<0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
+        if (cp<0x20 || cp==0x7f || cp=='\\' ||
+            (cp==':' && !(units==2 && word.compare(0,std::string("分類").size(),"分類")==0 &&
+                          i<word.size())) || cp=='/') return false;
         units+=cp>=0x10000 ? 2u : 1u;
         if (units>256) return false;
     }

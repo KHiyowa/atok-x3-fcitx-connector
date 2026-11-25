@@ -191,7 +191,9 @@ static int helperCapture()
                 identity.replace(id,24,"\"dictionaryId\":\"electronic:0\"");
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
                     json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"fixture-1\","+
-                    identity+",\"word\":\"紀　 \"}";
+                    identity+",\"word\":\""+
+                    (std::getenv("ATOK_TEST_DETAIL_CLASSIFICATION_WORD")
+                        ?std::getenv("ATOK_TEST_DETAIL_CLASSIFICATION_WORD"):"紀　 ")+"\"}";
                 auto obsolete=action;auto ordinal=obsolete.find("\"ordinal\":1");
                 check(ordinal!=std::string::npos,"helper selected ordinal");
                 obsolete.replace(ordinal,11,"\"ordinal\":2");
@@ -433,10 +435,14 @@ int main(int argc, char **argv)
     const bool suppressedFixture = argc > 1 && std::string(argv[1]) == "--homonym-suppressed";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationOutside = argc > 1 && std::string(argv[1]) == "--navigation-outside";
+    const bool navigationClassificationA=mode=="--navigation-classification-a";
+    const bool navigationClassificationChi=mode=="--navigation-classification-chi";
+    const bool navigationClassification=navigationClassificationA||navigationClassificationChi;
     const bool navigationChain = argc > 1 && std::string(argv[1]) == "--navigation-chain";
     const bool navigationMiss = argc > 1 && std::string(argv[1]) == "--navigation-outside-miss";
     const bool audioNavigationMode = mode=="--audio-navigation";
-    const bool navigationMode = navigationStale || navigationOutside || navigationChain || navigationMiss || mode=="--navigation" || audioNavigationMode;
+    const bool navigationMode = navigationStale || navigationOutside || navigationChain || navigationMiss ||
+        navigationClassification || mode=="--navigation" || audioNavigationMode;
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
     duplicateOpeningShowFixture=endImmediate;
@@ -453,7 +459,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationMiss,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -813,7 +819,11 @@ int main(int argc, char **argv)
                     put(b,dictionaryMode?((navigationOutside||navigationChain||navigationMiss)?1:2):0);
                     if(dictionaryMode) {
                         asciiText(b,"electronic:0");asciiText(b,"Dictionary A");
-                        std::u16string first=u"dictionary-body-A<A href=\"紀　 \">reference</A>";
+                        std::u16string first=navigationClassificationA
+                            ?u"dictionary-body-A<A href=\"分類:a\">reference</A>"
+                            :navigationClassificationChi
+                                ?u"dictionary-body-A<A href=\"分類:地\">reference</A>"
+                                :u"dictionary-body-A<A href=\"紀　 \">reference</A>";
                         if(audioFixture)first+=u"<SOUND source=17 type=MP3 />";
                         if(resourceBudgetMode)first+=std::u16string(30000,u'字');
                         utf16Text(b,first);
@@ -856,7 +866,9 @@ int main(int argc, char **argv)
                         check(navigationSearchCount<=2,"no implicit extra search occurs");
                     } else {
                         auto expected=integers({2,1});asciiText(expected,"electronic:0");
-                        put(expected,3);expected.insert(expected.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
+                        const std::u16string expectedWord=navigationClassificationA?u"分類:a":
+                            navigationClassificationChi?u"分類:地":u"紀　 ";
+                        utf16Text(expected,expectedWord);
                         check(Bytes(q.begin()+20,q.end())==expected,"narrow search payload preserves source id and word");
                     }
                     // Send the actual CLOCK_MONOTONIC acceptance timestamp to
@@ -881,7 +893,9 @@ int main(int argc, char **argv)
                     } else if(navigationChain&&navigationSearchCount==2) {
                         put(b,4);b.insert(b.end(),{0x00,0x6e,0x00,0x65,0x00,0x78,0x00,0x74});
                     } else {
-                        put(b,3);b.insert(b.end(),{0x7d,0x00,0x30,0x00,0x00,0x20});
+                        const std::u16string replyWord=navigationClassificationA?u"分類:a":
+                            navigationClassificationChi?u"分類:地":u"紀　 ";
+                        utf16Text(b,replyWord);
                     }
                     if(!navigationMiss) {
                         asciiText(b,"electronic:1");
@@ -981,6 +995,8 @@ int main(int argc, char **argv)
         setenv("ATOK_TEST_DETAIL_STARTS",helperStarts.c_str(),1);
         if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
         if(navigationChain)setenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN","1",1);
+        if(navigationClassificationA)setenv("ATOK_TEST_DETAIL_CLASSIFICATION_WORD","分類:a",1);
+        if(navigationClassificationChi)setenv("ATOK_TEST_DETAIL_CLASSIFICATION_WORD","分類:地",1);
         if(navigationMiss)setenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN","1",1);
         if (crash) setenv("ATOK_TEST_DETAIL_CRASH", "1", 1);
         const std::string cursorLog=mock.directory+"/cursor.log";

@@ -91,8 +91,8 @@ constexpr uint64_t kNativeSelectionDelayUsec=1500000;
 // never by a self-perpetuating timer. The bound stops a permanently unusable
 // snapshot from keeping the one-shot reservation alive forever.
 constexpr uint32_t kPredictionDrainRetryLimit=16;
-// Existing type-21 internal-link target: 1..256 UTF-16 units with no C0 ASCII,
-// DEL, backslash, colon or slash. ASCII space and trailing U+3000 remain data.
+// Existing internal-link target: colon is reserved for the exact nonempty
+// "分類:" namespace; slash and backslash remain forbidden.
 // Span-link queries apply their stricter wire policy in spanLinkWordUnits.
 bool navigationWordUnits(const std::string &word,uint32_t &units) {
     units=0;
@@ -109,7 +109,9 @@ bool navigationWordUnits(const std::string &word,uint32_t &units) {
             cp=(cp<<6)|(cc&0x3f);
         }
         i+=std::size_t(n);
-        if(cp<0x20 || cp==0x7f || cp=='\\' || cp==':' || cp=='/') return false;
+        if(cp<0x20 || cp==0x7f || cp=='\\' ||
+           (cp==':' && !(units==2 && word.compare(0,std::string("分類").size(),"分類")==0 &&
+                         i<word.size())) || cp=='/') return false;
         units+=cp>=0x10000 ? 2u : 1u;
         if(units>256) return false;
     }

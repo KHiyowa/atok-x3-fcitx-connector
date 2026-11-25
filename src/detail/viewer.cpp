@@ -1258,9 +1258,13 @@ private:
         if(current<0 || static_cast<std::size_t>(current)>=ids_.size()) return;
         const auto word=QString::fromUtf8(link.target.data(),static_cast<qsizetype>(link.target.size()));
         if (word.isEmpty() || word.size()>256) return;
-        for (const auto unit : word) {
+        for (qsizetype index=0;index<word.size();++index) {
+            const auto unit=word.at(index);
             const auto c=unit.unicode();
-            if (c<0x20 || c==0x7f || c=='\\' || c==':' || c=='/') return;
+            if (c<0x20 || c==0x7f || c=='\\' ||
+                (c==':' && !(index==2 && word.size()>3 &&
+                             word.at(0).unicode()==0x5206 && word.at(1).unicode()==0x985e)) ||
+                c=='/') return;
         }
         if(pendingNavigation_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
         const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},

@@ -21,6 +21,15 @@ int main()
         auto rejected=renderMarkup(std::string("<A href=\"")+target+"\">reference</A>");
         assert(rejected.unsupported&&rejected.links.empty());
     }
+    auto classification=renderMarkup("<A href=\"分類:地名\">地名</A>");
+    assert(!classification.unsupported&&classification.links.size()==1);
+    assert(classification.links[0].kind==LinkKind::Dictionary&&
+           classification.links[0].target=="分類:地名");
+    for(const auto &target:{"分類:","分類:地名:別","分類:a/b","分類:a\\b",
+                            "http://example.invalid"}) {
+        auto rejected=renderMarkup(std::string("<A href=\"")+target+"\">reference</A>");
+        assert(rejected.unsupported&&rejected.links.empty());
+    }
     for(const auto &markup:{"<A href=\"synthetic\" unknown=\"value\">reference</A>",
                             "<URL href=\"https://example.invalid/a b\">reference</URL>",
                             "<URL href=\"https://example.invalid/\" unknown=\"value\">reference</URL>"}) {

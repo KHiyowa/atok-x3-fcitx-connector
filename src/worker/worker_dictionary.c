@@ -996,7 +996,9 @@ int worker_dictionary_search_reply_version(host_session *s,uint32_t ordinal,
     if(!word||word->length<1||word->length>256||!word->data||!ops->valid_text(word)) return -2;
     for(size_t i=0;i<word->length;i++) {
         uint32_t c=word->data[i];
-        if(c<0x20||c==0x7f||c=='\\'||c==':'||c=='/') return -2;
+        if(c<0x20||c==0x7f||c=='\\'||
+           (c==':'&&!(i==2&&word->length>3&&word->data[0]==0x5206&&word->data[1]==0x985e))||
+           c=='/') return -2;
     }
     int source_index=-1;
     int slot=worker_dictionary_identity_slot(s);

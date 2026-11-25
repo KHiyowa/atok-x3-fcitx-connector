@@ -8550,3 +8550,19 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 旧`BlockIdleConversionKeys=True`を新しい選択肢3へ機械変換しない。旧値は無視され、新しい両設定はともに1を既定とする。REDではpolicy helperのテストが新header未実装でコンパイル失敗し、helper実装後に単体テストが成功した。
 - Docker隔離環境（network none、source read-only）で`atokx3`製品用アドオン、`test_fcitx_ipc`、`test_conversion_key_policy`をDebug／ASan・UBSan両構成でbuild。関連CTest各 **39/39 PASS**。設定説明中のASCII enum／EnumI18n各4件、ASCII保存値全4件の保存・再読込、日本語表示名の保存値拒否、4択×未確定文字列なし／あり×両キー、設定の独立性、グローバル割当あり／なし、アプリへのフォールバック、修飾キー、選択肢3のリピート・解放、既存の順序／focus失効fixtureを含む。これはmock試験であり、実GUI・実Fcitx・実storeの受入ではない。stage／commit／実機操作なし。
 - 試験範囲の区別: 上記39/39は変換キー設定に関係するsubset。全CTestはDebug **286/286 PASS**、sanitizer **286/286 PASS**。`make test`も成功したが、このMakefileの`test`ターゲットではLSanは無効であり、LSan有効試験の結果とは扱わない。32bit FOP試験は別途実施済み。`check.sh`による実LE試験は未実施であり、mock結果を実LE試験の成功と扱わない。実GUI／Fcitx設定画面／入力経路も未確認。実機操作・実store操作なし。
+
+## 2026-11-25 大辞林「分類:地名」リンク（未commit）
+
+- 既知の拒否条件により、詳細本文の`<A href="分類:地名">地名</A>`から始まる辞典遷移が止まっていた。detailマークアップ、ビューア、FEナビゲーション、q21/q27のwire検証、ワーカーの検索語・spanアンカー、ホスト検証の全層で、ASCIIコロンを語頭の完全一致`分類:`に続く非空文字列で、追加コロンがない場合に限って許可するよう統一した。`a:b`、`分類:`、`分類:a:b`、`http://`、`file:///`、スラッシュ／バックスラッシュ／制御文字等の既存拒否を維持し、q27固有の`* ? " < > |`、UTF-16／サロゲート検証、256コードユニットの上限も維持する。type 21とtype 27の双方に適用する。
+- RED: `test_span_link_anchor_red.c`の分類リンクアンカーのフィクスチャは、旧実装では許可対象のアンカーが見つからず失敗した。detailモデル、FEナビゲーションのパーサー／プロトコル、q21ワーカーの検索語、q27のwireコーデックに、正常な分類語、prefix-only、追加コロン、不正なスラッシュ、多段要求のフィクスチャを加えた。
+- GREEN: `sh tools/docker/check-fcitx5.sh`のDebug CTest **286/286 PASS**、sanitizer CTest **286/286 PASS**。ただし末尾のrepository auditは、container内からgit worktree metadataを解決できずscript exit 1（`fatal: not a git repository: /home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/.git/worktrees/atok-x3-main-docs`）。このaudit失敗はCTest結果に含めない。別途Docker内sanitizerの対象4件**4/4 PASS**、`test_span_link_protocol`の最終更新後の再ビルド・実行もPASS。Docker m32の`tests/unit/test_readonly_fop.sh`全体はnetwork無効で、`IIIMF_SOURCE_DIR`を含む外部調査treeをread-onlyでmountして成功し、q21ワーカーの回帰テストを含む。実LE、製品ランタイム、保存領域は起動・参照していない。span-link wire/anchorのm32 plainおよびASan/UBSanもPASS。`git diff --check`に成功。
+- 初回sanitizer全CTestでは新しい分類語をFE parserが拒否した。UTF-8 byte位置と文字列長の照合を修正後、対象sanitizer 4件と全286件の再試験がPASSした。初回の`detail_engine_navigation_outside`失敗は画像base64伝送fixtureのassertionであり、修正後の全件再試験ではPASS。
+- 現行sourceから作成した隔離snapshot上の実LE fresh-store probeで、q26 schema 2の「京橋」rootからq27 schema 2の4 hop「中分類『日本（全国）』→分類:地名→分類:地名＞近畿地方→小分類『大阪』」が成功した。最終116は`小分類「大阪」`、大辞林、本文2308 UTF-16 units・105 links、DONE 0、ERROR／quarantineなし。別runの3 hop最終ページは302 units・10 linksで直接LE probeと一致した。q21も「漢字」の可視候補ページから`分類:地名`（454 units・13 links）と「中分類『日本（全国）』」（3616 units・138 links）を取得。不正語5件は`E_REQUEST`で拒否され、後続有効検索とKEY入力が成功した。q26/q27後も同sessionで入力が継続し、要求自体はCOMMIT／FORWARD／quarantineを生じなかった。隔離条件、worker／LE hash、source identity、試行ごとの詳細は`/tmp/opencode/classprobe-current-20261125/FINDINGS.md`を参照する。実GUI（native Wayland／XWayland、KWin）、実Fcitx5、実ユーザーstoreは未確認。4 hop最終ページの資源tail内訳、音声111、q26 schema 1は未確認。実機の入力成功へ一般化しない。製品設定の変更なし。
+- 試験結果の境界: Debug／ASan・UBSan全CTest各286/286とm32 readonly FOP（plain・ASan/UBSan）は、短い分類語の境界修正より前の実施結果である。境界修正後に確認したのは対象CTest（parserおよび`分類:a`／`分類:地` engine fixture）Debug／ASan・UBSan各3/3であり、全286件を再実行した結果ではない。m32確認も修正後に実施したspan-link wire／anchorの個別plain・ASan/UBSanとq21 worker fixtureであり、FOP全体の再実行ではない。Fcitx runnerのrepository auditはworktree metadata解決失敗でexit 1となり、CTestの成功とは分けて記録する。
+
+### 2026-11-25 追加レビュー: 短い分類語の誤拒否修正
+
+- 親レビューにより、`src/fcitx5/detail_bridge.cpp`と`src/fcitx5/engine.cpp`ではUTF-8コードポイントのデコード後に`i+=n`しているため、コロン以降の確認に使う`i+n < word.size()`が後続1文字の語を誤って拒否すると判明した。両方を`i < word.size()`へ修正し、語頭の完全一致`分類:`、非空の後続、追加コロンなしという既定方針を維持した。
+- RED: navigation parserに`分類:a`と`分類:地`の受理を追加し、修正前に`分類:a`のアサーション失敗を確認した。engine統合フィクスチャは`分類:a`および`分類:地`をリンク先とする操作後にq21検索要求と結果ページを確認する。parser修正後もengineの旧判定を残した試行では、helperへの詳細出力がなく失敗した。
+- GREEN: Dockerの対象CTest 3件（parser、engineの`分類:a`／`分類:地`）はDebug **3/3 PASS**、ASan/UBSan **3/3 PASS**。全286件の再実行ではなく、この修正に関連する試験である。`git diff --check`成功。
+- 実LE、実GUI、実Fcitx、実ユーザーstoreは今回も未使用。前項の全CTest・m32 FOP結果とは別の追試であり、stage／commitなし。

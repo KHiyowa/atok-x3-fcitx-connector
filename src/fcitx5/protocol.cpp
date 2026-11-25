@@ -65,10 +65,18 @@ bool AudioAssembly::attach(std::vector<DictionaryEntry> &entries) {
     clear(); return true;
 }
 namespace {
-// Internal-link words are a single visible word: no ASCII space/control and no
-// path/markup delimiter. U+3000 is data (field padding), so it must survive.
+// Internal-link words are a single visible word: no ASCII space/control or
+// path/markup delimiter. Only the exact nonempty "分類:" prefix may contain a
+// colon. U+3000 is data (field padding), so it must survive.
 bool dictionary_word_unit(uint32_t cp) {
-    return cp>=0x20 && cp!=0x7f && cp!='\\' && cp!=':' && cp!='/';
+    return cp>=0x20 && cp!=0x7f && cp!='\\' && cp!='/';
+}
+bool valid_dictionary_colons(const std::string &word) {
+    const auto colon=word.find(':');
+    if(colon==std::string::npos) return true;
+    return colon==std::string("分類:").size()-1 &&
+           word.compare(0,colon+1,"分類:")==0 && colon+1<word.size() &&
+           word.find(':',colon+1)==std::string::npos;
 }
 bool span_link_word_unit(uint32_t cp) {
     return dictionary_word_unit(cp) && cp!='*' && cp!='?' && cp!='"' &&
@@ -151,9 +159,10 @@ Bytes encode(const Request &r, uint32_t id) {
         const auto ordinal=in.word();
         const auto source=in.text();
         uint32_t units=0;
-        (void)in.text(&units,dictionary_word_unit);
+        const auto word=in.text(&units,dictionary_word_unit);
         if ((schema!=1&&schema!=2) || ordinal<1 || ordinal>65535 || in.pos!=r.payload.size() ||
-            !dictionary_source_id(source.utf8) || units<1 || units>256)
+            !dictionary_source_id(source.utf8) || units<1 || units>256 ||
+            !valid_dictionary_colons(word.utf8))
             throw std::runtime_error("invalid search request");
     }
     if (r.type==QuerySpanLink) {
@@ -167,8 +176,9 @@ Bytes encode(const Request &r, uint32_t id) {
             throw std::runtime_error("invalid span-link chain count");
         for (uint32_t i=0;i<count;++i) {
             uint32_t units=0;
-            (void)in.text(&units,span_link_word_unit);
-            if (units<1 || units>256) throw std::runtime_error("invalid span-link word");
+            const auto word=in.text(&units,span_link_word_unit);
+            if (units<1 || units>256 || !valid_dictionary_colons(word.utf8))
+                throw std::runtime_error("invalid span-link word");
         }
         if (in.pos!=r.payload.size()) throw std::runtime_error("invalid span-link framing");
     }
@@ -415,7 +425,8 @@ Reply decode(const Bytes &frame) {
         entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
         // The headword echoes the request word, so it carries the same 1..256
         // unit bound and visible-word policy.
-        if (headwordUnits<1 || headwordUnits>256)
+        if (headwordUnits<1 || headwordUnits>256 ||
+            !valid_dictionary_colons(r.dictionarySearch.headword.utf8))
             throw std::runtime_error("invalid search headword");
         // A miss is a successful answer with every entry field empty. A hit
         // must be complete; no partially populated entry is accepted.
@@ -439,7 +450,8 @@ Reply decode(const Bytes &frame) {
         r.spanLink.originRequest=origin;
         r.spanLink.sourceIndex=source;
         r.spanLink.word=in.text(&wordUnits,span_link_word_unit);
-        if (!wordUnits || wordUnits>256) throw std::runtime_error("invalid span-link word");
+        if (!wordUnits || wordUnits>256 || !valid_dictionary_colons(r.spanLink.word.utf8))
+            throw std::runtime_error("invalid span-link word");
         auto &entry=r.spanLink.entry;
         entry.id=in.text(); entry.name=in.text(); entry.body=in.text();
         const bool empty=entry.id.utf8.empty() && entry.name.utf8.empty() && entry.body.utf8.empty();
@@ -574,7 +586,7 @@ bool spanLinkReplyMatches(const Reply &reply, const Request &request, uint32_t r
         for (uint32_t i=0;i<count;++i) {
             uint32_t units=0;
             auto current=in.text(&units,span_link_word_unit);
-            if (units<1 || units>256) return false;
+            if (units<1 || units>256 || !valid_dictionary_colons(current.utf8)) return false;
             if (i+1==count) word=std::move(current);
         }
         if (in.pos!=request.payload.size()) return false;

@@ -30,6 +30,14 @@ int main()
     assert(decoded.word=="𠀀　");
     assert(accepts(action("1","\"synthetic phrase \""),&decoded));
     assert(decoded.word=="synthetic phrase ");
+    assert(accepts(action("1","\"分類:地名\""),&decoded));
+    assert(decoded.word=="分類:地名");
+    assert(accepts(action("1","\"分類:a\""),&decoded)&&decoded.word=="分類:a");
+    assert(accepts(action("1","\"分類:地\""),&decoded)&&decoded.word=="分類:地");
+    assert(!accepts(action("1","\"分類:\"")));
+    assert(!accepts(action("1","\"分類:地名:別\"")));
+    assert(!accepts(action("1","\"a:b\"")));
+    assert(!accepts(action("1","\"分類:a/b\"")));
     auto withPage=action();
     withPage.pop_back();withPage+=",\"pageToken\":\"page-1\",\"revision\":7}";
     assert(accepts(withPage,&decoded)&&decoded.pageToken=="page-1"&&decoded.revision==7);

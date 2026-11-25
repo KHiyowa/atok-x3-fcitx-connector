@@ -837,13 +837,15 @@ static int recover_electronic_title(atok_text *name,const atok_text *path)
     return 1;
 }
 /* Explicit-link words are one visible word: ASCII space and controls are
- * rejected, and no path/markup delimiter may cross. U+3000 is data. */
+ * rejected. Only an exact nonempty "分類:" prefix may contain a colon. */
 static int valid_search_word(const atok_text *t)
 {
     if(!t||t->length<1||t->length>256||!t->data||!valid_wire_text(t)) return 0;
     for(size_t i=0;i<t->length;i++) {
         uint32_t c=t->data[i];
-        if(c<0x20||c==0x7f||c=='\\'||c==':'||c=='/') return 0;
+        if(c<0x20||c==0x7f||c=='\\'||
+           (c==':'&&!(i==2&&t->length>3&&t->data[0]==0x5206&&t->data[1]==0x985e))||
+           c=='/') return 0;
     }
     return 1;
 }

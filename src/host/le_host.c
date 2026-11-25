@@ -1004,7 +1004,9 @@ static int host_span_link_word_valid(const IMText *word)
     if(!correction_utf16_valid(word->text.utf_chars,n))return 0;
     for(size_t i=0;i<n;i++) {
         UTFCHAR ch=word->text.utf_chars[i];
-        if(ch<0x20||ch==0x7f||ch=='\\'||ch==':'||ch=='/')return 0;
+        if(ch<0x20||ch==0x7f||ch=='\\'||
+           (ch==':'&&!(i==2&&n>3&&word->text.utf_chars[0]==0x5206&&word->text.utf_chars[1]==0x985e))||
+           ch=='/')return 0;
         if(ch>=0xd800&&ch<=0xdbff)i++;
     }
     return 1;

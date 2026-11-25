@@ -1170,6 +1170,10 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_navigation_stale COMMAND test_detail_engine --navigation-stale)
     add_test(NAME detail_engine_navigation_outside COMMAND test_detail_engine --navigation-outside)
     add_test(NAME detail_engine_navigation_chain COMMAND test_detail_engine --navigation-chain)
+    add_test(NAME detail_engine_navigation_classification_a
+        COMMAND test_detail_engine --navigation-classification-a)
+    add_test(NAME detail_engine_navigation_classification_chi
+        COMMAND test_detail_engine --navigation-classification-chi)
     add_test(NAME detail_engine_navigation_outside_miss COMMAND test_detail_engine --navigation-outside-miss)
     add_test(NAME detail_engine_unsupported COMMAND test_detail_engine --unsupported)
     add_test(NAME detail_engine_crash COMMAND test_detail_engine --crash)
@@ -1194,7 +1198,7 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_release_fast COMMAND test_detail_engine --release-fast)
     add_test(NAME detail_engine_lifetime COMMAND test_detail_engine --lifetime)
     add_test(NAME detail_engine_homonym_suppressed COMMAND test_detail_engine --homonym-suppressed)
-    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_navigation_outside detail_engine_navigation_chain detail_engine_navigation_outside_miss detail_engine_unsupported detail_engine_crash detail_engine_stale
+    set_tests_properties(detail_engine detail_engine_dictionaries detail_engine_navigation detail_engine_navigation_stale detail_engine_navigation_outside detail_engine_navigation_chain detail_engine_navigation_classification_a detail_engine_navigation_classification_chi detail_engine_navigation_outside_miss detail_engine_unsupported detail_engine_crash detail_engine_stale
         detail_engine_configured detail_engine_atok_manual detail_engine_atok_disabled
         detail_engine_settings_missing detail_engine_settings_reordered detail_engine_settings_invalid
         detail_engine_settings_error detail_engine_settings_malformed detail_engine_settings_wrong_token

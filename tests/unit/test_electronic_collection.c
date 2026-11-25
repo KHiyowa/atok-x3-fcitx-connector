@@ -402,6 +402,18 @@ static void expect_diagnostics(int empty,int failing,int enabled,const char *exp
 }
 int main(void) {
     {
+        uint16_t classification[]={0x5206,0x985e,':',0x5730,0x540d};
+        uint16_t ordinary_colon[]={'a',':','b'};
+        uint16_t extra_colon[]={0x5206,0x985e,':',0x5730,':',0x540d};
+        uint16_t prefix_only[]={0x5206,0x985e,':'};
+        atok_text word={classification,5};
+        assert(valid_search_word(&word));
+        word.data=ordinary_colon;word.length=3;assert(!valid_search_word(&word));
+        word.data=extra_colon;word.length=6;assert(!valid_search_word(&word));
+        word.data=prefix_only;word.length=3;assert(!valid_search_word(&word));
+        word.data=classification;word.length=3;assert(!valid_search_word(&word));
+    }
+    {
         unsigned char q22_v1[4],q22_v2[8],q22_short[4];
         wire_put(q22_v1,1);
         wire_put(q22_v2,2);wire_put(q22_v2+4,1);

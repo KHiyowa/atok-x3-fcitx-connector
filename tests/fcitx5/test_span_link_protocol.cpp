@@ -129,6 +129,20 @@ int main()
         auto badSurrogate=integers({2,77,3,2}); text(badSurrogate,"京都");
         put(badSurrogate,1); badSurrogate.push_back(0xd8); badSurrogate.push_back(0x00);
         assert(rejectsRequest(Request{QuerySpanLink,9,badSurrogate}));
+        auto classification=integers({1,77,3});
+        text(classification,"分類:地名");
+        assert(!rejectsRequest(Request{QuerySpanLink,9,classification}));
+        auto classificationChain=integers({2,77,3,2});
+        text(classificationChain,"京都");
+        text(classificationChain,"分類:地名");
+        assert(!rejectsRequest(Request{QuerySpanLink,9,classificationChain}));
+        auto plainColon=integers({1,77,3});
+        text(plainColon,"a:b");
+        assert(rejectsRequest(Request{QuerySpanLink,9,plainColon}));
+        auto extraColon=integers({2,77,3,2});
+        text(extraColon,"分類:地名");
+        text(extraColon,"分類:a:b");
+        assert(rejectsRequest(Request{QuerySpanLink,9,extraColon}));
     }
     Request q{QuerySpanLink,9,query()};
     const auto encoded=encode(q,91);
@@ -139,6 +153,8 @@ int main()
     assert(r.spanLink.entry.id.utf8=="electronic:4");
     assert(r.spanLink.originRequest==77 && spanLinkReplyMatches(r,q,91));
     assert(!spanLinkReplyMatches(r,q,92));
+    assert(decode(replyFixture(1,77,3,1,"分類:地名").wire).spanLink.word.utf8=="分類:地名");
+    assert(rejects(replyFixture(1,77,3,1,"分類:地名:別").wire));
     auto wrongSession=reply(); wrongSession[19]=10;
     assert(!spanLinkReplyMatches(decode(wrongSession),q,91));
 
@@ -217,5 +233,12 @@ int main()
     put(old.payload,1); put(old.payload,2); text(old.payload,"electronic:0"); text(old.payload,"京都");
     const auto oldWire=encode(old,88);
     assert(u32(oldWire.data()+8)==SearchDictionary && u32(oldWire.data()+12)==88);
+    old.payload.clear();
+    put(old.payload,1); put(old.payload,2); text(old.payload,"electronic:0"); text(old.payload,"分類:地名");
+    const auto classificationSearch=encode(old,89);
+    assert(u32(classificationSearch.data()+8)==SearchDictionary);
+    old.payload.clear();
+    put(old.payload,1); put(old.payload,2); text(old.payload,"electronic:0"); text(old.payload,"a:b");
+    assert(rejectsRequest(old));
     return 0;
 }

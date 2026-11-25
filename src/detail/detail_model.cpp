@@ -581,7 +581,15 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                         good=!authority.empty()&&authority.find('@')==std::string::npos;
                     }
                 }
-                else good=good&&target.find(':')==std::string::npos&&target.find('/')==std::string::npos;
+                else {
+                    const auto colon=target.find(':');
+                    const bool classification=colon==std::string::npos ||
+                        (colon==std::string("分類:").size()-1 &&
+                         target.compare(0,colon+1,"分類:")==0 &&
+                         colon+1<target.size() &&
+                         target.find(':',colon+1)==std::string::npos);
+                    good=good&&classification&&target.find('/')==std::string::npos;
+                }
                 if(good) {
                     r.links.push_back({name=="url"?LinkKind::External:LinkKind::Dictionary,target});
                     opening="<a href=\"atok-link:"+std::to_string(r.links.size())+"\">";ending="</a>";

@@ -39,6 +39,12 @@ int main(void)
         const uint16_t del_body[] = {'<','a',' ','h','r','e','f','=','"','a',0x7f,'b','"','>'};
         const uint16_t nul_body[] = {'<','a',' ','h','r','e','f','=','"','a',0,'b','"','>'};
         const uint16_t colon_word[] = {'a',':','b'};
+        const uint16_t classification[] = {0x5206,0x985e,':',0x5730,0x540d};
+        const uint16_t classification_body[] = {'<','a',' ','h','r','e','f','=','"',
+            0x5206,0x985e,':',0x5730,0x540d,'"','>'};
+        const uint16_t bad_classification[] = {0x5206,0x985e,':',0x5730,':',0x540d};
+        const uint16_t plain_colon[] = {'a',':'};
+        const uint16_t prefix_only[] = {0x5206,0x985e,':'};
         const uint16_t slash_word[] = {'a','/','b'};
         const uint16_t backslash_word[] = {'a','\\','b'};
         const uint16_t c0_word[] = {'a',0x01,'b'};
@@ -80,6 +86,14 @@ int main(void)
         assert(span_link_anchor_contains(body, sizeof(body)/2, nul, 2) == 0);
         assert(span_link_anchor_contains(body, sizeof(body)/2, c0_low, 2) == 0);
         assert(span_link_anchor_contains(colon_body, sizeof(colon_body)/2, colon_word, 3) == 0);
+        assert(span_link_anchor_contains(classification_body, sizeof(classification_body)/2,
+                                         classification, sizeof(classification)/2) == 1);
+        assert(span_link_anchor_contains(classification_body, sizeof(classification_body)/2,
+                                         bad_classification, sizeof(bad_classification)/2) == 0);
+        assert(span_link_anchor_contains(classification_body, sizeof(classification_body)/2,
+                                         plain_colon, sizeof(plain_colon)/2) == 0);
+        assert(span_link_anchor_contains(classification_body, sizeof(classification_body)/2,
+                                         prefix_only, sizeof(prefix_only)/2) == 0);
         assert(span_link_anchor_contains(slash_body, sizeof(slash_body)/2, slash_word, 3) == 0);
         assert(span_link_anchor_contains(backslash_body, sizeof(backslash_body)/2, backslash_word, 3) == 0);
         assert(span_link_anchor_contains(c0_body, sizeof(c0_body)/2, c0_word, 3) == 0);

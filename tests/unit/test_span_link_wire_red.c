@@ -25,6 +25,27 @@ int main(void)
                q.chain_utf16be[0] == q.word_utf16be);
         assert(!span_link_query_encode(26, 10, word, 1, payload, sizeof(payload), &n));
         assert(!span_link_query_encode(26, 0, word, 0, payload, sizeof(payload), &n));
+        {
+            const uint16_t classification[]={0x5206,0x985e,':',0x5730,0x540d};
+            const uint16_t extra_colon[]={0x5206,0x985e,':',0x5730,':',0x540d};
+            const uint16_t prefix_only[]={0x5206,0x985e,':'};
+            const uint16_t ordinary_colon[]={'a',':','b'};
+            assert(span_link_word_valid(classification,5));
+            assert(span_link_query_encode(26,0,classification,5,payload,sizeof(payload),&n));
+            assert(span_link_query_decode(payload,n,&q));
+            assert(q.word_units==5);
+            assert(!span_link_word_valid(extra_colon,6));
+            assert(!span_link_word_valid(prefix_only,3));
+            assert(!span_link_word_valid(ordinary_colon,3));
+            assert(!span_link_query_encode(26,0,extra_colon,6,payload,sizeof(payload),&n));
+            assert(!span_link_query_encode(26,0,ordinary_colon,3,payload,sizeof(payload),&n));
+            wire_put(raw,1);wire_put(raw+4,26);wire_put(raw+8,0);wire_put(raw+12,6);
+            for(unsigned i=0;i<6;++i) {
+                raw[16+2*i]=(unsigned char)(extra_colon[i]>>8);
+                raw[17+2*i]=(unsigned char)extra_colon[i];
+            }
+            assert(!span_link_query_decode(raw,28,&q));
+        }
         n = 123;
         assert(!span_link_query_encode(0, 0, word, 1, payload, sizeof(payload), &n));
         assert(n == 0);
@@ -81,6 +102,7 @@ int main(void)
     }
     { /* schema 2 chain requests: 2..4 words, exact framing, same word policy */
         uint16_t w1[3]={0x4eac,0x7684,0x3092};
+        uint16_t category[]={0x5206,0x985e,':',0x5730,0x540d};
         uint16_t w2[4]={0x5c04,0x3092,0x5c04,0x3092};
         uint16_t w3[2]={0x77,0x6f};
         const uint16_t *ws[4]={w1,w2,w3,w3};
@@ -110,6 +132,14 @@ int main(void)
         assert(!span_link_query_encode_chain(26,1,zu,bs,2,payload,sizeof payload,&n));
         assert(!span_link_query_encode_chain(26,1,us,ws,2,payload,20,&n));
         assert(n==0);
+        {
+            const uint16_t *classification_chain[2]={w1,category};
+            const uint32_t classification_units[2]={3,5};
+            assert(span_link_query_encode_chain(26,1,classification_units,
+                classification_chain,2,payload,sizeof payload,&n));
+            assert(span_link_query_decode(payload,n,&q));
+            assert(q.chain_count==2&&q.chain_units[1]==5);
+        }
 
         unsigned char raw[1024];
         memset(raw,0,sizeof raw);

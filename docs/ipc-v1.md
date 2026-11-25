@@ -238,8 +238,12 @@ FE実装契約（2026-10-28実装）:
   LE出力を観測した後は、表示を戻す操作を含む追加LE操作を一切行わない。出力が観測されない失敗時に限り、
   安全性を確認できる方法でrootへの復元を試みる。復元が証明できない場合は対象sessionを隔離する。
   FEは隔離sessionへ自動Escapeを送らない。
-- 語はUTF-16BE 1..256 code units、正しいsurrogate pairに限る。NUL/U+0001..U+001F/U+007Fと
-  ASCII `\ / : * ? " < > |`は拒否し、それ以外のunitは許可する。したがってU+0020 space、
+- 語はUTF-16BEの1〜256コードユニットとし、正しいサロゲートペアに限る。NUL、
+  U+0001〜U+001F、U+007F、およびASCII文字 `\ / * ? " < > |` は拒否し、それ以外のユニットは許可する。
+  ASCIIコロンは、語頭が完全一致の`分類:`であり、その後に1ユニット以上の文字が続き、
+  かつ語中に追加のコロンが含まれない場合にのみ許可する。これにより、本文中に実在する分類リンク
+  （例：`分類:地名`）を辿れる。任意の `a:b`、`分類:`、`分類:a:b` は拒否する。
+  したがって、U+0020（スペース）、
   U+0080..U+009F、`; & %`等は現実装で許可される。これはhost/visible-word契約と同一との主張ではなく、
   C／C++ codecが共有する明示的なpolicyである。不正surrogate、payloadの切詰め・余分なbyte、
   固定schema以外も拒否する。
@@ -392,7 +396,7 @@ fragmentation／複数frameのcoalescingは受信loopで扱う。
 | 18 | ENSURE_DETAIL | 通常role専用、`schema:u32=1, expected_ordinal:u32`。選択一致を検査して固定の用例表示準備イベントを送る。本文取得17とは別の状態操作 |
 | 19 | QUERY_DICTIONARIES | 通常role専用、`schema:u32=1/2, expected_ordinal:u32`。選択一致を検査して電子辞典本文を取得。schema2は本文が参照する書式・埋め込み資源も添付 |
 | 20 | QUERY_DICTIONARY_AVAILABILITY | 通常role専用、`schema:u32=1, expected_ordinal:u32`。現在pageの電子辞典availabilityを固定BasicAuxで更新し、SNAPSHOT metadataへ反映。本文取得なし |
-| 21 | SEARCH_DICTIONARY | 通常role専用、`schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。viewerの認証済みクリック限定の辞典内検索。応答109 |
+| 21 | SEARCH_DICTIONARY | 通常role専用、`schema:u32=1/2, expected_ordinal:u32, source_dictionary_id:text, word:text`。viewerの認証済みクリック限定の辞典内検索。応答109。検索語中のASCIIコロンは、語頭が完全一致の`分類:`であり、後続が非空で、語中に追加のコロンがない場合にのみ許可される |
 | 22 | QUERY_CURRENT_SPAN | 通常role専用。4-byte `schema:u32=1` はlegacy互換として局所`E_STATE`（隔離なし）。8-byte `schema:u32=2, capability_flags:u32`（bit 0のみ）は通知能力opt-inで候補pageのない現在変換語を取得。応答110 |
 | 23 | QUERY_PREDICTION | 通常role専用、`schema:u32=2` のみ。省入力・校正候補集合を既存cacheから広告。schema 1は拒否。応答112 |
 | 24 | SELECT_PREDICTION | 通常role専用、`schema:u32=2, revision_hi:u32, revision_lo:u32, index:u32`。広告済み候補集合の明示選択 |

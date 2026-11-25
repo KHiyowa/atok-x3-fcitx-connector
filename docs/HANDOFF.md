@@ -1,5 +1,19 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-25 大辞林「分類:地名」リンク（未commit）
+
+- HEAD `464274afa2f7664abec3e3a518cf29bd9c564c0e`。大辞林「京橋」の分類リンク先「日本（全国）」から現れる`<A href="分類:地名">地名</A>`を辿れるよう、詳細マークアップ、ビューア、FEナビゲーション、q21/q27コーデック、ワーカー、ホストアンカーの検査条件を統一した。ASCIIコロンは語頭の完全一致`分類:`に続く非空文字列で、追加コロンがない場合だけ許可する。`a:b`、`分類:`、`分類:a:b`、`http://`、`file:///`等は拒否する。スラッシュ、バックスラッシュ、制御文字、q27固有の禁止文字、UTF-16検証、256コードユニットの上限は維持した。
+- REDでは`test_span_link_anchor_red.c`に分類リンクの本文アンカーのフィクスチャを追加し、変更前のアンカー検査では許可対象のリンクが見つからず、アサーションが失敗することを確認した。detailモデル、FEパーサー／プロトコル、wireのエンコード／デコード、q21ワーカーの検索語にも、有効・不正な分類語と連鎖要求の回帰試験を追加した。
+- Docker `atok-x3-fcitx5:resolute`のDebugおよびASan/UBSanで全CTest各**286/286 PASS**。対象4件（`detail_model_edges`、`span_link_protocol`、`detail_navigation_parser`、`detail_engine_navigation_outside`）のsanitizer単独再実行も**4/4 PASS**。Docker `atok-x3-fcitx5-m32:resolute`のreadonly FOP全体はplain・ASan/UBSanを含め成功し、q21ワーカーの検索語フィクスチャも通過。m32のspan-link wire/anchorはplain・ASan/UBSanでも個別実行成功。`git diff --check`に成功。
+- Fcitx Docker runnerの最後のrepository auditだけは、containerからgit worktree metadata `/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/.git/worktrees/atok-x3-main-docs`を解決できずexit 1。CTestのDebug／sanitizer成功とは別の失敗として扱う。短い分類語修正後の対象CTestはDebug／ASan・UBSan各3/3、m32は対象wire／anchor等の個別試験であり、全CTest／FOPの修正後再実行ではない。現行sourceの隔離実LE再試験は`/tmp/opencode/classprobe-current-20261125/FINDINGS.md`に記録し、q26→q27の京橋起点4-hopで「小分類『大阪』」に到達、q21の分類語取得・不正語拒否・後続入力も確認した。実GUI／実Fcitx、実ユーザーstoreは未確認。製品設定は変更していない。
+
+### 2026-11-25 追加レビュー: 短い分類語の再検証
+
+- 親レビューにより、`detail_bridge.cpp`と`engine.cpp`はUTF-8のコードポイントを処理した後に`i+=n`しているため、コロン以降の検査`i+n < word.size()`が`分類:a`等を誤って拒否すると判明した。両関数を、デコード後の位置で後続文字の有無を判定する`i < word.size()`へ修正した。
+- RED: パーサーに`分類:a`／`分類:地`の受理テストを追加すると、旧パーサーで`分類:a`のアサーションが失敗した。パーサー修正後、エンジン側だけ旧判定に戻した統合フィクスチャでも、`分類:a`のナビゲーションが詳細ヘルパーへ届かず失敗することを確認した。
+- GREEN: Dockerの対象CTest 3件（`detail_navigation_parser`、エンジンの`分類:a`／`分類:地` navigation fixture）をDebug／ASan・UBSanで再実行し、各 **3/3 PASS**。テストには空のprefix・追加コロン等の既存拒否も含む。`git diff --check`に成功。
+- これは追加レビューに対する対象試験であり、前項の全CTest結果を置き換えない。実LE・実GUI・実Fcitx・実ユーザーstoreは未確認。stage／commitなし。
+
 ## 2026-11-23 変換・無変換キー配送方針（未commit）
 
 - base HEAD `8c4d1376bebaade1df6a21fcf3edfc2f7cf3dd19`（XKB修正）。Henkan／Muhenkanそれぞれに独立した4択を追加し、既定は1「常にATOKを優先」。1は未確定文字列の有無を問わず、Fcitxのグローバル割当より先にATOKへ送る。2は未確定文字列なしならFcitx／ありならATOK、3は未確定文字列なしならFcitx／ありなら押下・リピート・解放を消費、4は常にFcitxのグローバル処理を選ぶ。Fcitx側で未処理のキーはATOKへフォールバックせず、元のキーをアプリへ渡す。

@@ -20,7 +20,8 @@ int span_link_word_valid(const uint16_t *s, uint32_t n)
     for (i = 0; i < n; ++i) {
         uint16_t c = s[i];
         if (!c || c < 0x20 || c == 0x7f || c == '/' || c == '\\' ||
-            c == ':' || c == '*' || c == '?' || c == '"' || c == '<' ||
+            (c == ':' && !(i == 2 && n > 3 && s[0] == 0x5206 && s[1] == 0x985e)) ||
+            c == '*' || c == '?' || c == '"' || c == '<' ||
             c == '>' || c == '|') return 0;
         if (c >= 0xd800 && c <= 0xdbff) {
             if (++i >= n || s[i] < 0xdc00 || s[i] > 0xdfff) return 0;
@@ -119,7 +120,9 @@ int span_link_query_decode(const unsigned char *data, size_t len,
         for (unit = 0; unit < units; ++unit) {
             uint16_t c = get16(word + (size_t)unit * 2u);
             if (!c || c < 0x20 || c == 0x7f || c == '/' || c == '\\' ||
-                c == ':' || c == '*' || c == '?' || c == '"' || c == '<' ||
+                (c == ':' && !(unit == 2 && units > 3 &&
+                    get16(word) == 0x5206 && get16(word + 2) == 0x985e)) ||
+                c == '*' || c == '?' || c == '"' || c == '<' ||
                 c == '>' || c == '|') return 0;
             if (c >= 0xd800 && c <= 0xdbff) {
                 uint16_t lo;
