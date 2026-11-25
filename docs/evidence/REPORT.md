@@ -8566,3 +8566,46 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - RED: navigation parserに`分類:a`と`分類:地`の受理を追加し、修正前に`分類:a`のアサーション失敗を確認した。engine統合フィクスチャは`分類:a`および`分類:地`をリンク先とする操作後にq21検索要求と結果ページを確認する。parser修正後もengineの旧判定を残した試行では、helperへの詳細出力がなく失敗した。
 - GREEN: Dockerの対象CTest 3件（parser、engineの`分類:a`／`分類:地`）はDebug **3/3 PASS**、ASan/UBSan **3/3 PASS**。全286件の再実行ではなく、この修正に関連する試験である。`git diff --check`成功。
 - 実LE、実GUI、実Fcitx、実ユーザーstoreは今回も未使用。前項の全CTest・m32 FOP結果とは別の追試であり、stage／commitなし。
+
+## 2026-11-25 辞典本文の右クリックコピー（未commit）
+
+- 既定の`QTextBrowser`コンテキストメニューは`QMenu`／`Qt::Popup`となるため使用せず、既存の非フォーカス辞典ビューア内に「コピー」ボタンを持つ通常の子ウィジェットを追加した。選択時のみ表示し、選択状態は保持する。表示位置はウィンドウ内に制限し、ウィンドウ外のクリック、ホイール操作、タブ変更、本文更新、リサイズ、hide／closeで閉じる。選択がない場合は表示せず、右クリックでリンクを起動しない。ボタンは既存の`QTextBrowser::copy()`のみを呼び出し、KWIC置換、copycontrol画像や不透明ハンドルの除去は既存のMIME生成処理に委ねる。focus-out時などの既存のhide方針は維持した。
+- RED: 追加した`detail_copy_menu`を旧viewerでオフスクリーン実行し、右クリック後にコピー用ウィジェットが存在しないことをアサーションで確認した（exit 134）。既定ポップアップの`exec()`による停止を避けるため、試験側でポップアップを閉じる処理を使用した。
+- GREEN: `test_detail_copy_menu`を含む辞典ビューア関連CTest 11件を、Docker `atok-x3-fcitx5:resolute`（ネットワーク無効環境）で実行し、Debug **11/11 PASS**、ASan/UBSan **11/11 PASS**。新規試験では、type 22相当の`electronic:N` span／ordinal 0、type 26相当の`span-only:N`、候補`electronic:N`の3 identity、コピー後もウィンドウ表示継続・ポップアップなし・フォーカスなし、選択なしの場合にクリップボードのsentinelが維持されること、選択状態の保持、表示範囲内への配置、複数回の右クリック、メニューのdismiss、別タブ・hide、KWIC置換、copycontrol画像の非開示、リンク非遷移を確認した。既存の関連試験には詳細表示、タブ、画像、音声、KWICを含む。全Debug CTestは **438/438 PASS**（`build/fcitx5/runner-20261125T011225Z-97811/check.log`）。
+- 同runnerの全ASan/UBSan CTestは、401件完了時点で30分のタイムアウトにより停止した（402件目を実行中、exit 143）。全スイートの成功とは扱わない。別のDockerコンテナでビューア関連11件をASan/UBSanで再実行し、**11/11 PASS**（`build/fcitx5/copy-menu-asan-20261125T014252Z/check.log`）。Debug全438件とSanitizer対象11件の結果を区別して記録する。
+- 実GUI、Native Wayland／XWayland、実Fcitx GUI・実store操作は未実施。Docker内のオフスクリーン試験をGUI受入確認とは扱わない。`git diff --check`成功。Stage／Commitなし。
+
+## 2026-11-25 passive viewer実ポインター配送時のコピー補強（未commit）
+
+- 先行の実機調査では、メニューの描画・hoverはできる一方、pressがコピー項目でなく本文viewportへ届き、選択解除後にWayland clipboardの`set_selection`が行われない経路が観測された。従来の`QPushButton::click()`試験はこの配送不整合を再現しない。
+- コンテキストメニュー位置の決定を`globalPos()`依存からcontext eventのviewport-local座標をviewer座標へ変換する方式に変更。passive layer surfaceでは信頼できないglobal座標を使わず、menu表示中の左press/releaseが本文viewportへ届いた場合にviewer内座標でメニュー範囲を判定し、press/release両方が範囲内のクリックだけを既存`QTextBrowser::copy()`へ接続する。押下後のドラッグ離脱、外側press、他ボタンはコピーしない。選択・KWIC置換・copycontrol画像保護は既存MIME経路を維持する。
+- `test_detail_copy_menu`の3 identity経路（type22相当span、type26相当span-only、候補detail）を、ボタンをプログラムクリックする代わりに、viewer上の項目位置に対してviewportへ配送される左press/releaseで検査するよう変更。オフスクリーンはQPAの実compositor入力を代替しないため、実Waylandのclipboard `set_selection`を確認したとは扱わない。
+- Docker `atok-x3-fcitx5:resolute`（network none、UID/GIDを実行者へ限定）で対象を新規隔離buildし、Debug `test_detail_copy_menu`、`test_detail_kwic_copy`、`test_detail_viewer`を実行しPASS。ASan/UBSanでもcopy-menuとKWICの2件を実行しPASS。実GUI、fake compositorの実行、実Wayland clipboard offer確認は未実施。既存のfake compositor素材は`/tmp/opencode/fakecomp-test`にあるが、本作業で実行していない。`git diff --check` PASS。Stage／Commitなし。
+
+## 2026-11-25 QWidgetWindow配送経路の追加修正（未commit）
+
+- disassemblerの最終候補に従い、`QApplication`全体のeventFilterではviewer自身の`windowHandle()`に限って`QWindow`の位置をviewer-localとみなし、子`QWidget`イベントは`mapTo(viewer, position)`で変換する。他の非widget QObject／foreign QWindowはviewer座標として処理しない。左pressと対応releaseが同じメニュー範囲内のときだけ既存コピー経路を実行する。
+- RED: 3 identityのコピー試験を`QPushButton::click()`／子viewport配送から`QMouseEvent`をviewerの`windowHandle()`へ送る試験へ変更。修正前はmenuが先に閉じ、clipboardの期待本文assertionで失敗（exit 139）。GREEN後は3経路とも本文をコピーし、viewer表示・selection・focus安全性の既存assertionを維持した。
+- 安全回帰: viewer-window drag/release outsideはclipboard sentinel維持、foreign QWindowから同じ数値座標に送るpress/releaseでもコピーなし、既存のviewport outside press、右クリック後の再表示、選択なし、tab/hide、KWIC・copycontrol画像・リンクの回帰を確認。Qt offscreen上のQWindow合成イベントであり、実compositor配送の再現・Wayland clipboard protocolのsource/offer/set_selection/reader全文確認ではない。
+- Docker `atok-x3-fcitx5:resolute`（network none）でDebug `test_detail_copy_menu`、`test_detail_kwic_copy`、`test_detail_viewer`、`test_detail_viewer_acceptance` PASS。ASan/UBSan `test_detail_copy_menu`、`test_detail_kwic_copy` PASS。`git diff --check` PASS。disassemblerからfake compositorの詳報が届いた後、実配送試験を別途再確認する。実機・fake compositor未実施、stage／commitなし。
+
+## 2026-11-25 fake Wayland E2E結果とQWidgetWindow wheel dismiss修正（未commit）
+
+- disassemblerの隔離fake Wayland最終報告 `/tmp/opencode/evidence-final/REPORT.md` によると、repo最終版（HEAD `0b642bf`＋当時の未commit viewer/test）を使った実pointer E2Eで、span/electronic:0、span-only:0、candidate/electronic:0の3 identityすべて、`create_data_source → offer(text/html, text/plain, text/plain;charset=utf-8) → set_selection(serial 14) → readerへ全文送信`を確認。選択再表示、外クリックでメニュー閉・誤コピーなしも報告された。実KWin/Wayland Ctrl+Vは未確認で、これをGUI受入や実機確認とは扱わない。
+- 同報告では外側ホイールが2/2回メニューを閉じず、event targetの`QWidgetWindow`ラッパーと`windowHandle()`のポインタ不一致が原因と特定。報告中のdynamic property案を参考にしつつ、boolean markerではなくviewer自身の`QObject*` identityを`windowHandle`のdynamic propertyへ登録し、QWindow event object上の同じidentityと照合する処理を追加した。foreign QWindowにはviewer markerがないため座標判定しない。自身のwindow-level wheelはviewer座標、menu外でdismiss、menu内は維持する。
+- RED: 試験にviewer marker付きQWindow wrapperからmenu外wheelを送るケースを追加。修正前はmenuが残り、`!menu->isVisible()` assertionで失敗（exit 139）。GREEN:修正後はdismissを確認し、通常`windowHandle()`上のmenu内wheelと未登録foreign QWindowのwheelはmenuを維持することを確認。3 identity pointer-copy、drag離脱、foreign QWindow、選択なし／clipboard sentinel、右クリック、外クリック回帰も維持した。
+- Docker `atok-x3-fcitx5:resolute`（network none）でDebug copy-menu／KWIC／viewer／viewer-acceptance各試験、ASan/UBSan copy-menu／KWICがPASS。`git diff --check` PASS。fake Waylandの実pointer E2E成功は報告書の当時のrepo最終版に対する結果であり、今回のwheel修正後ソースではfake compositorを再実行していない。したがって今回のdynamic property修正はoffscreen合成試験での確認まで。実GUI・実機・stage／commitなし。
+
+## 2026-11-25 Viewer自身へ伝播するmenu内wheelの修正（未commit）
+
+- disassemblerの`/tmp/opencode/evidence-wheel-final/REPORT.md`は、3 identityのpointer copy（3 MIME offer、`set_selection` serial 14、reader全文）、外wheel dismiss、外クリック誤コピーなしを報告。一方menu内wheelがViewer自身へ伝播し、既存wheel分岐のfallbackでmenuが閉じる残存問題も確認した。同報告の候補修正（`viewerSelf=widget==this`をwindow-level／viewer childと同じlocal targetとして扱い、viewer-local positionで幾何判定）は隔離fake Wayland候補buildで、menu外wheelはdismiss、menu内wheelは維持、foreign windowは維持、copy 3 identityを確認した。実KWinでのCtrl+Vは未確認。
+- RED: `Viewer`自身へmenu内位置の`QWheelEvent`を送る回帰試験を加え、修正前にmenu visible assertionが失敗（exit 139）。GREEN: viewer自身のwheelをviewer-local座標で判定し、menu内では維持、外側ではdismissするように変更。own windowHandle/wrapper、viewer child、viewer selfの座標を区別し、foreign windowはviewer-localとして扱わない。
+- Docker `atok-x3-fcitx5:resolute`（network none）でDebug copy-menu／KWIC／viewer／viewer-acceptance、ASan/UBSan copy-menu／KWICがPASS。3 identity copy、drag中止、menu外wheel、menu内wheel、foreign QWindow、外クリック誤コピーなしの回帰を含む。`git diff --check` PASS。
+- fake Wayland成功の記録はdisassemblerの同報告にある候補build（source SHA-256 `f2c25513…`）に対するもの。今回のrepo worktreeで同じviewerSelf処理を適用しoffscreen RED/GREENを確認したが、最終worktreeそのものをfake compositorで再実行した証跡ではない。実GUI／実機操作なし。stage／commitなし。
+
+## 2026-11-25 最終fake Wayland pointer E2E確認（clipboard配送修正）
+
+- `/tmp/opencode/evidence-final4/REPORT.md` の検証記録を追記。対象viewerソースのSHA-256は `aad9d23e9e6f6145ec037f7b2f82b529e2b052f16d03e08c118a03e7085ac20f`、試験ソースは `1d1136e0fe9a6929947c498a7b918cbd6f046a345c3efbf33632aeae796521d1`。repo HEAD `0b642bf` に今回の未commit差分を適用した版を、隔離fake compositor環境でビルド・検証したもの。
+- 実pointerによる3 identity（type22相当 `span/electronic:0`、type26相当 `span-only:0`、候補 `candidate/electronic:0`）すべてで、`create_data_source`、`text/html`・`text/plain`・`text/plain;charset=utf-8`の3 MIME offer、serial 14での`set_selection`、readerへのclipboard全文送信を確認。選択維持・再表示、menu内wheelで表示継続、menu外wheelと外クリックで閉じること、foreign windowでmenuが維持されること、いずれも誤コピーや追加`set_selection`がないことを確認した。試験終了は全3 identityでexit 0。
+- menu pixelの外クリック後表示はフレーム反映遅延があり、最終判定は+1400msの`MENU_PIXELS_FINAL`とdamage列（閉状態）を採用。reader側`QClipboard::text()`の部分受信は判定根拠にせず、Wayland `data_source.send()`による全文受信を確認した。fake compositorの結果であり、実KWin/WaylandでのCtrl+Vや実GUIの操作感は未確認。Fcitx/store/installer操作も未実施。
+- 同報告記載のoffscreen `test_detail_copy_menu`、`test_detail_kwic_copy`、`test_detail_viewer`もexit 0。関連DebugおよびASan/UBSan試験の結果は上記「Viewer自身へ伝播するmenu内wheelの修正」節に記載した通りで、実GUI確認とは区別する。

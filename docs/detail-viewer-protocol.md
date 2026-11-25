@@ -222,6 +222,23 @@ drag MIME extraction while keeping text selection and surrounding text.
 Rendering never changes the clipboard. Unknown copy-control values remain
 conservatively restricted and visibly diagnosed.
 
+### Selection copy menu (2026-11-25)
+
+The viewer window and the dictionary browser keep `Qt::NoFocus` and
+`WindowDoesNotAcceptFocus`. A right-click on an existing text selection shows a
+small menu-shaped child widget inside the viewer with an explicit `コピー`
+item. It is an ordinary child widget, not a `QMenu` and not a `Qt::Popup`
+window; showing it does not change focus or activation, and the default
+QTextBrowser context menu is never created. The right-click keeps the current
+selection, and right-clicking a link never navigates. Without a selection the
+item stays hidden.
+
+The item calls only `QTextBrowser::copy()`, so KWIC `subst` replacement,
+`copycontrol` image exclusion and opaque-handle stripping continue through the
+existing safe MIME extraction. Pressing elsewhere in the window, changing tabs,
+resizing, a `hide` update or closing the window removes the item. Copying does
+not hide the viewer and does not change the selection.
+
 SOUND renders a non-autoplay audio indicator for supplied MP3 (format 17,
 including bounded ID3v2-prefixed payloads) and RIFF/WAVE (format 16) resources.
 Playback starts only after an explicit click, through the separate

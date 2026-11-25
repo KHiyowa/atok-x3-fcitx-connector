@@ -9,8 +9,11 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
 #include <QGuiApplication>
 #include <QFontMetrics>
+#include <QFrame>
+#include <QPushButton>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -89,10 +92,22 @@ protected:
 };
 class SafeBrowser final : public QTextBrowser {
 public:
+    using ContextMenuHandler = std::function<void(const QPoint &viewerPosition)>;
     explicit SafeBrowser(QWidget *parent=nullptr):QTextBrowser(parent) { setDocument(new SafeDocument(this)); }
     SafeDocument *safeDocument() const { return static_cast<SafeDocument *>(document()); }
     QVariant loadResource(int type,const QUrl &url) override { return safeDocument()->lookup(type,url); }
+    void setContextMenuHandler(ContextMenuHandler handler) { contextMenuHandler_=std::move(handler); }
 protected:
+    // Never fall back to QTextBrowser's default QMenu. That menu is a
+    // Qt::Popup window and can take activation/focus away from the passive
+    // detail window. A right-click only asks the viewer to show its own
+    // non-focus child menu, and only while a text selection exists.
+    void contextMenuEvent(QContextMenuEvent *event) override {
+        event->accept();
+        if(!contextMenuHandler_) return;
+        contextMenuHandler_(textCursor().hasSelection()
+            ? viewport()->mapTo(parentWidget(), event->pos()) : QPoint());
+    }
     // Every Qt copy and drag route (edit action, keyboard, context menu and
     // startDrag) asks for mime data here. Protected images are dropped from a
     // temporary selection clone before any HTML is generated, so no image
@@ -145,6 +160,37 @@ protected:
         mime->setText(copy.toPlainText());
         return mime;
     }
+private:
+    ContextMenuHandler contextMenuHandler_;
+};
+
+// A menu-shaped child widget, not a QMenu and not a Qt::Popup window. It is
+// rendered inside the passive viewer so showing/hiding it cannot activate the
+// helper or steal keyboard focus from the application being typed into.
+class ViewerCopyMenu final : public QFrame {
+public:
+    explicit ViewerCopyMenu(QWidget *parent=nullptr):QFrame(parent) {
+        setObjectName(QStringLiteral("detailCopyMenu"));
+        setFrameShape(QFrame::StyledPanel);
+        setFrameShadow(QFrame::Raised);
+        setAutoFillBackground(true);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_ShowWithoutActivating,true);
+        auto *layout=new QVBoxLayout(this);
+        layout->setContentsMargins(2,2,2,2);
+        layout->setSpacing(0);
+        copy_=new QPushButton(QStringLiteral("コピー"),this);
+        copy_->setObjectName(QStringLiteral("detailCopyMenuItem"));
+        copy_->setFocusPolicy(Qt::NoFocus);
+        copy_->setAutoDefault(false);
+        copy_->setDefault(false);
+        copy_->setFlat(true);
+        layout->addWidget(copy_);
+        hide();
+    }
+    QPushButton *item() const { return copy_; }
+private:
+    QPushButton *copy_=nullptr;
 };
 
 class FrameReader {
@@ -439,11 +485,21 @@ public:
         text_->setOpenLinks(false); text_->setOpenExternalLinks(false);
         text_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
         layout->addWidget(kind_); layout->addWidget(heading_); layout->addWidget(tabs_); layout->addWidget(text_);
+        // The copy affordance lives inside this window as an ordinary child
+        // widget. No QMenu and no Qt::Popup window is created, so neither the
+        // menu nor its item can take focus from the input application.
+        copyMenu_=new ViewerCopyMenu(this);
+        connect(copyMenu_->item(),&QPushButton::clicked,this,[this]{ copySelectedText(); });
+        static_cast<SafeBrowser *>(text_)->setContextMenuHandler([this](const QPoint &viewerPosition){
+            if(viewerPosition.isNull()) hideCopyMenu(); else showCopyMenu(viewerPosition);
+        });
+        if(auto *application=QCoreApplication::instance()) application->installEventFilter(this);
         connect(text_,&QTextBrowser::anchorClicked,this,[this](const QUrl &url){
             if(url.scheme()==QStringLiteral("atok-sound")) { playSoundLink(url); return; }
             openRenderedLink(url);
         });
         connect(tabs_,&QTabBar::currentChanged,this,[this](int index){
+            hideCopyMenu();
             // A notification-driven selection must not abandon an in-flight
             // traversal or stop its audio; only a real user tab change does.
             if(pendingNavigation_ && !selectingTab_) { pendingNavigation_=false; disarmNavigationTimeout(); cancelNavigationAudio(); }
@@ -476,6 +532,9 @@ public:
         hide();
     }
     explicit Viewer(QString audioExecutable) : Viewer({}, {}, std::move(audioExecutable)) {}
+    ~Viewer() override {
+        if(auto *application=QCoreApplication::instance()) application->removeEventFilter(this);
+    }
 
     // Installed only by the production helper entry point. Unit and capture
     // harnesses inject their own handler (or none), keeping the navigation
@@ -485,6 +544,7 @@ public:
     void stopAudio() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; }
     void hide() {
         cancelFirstShow();
+        hideCopyMenu();
         QWidget::hide();
     }
 
@@ -521,6 +581,100 @@ public:
         return accepted ? true : rejectMessage();
     }
 private:
+    bool isViewerWindowObject(QObject *object) {
+        auto *handle=windowHandle();
+        if(!handle) return false;
+        static const char propertyName[]="_atokx3ViewerIdentity";
+        const QVariant owner=QVariant::fromValue<QObject *>(this);
+        if(handle->property(propertyName).value<QObject *>()!=this)
+            handle->setProperty(propertyName,owner);
+        if(object==handle) return true;
+        auto *window=qobject_cast<QWindow *>(object);
+        return window && window->property(propertyName).value<QObject *>()==this;
+    }
+    void hideCopyMenu() { copyMenuPressPending_=false; if(copyMenu_) copyMenu_->hide(); }
+    // The menu never builds or replaces MIME data itself. The browser's
+    // existing copy() route keeps KWIC substitutions, copycontrol image
+    // filtering and opaque handle stripping exactly as before.
+    void copySelectedText() {
+        if(text_ && text_->textCursor().hasSelection()) text_->copy();
+        hideCopyMenu();
+    }
+    void showCopyMenu(const QPoint &viewerPosition) {
+        if(!copyMenu_ || !text_ || !text_->textCursor().hasSelection()) { hideCopyMenu(); return; }
+        const QRect area=rect().adjusted(2,2,-2,-2);
+        if(area.width()<=0 || area.height()<=0) { hideCopyMenu(); return; }
+        copyMenu_->adjustSize();
+        const QSize size=copyMenu_->size().boundedTo(area.size());
+        copyMenu_->resize(size);
+        QPoint position=viewerPosition;
+        position.setX(std::clamp(position.x(),area.left(),area.left()+area.width()-size.width()));
+        position.setY(std::clamp(position.y(),area.top(),area.top()+area.height()-size.height()));
+        copyMenu_->move(position);
+        copyMenu_->show();
+    }
+    // Dismiss the menu on a press or wheel outside it. The right press on the
+    // browser runs before contextMenuEvent, so a repeated right-click first
+    // closes the old instance and then reopens the same child at the new
+    // position. No focus or activation state is touched.
+    bool eventFilter(QObject *watched,QEvent *event) override {
+        if(copyMenu_ && copyMenu_->isVisible() &&
+           (event->type()==QEvent::MouseButtonPress || event->type()==QEvent::MouseButtonRelease)) {
+            auto *widget=qobject_cast<QWidget *>(watched);
+            const bool windowLevel=isViewerWindowObject(watched);
+            // The application-wide filter also sees events for unrelated
+            // non-widget objects. Only this viewer's QWindow has coordinates
+            // that can be interpreted in the viewer's local space.
+            if(!widget && !windowLevel) {
+                if(event->type()==QEvent::MouseButtonRelease) copyMenuPressPending_=false;
+                return QWidget::eventFilter(watched,event);
+            }
+            auto *mouse=static_cast<QMouseEvent *>(event);
+            const bool viewerChild=widget && widget!=copyMenu_ &&
+                !copyMenu_->isAncestorOf(widget) && widget!=this && isAncestorOf(widget);
+            const bool localTarget=windowLevel || viewerChild;
+            const QPoint position=windowLevel ? mouse->position().toPoint()
+                : viewerChild ? widget->mapTo(this,mouse->position().toPoint()) : QPoint();
+            if(event->type()==QEvent::MouseButtonRelease && copyMenuPressPending_) {
+                copyMenuPressPending_=false;
+                if(localTarget && mouse->button()==Qt::LeftButton &&
+                   copyMenu_->geometry().contains(position)) {
+                    copySelectedText();
+                    return true;
+                }
+            }
+            if(event->type()==QEvent::MouseButtonPress && localTarget &&
+               mouse->button()==Qt::LeftButton) {
+                // Passive surfaces may first deliver the event to their
+                // QWidgetWindow rather than the child under the pointer.
+                // The former already uses viewer coordinates; child events
+                // are translated without relying on globalPos().
+                if(copyMenu_->geometry().contains(position)) {
+                    copyMenuPressPending_=true;
+                    return true;
+                }
+            }
+            if(event->type()==QEvent::MouseButtonPress &&
+               (windowLevel || !widget || (widget!=copyMenu_ && !copyMenu_->isAncestorOf(widget))))
+                hideCopyMenu();
+        } else if(copyMenu_ && copyMenu_->isVisible() && event->type()==QEvent::Wheel) {
+            auto *widget=qobject_cast<QWidget *>(watched);
+            const bool windowLevel=isViewerWindowObject(watched);
+            const bool viewerChild=widget && widget!=copyMenu_ &&
+                !copyMenu_->isAncestorOf(widget) && widget!=this && isAncestorOf(widget);
+            const bool viewerSelf=widget==this;
+            const bool localTarget=windowLevel || viewerChild || viewerSelf;
+            const auto *wheel=static_cast<QWheelEvent *>(event);
+            const QPoint position=(windowLevel || viewerSelf) ? wheel->position().toPoint()
+                : viewerChild ? widget->mapTo(this,wheel->position().toPoint()) : QPoint();
+            if(localTarget) {
+                if(!copyMenu_->geometry().contains(position)) hideCopyMenu();
+            } else if(widget && widget!=copyMenu_ && !copyMenu_->isAncestorOf(widget)) {
+                hideCopyMenu();
+            }
+        }
+        return QWidget::eventFilter(watched,event);
+    }
     // A rejected frame has no partial effect: stop the producer's audio and
     // close the window before reporting failure.
     bool rejectMessage() {
@@ -1076,6 +1230,9 @@ private:
     }
     void setTabContent(std::size_t index) {
         if(index>=contents_.size() || index>=images_.size()) return;
+        // Any document/tab replacement invalidates the previous selection and
+        // therefore the copy affordance tied to it.
+        hideCopyMenu();
         auto *oldDocument=text_->document();
         auto *document=new SafeDocument(text_);
         text_->setDocument(document);
@@ -1659,6 +1816,7 @@ protected:
     // without mapping, raising or activating the surface. The update has its
     // own reentrancy guard.
     void resizeEvent(QResizeEvent *event) override {
+        hideCopyMenu();
         QWidget::resizeEvent(event);
 #if defined(ATOK_DETAIL_KWIN_PLACEMENT) && ATOK_DETAIL_KWIN_PLACEMENT
         updateAdjacentPlacement();
@@ -1762,6 +1920,8 @@ private:
     QLabel *heading_=nullptr,*kind_=nullptr;
     QTabBar *tabs_=nullptr;
     QTextBrowser *text_=nullptr;
+    ViewerCopyMenu *copyMenu_=nullptr;
+    bool copyMenuPressPending_=false;
     std::vector<QString> contents_;
     std::vector<std::vector<atok::detail::Link>> links_;
     std::vector<QVector<DecodedImage>> images_;

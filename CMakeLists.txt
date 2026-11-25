@@ -385,6 +385,13 @@ if(BUILD_TESTING)
             UNDEBUG QRC VIEWER)
         add_test(NAME detail_kwic_copy COMMAND test_detail_kwic_copy)
         set_tests_properties(detail_kwic_copy PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+        atok_add_detail_test(test_detail_copy_menu
+            SOURCES tests/unit/test_detail_copy_menu.cpp
+            INCLUDES src/detail src/fcitx5
+            DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS}
+            UNDEBUG QRC VIEWER)
+        add_test(NAME detail_copy_menu COMMAND test_detail_copy_menu)
+        set_tests_properties(detail_copy_menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
         atok_add_detail_test(test_detail_viewer
             SOURCES tests/unit/test_detail_viewer.cpp
             INCLUDES src/detail
