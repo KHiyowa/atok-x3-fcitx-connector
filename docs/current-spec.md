@@ -1,4 +1,4 @@
-# 現行仕様（2026-11-21）
+# 現行仕様（2026-11-27）
 
 この文書は、現在の実装が提供する機能、互換性の維持範囲、安全境界、確認済み／未確認の範囲を
 短く体系化した入口である。通信のバイト列、設定項目の実測範囲、個別機能の受入手順は
@@ -29,7 +29,7 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 | 入力 | 通常入力をactiveにできるcontextは同時に1つ。context切替は旧frontendとLEのFOCUS=0がidleになった後の直列handoffで、2 contextを同時に多重化しない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、preedit、候補一覧、候補クリック、ページ移動、部分確定、focus/handoff、reset、古い応答の破棄。inline preeditは標準。 | [`fcitx5-prototype.md`](fcitx5-prototype.md)、[`ipc-v1.md`](ipc-v1.md) |
 | キー配送 | ATOKへKEYを渡し、返却されたFORWARDだけを元キーへ戻す。Henkan／Muhenkanは独立したアドオン設定の各4択で配送を制御し、既定では常にATOKを優先する。Fcitx選択時はglobal割当後、未処理ならアプリへ渡す。詳細窓は固定End横取りではなく、成功したKEYに付くSHOW/PAGE/HIDE通知を使う。PageUp/PageDown等も固定の候補操作へ変換しない。 | [`key-routing-desktop-test.md`](key-routing-desktop-test.md)、[`ipc-v1.md`](ipc-v1.md)、[`window-actions-desktop-test.md`](window-actions-desktop-test.md) |
 | 予測・校正候補 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 | [`prediction-investigation.md`](prediction-investigation.md)、[`ipc-v1.md`](ipc-v1.md) |
-| 詳細表示 | 別プロセスのQt6 `atok-detail-viewer` に、同音語用例・電子辞典本文・校正解説を表示。校正対象spanの辞典表示・認証済みページを起点とした最大4語のspan-link連鎖も通常機能。`detail`/`explain` scope、タブ、辞典内参照、外部リンクの明示クリック、KWin/LayerShell配置、明示クリックの音声再生。 | [`electronic-dictionary-popup-design.md`](electronic-dictionary-popup-design.md)、[`detail-window-desktop-test.md`](detail-window-desktop-test.md) |
+| 詳細表示 | 別プロセスのQt6 `atok-detail-viewer` に、同音語用例・電子辞典本文・校正解説を表示。校正対象spanの辞典表示・認証済みページを起点とした最大4語のspan-link連鎖も通常機能。type 22／26の候補なしrootからリンク先へ移動した後、表示・入力identityとfocusが一致し、explain表示や処理中要求がない場合、Homeで保存rootを再表示する。HomeはLEへ送らず、root leaseを保って後続リンクを可能にする。明示的な選択文字列の確定機能はdisplay identityを再検証し、display単位の単調nonceで再送を拒否する。`detail`/`explain` scope、タブ、辞典内参照、外部リンクの明示クリック、KWin/LayerShell配置、明示クリックの音声再生。 | [`electronic-dictionary-popup-design.md`](electronic-dictionary-popup-design.md)、[`detail-window-desktop-test.md`](detail-window-desktop-test.md) |
 | 設定GUI | インストール済みGTK2 PropertyAuxをnative settings roleで起動し、Save/readbackを中継。全設定項目の解放ではない。 | [`propertyaux-runtime.md`](propertyaux-runtime.md)、[`settings-coverage.md`](settings-coverage.md) |
 | 辞書GUI | 純正DicUTをfresh role／native DicUT roleで起動。読み取り専用の辞典照会と登録・一覧・変換を隔離環境で確認。 | [`dicut-runtime.md`](dicut-runtime.md) |
 | ヘルプ | Fcitxメニューから公開先の製品ヘルプを開く。新規stageは `/usr/share/doc/atokx3` のみを配置し、既存 `/opt/atokx3/doc` を変更しない。 | [`vm-install-test.md`](vm-install-test.md) |
@@ -44,6 +44,7 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
   HIDEは`detail` scopeだけを閉じ、独立した`explain` scopeを保持する。
 - 電子辞典の取得・本文・検索は読み取り専用で、LEのCOMMIT／FORWARDを生成しない。
   辞典内参照はviewerの認証済みクリックだけを契機にし、http(s)等の外部起動も明示クリックに限る。
+- type 22／26の候補なし辞典rootは、リンク先の適用確認後にHomeで復帰できる。保存rootの本文・resource・選択辞典を再表示し、適用ack後は同じroot leaseからリンクを再実行できる。explain表示中や入力／表示identity不一致時はHome復帰を捕捉しない。Dockerのtype 22／26 Engine fixtureで確認済みだが、実LE・実Fcitx・実GUIでのキー入力・表示は未確認。
 - 音声はentryに宣言されたMP3/WAVだけを、明示クリックで別プロセスの`ffplay`へ渡す。
   自動再生、URL再生、シェル経由の再生はしない。
 - 窓配置はKWinのD-Bus座標と任意ビルドのLayerShellQtを使う。GNOME/Mutterの横配置は

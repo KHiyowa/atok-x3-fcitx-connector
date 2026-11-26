@@ -326,6 +326,10 @@ bool parseDetailMessage(const QJsonObject &message, DetailMessage &out)
     }
     if (action != QStringLiteral("display")) return false;
     out.action = MessageAction::Display;
+    if (message.contains("forceSelectIdentity")) {
+        if (!message.value("forceSelectIdentity").isBool()) return false;
+        out.forceSelectIdentity = message.value("forceSelectIdentity").toBool();
+    }
     return parseDisplay(message, out);
 }
 

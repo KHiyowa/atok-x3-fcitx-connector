@@ -1,5 +1,19 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-27 insert nonceの定数メモリ化とHome release回帰確認
+
+- trackerは現在のdisplayとserial high-waterのみを保持し、エンジンのdisplay/generation identity gateを通過したinsertのみをconsumeする。古いdisplayの再送はgateによって拒否される。また、serial 302〜600の連続受理と重複拒否のテストを追加した。
+- Homeに戻った後は、捕捉したHomeのrelease/repeatのみを抑制し、他のキーの新しいpressは通常通り送出する。releaseを取りこぼした場合は、その後の新しいpressで抑止状態を解除する。
+- Docker環境の全CTest（`test_insert_nonce`を含む）は、IIIMFソースを`/external`に読み取り専用でマウントした条件下で、Debug 467/467、ASan/UBSan 467/467 PASS。m32 readonly FOPは、ネットワーク無効、ルートファイルシステム読み取り専用、リポジトリおよびIIIMFソース読み取り専用、専用の`build/unit`のみ書き込み可能の条件でPASSした。独立監査は、リポジトリと共通のGitメタデータを同一の絶対パスに読み取り専用でマウントし、952ファイルPASS。runner末尾のauditの失敗はworktreeメタデータのマウント漏れによるものであり、独立監査で補完した。
+- 実GUI、実Fcitx、Wayland、XWayland、実LE、およびstoreでの動作は未確認である。変更は未commit。
+
+## 2026-11-27 候補なし辞典リンク後のHomeによるroot復帰
+
+- type 22／26の「候補なし辞書表示」をrootとして保存する。viewerで適用が確認されたリンク先へ遷移した後、条件を満たす状態でHomeが押下された際にrootを再表示する。この際、Homeおよび対応するreleaseはLEへ送らず、対象context、focus、snapshot、epoch／入力generation、span identity／lease、viewer helperの有効性を確認する。説明要求の処理中や入力状態の不一致がある場合は捕捉しない。説明が表示されている場合でも、1回目のHome押下ではrootへ戻り、2回目のHome押下では従来どおりLEへ送る。
+- rootのtitle、全辞書entry（本文・リソースを含む）、および選択中の辞書IDを保持する。復帰時は新しいcomposition generationで表示し、viewer上でroot identityの辞書タブを明示的に選択させる。説明タブは保持する。古いpage ledgerは破棄し、新しいroot表示のapply ack後は、同一のroot leaseから再度リンクを辿れるようにする。入力または表示が無効化された際は、rootが保持するデータを解放する。
+- REDは実装を含まないca9ea46相当の隔離コピーで、type 22／26の両経路における同一root leaseのリンク再実行fixtureが失敗することを確認。最新ソースのDocker全CTestはDebug **316/316 PASS**、ASan/UBSan（直列）**316/316 PASS**。ASanで見つかった`navigation_outside` fixtureの画像base64検査時点も修正済み。Home試験と説明表示中の捕捉・2回目Home配送はDebug／ASan/UBSanで確認。Docker runner末尾のrepo auditはworktree metadataを解決できず失敗したが、repoと共通git metadataを同じ絶対パスにread-only mountした独立監査は**948 files PASS**。
+- この確認は合成Engine/viewer試験であり、実LE／実Fcitx／実GUI（native Wayland・XWayland）は未確認。実store・製品資産・本番設定は使用・変更していない。
+
 ## 2026-11-26 Viewer「確定」barrierの安全性確認・デフォルト設定の有効化（未commit）
 
 - HEAD `f172aa4b88a1379cc9cd0e1ddcaa798716e50ead`、既存の未commit差分あり。詳細な実装・RED/GREENログは`docs/evidence/REPORT.md`末尾。

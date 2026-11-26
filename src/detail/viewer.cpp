@@ -649,10 +649,21 @@ private:
         if(insertAllowed() && insertSerial_!=std::numeric_limits<std::uint64_t>::max() &&
            safeSelectionText(selected)) {
             ++insertSerial_;
-            const auto activeId=ids_[static_cast<std::size_t>(tabs_->currentIndex())];
+            const int viewerTab=tabs_->currentIndex();
+            const auto activeId=ids_[static_cast<std::size_t>(viewerTab)];
+            // The engine validates activeTab against the detail producer's
+            // dictionary list, which never contains the explanation group.
+            // Explanation tabs are composed ahead of detail, so the composed
+            // viewer slot must be translated back to the detail-group index.
+            // A legacy unscoped display keeps the plain slot unchanged.
+            int activeTab=viewerTab;
+            if(!detailTabs_.ids.empty()) {
+                const int groupIndex=detailGroupIndexForViewerSlot(viewerTab,ids_,detailTabs_.ids);
+                if(groupIndex>=0) activeTab=groupIndex;
+            }
             const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
                 {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
-                {"activeTab",tabs_->currentIndex()},
+                {"activeTab",activeTab},
                 {"dictionaryId",activeId},{"targetKind",displayTargetKind_}};
             const QJsonObject action{{"version",1},{"action",QStringLiteral("insert")},
                 {"token",displayToken_},{"requestToken",QStringLiteral("%1-insert-%2")
@@ -1143,6 +1154,9 @@ private:
         auto selected=std::find(ids_.begin(),ids_.end(),selectedId);
         const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
             static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin());
+        const auto selectedIndex = message.forceSelectIdentity
+            ? static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin())
+            : identityIndex;
         {
             QScopedValueRollback<bool> suppressTraversalCancel(selectingTab_,true);
             QScopedValueRollback<bool> suppressTabReceipts(applyingDisplay_,true);
@@ -1152,7 +1166,7 @@ private:
                 tabs_->setTabToolTip(tab,name);
             }
             static_cast<CompactTabBar *>(tabs_)->setFullTitles(prepared.names);
-            tabs_->setCurrentIndex(identityIndex);
+            tabs_->setCurrentIndex(selectedIndex);
         }
         tabs_->setVisible(prepared.names.size()>1);
         if(!scoped || message.scope==QStringLiteral("detail")) {
@@ -1167,8 +1181,8 @@ private:
             disarmNavigationTimeout();
         }
         clearMiss();
-        kind_->setText(fullTitles_[identityIndex]); heading_->setText(message.heading);
-        setTabContent(static_cast<std::size_t>(identityIndex));
+        kind_->setText(fullTitles_[selectedIndex]); heading_->setText(message.heading);
+        setTabContent(static_cast<std::size_t>(selectedIndex));
         // An already visible passive viewer only changes its contents. Showing
         // (and especially raising) on every update can make the compositor
         // reconsider focus; the first display or a re-show after close is the

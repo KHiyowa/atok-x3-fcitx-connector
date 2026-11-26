@@ -328,6 +328,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_detail_navigation_parser PRIVATE Fcitx5::Core)
     target_compile_options(test_detail_navigation_parser PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME detail_navigation_parser COMMAND test_detail_navigation_parser)
+    add_executable(test_insert_nonce tests/fcitx5/test_insert_nonce.cpp)
+    target_compile_options(test_insert_nonce PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME insert_nonce COMMAND test_insert_nonce)
+    add_executable(test_home_release tests/fcitx5/test_home_release.cpp)
+    target_compile_options(test_home_release PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME home_release COMMAND test_home_release)
     add_executable(test_detail_audio_bridge tests/fcitx5/test_detail_audio_bridge.cpp src/fcitx5/protocol.cpp)
     target_include_directories(test_detail_audio_bridge PRIVATE src/fcitx5)
     target_link_libraries(test_detail_audio_bridge PRIVATE Fcitx5::Core)
@@ -1137,9 +1143,15 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_end_hidden_span COMMAND test_detail_engine --end-hidden-span)
     add_test(NAME detail_engine_end_hidden_span_q22_link
         COMMAND test_detail_engine --end-hidden-span-q22-link)
+    add_test(NAME detail_engine_end_hidden_span_q22_home_return
+        COMMAND test_detail_engine --end-hidden-span-q22-home-return)
+    add_test(NAME detail_engine_end_hidden_span_q22_home_explain
+        COMMAND test_detail_engine --end-hidden-span-q22-home-explain)
     add_test(NAME detail_engine_end_hidden_span_q22_gap
         COMMAND test_detail_engine --end-hidden-span-q22-gap)
-    set_tests_properties(detail_engine_end_hidden_span_q22_link detail_engine_end_hidden_span_q22_gap PROPERTIES TIMEOUT 20)
+    set_tests_properties(detail_engine_end_hidden_span_q22_link detail_engine_end_hidden_span_q22_home_return
+        detail_engine_end_hidden_span_q22_home_explain
+        detail_engine_end_hidden_span_q22_gap PROPERTIES TIMEOUT 20)
     add_test(NAME detail_engine_end_hidden_span_cancel COMMAND test_detail_engine --end-hidden-span-cancel)
     add_test(NAME detail_engine_end_hidden_span_correction COMMAND test_detail_engine --end-hidden-span-correction)
     add_test(NAME detail_engine_end_hidden_span_correction_cancel
@@ -1152,6 +1164,9 @@ if(BUILD_TESTING)
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-badword)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_multihop
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-multihop)
+    add_test(NAME detail_engine_end_hidden_span_correction_schema2_home_return
+        COMMAND test_detail_engine --end-hidden-span-correction-schema2-home-return)
+    set_tests_properties(detail_engine_end_hidden_span_correction_schema2_home_return PROPERTIES TIMEOUT 20)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_supersede
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-supersede)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_link_estate

@@ -211,6 +211,42 @@ void verifyExplicitConfirm(const QString &token,int generation,const QString &di
     assert(!menu->isVisible());
 }
 
+void verifyConfirmWithExplainTab()
+{
+    Viewer viewer;
+    std::vector<QJsonObject> sent;
+    viewer.setInsertHandler([&](const QJsonObject &action){ sent.push_back(action); return true; });
+    const QJsonObject explain{{"version",1},{"action","display"},{"scope","explain"},{"token","1"},
+        {"identity",QJsonObject{{"session",1},{"contextGeneration",1},{"compositionGeneration",1},
+            {"ordinal",0},{"dictionaryId","explain"},{"targetKind","explain"}}},
+        {"format","explain"},{"kind","校正解説"},{"heading","校正解説"},
+        {"dictionaries",QJsonArray{QJsonObject{{"id","explain"},{"name","校正解説"},
+            {"format","explain"},{"body","title\nbody"},{"lines",QJsonArray{
+                QJsonObject{{"type",2},{"text","題名"},{"spans","00"}}}}}}}};
+    assert(viewer.message(explain));
+    auto message=display(QStringLiteral("explain-first"),2,QStringLiteral("electronic:0"),
+        QStringLiteral("candidate"),1,QStringLiteral("detail body"));
+    message["scope"]="detail";
+    message["insertCapability"]=1;
+    assert(viewer.message(message));
+    QApplication::processEvents();
+    auto *tabs=viewer.findChild<QTabBar*>();
+    assert(tabs && tabs->count()==2);
+    tabs->setCurrentIndex(1);
+    auto *browser=browserOf(viewer);
+    selectText(browser,QStringLiteral("detail body"));
+    sendContextMenu(browser,pointForCursor(browser,browser->textCursor()));
+    auto *menu=menuOf(viewer);
+    assert(menu && menu->isVisible());
+    auto *confirm=menu->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+    assert(confirm && confirm->isVisible());
+    physicalPressDeliveredToViewport(viewer,browser,confirm);
+    assert(sent.size()==1);
+    const auto identity=sent.front()["identity"].toObject();
+    assert(identity["dictionaryId"].toString()==QStringLiteral("electronic:0"));
+    assert(identity["activeTab"].toInt()==0);
+}
+
 void verifyConfirmRejectsControls()
 {
     Viewer viewer;
@@ -552,6 +588,7 @@ int main(int argc,char **argv)
                           QStringLiteral("span"),0);
     verifyExplicitConfirm(QStringLiteral("confirm-q26"),9,QStringLiteral("span-only:0"),
                           QStringLiteral("span"),0);
+    verifyConfirmWithExplainTab();
     verifyConfirmRejectsControls();
     verifyConfirmBoundsAndCapabilityShape();
     verifyConfirmNotNegotiated();

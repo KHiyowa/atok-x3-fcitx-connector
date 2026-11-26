@@ -8654,3 +8654,19 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 上記viewerの送出wireとmock engineの受入／取消しwireは、同じsource・同じschemaで**別々に**検証したものであり、実viewerの逆方向frameを実engineへ直接流した連続E2Eではない。実Fcitx5、実ATOK LE、実worker、実storeは使っていない。
 - 実施時点の区別: 全CTest Debug **313/313 PASS**、ASan/UBSan **313/313 PASS**、および `atok-x3-fcitx5-m32:resolute` の `test_readonly_fop.sh` **PASS** は、前節「決定論的barrier試験と通常のデフォルト設定」の実装段階で取得した結果であり、本節のfake Wayland E2E／mock 24/24（ログ時刻2026-11-26 02:36〜02:45 JST）では再実行していない。したがって313/313とm32 FOPを本節の時点で再確認したとは扱わない。
 - 実GUI（native Wayland／XWayland、KWin）、実Fcitx5、実ユーザーstore、実ATOK製品は未使用で、実GUIでの選択・確定操作は未確認。利用者による確認が必要。証跡取得時点ではrepo編集・stage・commitを行っておらず、既存証跡も上書きしていない。
+
+## 2026-11-27 候補なし辞典リンク後のHomeによるroot復帰
+
+- type 22／26の候補なし辞典rootを保存し、認証済みリンク先ページの適用後にHomeでrootを再表示する。rootのtitle、全辞典entryとresource、初期選択辞典をowned snapshotとして保持し、新しいcomposition generationで再表示する。古いpage ledgerは破棄し、root表示のapply ackで再構築することで同一root leaseからのリンク再実行を保つ。
+- HomeはLEへ送る前に捕捉し、Home press/releaseを局所的に処理する。context、focus、snapshot、epoch／入力generation、span identity／lease、helper有効性を確認し、説明表示、要求・transaction処理中、identity不一致等は対象外とする。既存explain表示経路は変更しない。
+- RED: Home実装のないca9ea46相当の隔離コピーに今回のCMake／test fixtureを移してDebug buildし、`detail_engine_end_hidden_span_q22_home_return`と`detail_engine_end_hidden_span_correction_schema2_home_return`を実行。初回はfixture用`/tmp/opencode`未作成で開始できなかったが、隔離Docker内に作成して再実行し、両方とも同一root leaseでのリンク要求継続fixtureが失敗することを確認した。
+- GREEN: `atok-x3-fcitx5:resolute` Dockerで最新ソースを再ビルドし、Debug全CTest **316/316 PASS**、ASan/UBSan全CTest（直列）**316/316 PASS**。説明表示中Homeを含むfocused試験も両構成でPASS。ASan試験で見つかった`detail_engine_navigation_outside` fixtureの検証時点を調整し、リンク先本文のviewer到着後に画像base64を検査するよう修正した。`git diff --check`もPASS。全CTest runner末尾の監査はworktree metadata不在で失敗したが、repoと共通git metadataをそれぞれ同じ絶対パスへRO mountし、`git safe.directory`を指定した独立`tools/audit_repository.py --working-tree`は**948 files PASS**。
+- 実LE、実Fcitx、実GUI（native Wayland／XWayland）、実store、本番設定は使用・変更していない。コンテナの合成fixture結果を実GUI受入とは扱わない。
+
+## 2026-11-27 詳細ビューア確定nonceのメモリ上限とHome release配送の回帰確認
+
+- insert nonce trackerは、現在のdisplay tokenとserial high-waterのみを保持する定数メモリ方式とした。エンジンはtracker.consumeの前にdisplay tokenやgenerationなどのidentity gateを検証するため、古いdisplay tokenの再送はtrackerを更新せず拒否される。serialは、ゼロ、範囲外、形式不正、prefixの不一致、およびhigh-water以下の値を拒否する。受理時のみconsumeし、不正なactionによるnonceの枯渇を防ぐ。
+- Homeに戻った後は、捕捉したHomeのrelease/repeatのみを抑制し、他のキーの新しいpressは通常通り送出する。releaseを取りこぼした場合は、その後の新しいpressで抑止状態を解除する。Home release guardの回帰試験を含め、全CTestで確認した。
+- 同一displayでserial 302〜600を順次受理した後、それぞれの重複を拒否する回帰試験を追加した。Docker最新ツリーにおける、`test_insert_nonce`および関連エンジン試験を含む全CTestは、Debug 467/467、ASan/UBSan 467/467ですべてPASSした。コンテナ内で`/tmp/opencode`を作成してから実行し、IIIMFソースは`/external`に読み取り専用でマウントし、`IIIMF_SOURCE_DIR=/external/source/trunk`を指定した。
+- m32 readonly FOPは、`atok-x3-fcitx5-m32:resolute`を用い、ネットワークなし、ルートファイルシステム読み取り専用、リポジトリおよびIIIMFソース読み取り専用、テスト出力用の`build/unit`のみ書き込み可能の条件で実行し、正常終了（exit 0）した。Docker runner末尾のauditはworktreeのGitメタデータがマウントされていないため失敗したが、リポジトリと共通のGitメタデータを同一の絶対パスに読み取り専用でマウントした独立の`audit_repository.py --working-tree`は952ファイルすべてPASSした。`git diff --check`もPASSした。
+- これはDocker環境内での合成試験であり、実GUI、実Fcitx、Wayland、XWayland、ATOK LE、およびstoreでの動作は未確認である。設定や製品資産は変更しておらず、stageやcommitも行っていない。

@@ -102,6 +102,11 @@ void Engine::handleCurrentSpanReply(const Request &q,const Reply &r) {
                 detailDisplay_.spanLinkEpoch=epoch_;
                 detailDisplay_.spanLinkCorrection=correction;
                 retainDisplayedDictionaries(detailFetch_.dictionaries.entries,false);
+                detailDisplay_.spanRootTitle=detailFetch_.dictionaries.title.utf8;
+                detailDisplay_.spanRootDictionary=displayDictionary;
+                detailDisplay_.spanRootEntries=std::move(detailFetch_.dictionaries.entries);
+                detailDisplay_.spanRootValid=!detailDisplay_.spanRootEntries.empty();
+                detailDisplay_.spanLinkNavigated=false;
                 applyDetailSelection();
                 detailDisplay_.preferredDictionary.clear();
                 clearDetailFetch();

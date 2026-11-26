@@ -33,6 +33,33 @@ int main(int argc,char **argv) {
         QJsonObject{{"type",3},{"text","例示"},{"spans","00"}},
         QJsonObject{{"type",4},{"text","注記"},{"spans","00"}}};
     {
+        Viewer home;
+        auto root=detailDisplay(1,QStringLiteral("最初の本文"));
+        auto identity=root["identity"].toObject();
+        identity["ordinal"]=0;
+        identity["dictionaryId"]="electronic:0";
+        identity["targetKind"]="span";
+        root["identity"]=identity;
+        root["dictionaries"]=QJsonArray{
+            QJsonObject{{"id","electronic:0"},{"name","辞典0"},{"body","最初の本文"}},
+            QJsonObject{{"id","electronic:1"},{"name","辞典1"},{"body","別の本文"}}};
+        assert(home.message(root));
+        assert(home.message(display(1,lines)));
+        auto *homeTabs=home.findChild<QTabBar*>();
+        auto *homeBrowser=home.findChild<QTextBrowser*>();
+        assert(homeTabs && homeBrowser && homeTabs->count()==3);
+        homeTabs->setCurrentIndex(0);
+        auto replay=root;
+        identity["compositionGeneration"]=2;
+        replay["identity"]=identity;
+        replay["token"]="2";
+        replay["forceSelectIdentity"]=true;
+        assert(home.message(replay));
+        assert(homeTabs->currentIndex()==1);
+        assert(homeBrowser->toPlainText().contains(QStringLiteral("最初の本文")));
+        assert(homeTabs->tabText(0)==QStringLiteral("校正解説"));
+    }
+    {
         Viewer order;
         assert(order.message(detailDisplay(1)));
         assert(order.message(display(1,lines)));

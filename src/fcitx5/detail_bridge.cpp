@@ -905,7 +905,7 @@ struct DetailBridge::Impl {
         sendDisplay(std::move(framed),session,cg,gen,ordinal,"homonym",false,false);
     }
     void display(uint32_t session,uint64_t cg,uint64_t gen,uint32_t ordinal,const std::string &title,
-                 const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={},bool currentSpan=false,const std::string &preferredDictionaryId={}) {
+                 const std::string &body,const std::vector<DictionaryEntry> &entries,bool includeHomonym,const std::vector<HomonymEntry> &homonyms={},bool currentSpan=false,const std::string &preferredDictionaryId={},bool forceSelectIdentity=false) {
         if(homonyms.size()>ATOK_HOMONYM_MAX) {
             traceBridge("frame","homonym_count");
             /* Do not truncate or disable the optional helper. A newer request
@@ -948,8 +948,9 @@ struct DetailBridge::Impl {
               ",\"dictionaryId\":"+jsonString(displayId)+
               (currentSpan?",\"targetKind\":\"span\"":"")+
             "}"+
-            (currentSpan?",\"applyAck\":true,\"pageToken\":"+jsonString(pageToken)+
+             (currentSpan?",\"applyAck\":true,\"pageToken\":"+jsonString(pageToken)+
              ",\"revision\":"+std::to_string(gen):"")+
+             (forceSelectIdentity?",\"forceSelectIdentity\":true":"")+
              ",\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
              ((currentSpan?insertSpanCapability:insertCandidateCapability)?",\"insertCapability\":1":"")+
              ",\"dictionaries\":"+list+"}";
@@ -1071,7 +1072,7 @@ void DetailBridge::setInsertCapability(bool candidates,bool spans) {
 bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }
-void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v,bool span,const std::string &preferred) { impl_->display(s,c,g,o,t,b,d,h,v,span,preferred); }
+void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h,const std::vector<HomonymEntry> &v,bool span,const std::string &preferred,bool forceSelectIdentity) { impl_->display(s,c,g,o,t,b,d,h,v,span,preferred,forceSelectIdentity); }
 void DetailBridge::hide(uint32_t s,uint64_t c,uint64_t g,bool span) { impl_->hide(s,c,g,span); }
 void DetailBridge::explainDisplay(uint32_t s,uint64_t c,uint64_t g,const std::string &heading,const std::vector<ExplainLine> &lines) { impl_->explainDisplay(s,c,g,heading,lines); }
 void DetailBridge::explainHide(uint32_t s,uint64_t c,uint64_t g) { impl_->explainHide(s,c,g); }

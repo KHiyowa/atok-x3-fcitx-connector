@@ -151,6 +151,9 @@ static int helperCapture()
     bool navigationSecondSent=false;
     bool insertSent=false;
     std::string insertPending;
+    std::string homePending;
+    bool homeLinkAckSent=false,homeReplayFollowupSent=false;
+    std::string homeOldToken,homeOldIdentity,homeOldPage,homeOldRevision;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
@@ -437,6 +440,94 @@ static int helperCapture()
                 navigationSecondSent=true;
             }
         }
+        if(std::getenv("ATOK_TEST_DETAIL_HOME_RETURN")) {
+            homePending.append(data,n);
+            while(homePending.size()>=4) {
+                const auto length=u32(reinterpret_cast<const uint8_t *>(homePending.data()));
+                if(!length||length>262144)return 11;
+                if(homePending.size()<std::size_t(length)+4)break;
+                const auto json=homePending.substr(4,length);
+                homePending.erase(0,std::size_t(length)+4);
+                auto field=[&](const std::string &source,const char *name) {
+                    const auto marker=std::string("\"")+name+"\":\"";
+                    const auto begin=source.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=source.find('"',value);
+                    return end==std::string::npos?std::string{}:source.substr(value,end-value);
+                };
+                auto number=[&](const std::string &source,const char *name) {
+                    const auto marker=std::string("\"")+name+"\":";
+                    const auto begin=source.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=source.find_first_not_of("0123456789",value);
+                    return source.substr(value,end==std::string::npos?std::string::npos:end-value);
+                };
+                const auto identityBegin=json.find("\"identity\":{");
+                const auto identityEnd=identityBegin==std::string::npos?std::string::npos:json.find('}',identityBegin);
+                if(identityBegin==std::string::npos||identityEnd==std::string::npos)continue;
+                const auto identity=json.substr(identityBegin,identityEnd-identityBegin+1);
+                const auto token=field(json,"token");
+                if(!homeLinkAckSent && json.find("\"action\":\"navigation\"")!=std::string::npos &&
+                   json.find("\"body\":\"span-linked-body\"")!=std::string::npos) {
+                    const auto request=field(json,"requestToken"),page=field(json,"pageToken");
+                    const auto revision=number(json,"revision"),word=field(json,"word");
+                    check(!token.empty()&&!request.empty()&&!page.empty()&&!revision.empty()&&!word.empty(),
+                          "linked page has authenticated apply receipt");
+                    auto appliedIdentity=identity;
+                    const std::string sourceId="\"dictionaryId\":\"span-only:1\"";
+                    const auto sourcePos=appliedIdentity.find(sourceId);
+                    if(sourcePos!=std::string::npos)
+                        appliedIdentity.replace(sourcePos,sourceId.size(),"\"dictionaryId\":\"electronic:1\"");
+                    const auto ack="{\"version\":1,\"action\":\"navigation-applied\",\"token\":\""+token+
+                        "\",\"requestToken\":\""+request+"\",\"pageToken\":\""+page+
+                        "\",\"revision\":"+revision+","+appliedIdentity+",\"word\":\""+word+"\"}";
+                    Bytes framed;put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),"acknowledge linked page before Home");
+                    // Let the engine's event loop consume the receipt before
+                    // the paired test process injects Home.
+                    usleep(100000);
+                    if(const char *marker=std::getenv("ATOK_TEST_DETAIL_HOME_SIGNAL")) {
+                        const int markerFd=open(marker,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+                        check(markerFd>=0&&write(markerFd,"H",1)==1,"signal Home resume fixture");
+                        close(markerFd);
+                    }
+                    homeLinkAckSent=true;
+                    homeOldToken=token;homeOldIdentity=identity;homeOldPage=page;
+                    homeOldRevision=revision;
+                    continue;
+                }
+                const char *rootBodyEnv=std::getenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY");
+                const std::string rootBodyName=rootBodyEnv?rootBodyEnv:"correction-span-body";
+                if(homeLinkAckSent&&!homeReplayFollowupSent &&
+                   json.find("\"action\":\"display\"")!=std::string::npos &&
+                   json.find("\"body\":\""+rootBodyName+"\"")!=std::string::npos) {
+                    const auto revision=number(json,"revision"),page=field(json,"pageToken");
+                    const auto id=field(identity,"dictionaryId");
+                    check(!token.empty()&&!revision.empty()&&!page.empty()&&
+                          (id=="span-only:1"||id=="electronic:1"),
+                          "Home replay restores original selected root tab");
+                    const auto rootPage=page+":"+id;
+                    const auto ack="{\"version\":1,\"action\":\"navigation-applied\",\"token\":\""+token+
+                        "\",\"requestToken\":\"root\",\"pageToken\":\""+rootPage+
+                        "\",\"revision\":"+revision+","+identity+",\"word\":\"\"}";
+                    Bytes framed;put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
+                    const auto stale="{\"version\":1,\"action\":\"navigate\",\"token\":\""+homeOldToken+
+                        "\",\"requestToken\":\"home-old-token\","+homeOldIdentity+
+                        ",\"pageToken\":\""+homeOldPage+"\",\"revision\":"+homeOldRevision+
+                        ",\"word\":\"stale-old-page\"}";
+                    put(framed,stale.size());framed.insert(framed.end(),stale.begin(),stale.end());
+                    const auto action="{\"version\":1,\"action\":\"navigate\",\"token\":\""+token+
+                        "\",\"requestToken\":\"home-root-research\","+identity+
+                        ",\"pageToken\":\""+rootPage+"\",\"revision\":"+revision+
+                        ",\"word\":\"linked-again\"}";
+                    put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),"reack restored root and search it again");
+                    homeReplayFollowupSent=true;
+                }
+            }
+        }
     }
     close(fd);
     return 0;
@@ -446,14 +537,18 @@ int main(int argc, char **argv)
     if (std::getenv("ATOK_TEST_DETAIL_CAPTURE")) return helperCapture();
     const std::string mode=argc>1?argv[1]:"";
     windowActionSequence=0;
-    const bool explainFixture=mode=="--explain" || mode=="--explain-stale" || mode=="--explain-dictionaries";
+    const bool homeExplainFixture=mode=="--end-hidden-span-q22-home-explain";
+    const bool explainFixture=mode=="--explain" || mode=="--explain-stale" || mode=="--explain-dictionaries" ||
+        homeExplainFixture;
     const bool explainUnsupported=mode=="--explain-unsupported";
     const bool explainStale=mode=="--explain-stale";
     const bool cursorDiagnostics=mode=="--cursor-diagnostics" || mode=="--cursor-diagnostics-off";
     const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
     audioFixture=mode=="--audio-dictionaries"||mode=="--audio-navigation"||mode=="--end-hidden-span-audio";
     hiddenSpanFixture=cursorDiagnostics || mode.rfind("--end-hidden-span",0)==0;
-    const bool q22SpanLinkFixture=mode=="--end-hidden-span-q22-link";
+    const bool q22SpanHomeReturn=mode=="--end-hidden-span-q22-home-return" ||
+        mode=="--end-hidden-span-q22-home-explain";
+    const bool q22SpanLinkFixture=mode=="--end-hidden-span-q22-link"||q22SpanHomeReturn;
     const bool q22SpanGapFixture=mode=="--end-hidden-span-q22-gap";
     const bool q22SpanNavigationFixture=q22SpanLinkFixture||q22SpanGapFixture;
     correctionSpanFixture=mode.rfind("--end-hidden-span-correction",0)==0;
@@ -469,9 +564,12 @@ int main(int argc, char **argv)
     const bool correctionSpanBadRootAck=mode=="--end-hidden-span-correction-schema2-bad-ack";
     const bool correctionSpanLateRootAck=mode=="--end-hidden-span-correction-schema2-late-ack";
     const bool correctionSpanLegacyViewer=mode=="--end-hidden-span-correction-schema2-legacy-viewer";
+    const bool correctionSpanHomeReturn=mode=="--end-hidden-span-correction-schema2-home-return";
+    const bool spanHomeReturn=correctionSpanHomeReturn||q22SpanHomeReturn;
+    const std::string spanHomeRootBody=q22SpanHomeReturn?"dictionary-body-B":"correction-span-body";
     const bool correctionSpanSchema2=correctionSpanFixture;
     const bool hiddenSpanCancel=mode=="--end-hidden-span-cancel";
-    correctionSpanResources=mode=="--end-hidden-span-correction-resources";
+    correctionSpanResources=mode=="--end-hidden-span-correction-resources"||correctionSpanHomeReturn;
     correctionSpanAudio=mode.rfind("--end-hidden-span-correction-audio",0)==0;
     correctionAudioMissing=mode=="--end-hidden-span-correction-audio-missing";
     correctionAudioOtherId=mode=="--end-hidden-span-correction-audio-other-id";
@@ -572,7 +670,13 @@ int main(int argc, char **argv)
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
         int navigationPipe[2]={-1,-1};
+        int homeWorkerPipe[2]={-1,-1};
+        int homeReplayPipe[2]={-1,-1};
         int insertPipe[2]={-1,-1},insertGate[2]={-1,-1};
+        if(homeExplainFixture) {
+            check(pipe2(homeWorkerPipe,O_CLOEXEC|O_NONBLOCK)==0,"second Home worker observation pipe");
+            check(pipe2(homeReplayPipe,O_CLOEXEC|O_NONBLOCK)==0,"Home replay completion barrier pipe");
+        }
         if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(audioNavigationMode)
             check(pipe2(navigationPipe,O_CLOEXEC|O_NONBLOCK)==0,"navigation acceptance pipe");
@@ -584,7 +688,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,homeExplainFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -603,8 +707,10 @@ int main(int argc, char **argv)
                     correctionSpanLegacyViewer=correctionSpanLegacyViewer,
                     correctionSpanLinkOldWorker=correctionSpanLinkOldWorker,
                      readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1],
-                     insertReady=insertPipe[1],insertGateRead=insertGate[0]](int fd) {
+                      insertReady=insertPipe[1],insertGateRead=insertGate[0],
+                      homeWorkerWrite=homeWorkerPipe[1],homeReplayRead=homeReplayPipe[0]](int fd) {
             bool shown = false;
+            bool homeWorkerObserved=false;
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
@@ -715,7 +821,7 @@ int main(int argc, char **argv)
                 if((correctionSpanSchema2 || q22SpanNavigationFixture) && type==27) {
                     check(!q22SpanGapFixture,"q22 identity gaps must not authorize q27");
                     ++spanLinkCount;
-                    check(spanLinkCount==((correctionSpanMultiHop || correctionSpanLegacyViewer) &&
+                    check(spanLinkCount==((correctionSpanMultiHop || correctionSpanLegacyViewer || spanHomeReturn) &&
                         spanLinkCount>1?2u:1u),
                           "only the expected authenticated link hops may be requested");
                     if(correctionSpanLinkEState) {
@@ -749,22 +855,25 @@ int main(int argc, char **argv)
                         return true;
                     };
                     const bool requestMatches=q.size()>36 &&
-                          spanLinkCount==((secondHop||rootRepeat)?2u:1u) &&
+                          spanLinkCount==((secondHop||rootRepeat||(spanHomeReturn&&spanLinkCount==2))?2u:1u) &&
                           u32(q.data()+20)==(secondHop?2u:1u) &&
                           u32(q.data()+24)==correctionRequest &&
                           u32(q.data()+28)==(correctionSpanNonroot?0u:1u) &&
                           (secondHop ? (q.size()==88 && u32(q.data()+32)==2 &&
                            wireWord(36,"linked-word") && wireWord(62,"second-word")) :
+                            spanHomeReturn&&spanLinkCount==2 ? wireWord(32,"linked-again") :
                             rootRepeat ? (u32(q.data()+20)==1 && wireWord(32,"root-again")) :
                             wireWord(32,"linked-word"));
                     check(requestMatches,
                           "span link request matches selected root and q26/q22");
                     Bytes payload; put(payload,1); put(payload,correctionRequest);
                     put(payload,correctionSpanNonroot?0:1); put(payload,1);
-                    asciiText(payload,secondHop?"second-word":rootRepeat?"root-again":"linked-word");
+                    asciiText(payload,spanHomeReturn&&spanLinkCount==2?"linked-again":
+                        secondHop?"second-word":rootRepeat?"root-again":"linked-word");
                     asciiText(payload,correctionSpanNonroot?"electronic:0":"electronic:1");
                     asciiText(payload,"Linked dictionary");
-                    asciiText(payload,secondHop?"span-second-hop-body":
+                    asciiText(payload,spanHomeReturn&&spanLinkCount==2?"home-root-research-body":
+                        secondHop?"span-second-hop-body":
                         rootRepeat?"span-root-repeat-body":"span-linked-body");
                     writeBytes(fd,response(q,116,payload));
                     writeBytes(fd,response(q,Done,integers({0})));continue;
@@ -877,6 +986,20 @@ int main(int argc, char **argv)
                 if (type == Key) {
                     ++inputCount;
                     auto code = u32(q.data()+20);
+                    const auto character=u32(q.data()+24);
+                    const bool homeKey=code==0x24u && character==0xff50u;
+                    if(homeExplainFixture && homeKey) {
+                        char replayMarker=0;
+                        check(read(homeReplayRead,&replayMarker,1)==1 && replayMarker=='H',
+                              "Home worker request is permitted only after root replay");
+                        check(!homeWorkerObserved,"only the second Home reaches the LE worker");
+                        homeWorkerObserved=true;
+                        const char workerMarker='H';
+                        check(write(homeWorkerWrite,&workerMarker,1)==1,"signal second Home worker delivery");
+                    }
+                    check(!spanHomeReturn || code!=0x24u || character!=0xff50u ||
+                          homeExplainFixture,
+                          "eligible Home press must be handled locally, not sent to the worker");
                     /* The synthetic LE owns the key meaning and emits the
                      * corresponding window action in this KEY transaction.
                      * End is only the fixture's chosen trigger; the FE must
@@ -1146,6 +1269,8 @@ int main(int argc, char **argv)
                 check(spanLinkFailureSeen&&!escapeKeyObserved,
                       "type-27 quarantine state never synthesizes an Escape KEY");
             }
+            if(spanHomeReturn)
+                check(spanLinkCount==2,"Home-restored root remains searchable under the same lease");
             if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck)
                 check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
@@ -1173,6 +1298,7 @@ int main(int argc, char **argv)
         if(insertGate[0]>=0) close(insertGate[0]);
         std::string capture = mock.directory + "/capture.bin";
         const std::string helperStarts=mock.directory+"/helper-starts";
+        const std::string homeSignal=mock.directory+"/home-signal";
         const std::string chainActionMarker=mock.directory+"/chain-action";
         int startFile=open(helperStarts.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
         check(startFile>=0,"helper start marker"); close(startFile);
@@ -1230,6 +1356,12 @@ int main(int argc, char **argv)
         if(correctionSpanSchema2 && !correctionSpanFailure && !insertQ26) {
             setenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION","1",1);
         }
+        if(spanHomeReturn) {
+            setenv("ATOK_TEST_DETAIL_HOME_RETURN","1",1);
+            setenv("ATOK_TEST_DETAIL_HOME_SIGNAL",homeSignal.c_str(),1);
+            setenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY",spanHomeRootBody.c_str(),1);
+            if(q22SpanHomeReturn) setenv("ATOK_TEST_DETAIL_Q22_NAVIGATION","1",1);
+        }
         if(correctionSpanMultiHop) setenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP","1",1);
         if(correctionSpanNoRootAck || correctionSpanCancel) setenv("ATOK_TEST_DETAIL_NO_ROOT_ACK","1",1);
         if(correctionSpanBadRootAck) setenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK","1",1);
@@ -1254,7 +1386,11 @@ int main(int argc, char **argv)
                 ic.setCapabilityFlags(fcitx::CapabilityFlag::RelativeRect);
                 ic.setCursorRect(fcitx::Rect().setPosition(120,240).setSize(2,18),1.25);
             }
+            bool homeSecondWorkerSeen=false;
             auto expectedForwards=[&] {
+                if(homeExplainFixture && homeSecondWorkerSeen)
+                    return ic.forwards.size()==1 && ic.forwards[0].sym()==FcitxKey_Home &&
+                        ic.releases.size()==1 && ic.releases[0];
                 return releaseTest ? ic.forwards.size()==1 && ic.releases.size()==1 && ic.releases[0] &&
                     ic.forwards[0].sym()==FcitxKey_a : ic.forwards.empty();
             };
@@ -1270,6 +1406,8 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
+            bool homePressed=false,homeDone=false;
+            uint64_t homeStarted=0;
             unsigned insertObservedEscapeCount=0;
             bool insertCapabilityChecked=false;
             bool correctionSpanGateReleased=false;
@@ -1493,6 +1631,86 @@ int main(int argc, char **argv)
                        now-ready>(atokManual?1800000u:200000u)) {
                         openingEndRepeated=true;
                     }
+                    if(spanHomeReturn) {
+                        if(!homePressed) {
+                            std::ifstream signalFile(homeSignal,std::ios::binary);
+                            char signal=0;signalFile.read(&signal,1);
+                            const bool explainVisible=!homeExplainFixture ||
+                                readCapture().find("\"scope\":\"explain\"")!=std::string::npos;
+                            if(signal=='H' && !engine.busy() && explainVisible) {
+                                if(homeExplainFixture)
+                                    check(explainVisible,"wait for explanation display before first Home");
+                                fcitx::KeyEvent home(&ic,fcitx::Key(FcitxKey_Home));
+                                engine.keyEvent(entry,home);
+                                check(home.accepted(),"Home from an acknowledged linked span page is captured");
+                                fcitx::KeyEvent repeatHome(&ic,fcitx::Key(FcitxKey_Home,
+                                    fcitx::KeyStates(fcitx::KeyState::Repeat)));
+                                engine.keyEvent(entry,repeatHome);
+                                check(repeatHome.accepted(),"Home auto-repeat stays paired with the captured press");
+                                fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_Home),true,323);
+                                engine.keyEvent(entry,release);
+                                check(release.accepted(),"paired Home release is consumed with the captured press");
+                                homePressed=true;homeStarted=now;
+                            }
+                        } else if(!homeDone) {
+                            const auto &frames=readCapture();
+                            const auto firstDisplay=frames.find("\"action\":\"display\"");
+                            const auto replayDisplay=firstDisplay==std::string::npos?std::string::npos:
+                                frames.find("\"action\":\"display\"",firstDisplay+1);
+                            if(replayDisplay!=std::string::npos &&
+                                frames.find("home-root-research-body")!=std::string::npos &&
+                                !engine.busy()) {
+                                const auto rootBody=frames.rfind("\"body\":\""+spanHomeRootBody+"\"");
+                                const auto linkedBody=frames.find("\"body\":\"span-linked-body\"");
+                                const auto resumedSearch=frames.find("\"requestToken\":\"home-root-research\"");
+                                check(rootBody!=std::string::npos&&linkedBody<rootBody&&
+                                      resumedSearch!=std::string::npos&&resumedSearch>rootBody,
+                                      "Home restores the original root body before a later root search");
+                                if(homeExplainFixture) {
+                                    const auto explainHide=frames.rfind("\"action\":\"hide\",\"scope\":\"explain\"");
+                                    const auto replay=frames.find("\"forceSelectIdentity\":true");
+                                    const auto replayDisplay=frames.rfind("\"action\":\"display\"",replay);
+                                    const auto replayAck=frames.find("\"applyAck\":true",replayDisplay);
+                                    check(replay!=std::string::npos,
+                                          "Home replay explicitly selects the root identity");
+                                    check(replayDisplay!=std::string::npos &&
+                                          replayAck!=std::string::npos && replayAck<replay,
+                                          "Home replay requests root apply acknowledgement");
+                                    check(frames.find("\"scope\":\"explain\"")!=std::string::npos,
+                                          "explanation scope is displayed during Home replay");
+                                    check(explainHide==std::string::npos || explainHide<replay,
+                                          "Home replay does not hide the explanation scope");
+                                    const char marker='H';
+                                    check(write(homeReplayPipe[1],&marker,1)==1,
+                                          "release the second Home worker barrier");
+                                    fcitx::KeyEvent secondHome(&ic,fcitx::Key(FcitxKey_Home));
+                                    engine.keyEvent(entry,secondHome);
+                                    check(secondHome.accepted(),"second Home is accepted for normal LE delivery");
+                                    fcitx::KeyEvent secondRelease(&ic,fcitx::Key(FcitxKey_Home),true,324);
+                                    engine.keyEvent(entry,secondRelease);
+                                    check(secondRelease.accepted(),"second Home release follows normal delivery");
+                                    homeStarted=now;
+                                }
+                                const auto firstImage=frames.find("R0lGODlh");
+                                check(firstImage!=std::string::npos&&
+                                      frames.find("R0lGODlh",firstImage+1)!=std::string::npos,
+                                      "root replay retains the original entry resource bytes");
+                                homeDone=true;
+                            } else {
+                                check(now-homeStarted<5000000u,
+                                      "Home root display and same-lease follow-up search completed");
+                            }
+                        } else if(homeExplainFixture && homeDone &&
+                                  !homeSecondWorkerSeen) {
+                            char marker=0;
+                            if(read(homeWorkerPipe[0],&marker,1)==1 && marker=='H')
+                                homeSecondWorkerSeen=true;
+                        }
+                        if(homeExplainFixture && homeDone && !homeSecondWorkerSeen) {
+                            check(now-homeStarted<2500000u,"second Home must reach the LE worker");
+                            event->setTime(now+10000);event->setOneShot();return true;
+                        }
+                    }
                     if (!engine.busy()) {
                         if(lifetime && (stage==3 || stage==4)) {
                              const auto &bytes=readCapture();
@@ -1648,10 +1866,11 @@ int main(int argc, char **argv)
                                            chunks==(navigationMode?128u:64u))&&bytes.size()>4194304,
                                            "all 4MiB audio chunks precede display");
                                   }
-                                 check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
-                                 if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
-                                   else if(!navigationMiss && !navigationChain)
-                                       check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
+                                  check(bytes.find("<EXT0A color=blue />")!=std::string::npos,"style definitions reach helper");
+                                  if(resourceBudgetMode)check(bytes.find("R0lGODlh")==std::string::npos,"over-budget images omitted without dropping text/style");
+                                    else if(!navigationMiss && !navigationChain &&
+                                            (!navigationMode || bytes.find("navigation-resolved-body")!=std::string::npos))
+                                        check(bytes.find("R0lGODlh")!=std::string::npos,"image bytes reach helper as base64");
                              }
                                if(navigationMode&&!navigationStale)displayed=displayed&&
                                    (navigationMiss?bytes.find("\"miss\":true")!=std::string::npos:
@@ -1831,6 +2050,9 @@ int main(int argc, char **argv)
                 });
             run(instance.eventLoop(),10000000);
             check(stage==2,"detail lifecycle incomplete");
+            if(spanHomeReturn)
+                check(homePressed&&homeDone,
+                      "Home returns to the acknowledged initial root without losing link capability");
             if(navigationChain) {
                 std::ifstream stream(capture,std::ios::binary);
                 const std::string frames((std::istreambuf_iterator<char>(stream)),{});
@@ -1930,6 +2152,9 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK");
         unsetenv("ATOK_TEST_DETAIL_LATE_ROOT_ACK");
         unsetenv("ATOK_TEST_DETAIL_LEGACY_VIEWER");
+        unsetenv("ATOK_TEST_DETAIL_HOME_RETURN");
+        unsetenv("ATOK_TEST_DETAIL_HOME_SIGNAL");
+        unsetenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY");
         unsetenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK");
         unsetenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD");
@@ -2085,6 +2310,10 @@ int main(int argc, char **argv)
         if(stale||navigationStale||correctionSpanLinkStale)
             for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         if(navigationPipe[0]>=0) close(navigationPipe[0]);
+        if(homeWorkerPipe[0]>=0) close(homeWorkerPipe[0]);
+        if(homeWorkerPipe[1]>=0) close(homeWorkerPipe[1]);
+        if(homeReplayPipe[0]>=0) close(homeReplayPipe[0]);
+        if(homeReplayPipe[1]>=0) close(homeReplayPipe[1]);
         if(endPipe[0]>=0) close(endPipe[0]);
         std::cout << "PASS optional detail helper / input isolation\n";
         return 0;

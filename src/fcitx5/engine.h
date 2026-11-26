@@ -6,6 +6,8 @@
 #include "connector_config.h"
 #include "native_worker.h"
 #include "detail_bridge.h"
+#include "insert_nonce.h"
+#include "home_release.h"
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
 #include "wayland_detail_anchor_controller.h"
 #endif
@@ -273,6 +275,9 @@ private:
         uint64_t spanLinkInputGeneration=0;
         uint64_t spanLinkEpoch=0;
         bool spanLinkCorrection=false;
+        bool spanRootValid=false, spanLinkNavigated=false;
+        std::string spanRootTitle, spanRootDictionary;
+        std::vector<DictionaryEntry> spanRootEntries;
         struct AppliedPage {
             std::string pageToken;
             std::string displayToken;
@@ -402,7 +407,7 @@ private:
     DetailInsertState detailInsert_;
     uint32_t cancelledInsertRequest_=0;
     uint64_t insertBlockedDisplay_=0;
-    std::vector<std::string> consumedInsertRequestTokens_;
+    InsertNonceTracker insertNonceTracker_;
     bool detailInsertEnabled_=false, detailInsertSpanEnabled_=false;
     uint64_t navigationSerial_=0;
     // A completed press may still have local pass-through work (its key
@@ -411,6 +416,7 @@ private:
     SnapshotData latestSnapshot_;
     bool latestSnapshotValid_=false;
     std::deque<DeferredKey> deferredKeys_;
+    HomeReleaseGuard spanHomeRelease_;
     bool candidatesVisible_=false;
     PredictionState prediction_;
     // One fixed explanation query per KEY press Done. Only one is in flight at

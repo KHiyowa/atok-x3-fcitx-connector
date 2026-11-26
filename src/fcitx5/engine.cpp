@@ -1361,6 +1361,11 @@ void Engine::clearSpanLinkLedger() {
     detailDisplay_.spanLinkInputGeneration=0;
     detailDisplay_.spanLinkEpoch=0;
     detailDisplay_.spanLinkCorrection=false;
+    detailDisplay_.spanRootValid=false;
+    detailDisplay_.spanLinkNavigated=false;
+    detailDisplay_.spanRootTitle.clear();
+    detailDisplay_.spanRootDictionary.clear();
+    detailDisplay_.spanRootEntries.clear();
     detailDisplay_.appliedPages.clear();
 }
 void Engine::navigationApplied(const DetailNavigationApplied &applied) {
@@ -1449,6 +1454,7 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
     if(page==pages.end()) return;
     page->dictionaryId=targetId;
     page->applied=true;
+    detailDisplay_.spanLinkNavigated=true;
 }
 void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
     detailDisplay_.dictionaryIds.clear();
@@ -1677,9 +1683,7 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
         characterTypeFailed_ || (auxService_ && auxService_->savePending()) ||
         dictionarySearch_.pending || detailFetch_.currentSpanPending ||
         detailFetch_.ensuring || detailFetch_.queryPending) return;
-    if (!nonceForDisplay || consumedInsertRequestTokens_.size()>=256 ||
-        std::find(consumedInsertRequestTokens_.begin(),consumedInsertRequestTokens_.end(),
-                  action.requestToken)!=consumedInsertRequestTokens_.end()) return;
+    if (!nonceForDisplay) return;
     if (detailDisplay_.currentSpan && !detailInsertSpanEnabled_) return;
     if (!latestSnapshotValid_ || !latestSnapshot_.focused || !detailDisplay_.snapshotValid ||
         action.session!=session_ ||
@@ -1706,6 +1710,7 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
         detailDisplay_.dictionaryIds[action.activeTab]!=action.dictionaryId ||
         !validInsertText(action.text)) return;
 
+    if (!insertNonceTracker_.consume(action.token, action.requestToken)) return;
     detailInsert_=DetailInsertState{};
     detailInsert_.pending=true;
     detailInsert_.text=action.text;
@@ -1719,7 +1724,6 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
     detailInsert_.ordinal=action.ordinal;
     detailInsert_.dictionaryId=action.dictionaryId;
     detailInsert_.currentSpan=detailDisplay_.currentSpan;
-    consumedInsertRequestTokens_.push_back(action.requestToken);
     resetChecking_=true; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
     if (!client_.enqueue({Focus,session_,integers({1}),0,true}) ||
         !client_.enqueue({State,session_,{},0,true})) {
@@ -2103,6 +2107,7 @@ void Engine::failure(const std::string &reason) {
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false;
     deferredKeys_.clear(); conversionBarrierPending_=0; ++epoch_;
+    spanHomeRelease_.reset();
     failed_=true; active_=false; created_=false; keys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
 }
@@ -2235,6 +2240,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                         }
                         if (!nativeWorker_ || nativeWorker_->exited() || fcitx::now(CLOCK_MONOTONIC)>=workerReadyDeadline_) {
                             workerStarting_=false; startupKeys_.clear(); conversionBarrierPending_=0;
+                            spanHomeRelease_.reset();
                             active_=false; created_=false; failed_=true;
                             session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
                             if (nativeWorker_) {
@@ -2278,6 +2284,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
+    spanHomeRelease_.reset();
     clearDetailInsert();
     if (workerStarting_) {
         clearInputQuarantineStatus();
@@ -2316,6 +2323,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
+    spanHomeRelease_.reset();
     clearDetailInsert();
     nativeForwardedCodes_.clear();
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
@@ -2337,6 +2345,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
 }
 void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
+    if (context_.get()==ic) spanHomeRelease_.reset();
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
     clearDetailInsert();
@@ -2377,6 +2386,18 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     const auto incoming=event.rawKey();
     if (nativeWayland(event.inputContext()) && nativeModifierKey(incoming.sym())) return;
+    if (context_.get()==event.inputContext()) {
+        const bool isRepeat=incoming.states().test(fcitx::KeyState::Repeat);
+        if (incoming.sym()==FcitxKey_Home &&
+            spanHomeRelease_.consume(static_cast<uint32_t>(incoming.code()),
+                                     event.isRelease(),isRepeat)) {
+            event.filterAndAccept();
+            return;
+        }
+        if (!event.isRelease() && !isRepeat && incoming.sym()!=FcitxKey_Home) {
+            spanHomeRelease_.reset();
+        }
+    }
     if (replayingConversionGlobalOnly_) return;
     if (workerStarting_ && context_.get()==event.inputContext()) {
         if (startupKeys_.size()>=256) { if (client_.alive()) client_.abort("native worker startup input queue limit exceeded"); return; }
@@ -2410,6 +2431,56 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();
+    // Home normally belongs to the LE. Once a verified type-22/type-26 root
+    // has successfully navigated to another page, however, the viewer can
+    // restore the exact original immutable display without perturbing the LE
+    // (or releasing its root lease). Do this before the generic press path
+    // retires the input-generation-bound span ledger.
+    const bool plainHome=raw.sym()==FcitxKey_Home &&
+        !(raw.states() & ~fcitx::KeyStates(fcitx::KeyState::Repeat));
+    const bool homeCapture=plainHome && !event.isRelease() &&
+        raw.states()==fcitx::KeyStates() &&
+        detailDisplay_.displayed && detailDisplay_.currentSpan &&
+        detailDisplay_.snapshotValid && detailDisplay_.spanRootValid &&
+        !detailDisplay_.spanRootTitle.empty() && !detailDisplay_.spanRootDictionary.empty() &&
+        !detailDisplay_.spanRootEntries.empty() &&
+        std::any_of(detailDisplay_.spanRootEntries.begin(),detailDisplay_.spanRootEntries.end(),
+            [this](const DictionaryEntry &entry) {
+                return entry.id.utf8==detailDisplay_.spanRootDictionary;
+            }) &&
+        detailDisplay_.spanLinkNavigated && detailDisplay_.spanLinkOriginRequest &&
+        detailDisplay_.spanLinkInputGeneration==dictionaryAvailability_.inputGeneration &&
+        detailDisplay_.spanLinkEpoch==epoch_ && detailBridge_ && detailBridge_->enabled() &&
+        detailDisplay_.contextGeneration==epoch_ && detailDisplay_.ordinal==0 &&
+        !explainQueryPending_ &&
+        !detailFetch_.currentSpanPending && !detailFetch_.queryPending &&
+        !dictionarySearch_.pending && !client_.busy() && keys_.empty() &&
+        deferredKeys_.empty() && latestSnapshotValid_ && latestSnapshot_.focused &&
+        context_.get() && context_.get()->hasFocus() && !resetChecking_ &&
+        detailDisplay_.snapshot.focused &&
+        detailDisplay_.snapshot.preedit.utf8==latestSnapshot_.preedit.utf8 &&
+        detailDisplay_.snapshot.cursor==latestSnapshot_.cursor &&
+        detailDisplay_.snapshot.feedback==latestSnapshot_.feedback &&
+        (detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(latestSnapshot_)
+                                            : coherentCurrentSpan(latestSnapshot_));
+    if (homeCapture) {
+        if (compositionGeneration_!=std::numeric_limits<uint64_t>::max()) {
+            const auto generation=++compositionGeneration_;
+            detailBridge_->display(session_,detailDisplay_.contextGeneration,generation,0,
+                detailDisplay_.spanRootTitle,{},detailDisplay_.spanRootEntries,false,{},true,
+                detailDisplay_.spanRootDictionary,true);
+            detailDisplay_.generation=generation;
+            detailDisplay_.ordinal=0;
+            detailDisplay_.dictionary=detailDisplay_.spanRootDictionary;
+            detailDisplay_.spanLinkNavigated=false;
+            detailDisplay_.appliedPages.clear();
+            detailDisplay_.snapshot=latestSnapshot_;
+            detailDisplay_.snapshotValid=true;
+            spanHomeRelease_.capture(raw.code());
+            event.filterAndAccept();
+            return;
+        }
+    }
     // ATOK owns key meaning. Window actions arrive in the completed KEY snapshot;
     // never infer display/cycling from a fixed Fcitx key such as End.
     // End is forwarded unchanged, but its frontend cursor metadata is still
