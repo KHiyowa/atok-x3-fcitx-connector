@@ -13,6 +13,22 @@ static void utf16Text(Bytes &out,const std::u16string &s)
     put(out,s.size());
     for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
 }
+static std::string rawJsonField(const std::string &json,const std::string &key)
+{
+    const auto marker="\""+key+"\":";
+    auto pos=json.find(marker);
+    if(pos==std::string::npos)return {};
+    pos+=marker.size();
+    while(pos<json.size()&&(json[pos]==' '||json[pos]=='\t'))++pos;
+    if(pos>=json.size())return {};
+    if(json[pos]=='"') {
+        const auto end=json.find('"',pos+1);
+        return end==std::string::npos?std::string{}:json.substr(pos,end-pos+1);
+    }
+    auto end=pos;
+    while(end<json.size()&&json[end]!=','&&json[end]!='}')++end;
+    return json.substr(pos,end-pos);
+}
 static bool audioFixture=false;
 static void syntheticAudio(int fd,const Bytes &q,const std::string &id)
 {
@@ -133,11 +149,85 @@ static int helperCapture()
     bool navigationChainSecondSent=false;
     std::string navigationChainPending;
     bool navigationSecondSent=false;
+    bool insertSent=false;
+    std::string insertPending;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         if (write(fd, data, n) != n) { close(fd); return 3; }
+        if(std::getenv("ATOK_TEST_DETAIL_INSERT")&&!insertSent) {
+            insertPending.append(data,n);
+            while(insertPending.size()>=4) {
+                const auto length=u32(reinterpret_cast<const uint8_t *>(insertPending.data()));
+                if(length==0||length>262144)return 4;
+                if(insertPending.size()<std::size_t(length)+4)break;
+                const auto json=insertPending.substr(4,length);
+                insertPending.erase(0,std::size_t(length)+4);
+                if(json.find("\"action\":\"display\"")==std::string::npos||
+                   json.find("\"insertCapability\":1")==std::string::npos)continue;
+                const auto identityStart=json.find("\"identity\":{");
+                if(identityStart==std::string::npos)return 5;
+                const auto identityEnd=json.find('}',identityStart);
+                if(identityEnd==std::string::npos)return 6;
+                const auto identity=json.substr(identityStart,identityEnd-identityStart+1);
+                const auto token=rawJsonField(json,"token");
+                const char *insertMode=std::getenv("ATOK_TEST_DETAIL_INSERT_MODE");
+                const auto session=rawJsonField(identity,"session");
+                const auto context=rawJsonField(identity,"contextGeneration");
+                const auto generation=rawJsonField(identity,"compositionGeneration");
+                const auto ordinal=rawJsonField(identity,"ordinal");
+                if(token.empty()||session.empty()||context.empty()||generation.empty()||
+                   ordinal.empty())return 7;
+                const bool spanTarget=insertMode &&
+                    (std::string(insertMode)=="--end-hidden-span-insert-confirm" ||
+                     std::string(insertMode)=="--end-hidden-span-correction-insert-confirm" ||
+                     std::string(insertMode)=="--end-hidden-span-correction-insert-active-tab-stale");
+                const auto activeId=spanTarget
+                    ? (std::string(insertMode)=="--end-hidden-span-insert-confirm"
+                        ? std::string("electronic:1") : std::string("span-only:1"))
+                    : std::string("electronic:0");
+                std::vector<std::string> ids;
+                for(std::size_t pos=0;(pos=json.find("\"id\":\"",pos))!=std::string::npos;) {
+                    pos+=6;
+                    const auto end=json.find('"',pos);
+                    if(end==std::string::npos)break;
+                    ids.push_back(json.substr(pos,end-pos));
+                    pos=end+1;
+                }
+                const auto activeIt=std::find(ids.begin(),ids.end(),activeId);
+                if(activeIt==ids.end())return 10;
+                const auto activeTab=static_cast<std::size_t>(activeIt-ids.begin());
+                const std::string displayToken=token.size()>=2 ? token.substr(1,token.size()-2) : std::string{};
+                const std::string requestToken=insertMode && std::string(insertMode)=="--insert-confirm-stale-request"
+                    ? "stale-request-nonce" : displayToken+"-insert-1";
+                const auto sentTab=insertMode &&
+                    std::string(insertMode)=="--end-hidden-span-correction-insert-active-tab-stale"
+                        ? (activeTab==0 ? 1u : 0u) : static_cast<unsigned>(activeTab);
+                const std::string action="{\"version\":1,\"action\":\"insert\",\"token\":"+
+                    (insertMode && std::string(insertMode)=="--insert-confirm-stale-display"
+                    ? std::string("\"stale-display-token\"") : token)+
+                    ",\"requestToken\":\""+requestToken+"\",\"identity\":{\"session\":"+session+
+                    ",\"contextGeneration\":"+context+",\"compositionGeneration\":"+generation+
+                    ",\"ordinal\":"+ordinal+",\"activeTab\":"+std::to_string(sentTab)+
+                    ",\"dictionaryId\":\""+activeId+
+                    "\",\"targetKind\":\""+(spanTarget?"span":"candidate")+"\"},"
+                    "\"text\":\"insert text\"}";
+                Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                usleep(150000);
+                if(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(framed.size()))return 8;
+                if(insertMode && std::string(insertMode)=="--insert-confirm-double" &&
+                   send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(framed.size()))
+                    return 8;
+                if(const char *marker=std::getenv("ATOK_TEST_DETAIL_INSERT_SENT")) {
+                    int markerFd=open(marker,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+                    if(markerFd<0||write(markerFd,"I",1)!=1)return 9;
+                    close(markerFd);
+                }
+                insertSent=true;
+                break;
+            }
+        }
         if((std::getenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN") ||
             std::getenv("ATOK_TEST_DETAIL_NAVIGATION_MISS_CHAIN"))&&!navigationChainSecondSent) {
             navigationChainPending.append(data,n);
@@ -433,6 +523,36 @@ int main(int argc, char **argv)
     const bool releaseTest = releaseFast || (argc > 1 && std::string(argv[1]) == "--release");
     const bool lifetime = argc > 1 && std::string(argv[1]) == "--lifetime";
     const bool suppressedFixture = argc > 1 && std::string(argv[1]) == "--homonym-suppressed";
+    const bool insertCapabilityOn=mode=="--insert-capability";
+    const bool insertCapabilityOff=mode=="--insert-capability-off";
+    const bool insertCapabilityLegacy=mode=="--insert-capability-legacy-viewer";
+    const bool insertSpanCapability=mode=="--end-hidden-span-correction-insert-capability";
+    const bool insertSpanCapabilityOff=mode=="--end-hidden-span-correction-insert-span-off";
+    const bool insertQ22=mode=="--end-hidden-span-insert-confirm";
+    const bool insertQ26=mode=="--end-hidden-span-correction-insert-confirm" ||
+        mode=="--end-hidden-span-correction-insert-active-tab-stale";
+    const bool insertSpanConfirm=insertQ22||insertQ26;
+    const bool insertMode=mode.rfind("--insert-confirm",0)==0 || insertSpanConfirm;
+    const bool insertSuccess=mode=="--insert-confirm" || mode=="--insert-confirm-double" ||
+        mode=="--end-hidden-span-insert-confirm" ||
+        mode=="--end-hidden-span-correction-insert-confirm";
+    const bool insertNoClear=mode=="--insert-confirm-no-clear";
+    const bool insertForward=mode=="--insert-confirm-forward";
+    const bool insertCommit=mode=="--insert-confirm-commit";
+    const bool insertError=mode=="--insert-confirm-error";
+    const bool insertCompositeError=mode=="--insert-confirm-error-forward-stale-commit";
+    const bool insertCompositeCommit=mode=="--insert-confirm-commit-forward-stale-commit";
+    const bool insertFocusRace=mode=="--insert-confirm-focus-race";
+    const bool insertFollowup=insertCompositeError||insertCompositeCommit||insertFocusRace||
+        insertForward||insertCommit||insertError;
+    const bool insertQuarantine=mode=="--insert-confirm-quarantine";
+    const bool insertDrift=mode=="--insert-confirm-drift";
+    const bool insertStaleDisplay=mode=="--insert-confirm-stale-display";
+    const bool insertStaleRequest=mode=="--insert-confirm-stale-request";
+    const bool insertStaleActiveTab=mode=="--end-hidden-span-correction-insert-active-tab-stale";
+    const bool insertFocusOut=mode=="--insert-confirm-focus-out";
+    const bool insertOtherContext=mode=="--insert-confirm-other-context";
+    const bool insertTimeout=mode=="--insert-confirm-timeout";
     const bool navigationStale = argc > 1 && std::string(argv[1]) == "--navigation-stale";
     const bool navigationOutside = argc > 1 && std::string(argv[1]) == "--navigation-outside";
     const bool navigationClassificationA=mode=="--navigation-classification-a";
@@ -446,20 +566,25 @@ int main(int argc, char **argv)
     const bool resourceBudgetMode=argc>1&&std::string(argv[1])=="--resource-budget";
     const bool endImmediate=atokManual || (argc>1&&(std::string(argv[1])=="--end-immediate" || std::string(argv[1])=="--end-immediate-homonym"));
     duplicateOpeningShowFixture=endImmediate;
-    const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || mode=="--explain-dictionaries" || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
+    const bool dictionaryMode = audioFixture || hiddenSpanFixture || resourceBudgetMode || navigationMode || insertCapabilityOn || insertCapabilityOff || insertCapabilityLegacy || insertSpanCapabilityOff || insertMode || mode=="--explain-dictionaries" || (argc > 1 && (std::string(argv[1]) == "--dictionaries" || std::string(argv[1])=="--end-immediate" ||
         std::string(argv[1])=="--end-hidden-dictionaries"));
     try {
         int readyPipe[2]={-1,-1},gatePipe[2]={-1,-1};
         int endPipe[2]={-1,-1};
         int navigationPipe[2]={-1,-1};
+        int insertPipe[2]={-1,-1},insertGate[2]={-1,-1};
         if(dictionaryMode||disabledMode) check(pipe2(endPipe,O_CLOEXEC|O_NONBLOCK)==0,"End observation pipe");
         if(audioNavigationMode)
             check(pipe2(navigationPipe,O_CLOEXEC|O_NONBLOCK)==0,"navigation acceptance pipe");
+        if(insertMode) {
+            check(pipe2(insertPipe,O_CLOEXEC|O_NONBLOCK)==0,"insert escape notification pipe");
+            check(pipe2(insertGate,O_CLOEXEC)==0,"insert escape gate pipe");
+        }
         if(stale||navigationStale||correctionSpanStale||correctionSpanFocus||correctionSpanLinkStale) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -477,13 +602,17 @@ int main(int argc, char **argv)
                     correctionSpanLateRootAck=correctionSpanLateRootAck,
                     correctionSpanLegacyViewer=correctionSpanLegacyViewer,
                     correctionSpanLinkOldWorker=correctionSpanLinkOldWorker,
-                    readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1]](int fd) {
+                     readyWrite=readyPipe[1],gateRead=gatePipe[0],endWrite=endPipe[1],navigationWrite=navigationPipe[1],
+                     insertReady=insertPipe[1],insertGateRead=insertGate[0]](int fd) {
             bool shown = false;
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
             unsigned navigationSearchCount=0;
             unsigned spanLinkCount=0;
+            unsigned insertEscapeCount=0;
+            unsigned insertFocusOffCount=0;
+            unsigned insertFollowupKeyCount=0;
             bool spanLinkFailureSeen=false;
             escapeKeyObserved=false;
             uint32_t correctionRequest=0;
@@ -497,6 +626,8 @@ int main(int argc, char **argv)
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
+                if(insertMode && type==Focus && q.size()>=24 && u32(q.data()+20)==0)
+                    ++insertFocusOffCount;
                 if(type==Key && q.size()>=32 &&
                    (u32(q.data()+20)==27 || u32(q.data()+24)==0xff1b)) {
                     escapeKeyObserved=true;
@@ -761,13 +892,62 @@ int main(int argc, char **argv)
                         do { written=write(endWrite,&mark,1); } while(written<0 && errno==EINTR);
                         check(written==1,"report End key to fixture");
                     }
-                    if (code == 10) {
+                    if(insertMode && code==27) {
+                        check(++insertEscapeCount==1,"explicit confirmation emits at most one internal Escape");
+                        const char signal='E';
+                        check(write(insertReady,&signal,1)==1,"notify parent of internal Escape");
+                        char release;
+                        check(read(insertGateRead,&release,1)==1,"wait until parent queues post-click key");
+                        if(insertTimeout) {
+                            usleep(4000000);
+                            close(fd);
+                            return;
+                        }
+                        if(insertError) {
+                            writeBytes(fd,response(q,Error,integers({1})));
+                            writeBytes(fd,response(q,Done,integers({1})));
+                            continue;
+                        }
+                        if(insertCompositeError || insertCompositeCommit) {
+                            auto staleCommit=[&] {
+                                Bytes payload;asciiText(payload,"stale internal commit");
+                                writeBytes(fd,response(q,Commit,payload));
+                            };
+                            if(insertCompositeError) {
+                                writeBytes(fd,response(q,Error,integers({1})));
+                                staleCommit();
+                                writeBytes(fd,response(q,Forward,integers({27,0xff1b,0})));
+                                staleCommit();
+                                writeBytes(fd,response(q,Done,integers({1})));
+                            } else {
+                                staleCommit();
+                                writeBytes(fd,response(q,Forward,integers({27,0xff1b,0})));
+                                staleCommit();
+                                writeBytes(fd,response(q,Done,integers({0})));
+                            }
+                            shown=false;
+                            continue;
+                        }
+                        if(insertQuarantine)
+                            writeBytes(fd,response(q,InputQuarantined,integers({1,1})));
+                        if(insertForward)
+                            writeBytes(fd,response(q,Forward,integers({27,0xff1b,0})));
+                        if(insertCommit) {
+                            Bytes forbidden;asciiText(forbidden,"worker commit");
+                            writeBytes(fd,response(q,Commit,forbidden));
+                        }
+                        if(!insertForward && !insertCommit) shown=insertNoClear;
+                    } else if(insertMode && code==10) {
+                        if(insertFollowup) ++insertFollowupKeyCount;
+                        Bytes commit;asciiText(commit,"after");writeBytes(fd,response(q,Commit,commit));shown=false;
+                    } else if (code == 10) {
                         Bytes commit; asciiText(commit, "a");
                         writeBytes(fd, response(q, Commit, commit)); shown = false;
                     } else shown = true;
                 }
                 if (type == GetDetail) {
                     if(endImmediate) check(++detailCount==1,"repeated opening End must not duplicate detail reads");
+                    if(insertMode) ++detailCount;
                     check(!expectNoDetail,"disabled/failed detail settings must not query worker");
                     if(stale && inputCount==1) {
                         char signal='1';
@@ -932,9 +1112,19 @@ int main(int argc, char **argv)
                 }
                 if (type != Destroy && !(multisessionOnly && type==State)) {
                     auto state=selectedDetailState(shown,disabledMode&&shown?disabledCachedFlags:cachedAvailabilityFlags,windowActionKind);
+                    if(insertDrift && type==State && detailCount) {
+                        check(state.size()>36,"insert drift preedit offset");
+                        state[36]='b';
+                    }
                     if(type==QueryExplain && explainStale && state.size()>37) state[37]='b';
                     if(type==State && detailCount && !hiddenIdentityMutation.empty()) mutateHiddenIdentity(state);
                     writeBytes(fd, response(q, Snapshot, state));
+                    if(insertFocusRace && type==Key && q.size()>=24 && u32(q.data()+20)==27) {
+                        const char signal='S';
+                        check(write(insertReady,&signal,1)==1,"signal pre-DONE focus race barrier");
+                        char release;
+                        check(read(insertGateRead,&release,1)==1,"release pre-DONE focus race barrier");
+                    }
                     if(type==Key && windowActionKind)
                         writeBytes(fd,responseSession(q,Snapshot,99,
                             selectedDetailState(shown,cachedAvailabilityFlags,3)));
@@ -960,15 +1150,27 @@ int main(int argc, char **argv)
                 check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
                 check(dictionaryCount==0,"hide action must suppress the type-26 cache query");
+            if(insertMode)
+                check(insertEscapeCount==((insertStaleDisplay || insertStaleRequest ||
+                    insertStaleActiveTab || insertDrift)?0u:1u),
+                      "successful explicit insertion used one Escape only");
+            if(insertFollowup)
+                check(insertFollowupKeyCount==1,
+                      "a post-cancellation user key is processed after stale internal output");
+            if(insertFocusOut || insertOtherContext)
+                check(insertFocusOffCount>=1,"focus-out handoff sends FOCUS=0 after insert barrier");
         // The lifetime flow spans two native 1.5 s reservations plus the
         // replacement transaction, so it needs its own mock-child budget.
         // Audio has a bounded 4MiB stream in addition to the native delay.
         // Keep the behaviour deadlines below unchanged; only the child's hang
         // guard must outlive the test so it cannot masquerade as IPC EOF.
-        }, lifetime ? 20u : (audioFixture || hiddenEndFixture || correctionSpanLinkEState) ? 12u : 5u);
+        }, (lifetime || insertTimeout || insertFollowup) ? 10u :
+           (audioFixture || hiddenEndFixture || correctionSpanLinkEState) ? 12u : 5u);
         if(endPipe[1]>=0) close(endPipe[1]);
         // The mock child keeps its inherited write end for navigation acceptance.
         if(navigationPipe[1]>=0) close(navigationPipe[1]);
+        if(insertPipe[1]>=0) close(insertPipe[1]);
+        if(insertGate[0]>=0) close(insertGate[0]);
         std::string capture = mock.directory + "/capture.bin";
         const std::string helperStarts=mock.directory+"/helper-starts";
         const std::string chainActionMarker=mock.directory+"/chain-action";
@@ -993,6 +1195,22 @@ int main(int argc, char **argv)
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
         setenv("ATOK_TEST_DETAIL_STARTS",helperStarts.c_str(),1);
+        if(insertMode) {
+            unsetenv("ATOK_DETAIL_CONFIRM_INSERT");
+            unsetenv("ATOK_DETAIL_CONFIRM_INSERT_SPAN");
+            setenv("ATOK_TEST_DETAIL_INSERT","1",1);
+            setenv("ATOK_TEST_DETAIL_INSERT_MODE",mode.c_str(),1);
+        }
+        if(insertCapabilityOn) setenv("ATOK_DETAIL_CONFIRM_INSERT","1",1);
+        if(insertCapabilityOff) setenv("ATOK_DETAIL_CONFIRM_INSERT","0",1);
+        if(insertSpanCapability) {
+            setenv("ATOK_DETAIL_CONFIRM_INSERT","1",1);
+            setenv("ATOK_DETAIL_CONFIRM_INSERT_SPAN","1",1);
+        }
+        if(insertSpanCapabilityOff) {
+            setenv("ATOK_DETAIL_CONFIRM_INSERT","1",1);
+            setenv("ATOK_DETAIL_CONFIRM_INSERT_SPAN","0",1);
+        }
         if(navigationMode)setenv("ATOK_TEST_DETAIL_NAVIGATION","1",1);
         if(navigationChain)setenv("ATOK_TEST_DETAIL_NAVIGATION_CHAIN","1",1);
         if(navigationClassificationA)setenv("ATOK_TEST_DETAIL_CLASSIFICATION_WORD","分類:a",1);
@@ -1009,7 +1227,7 @@ int main(int argc, char **argv)
             check(savedStderr>=0 && dup2(logFd,STDERR_FILENO)>=0,"capture diagnostic stderr");
             close(logFd);
         }
-        if(correctionSpanSchema2 && !correctionSpanFailure) {
+        if(correctionSpanSchema2 && !correctionSpanFailure && !insertQ26) {
             setenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION","1",1);
         }
         if(correctionSpanMultiHop) setenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP","1",1);
@@ -1031,6 +1249,7 @@ int main(int argc, char **argv)
             char *args[]={arg0,arg1}; optind=0;
             fcitx::Instance instance(2,args); instance.initialize();
             TestContext ic(instance.inputContextManager()); ic.focusIn();
+            std::unique_ptr<TestContext> otherInsertContext;
             if(cursorDiagnostics) {
                 ic.setCapabilityFlags(fcitx::CapabilityFlag::RelativeRect);
                 ic.setCursorRect(fcitx::Rect().setPosition(120,240).setSize(2,18),1.25);
@@ -1051,6 +1270,8 @@ int main(int argc, char **argv)
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
             int stage=0; uint64_t ready=0; bool injected=false;
+            unsigned insertObservedEscapeCount=0;
+            bool insertCapabilityChecked=false;
             bool correctionSpanGateReleased=false;
             bool outsideEndSent=false;
             bool disabledEndSent=false;
@@ -1102,6 +1323,96 @@ int main(int argc, char **argv)
                 fcitx::now(CLOCK_MONOTONIC)+10000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     char signal;
+                    if(insertMode) {
+                        if(!stage && !engine.busy()) {
+                            fcitx::KeyEvent initial(&ic,fcitx::Key(FcitxKey_a));
+                            engine.keyEvent(entry,initial);
+                            check(initial.accepted(),"insert fixture initial key accepted");
+                            stage=1; ready=now;
+                        } else if(stage==1 && insertSpanConfirm && !injected &&
+                                  now-ready>(atokManual?1700000u:100000u)) {
+                            fcitx::KeyEvent end(&ic,fcitx::Key(FcitxKey_End));
+                            engine.keyEvent(entry,end);
+                            check(end.accepted(),"span insert fixture End accepted");
+                            injected=true;
+                        } else if(stage==1 && read(insertPipe[0],&signal,1)==1) {
+                            ++insertObservedEscapeCount;
+                            if(insertSuccess || (insertFollowup && !insertFocusRace)) {
+                                fcitx::KeyEvent after(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,after);
+                                check(after.accepted(),"post-click key accepted during reset barrier");
+                            }
+                            if(insertFocusOut || insertOtherContext) {
+                                fcitx::InputContextEvent focusOut(&ic,fcitx::EventType::InputContextFocusOut);
+                                engine.deactivate(entry,focusOut);
+                                if(insertOtherContext) {
+                                    otherInsertContext=std::make_unique<TestContext>(instance.inputContextManager());
+                                    otherInsertContext->focusIn();
+                                    fcitx::InputContextEvent focusIn(otherInsertContext.get(),
+                                        fcitx::EventType::InputContextFocusIn);
+                                    engine.activate(entry,focusIn);
+                                }
+                            }
+                            check(write(insertGate[1],&signal,1)==1,"release Escape state after key is deferred");
+                            stage=2;
+                        } else if(stage==2 && insertFocusRace &&
+                                  read(insertPipe[0],&signal,1)==1 && signal=='S') {
+                            ic.focusOut();
+                            ic.focusIn();
+                            fcitx::KeyEvent afterFocusRace(&ic,fcitx::Key(FcitxKey_Return));
+                            engine.keyEvent(entry,afterFocusRace);
+                            check(afterFocusRace.accepted(),
+                                  "user key after focus race is accepted by the reactivated context");
+                            check(write(insertGate[1],&signal,1)==1,
+                                  "release pre-DONE focus race barrier");
+                        } else if((stage==2 || (stage==1 && now-ready>2600000u)) &&
+                                  !engine.busy() && now-ready>500000u &&
+                                  ((!insertSuccess && !insertFollowup) ||
+                                   (insertFollowup && ic.commits.size()>=1) ||
+                                   (insertSuccess && ic.commits.size()>=2) ||
+                                   now-ready>8000000u)) {
+                            stage=2;
+                            if(insertSuccess) {
+                                check(ic.commits.size()==2 && ic.commits[0]=="insert text" &&
+                                      ic.commits[1]=="after",
+                                      "explicit insertion precedes the key accepted during its barrier");
+                                check(ic.deliveryOrder.size()==2 &&
+                                      ic.deliveryOrder[0]=="commit:insert text" &&
+                                      ic.deliveryOrder[1]=="commit:after",
+                                      "deferred KEY reaches the application after commitString");
+                                check(ic.forwards.empty(),"insert Escape and ordered key synthesize no forwarded key");
+                                const auto &frames=readCapture();
+                                const auto display=frames.find("\"action\":\"display\"");
+                                const auto body=frames.find(insertQ26?"correction-span-body":"dictionary-body-B");
+                                const auto hide=frames.rfind("\"action\":\"hide\",\"scope\":\"detail\"");
+                                check(display!=std::string::npos && body>display && hide>body,
+                                      "successful insert closes only after its displayed body");
+                                check(frames.find("\"insertCapability\":1")!=std::string::npos,
+                                      "insert is sent only after capability negotiation");
+                            } else if(insertFollowup) {
+                                check(ic.commits.size()==1 && ic.commits[0]=="after",
+                                      "stale internal COMMITs are excluded while the later user key commits");
+                                check(ic.deliveryOrder.size()==1 &&
+                                      ic.deliveryOrder[0]=="commit:after",
+                                      "only the later user key reaches the application");
+                                check(ic.forwards.empty(),
+                                      "internal Escape FORWARD and stale output never reach the application");
+                            } else {
+                                check(ic.commits.empty(),"failed/stale explicit insert never commits");
+                                if(otherInsertContext)
+                                    check(otherInsertContext->commits.empty(),
+                                          "handoff target receives no text from the old display intent");
+                                check(ic.forwards.empty(),"failed/stale internal Escape never forwards");
+                                if(insertStaleDisplay || insertStaleRequest ||
+                                   insertStaleActiveTab || insertDrift)
+                                    check(insertObservedEscapeCount==0,"stale display or input drift is rejected before Escape");
+                                else
+                                    check(insertObservedEscapeCount==1,"post-validation failure emits at most one Escape");
+                            }
+                            instance.eventLoop().exit(); return true;
+                        }
+                        event->setTime(now+10000);event->setOneShot();return true;
+                    }
                     // Observe the capture file before the worker pipe so the
                     // phase order is the real protocol order even when both
                     // become readable between two event-loop turns.
@@ -1257,9 +1568,31 @@ int main(int argc, char **argv)
                                  injected=true;
                              }
                             if(stale) check(bytes.find("detail-only-old")==std::string::npos,"stale detail reached helper");
-                                 bool displayed=bytes.find(correctionSpanFixture?"correction-span-body":
-                                     dictionaryMode ? ((navigationOutside||navigationChain||navigationMiss)?"dictionary-body-A":"dictionary-body-B") :
-                                     (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                                  bool displayed=bytes.find(correctionSpanFixture?"correction-span-body":
+                                      dictionaryMode ? ((navigationOutside||navigationChain||navigationMiss)?"dictionary-body-A":"dictionary-body-B") :
+                                      (stale ? "detail-only-new" : "detail-only"))!=std::string::npos;
+                               if(displayed && !insertCapabilityChecked &&
+                                   (insertCapabilityOn || insertCapabilityOff ||
+                                    insertCapabilityLegacy || insertSpanCapability ||
+                                    insertSpanCapabilityOff)) {
+                                    if(insertCapabilityOn || insertCapabilityLegacy || insertSpanCapability)
+                                        check(bytes.find("\"insertCapability\":1")!=std::string::npos,
+                                              insertCapabilityLegacy
+                                                  ? "legacy viewer receives only an ignorable optional capability field"
+                                                  : "explicitly enabled insert capability is attached to display");
+                                    else
+                                        check(bytes.find("\"insertCapability\"")==std::string::npos,
+                                              insertSpanCapabilityOff
+                                                  ? "explicit span OFF suppresses the capability on span-only display"
+                                                  : "explicit insert OFF suppresses candidate capability");
+                                    insertCapabilityChecked=true;
+                                }
+                                if(insertCapabilityLegacy && displayed) {
+                                    check(ic.commits.empty() && ic.forwards.empty(),
+                                          "legacy viewer sends no reverse confirmation action");
+                                    check(!insertObservedEscapeCount,
+                                          "legacy viewer display alone never starts a confirmation barrier");
+                                }
                                 if(correctionSpanResources&&displayed)
                                     check(bytes.find("R0lGODlh")!=std::string::npos,
                                           "correction dictionary image reaches helper");
@@ -1587,6 +1920,8 @@ int main(int argc, char **argv)
             unlink(cursorLog.c_str());
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_STARTS"); unsetenv("ATOK_TEST_DETAIL_CRASH");
+        unsetenv("ATOK_DETAIL_CONFIRM_INSERT"); unsetenv("ATOK_DETAIL_CONFIRM_INSERT_SPAN");
+        unsetenv("ATOK_TEST_DETAIL_INSERT_MODE");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_Q22_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_Q22_GAP");
@@ -1631,7 +1966,7 @@ int main(int argc, char **argv)
                 check(frames.find("\"cancel\":true")!=std::string::npos &&
                       frames.find("span-linked-body")==std::string::npos,
                       "q22 electronic source index with a compact identity gap fails closed");
-        } else if(correctionSpanSchema2 && !correctionSpanFailure) {
+        } else if(correctionSpanSchema2 && !correctionSpanFailure && !insertQ26) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             if(!correctionSpanLinkStale) {
@@ -1697,16 +2032,25 @@ int main(int argc, char **argv)
         } else if(correctionSpanFixture&&!correctionSpanFailure) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
-            const auto firstDictionary=frames.find("\"id\":\"electronic:");
-            check(firstDictionary!=std::string::npos &&
-                  frames.find("\"id\":\"electronic:",firstDictionary+1)==std::string::npos,
-                  "correction span display contains exactly one dictionary identity");
-            check(frames.find("\"targetKind\":\"span\"")!=std::string::npos &&
-                  frames.find("\"ordinal\":0")!=std::string::npos &&
-                  frames.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos &&
-                  frames.find("\"heading\":\"漢字\"")!=std::string::npos &&
-                  frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
-                  "validated correction span is shown as one plain-text dictionary entry");
+            if(insertQ26) {
+                check(frames.find("\"insertCapability\":1")!=std::string::npos &&
+                      frames.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                      frames.find("\"ordinal\":0")!=std::string::npos &&
+                      frames.find("\"dictionaryId\":\"span-only:1\"")!=std::string::npos &&
+                      frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
+                      "type-26 span confirmation is capability-gated and uses its active span tab");
+            } else {
+                const auto firstDictionary=frames.find("\"id\":\"electronic:");
+                check(firstDictionary!=std::string::npos &&
+                      frames.find("\"id\":\"electronic:",firstDictionary+1)==std::string::npos,
+                      "correction span display contains exactly one dictionary identity");
+                check(frames.find("\"targetKind\":\"span\"")!=std::string::npos &&
+                      frames.find("\"ordinal\":0")!=std::string::npos &&
+                      frames.find("\"dictionaryId\":\"electronic:1\"")!=std::string::npos &&
+                      frames.find("\"heading\":\"漢字\"")!=std::string::npos &&
+                      frames.find("\"body\":\"correction-span-body\"")!=std::string::npos,
+                      "validated correction span is shown as one plain-text dictionary entry");
+            }
         } else if(correctionSpanFixture) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});

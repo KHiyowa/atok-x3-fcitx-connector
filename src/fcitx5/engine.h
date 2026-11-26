@@ -48,6 +48,7 @@ private:
     // heading, key text, path or user data.
     enum class DetailReason {
         HelperStarted, HelperUnavailable, FeatureOff,
+        Insert, InsertCancelled,
         SettingsChanged,
         KeyPress, Lookup,
         SnapshotHidden, SnapshotUnfocused, Commit, Reset, Deactivate, Destroy, ContextChange,
@@ -141,6 +142,10 @@ private:
     // the optional detail feature.
     void navigationAction(const DetailNavigationAction &);
     void navigationApplied(const DetailNavigationApplied &);
+    void detailInsertAction(const DetailInsertAction &);
+    void clearDetailInsert();
+    void cancelDetailInsert(const char *why, uint32_t request=0);
+    void commitDetailInsert();
     void clearDictionarySearch();
     void sendNavigationCancel();
     void sendNavigationCancel(const DetailNavigationAction &);
@@ -326,6 +331,20 @@ private:
         DictionaryEntry entry;
         Text headword;
     };
+    struct DetailInsertState {
+        bool pending=false;
+        bool escapeIssued=false;
+        std::string text;
+        std::string requestToken;
+        uint32_t session=0;
+        uint64_t epoch=0, focusGeneration=0, contextGeneration=0, compositionGeneration=0;
+        uint32_t ordinal=0;
+        std::string dictionaryId;
+        bool currentSpan=false;
+        SnapshotData sourceState;
+        SnapshotData verifiedState;
+        bool verifiedValid=false;
+    };
     struct PredictionState {
         bool visible=false, replySeen=false, snapshotSeen=false, poisoned=false;
         bool disabled=false;
@@ -380,6 +399,11 @@ private:
     // The displayed dictionary cache retains just the ids needed to validate
     // the source tab identity, including the combined homonym identity.
     DictionarySearchState dictionarySearch_;
+    DetailInsertState detailInsert_;
+    uint32_t cancelledInsertRequest_=0;
+    uint64_t insertBlockedDisplay_=0;
+    std::vector<std::string> consumedInsertRequestTokens_;
+    bool detailInsertEnabled_=false, detailInsertSpanEnabled_=false;
     uint64_t navigationSerial_=0;
     // A completed press may still have local pass-through work (its key
     // release) queued.  Defer one query until that work has drained instead

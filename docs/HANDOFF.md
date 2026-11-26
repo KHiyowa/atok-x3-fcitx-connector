@@ -1,5 +1,13 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-26 Viewer「確定」barrierの安全性確認・デフォルト設定の有効化（未commit）
+
+- HEAD `f172aa4b88a1379cc9cd0e1ddcaa798716e50ead`、既存の未commit差分あり。詳細な実装・RED/GREENログは`docs/evidence/REPORT.md`末尾。
+- 決定論的mock barrierを用いて、focus out/inを空のSnapshotの後、DONEの前に挟み、後続キーだけが確定することを確認。focus-generation guard除去によるREDと復帰後のGREENを記録。internal Error／FORWARD／同一transaction内の古いCOMMITを組み合わせ、古い文字をcommit／forwardせず、後続キーだけが通るfixtureも追加。キャンセル済み要求IDの残りframeを処理対象から除外する。
+- candidate、type 22、type 26のconfirm試験はcapability環境変数を未設定にして成功。未設定時はcandidate/span capabilityをデフォルトで有効、`ATOK_DETAIL_CONFIRM_INSERT=0`で全体を無効、`ATOK_DETAIL_CONFIRM_INSERT_SPAN=0`でspanのみを無効にする。新viewerは旧engineのcapabilityフィールドが欠落している場合に項目を表示せず、旧viewer相当は任意のフィールドを受け取ってもactionを返さない。
+- Docker `atok-x3-fcitx5:detail-qt6-cjk`の全CTest Debug **313/313 PASS**、ASan/UBSan **313/313 PASS**。指定どおり`atok-x3-fcitx5-m32:resolute`でread-only rootfs／UID 1000／network none、repositoryとIIIMFをRO、`/work/build/unit`のみRWとして`sh tests/unit/test_readonly_fop.sh`に成功。
+- 実GUI・Fcitx設定・store操作、stage、commitは未実施。旧viewer相当は互換動作を確認するmockであり、実際の旧バイナリを起動した試験ではない。実GUIでの選択・確定操作は利用者の確認が必要。
+
 ## 2026-11-25 大辞林「分類:地名」リンク（未commit）
 
 - HEAD `464274afa2f7664abec3e3a518cf29bd9c564c0e`。大辞林「京橋」の分類リンク先「日本（全国）」から現れる`<A href="分類:地名">地名</A>`を辿れるよう、詳細マークアップ、ビューア、FEナビゲーション、q21/q27コーデック、ワーカー、ホストアンカーの検査条件を統一した。ASCIIコロンは語頭の完全一致`分類:`に続く非空文字列で、追加コロンがない場合だけ許可する。`a:b`、`分類:`、`分類:a:b`、`http://`、`file:///`等は拒否する。スラッシュ、バックスラッシュ、制御文字、q27固有の禁止文字、UTF-16検証、256コードユニットの上限は維持した。

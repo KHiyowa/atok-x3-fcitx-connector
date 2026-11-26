@@ -78,6 +78,7 @@ struct DetailMessage {
     QString pageToken;
     double pageRevision = 0;
     bool applyAck = false;
+    bool insertCapability = false;
     QString format;
     QString kind;
     QString heading;

@@ -16,6 +16,7 @@
 namespace {
 constexpr const char *kMenuName="detailCopyMenu";
 constexpr const char *kItemName="detailCopyMenuItem";
+constexpr const char *kConfirmItemName="detailConfirmMenuItem";
 
 QJsonObject display(const QString &token,int generation,const QString &dictionaryId,
                     const QString &targetKind,int ordinal,const QString &body,
@@ -161,6 +162,120 @@ void verifyNoSelection()
     assert(menu&&!menu->isVisible());
     assert(QApplication::clipboard()->text()==QStringLiteral("clipboard-sentinel"));
     assert(viewer.isVisible());
+}
+
+void verifyExplicitConfirm(const QString &token,int generation,const QString &dictionary,
+                           const QString &target,int ordinal)
+{
+    Viewer viewer;
+    std::vector<QJsonObject> sent;
+    viewer.setInsertHandler([&](const QJsonObject &action) {
+        sent.push_back(action);
+        return true;
+    });
+    auto message=display(token,generation,dictionary,target,ordinal,
+        QStringLiteral("<KWIC subst=\"safe text\">raw text</KWIC>"));
+    auto displayIdentity=message["identity"].toObject();
+    displayIdentity["session"]=17;
+    displayIdentity["contextGeneration"]=23;
+    message["identity"]=displayIdentity;
+    message["insertCapability"]=1;
+    assert(viewer.message(message));
+    QApplication::processEvents();
+    auto *browser=browserOf(viewer);
+    selectText(browser,QStringLiteral("raw text"));
+    QApplication::clipboard()->setText(QStringLiteral("clipboard-sentinel"));
+    auto cursor=browser->document()->find(QStringLiteral("raw text"));
+    sendContextMenu(browser,pointForCursor(browser,cursor));
+    auto *menu=menuOf(viewer);
+    assert(menu&&menu->isVisible());
+    auto *copy=menu->findChild<QPushButton*>(QString::fromLatin1(kItemName));
+    auto *confirm=menu->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+    assert(copy&&confirm);
+    assert(copy->focusPolicy()==Qt::NoFocus&&confirm->focusPolicy()==Qt::NoFocus);
+    physicalPressDeliveredToViewport(viewer,browser,confirm);
+    QApplication::processEvents();
+    assert(sent.size()==1);
+    const auto action=sent.front();
+    assert(action["version"].toInt()==1&&action["action"].toString()=="insert");
+    assert(action["token"].toString()==token);
+    assert(action["requestToken"].toString()==token+"-insert-1");
+    const auto identity=action["identity"].toObject();
+    assert(identity["session"].toInt()==17&&identity["contextGeneration"].toInt()==23);
+    assert(identity["compositionGeneration"].toInt()==generation&&identity["ordinal"].toInt()==ordinal);
+    assert(identity["activeTab"].toInt()==0);
+    assert(identity["dictionaryId"].toString()==dictionary);
+    assert(identity["targetKind"].toString()==target);
+    assert(action["text"].toString()=="safe text");
+    assert(QApplication::clipboard()->text()=="clipboard-sentinel");
+    assert(!menu->isVisible());
+}
+
+void verifyConfirmRejectsControls()
+{
+    Viewer viewer;
+    std::vector<QJsonObject> sent;
+    viewer.setInsertHandler([&](const QJsonObject &action){ sent.push_back(action); return true; });
+    auto message=display(QStringLiteral("controls"),2,QStringLiteral("electronic:0"),
+        QStringLiteral("candidate"),2,QStringLiteral("before<br>after"));
+    message["insertCapability"]=1;
+    assert(viewer.message(message));
+    auto *browser=browserOf(viewer);
+    browser->selectAll();
+    QApplication::clipboard()->setText(QStringLiteral("clipboard-sentinel"));
+    sendContextMenu(browser,QPoint(5,5));
+    auto *confirm=menuOf(viewer)->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+    assert(confirm&&confirm->isVisible());
+    confirm->click();
+    QApplication::processEvents();
+    assert(sent.empty());
+    assert(QApplication::clipboard()->text()==QStringLiteral("clipboard-sentinel"));
+}
+
+void verifyConfirmBoundsAndCapabilityShape()
+{
+    {
+        Viewer viewer;
+        std::vector<QJsonObject> sent;
+        viewer.setInsertHandler([&](const QJsonObject &action){ sent.push_back(action); return true; });
+        auto message=display(QStringLiteral("oversize"),2,QStringLiteral("electronic:0"),
+            QStringLiteral("candidate"),2,QString(4097,QLatin1Char('x')));
+        message["insertCapability"]=1;
+        assert(viewer.message(message));
+        auto *browser=browserOf(viewer);
+        browser->selectAll();
+        sendContextMenu(browser,QPoint(5,5));
+        auto *confirm=menuOf(viewer)->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+        assert(confirm&&confirm->isVisible());
+        confirm->click();
+        assert(sent.empty());
+    }
+    {
+        Viewer viewer;
+        auto message=display(QStringLiteral("bad-capability"),2,QStringLiteral("electronic:0"),
+            QStringLiteral("candidate"),2,QStringLiteral("body"));
+        message["insertCapability"]=true;
+        assert(!viewer.message(message));
+        assert(!viewer.isVisible());
+    }
+}
+
+void verifyConfirmNotNegotiated()
+{
+    Viewer viewer;
+    std::vector<QJsonObject> sent;
+    viewer.setInsertHandler([&](const QJsonObject &action) { sent.push_back(action); return true; });
+    auto message=display(QStringLiteral("legacy"),1,QStringLiteral("electronic:0"),
+        QStringLiteral("candidate"),1,QStringLiteral("legacy body"));
+    assert(viewer.message(message));
+    auto *browser=browserOf(viewer);
+    selectText(browser,QStringLiteral("legacy body"));
+    sendContextMenu(browser,QPoint(5,5));
+    auto *menu=menuOf(viewer);
+    assert(menu&&menu->isVisible());
+    auto *confirm=menu->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+    assert(confirm&&!confirm->isVisible());
+    assert(sent.empty());
 }
 
 void verifyWindowWrapperWheelDismiss()
@@ -431,6 +546,15 @@ int main(int argc,char **argv)
         QStringLiteral("candidate"),1,QStringLiteral("candidate electronic body")),
         QStringLiteral("candidate electronic body"),QStringLiteral("candidate electronic body"));
     verifyNoSelection();
+    verifyExplicitConfirm(QStringLiteral("confirm-candidate"),7,QStringLiteral("electronic:0"),
+                          QStringLiteral("candidate"),3);
+    verifyExplicitConfirm(QStringLiteral("confirm-q22"),8,QStringLiteral("electronic:0"),
+                          QStringLiteral("span"),0);
+    verifyExplicitConfirm(QStringLiteral("confirm-q26"),9,QStringLiteral("span-only:0"),
+                          QStringLiteral("span"),0);
+    verifyConfirmRejectsControls();
+    verifyConfirmBoundsAndCapabilityShape();
+    verifyConfirmNotNegotiated();
     verifyWindowWrapperWheelDismiss();
     verifyDismissAndReposition();
     verifyKwicImageAndLink();

@@ -228,6 +228,11 @@ bool parseDisplay(const QJsonObject &message, DetailMessage &out)
     if (!message.value("token").isString()) return false;
     out.token = message.value("token").toString();
     if (out.token.isEmpty()) return false;
+    if (message.contains("insertCapability")) {
+        const auto capability=message.value("insertCapability");
+        if (!capability.isDouble() || capability.toDouble()!=1.0) return false;
+        out.insertCapability=true;
+    }
     if(message.contains("applyAck") || message.contains("pageToken") || message.contains("revision")) {
         double revision=0;
         if(!currentSpan || !message.value("applyAck").isBool() ||

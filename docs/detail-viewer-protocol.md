@@ -256,6 +256,46 @@ directions use the bounded length-prefixed UTF-8 JSON framing. Writes must be
 nonblocking and bounded; EOF, malformed frames, or transport failure disable the
 helper without breaking normal input. No arbitrary AUX payload crosses this channel.
 
+### Confirm-selection viewer action
+
+A `display` frame may carry the optional numeric field `"insertCapability":1`.
+Only a viewer that receives this explicit capability exposes the in-window
+`確定` item for a nonempty selection in an electronic-dictionary or current-span
+tab. Older engine frames omit the field, so the viewer hides the item and sends
+no `insert` action. The Fcitx engine advertises candidate and current-span
+capabilities by default. Set `ATOK_DETAIL_CONFIRM_INSERT=0` to disable all
+confirmation, or `ATOK_DETAIL_CONFIRM_INSERT_SPAN=0` to disable current-span
+confirmation while retaining candidate confirmation. Older viewers ignore the
+unknown optional capability field and never send a reverse `insert` action;
+new viewers paired with older engines do not show the item because the field
+is absent.
+
+The confirmation item derives its text from the same safe MIME selection used
+by `コピー`: KWIC substitutions are applied, copy-restricted images and opaque
+image handles are omitted, and the clipboard is not modified. Empty text,
+more than 4096 UTF-16 code units or 16 KiB of UTF-8, malformed surrogate pairs,
+or C0/C1 control characters (including line breaks and tabs) are rejected.
+The reverse frame shape is:
+
+```json
+{"version":1,"action":"insert","token":"display-token",
+ "requestToken":"display-token-insert-1",
+ "identity":{"session":1,"contextGeneration":3,"compositionGeneration":8,
+             "ordinal":2,"activeTab":0,
+             "dictionaryId":"electronic:0","targetKind":"candidate"},
+ "text":"safe selected text"}
+```
+
+The `identity` is the currently displayed three-generation identity plus the
+active dictionary tab index and ID. The engine verifies the index resolves to
+that ID in the displayed dictionary list. The request token includes the
+display token and a monotonically increasing viewer-local serial; the engine
+binds it to the display token and rejects reused nonces. The engine revalidates
+the display and input state, uses the reset barrier, and only commits after an
+empty focused state is verified. It rejects the operation on focus/context
+drift, timeout, quarantine, and unexpected worker output. Explicit `0` values
+for either environment variable disable the corresponding capability.
+
 `URL` anchors open only after an explicit mouse click on a currently rendered
 handle. The viewer validates the current tab, visibility and render revision,
 then validates HTTP(S), a nonempty host, no user info, and no literal or decoded

@@ -8609,3 +8609,48 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 実pointerによる3 identity（type22相当 `span/electronic:0`、type26相当 `span-only:0`、候補 `candidate/electronic:0`）すべてで、`create_data_source`、`text/html`・`text/plain`・`text/plain;charset=utf-8`の3 MIME offer、serial 14での`set_selection`、readerへのclipboard全文送信を確認。選択維持・再表示、menu内wheelで表示継続、menu外wheelと外クリックで閉じること、foreign windowでmenuが維持されること、いずれも誤コピーや追加`set_selection`がないことを確認した。試験終了は全3 identityでexit 0。
 - menu pixelの外クリック後表示はフレーム反映遅延があり、最終判定は+1400msの`MENU_PIXELS_FINAL`とdamage列（閉状態）を採用。reader側`QClipboard::text()`の部分受信は判定根拠にせず、Wayland `data_source.send()`による全文受信を確認した。fake compositorの結果であり、実KWin/WaylandでのCtrl+Vや実GUIの操作感は未確認。Fcitx/store/installer操作も未実施。
 - 同報告記載のoffscreen `test_detail_copy_menu`、`test_detail_kwic_copy`、`test_detail_viewer`もexit 0。関連DebugおよびASan/UBSan試験の結果は上記「Viewer自身へ伝播するmenu内wheelの修正」節に記載した通りで、実GUI確認とは区別する。
+
+## 2026-11-25 Viewer「確定」段階1（機能交渉と安全な逆方向frame）
+
+- `docs/detail-viewer-protocol.md`にviewer側opt-in契約を追記。`display`の`insertCapability:1`を受けた時だけ、選択テキストがある電子辞典／span tabに「確定」を表示する。現行production FEはこのfieldを送らず、engine側の取消し／commitも未実装なので、通常利用では有効にならない。旧engine相当（機能交渉なし）では項目を非表示にし、逆方向frameを送らない。
+- 選択データは既存SafeBrowserのMIME生成を再利用し、KWIC置換、copycontrol画像／opaque image handle除去後のplain textだけを使う。clipboardは変更しない。空文字、UTF-16 4096単位／UTF-8 16KiB超過、不正サロゲート、C0/C1制御（改行・タブを含む）を送信前に拒否する。逆方向frameにはtoken、session／contextGeneration／compositionGeneration／ordinal／active dictionary ID／targetKindを含める。
+- RED: HEADの一時コピーを使った隔離ツリーへ新回帰テストを適用し、未実装Viewerで`test_detail_copy_menu`のbuildを実行。新テストが要求する`setInsertHandler`が存在せずcompile failure（exit 2、`/tmp/opencode/viewer-confirm-stage1-red3.log`）。GREEN: reverse action handler、opt-inメニュー、安全化済みMIME plain text生成と制御／長さ／サロゲート検査を追加。`test_detail_copy_menu`では機能交渉なし／あり、候補・type22 span・type26 span-only identity、KWIC plain text、clipboard不変、改行拒否、4097単位拒否、機能field型不正拒否、viewport経由の送出を回帰確認。
+- Docker `atok-x3-fcitx5:detail-qt6-cjk`、network noneでviewer executableをbuildし、Debug CTest `detail_copy_menu`, `detail_kwic_copy`, `detail_span_audio`, `detail_markup_resources`, `detail_viewer_acceptance`, `detail_viewer_integration` は6/6 PASS（`/tmp/opencode/viewer-confirm-stage1-green.log`）。関連6件以外の全CTestやASan/UBSanは未実施。
+- この段階はviewer側の送出まで。DetailBridgeはまだ`insert`を受理しないため、engine機能の実装・実入力・実GUI受入の証明ではない。現行FEが機能交渉fieldを送らず、通常利用では確定機能が無効であることを確認する範囲に留める。実機・store・clipboard実環境への操作なし。commitなし。
+
+## 2026-11-26 Viewer「確定」段階2 安全経路の追加mock検証（未commit）
+
+- Engineは明示confirm actionをsession/context/display identityで照合し、viewer request tokenをdisplay token＋単調serialの形式に束縛する。nonce再利用とstale display/requestを拒否し、activeTab indexが表示済みdictionary ID順の当該IDと一致することを検証する。候補paneの表示ID順はviewerと揃え、homonymを先頭に置く。確定直前にはsession、epoch、focus generation／focus、quarantine、display identityと空snapshotを再確認する。候補・span capabilityは引き続き環境変数によるopt-inで、既定OFF。
+- reset barrier内の状態identity drift、quarantine、Escape後も空にならない状態、worker Error／COMMIT／FORWARD、timeoutではcommitしない。Escapeは1回まで。内部KEYのDONEがユーザーKEY queueをpopしないこと、double-clickとpost-click deferred key orderingもmockで検査した。focus out、別context handoff、deadline超過では確定しないことを追加確認した。
+- 明示確定の成功fixtureは通常候補、type 22 current span、type 26 correction spanを個別に通し、activeTab indexと辞典IDが一致する状態でEscape後の確定・hideを検査。別の表示済み辞典IDを組み合わせたactiveTab不一致は、REDで誤って確定することを確認してから拒否を追加した（`/tmp/opencode/viewer-active-tab-red.log`／GREEN `/tmp/opencode/viewer-active-tab-green.log`）。旧viewer相当（capabilityなし）では送出されず、engineのcapability gateも既定OFFを維持する。
+- Docker `atok-x3-fcitx5:detail-qt6-cjk`（network none）でDebugの対象21件（Engine confirm／失敗系、type 22／26、parser、viewer copy menu）**21/21 PASS**。ASan/UBSan同対象も**21/21 PASS**。Engine関連全件も現sourceのDebug **109/109 PASS**。`git diff --check` PASS。
+- なお、これは合成mock／Docker試験であり、実LE・実Fcitx・実GUI／Wayland／XWayland・storeでは試していない。capability既定ON化、stage、commitは行っていない。
+
+## 2026-11-26 Viewer「確定」全回帰確認と既定有効化の保留（未commit）
+
+- 取消し済み内部要求の残りframeを同じrequest IDに限って破棄する後処理を追加。Reply側のrequest IDで照合し、Doneで識別子を解除する。Docker Debug/ASanの全ビルドは成功。
+- Docker `atok-x3-fcitx5:detail-qt6-cjk`（network none、source read-only）で全CTest **308/308 PASS**。ASan/UBSanでも全CTest **308/308 PASS**。
+- `test_readonly_fop.sh` の32bit検査は同Dockerで試みたが、32bit libcヘッダーがなくコンパイルできず未実施。したがってFOP/m32回帰確認済みとは扱わない。
+- candidate/span capabilityの既定ONは保留し、既定OFFを維持する。mockで広範な状態遷移を確認した一方、focus raceと内部Error/FORWARD/COMMIT後の新しいユーザー入力・古い同一transaction frameの全順序を決定的fixtureで網羅した証跡が不足し、m32検査と実GUI経路も未確認である。既定ONにする安全根拠が不十分と判断した。明示opt-inは維持。
+- 実GUI/Fcitx設定/store操作、stage、commitは未実施。
+
+## 2026-11-26 Viewer「確定」決定論的barrier試験と通常のデフォルト設定（未commit）
+
+- 決定論的barrier fixtureを追加。focus raceはEscape後の空のSnapshotをworkerが送信した直後、DONEの実行を停止した間にfocus out/inと後続Returnを実行し、確定文字列ではなく、後続Returnに由来する`after`だけがcommitされることを確認する。focus-generation照合を除いたREDは `/tmp/opencode/viewer-focus-race-generation-red.log`、GREENは `/tmp/opencode/viewer-internal-focus-green.log`。
+- 内部出力試験では、Error→同一requestの古いCOMMIT→FORWARD→古いCOMMIT→失敗DONE、およびCOMMIT→FORWARD→同一requestの古いCOMMIT→DONEをbarrier fixtureで連続送信する。どちらも古いframeを入力へ流さず、後続Returnだけを処理し、`after`だけをcommitする。単独Error/FORWARD/COMMIT失敗fixtureも、後続キーが通過するように強化した。取消済みrequestの残りframeの抑止を外したREDは `/tmp/opencode/viewer-internal-stale-red.log`、修正後GREENは `/tmp/opencode/viewer-internal-focus-green.log`。
+- 確定経路の通常候補、type 22、type 26は、両方のcapability環境変数を未設定にして実行し、メニュー表示から確定処理までを確認。`ATOK_DETAIL_CONFIRM_INSERT=0`は候補とspanを無効化し、`ATOK_DETAIL_CONFIRM_INSERT_SPAN=0`はspanのみを無効化するfixtureを追加した。旧viewer相当のfixtureでは任意のcapabilityフィールドを受け取ってもreverse actionを送らず、確定barrierも開始しない。旧FE相当（capabilityなし）のviewer unit testも維持する。旧版の実バイナリを同時稼働させた試験ではない。
+- `atok-x3-fcitx5:detail-qt6-cjk`（network none、source RO）全CTest Debug **313/313 PASS**、ASan/UBSan **313/313 PASS**。`atok-x3-fcitx5-m32:resolute`（network none、read-only rootfs、UID 1000、repo/IIIMF RO、`/work/build/unit`のみRW）で`IIIMF_SOURCE_DIR=/ext/trunk sh tests/unit/test_readonly_fop.sh` **PASS**。
+- 以上を受け、candidate/spanの`insertCapability`は環境変数未設定時にデフォルトで有効に変更。明示的な`ATOK_DETAIL_CONFIRM_INSERT=0`で全体を無効化し、`ATOK_DETAIL_CONFIRM_INSERT_SPAN=0`でspanのみを無効化できる。新viewerは旧engineのcapabilityフィールドが欠落している場合に確定項目を表示せず、旧viewerは追加フィールドを無視してreverse actionを送らない互換性を維持する。
+- 合成mock・Docker検証のみ。実GUI/Fcitx設定/store操作、stage、commitは未実施。
+
+## 2026-11-26 Viewer「確定」fake Wayland実ポインターE2Eとmock FE/workerの分離確認（未commit）
+
+- 対象ソースはworktree `/home/khiyowa/ATOK for Linux X3/atok-x3-main-docs`、branch `fix/dictionary-classification-link`、HEAD `f172aa4b88a1379cc9cd0e1ddcaa798716e50ead`、未commit変更15件の状態。ビルドした `atok-detail-viewer` のSHA-256は `82bf67a261c0afe38c2fc6db88c33a1ca131c27a0eb44ec8297a7722d3938bc4`。全ハッシュと `git status` は `/tmp/opencode/evidence-confirm-final-20261126/source/SHA256SUMS.txt` に保存し、コンテナ内snapshot `/work/confirm-final-src` の同名ファイルSHA-256もworktreeと一致した。
+- 隔離はDocker `atok-x3-confirm-e2e:local`（基底 `atok-x3-fcitx5:detail-layer-qt6`）で、`--network none`、`--cap-drop ALL`、`--security-opt no-new-privileges`、`--pids-limit 300`、bind mountなし。ホストのWayland/X11 socket、Fcitx socket、製品store、ユーザー設定はmountしていない。compositor本体は `QT_QPA_PLATFORM=offscreen` のQt Wayland Compositorと最小 `zwlr_layer_shell_v1` 拡張で構成し、viewer子プロセスだけにWayland displayを与えた。実KWinではない。
+- 実ポインターE2Eは3 identity（type 22相当 `electronic:0`／`span`／ordinal 0、type 26相当 `span-only:0`／`span`／ordinal 0、通常候補 `electronic:0`／`candidate`／ordinal 1）で、fake compositorが `QWaylandSeat::sendMouse*Event` で配送する `wl_pointer` により、ダブルクリック選択→右クリック→メニュー下段「確定」クリックを実行した。3実行とも逆方向 `action:"insert"` は1件だけ受信し、identity、`token`／`requestToken` のnonce形式、`text:"confirmword"` が一致した。表示tokenをengineと同じ数値 `1` にした追試3実行も同様に一致した。共通検査行は `actions=1 identity=1 nonce=1 text=1 textval=<<confirmword>> set_selection=0 data_source=0 offer=0 focus_ok=1 residual=0 menu_closed=1 visible=1`。
+- 同じ3実行すべてで、viewer接続の `wl_data_source`、`offer`、`set_selection` は確定操作の前後とも0件で、viewerはclipboard sourceを作成していない。ただしこれはprotocol-levelの判定で、既存clipboard ownerの内容を読み戻した試験ではない。
+- 同じ3実行すべてで、別のxdgクライアントに与えたkeyboard focusは確定操作の前後で同一のままで、viewerのlayer surfaceへ移動しなかった。これもfake compositorのkeyboard focus判定で、実KWinのactivationや実アプリの入力focusを測ったものではない。
+- 同じ最終ソースからビルドしたmock FE/workerの `test_detail_engine` は `ctest -R detail_engine_insert` で **24/24 PASS**（`/tmp/opencode/evidence-confirm-final-20261126/logs/e-insert-ctest.log`）、隔離containerでの再実行も **24/24 PASS**（`logs/isolated-insert-ctest.log`）。対象は通常候補・type 22・type 26の成功、double click、stale display／stale request、activeTab不一致、input drift、focus out、別context、timeout、quarantine、Error／FORWARD／COMMITと古い同一request frameの複合、focus race barrier、span capabilityのON／OFFを含む。viewer単体 `test_detail_copy_menu` も通常・隔離の両方でexit 0（`logs/confirm-copymenu.log`、`logs/isolated-copymenu.log`）。
+- 上記viewerの送出wireとmock engineの受入／取消しwireは、同じsource・同じschemaで**別々に**検証したものであり、実viewerの逆方向frameを実engineへ直接流した連続E2Eではない。実Fcitx5、実ATOK LE、実worker、実storeは使っていない。
+- 実施時点の区別: 全CTest Debug **313/313 PASS**、ASan/UBSan **313/313 PASS**、および `atok-x3-fcitx5-m32:resolute` の `test_readonly_fop.sh` **PASS** は、前節「決定論的barrier試験と通常のデフォルト設定」の実装段階で取得した結果であり、本節のfake Wayland E2E／mock 24/24（ログ時刻2026-11-26 02:36〜02:45 JST）では再実行していない。したがって313/313とm32 FOPを本節の時点で再確認したとは扱わない。
+- 実GUI（native Wayland／XWayland、KWin）、実Fcitx5、実ユーザーstore、実ATOK製品は未使用で、実GUIでの選択・確定操作は未確認。利用者による確認が必要。証跡取得時点ではrepo編集・stage・commitを行っておらず、既存証跡も上書きしていない。

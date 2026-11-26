@@ -54,6 +54,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <stdexcept>
 #include <tuple>
@@ -97,6 +98,7 @@ public:
     SafeDocument *safeDocument() const { return static_cast<SafeDocument *>(document()); }
     QVariant loadResource(int type,const QUrl &url) override { return safeDocument()->lookup(type,url); }
     void setContextMenuHandler(ContextMenuHandler handler) { contextMenuHandler_=std::move(handler); }
+    QMimeData *selectionMimeData() const { return createMimeDataFromSelection(); }
 protected:
     // Never fall back to QTextBrowser's default QMenu. That menu is a
     // Qt::Popup window and can take activation/focus away from the passive
@@ -186,11 +188,21 @@ public:
         copy_->setDefault(false);
         copy_->setFlat(true);
         layout->addWidget(copy_);
+        confirm_=new QPushButton(QStringLiteral("確定"),this);
+        confirm_->setObjectName(QStringLiteral("detailConfirmMenuItem"));
+        confirm_->setFocusPolicy(Qt::NoFocus);
+        confirm_->setAutoDefault(false);
+        confirm_->setDefault(false);
+        confirm_->setFlat(true);
+        layout->addWidget(confirm_);
+        confirm_->hide();
         hide();
     }
     QPushButton *item() const { return copy_; }
+    QPushButton *confirmItem() const { return confirm_; }
 private:
     QPushButton *copy_=nullptr;
+    QPushButton *confirm_=nullptr;
 };
 
 class FrameReader {
@@ -450,6 +462,7 @@ public:
     // user clicks an internal electronic-dictionary anchor (an A href inside
     // the ATOK markup). Returns false when the handler declines the request.
     using NavigationHandler = std::function<bool(const QJsonObject &)>;
+    using InsertHandler = std::function<bool(const QJsonObject &)>;
     explicit Viewer(std::function<bool(const QUrl &)> externalOpener = {},
                     NavigationHandler navigationHandler = {},
                     QString audioExecutable = QStringLiteral("/usr/bin/ffplay"),
@@ -490,6 +503,7 @@ public:
         // menu nor its item can take focus from the input application.
         copyMenu_=new ViewerCopyMenu(this);
         connect(copyMenu_->item(),&QPushButton::clicked,this,[this]{ copySelectedText(); });
+        connect(copyMenu_->confirmItem(),&QPushButton::clicked,this,[this]{ confirmSelectedText(); });
         static_cast<SafeBrowser *>(text_)->setContextMenuHandler([this](const QPoint &viewerPosition){
             if(viewerPosition.isNull()) hideCopyMenu(); else showCopyMenu(viewerPosition);
         });
@@ -540,6 +554,7 @@ public:
     // harnesses inject their own handler (or none), keeping the navigation
     // feature optional and fail-graceful.
     void setNavigationHandler(NavigationHandler handler) { navigationHandler_=std::move(handler); }
+    void setInsertHandler(InsertHandler handler) { insertHandler_=std::move(handler); }
     void setPlacementPane(QString pane) { placementPane_=std::move(pane); }
     void stopAudio() { audioPlayer_.stop(); audioChunks_.clear(); audioReservedBytes_=0; }
     void hide() {
@@ -600,10 +615,59 @@ private:
         if(text_ && text_->textCursor().hasSelection()) text_->copy();
         hideCopyMenu();
     }
+    bool insertAllowed() const {
+        if(tabs_->currentIndex()<0 ||
+           static_cast<std::size_t>(tabs_->currentIndex())>=ids_.size()) return false;
+        const auto &activeId=ids_[static_cast<std::size_t>(tabs_->currentIndex())];
+        const bool spanOnly=QRegularExpression(QStringLiteral("^span-only:[0-9]$"))
+            .match(activeId).hasMatch();
+        return insertCapability_ && bool(insertHandler_) && text_ &&
+            text_->textCursor().hasSelection() &&
+            (displayTargetKind_==QStringLiteral("candidate") ||
+             displayTargetKind_==QStringLiteral("span")) &&
+            (canonicalElectronicId(activeId) || spanOnly);
+    }
+    bool safeSelectionText(QString &result) const {
+        auto *browser=static_cast<SafeBrowser *>(text_);
+        if(!browser || !browser->textCursor().hasSelection()) return false;
+        std::unique_ptr<QMimeData> mime(browser->selectionMimeData());
+        if(!mime) return false;
+        result=mime->text();
+        if(result.isEmpty() || result.size()>4096 || result.toUtf8().size()>16384) return false;
+        for(qsizetype i=0;i<result.size();++i) {
+            const auto c=result.at(i).unicode();
+            if(c<=0x1f || (c>=0x7f && c<=0x9f)) return false;
+            if(QChar::isHighSurrogate(c)) {
+                if(i+1>=result.size() || !QChar::isLowSurrogate(result.at(i+1).unicode())) return false;
+                ++i;
+            } else if(QChar::isLowSurrogate(c)) return false;
+        }
+        return true;
+    }
+    void confirmSelectedText() {
+        QString selected;
+        if(insertAllowed() && insertSerial_!=std::numeric_limits<std::uint64_t>::max() &&
+           safeSelectionText(selected)) {
+            ++insertSerial_;
+            const auto activeId=ids_[static_cast<std::size_t>(tabs_->currentIndex())];
+            const QJsonObject identity{{"session",displaySession_},{"contextGeneration",displayContext_},
+                {"compositionGeneration",displayGeneration_},{"ordinal",displayOrdinal_},
+                {"activeTab",tabs_->currentIndex()},
+                {"dictionaryId",activeId},{"targetKind",displayTargetKind_}};
+            const QJsonObject action{{"version",1},{"action",QStringLiteral("insert")},
+                {"token",displayToken_},{"requestToken",QStringLiteral("%1-insert-%2")
+                    .arg(displayToken_)
+                    .arg(static_cast<qulonglong>(insertSerial_))},
+                {"identity",identity},{"text",selected}};
+            (void)insertHandler_(action);
+        }
+        hideCopyMenu();
+    }
     void showCopyMenu(const QPoint &viewerPosition) {
         if(!copyMenu_ || !text_ || !text_->textCursor().hasSelection()) { hideCopyMenu(); return; }
         const QRect area=rect().adjusted(2,2,-2,-2);
         if(area.width()<=0 || area.height()<=0) { hideCopyMenu(); return; }
+        copyMenu_->confirmItem()->setVisible(insertAllowed());
         copyMenu_->adjustSize();
         const QSize size=copyMenu_->size().boundedTo(area.size());
         copyMenu_->resize(size);
@@ -639,7 +703,12 @@ private:
                 copyMenuPressPending_=false;
                 if(localTarget && mouse->button()==Qt::LeftButton &&
                    copyMenu_->geometry().contains(position)) {
-                    copySelectedText();
+                    const QPoint local=position-copyMenu_->pos();
+                    if(copyMenu_->confirmItem()->isVisible() &&
+                       copyMenu_->confirmItem()->geometry().contains(local))
+                        confirmSelectedText();
+                    else if(copyMenu_->item()->geometry().contains(local))
+                        copySelectedText();
                     return true;
                 }
             }
@@ -1093,6 +1162,7 @@ private:
             displayTargetKind_=identity.targetKind;
             spanApplyAckNegotiated_=identity.targetKind==QStringLiteral("span") && message.applyAck;
             displayToken_=message.token;
+            insertCapability_=message.insertCapability;
             pendingNavigation_=false;
             disarmNavigationTimeout();
         }
@@ -1933,6 +2003,9 @@ private:
     std::size_t audioReservedBytes_=0;
     std::function<bool(const QUrl &)> externalOpener_;
     NavigationHandler navigationHandler_;
+    InsertHandler insertHandler_;
+    bool insertCapability_=false;
+    std::uint64_t insertSerial_=0;
     QStringList fullTitles_;
     std::vector<QString> ids_;
     // Viewer-local monotonic render revision counter. Each tab stores the
@@ -2003,6 +2076,10 @@ int main(int argc,char **argv) {
     // navigation feature degrades to disabled without affecting input.
     ReverseWriter reverseWriter(STDIN_FILENO);
     viewer.setNavigationHandler([&reverseWriter](const QJsonObject &action){ return reverseWriter.send(action); });
+    // The viewer can only expose/emit this action when a future engine
+    // explicitly negotiates insertCapability in a display frame. Current
+    // production FE frames never set that capability.
+    viewer.setInsertHandler([&reverseWriter](const QJsonObject &action){ return reverseWriter.send(action); });
     const int flags=::fcntl(STDIN_FILENO,F_GETFL,0);
     if (flags<0 || ::fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK)<0) return 2;
     FrameReader reader([&viewer](const QJsonObject &message){return viewer.message(message);});

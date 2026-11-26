@@ -503,6 +503,70 @@ bool decodeNavigationApplied(const JsonValue &root,DetailNavigationApplied &out)
     if (ordinal && !canonicalElectronicDictionaryId(out.dictionaryId)) return false;
     return true;
 }
+bool decodeInsert(const JsonValue &root,DetailInsertAction &out) {
+    if (root.type!=JsonValue::Type::Object) return false;
+    const auto *version=root.find("version"), *action=root.find("action");
+    if (!version || version->type!=JsonValue::Type::Number || version->number!=1 ||
+        !action || action->type!=JsonValue::Type::String || action->text!="insert") return false;
+    if (!jsonStringField(root,"token",1024,out.token) || out.token.empty() ||
+        !jsonStringField(root,"requestToken",1024,out.requestToken) || out.requestToken.empty() ||
+        !jsonStringField(root,"text",16384,out.text) ||
+        !validInsertText(out.text)) return false;
+    const auto *identity=root.find("identity");
+    if (!identity || identity->type!=JsonValue::Type::Object) return false;
+    std::uint64_t session=0,context=0,generation=0,ordinal=0,activeTab=0;
+    if (!jsonInteger(*identity,"session",UINT32_MAX,session) || !session ||
+        !jsonInteger(*identity,"contextGeneration",exactJsonIntegerMax,context) ||
+        !jsonInteger(*identity,"compositionGeneration",exactJsonIntegerMax,generation) || !generation ||
+        !jsonInteger(*identity,"ordinal",65535,ordinal) ||
+        !jsonInteger(*identity,"activeTab",UINT32_MAX,activeTab) ||
+        !jsonStringField(*identity,"dictionaryId",64,out.dictionaryId)) return false;
+    const auto *kind=identity->find("targetKind");
+    if (kind) {
+        if (kind->type!=JsonValue::Type::String ||
+            (kind->text!="candidate" && kind->text!="span")) return false;
+        out.targetKind=kind->text;
+    }
+    const bool span=ordinal==0;
+    if ((span && !out.targetKind.empty() && out.targetKind!="span") ||
+        (!span && out.targetKind=="span") ||
+        (!canonicalElectronicDictionaryId(out.dictionaryId) &&
+         !canonicalSpanOnlyDictionaryId(out.dictionaryId)) ||
+        (!span && !canonicalElectronicDictionaryId(out.dictionaryId))) return false;
+    out.session=static_cast<uint32_t>(session);
+    out.contextGeneration=context; out.compositionGeneration=generation;
+    out.ordinal=static_cast<uint32_t>(ordinal);
+    out.activeTab=static_cast<uint32_t>(activeTab);
+    return true;
+}
+}
+bool validInsertText(const std::string &text,std::size_t *units,std::size_t *bytes) {
+    if (units) *units=0;
+    if (bytes) *bytes=0;
+    if (text.empty() || text.size()>16384 || !validUtf8(text) ||
+        text.find("atok-image:")!=std::string::npos ||
+        text.find("atok-copy:")!=std::string::npos) return false;
+    std::size_t count=0;
+    for (std::size_t i=0;i<text.size();) {
+        const auto c=static_cast<unsigned char>(text[i]);
+        std::uint32_t cp=0; std::size_t n=0;
+        if (c<0x80) { cp=c; n=1; }
+        else if (c<0xe0) { cp=c&0x1f; n=2; }
+        else if (c<0xf0) { cp=c&0x0f; n=3; }
+        else { cp=c&0x07; n=4; }
+        for (std::size_t j=1;j<n;++j)
+            cp=(cp<<6)|(static_cast<unsigned char>(text[i+j])&0x3f);
+        if (cp<=0x1f || (cp>=0x7f && cp<=0x9f) ||
+            cp==0x2028 || cp==0x2029 ||
+            (cp>=0xe000 && cp<=0xf8ff) ||
+            (cp>=0xfff9 && cp<=0xfffb)) return false;
+        count+=cp>=0x10000?2:1;
+        if (count>4096) return false;
+        i+=n;
+    }
+    if (units) *units=count;
+    if (bytes) *bytes=text.size();
+    return true;
 }
 struct DetailBridge::Impl {
     fcitx::EventLoop &loop; int fd=-1; pid_t pid=-1; size_t sent=0; std::string pending;
@@ -518,6 +582,8 @@ struct DetailBridge::Impl {
     std::string readPending;
     NavigationHandler navigationHandler;
     NavigationAppliedHandler navigationAppliedHandler;
+    InsertHandler insertHandler;
+    bool insertCandidateCapability=false,insertSpanCapability=false;
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
     bool start(const std::string &path,const std::string &pane={}) {
@@ -759,8 +825,16 @@ struct DetailBridge::Impl {
                  if(!decodeNavigationApplied(root,applied)) { disable("read_schema"); return false; }
                  if(navigationAppliedHandler) navigationAppliedHandler(applied);
                  if(fd<0) return false;
-                 continue;
-             }
+                  continue;
+              }
+              if(actionValue && actionValue->type==JsonValue::Type::String &&
+                 actionValue->text=="insert") {
+                  DetailInsertAction insert;
+                  if(!decodeInsert(root,insert)) { disable("read_schema"); return false; }
+                  if(insertHandler) insertHandler(insert);
+                  if(fd<0) return false;
+                  continue;
+              }
              DetailNavigationAction action;
              if (!decodeNavigation(root,action)) { disable("read_schema"); return false; }
             // Current-span links are admitted to the Engine's provenance gate.
@@ -824,7 +898,8 @@ struct DetailBridge::Impl {
         std::string json="{\"version\":1,\"action\":\"display\",\"scope\":\"detail\",\"token\":\""+std::to_string(gen)+"\",\"identity\":{\"session\":"+
             std::to_string(session)+",\"contextGeneration\":"+std::to_string(cg)+",\"compositionGeneration\":"+
             std::to_string(gen)+",\"ordinal\":"+std::to_string(ordinal)+",\"dictionaryId\":\"homonym\"},\"format\":\"plain\",\"kind\":\"同音語情報\""+
-            ",\"heading\":"+t+",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語情報\",\"body\":"+b+"}]}";
+            ",\"heading\":"+t+(insertCandidateCapability?",\"insertCapability\":1":"")+
+            ",\"dictionaries\":[{\"id\":\"homonym\",\"name\":\"同音語情報\",\"body\":"+b+"}]}";
         auto framed=frame(json);
         if (framed.empty()) { traceBridge("frame","invalid"); disable("frame_invalid"); return; }
         sendDisplay(std::move(framed),session,cg,gen,ordinal,"homonym",false,false);
@@ -875,8 +950,9 @@ struct DetailBridge::Impl {
             "}"+
             (currentSpan?",\"applyAck\":true,\"pageToken\":"+jsonString(pageToken)+
              ",\"revision\":"+std::to_string(gen):"")+
-            ",\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
-            ",\"dictionaries\":"+list+"}";
+             ",\"format\":\"plain\",\"kind\":"+(includeHomonym?"\"同音語情報\"":"\"電子辞典\"")+",\"heading\":"+t+
+             ((currentSpan?insertSpanCapability:insertCandidateCapability)?",\"insertCapability\":1":"")+
+             ",\"dictionaries\":"+list+"}";
         };
         auto json=makeJson(false); auto framed=frame(json);
         if(framed.empty()) { json=makeJson(true); framed=frame(json); }
@@ -987,6 +1063,11 @@ bool DetailBridge::start(const std::string &path,const std::string &pane) { retu
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
 void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navigationHandler=std::move(handler); }
 void DetailBridge::setNavigationAppliedHandler(NavigationAppliedHandler handler) { impl_->navigationAppliedHandler=std::move(handler); }
+void DetailBridge::setInsertHandler(InsertHandler handler) { impl_->insertHandler=std::move(handler); }
+void DetailBridge::setInsertCapability(bool candidates,bool spans) {
+    impl_->insertCandidateCapability=candidates;
+    impl_->insertSpanCapability=spans;
+}
 bool DetailBridge::navigationResult(const DetailNavigationResult &result) { return impl_->navigationResult(result); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b) { impl_->display(s,c,g,o,t,b); }
 void DetailBridge::display(uint32_t s,uint64_t c,uint64_t g,uint32_t o,const std::string &t,const std::string &b,const std::vector<DictionaryEntry> &d,bool h) { impl_->display(s,c,g,o,t,b,d,h); }

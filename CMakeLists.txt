@@ -1071,6 +1071,51 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_explain_stale COMMAND test_detail_engine --explain-stale)
     set_tests_properties(detail_engine_explain detail_engine_explain_shared_viewer detail_engine_explain_unsupported detail_engine_explain_stale PROPERTIES TIMEOUT 15)
     add_test(NAME detail_engine_dictionaries COMMAND test_detail_engine --dictionaries)
+    add_test(NAME detail_engine_insert_capability COMMAND test_detail_engine --insert-capability)
+    add_test(NAME detail_engine_insert_capability_off COMMAND test_detail_engine --insert-capability-off)
+    add_test(NAME detail_engine_insert_capability_legacy_viewer
+        COMMAND test_detail_engine --insert-capability-legacy-viewer)
+    add_test(NAME detail_engine_insert_confirm COMMAND test_detail_engine --insert-confirm)
+    add_test(NAME detail_engine_insert_double_click COMMAND test_detail_engine --insert-confirm-double)
+    add_test(NAME detail_engine_insert_stale_request COMMAND test_detail_engine --insert-confirm-stale-request)
+    add_test(NAME detail_engine_insert_focus_out COMMAND test_detail_engine --insert-confirm-focus-out)
+    add_test(NAME detail_engine_insert_other_context COMMAND test_detail_engine --insert-confirm-other-context)
+    add_test(NAME detail_engine_insert_timeout COMMAND test_detail_engine --insert-confirm-timeout)
+    add_test(NAME detail_engine_insert_type22 COMMAND test_detail_engine --end-hidden-span-insert-confirm)
+    add_test(NAME detail_engine_insert_type26 COMMAND test_detail_engine --end-hidden-span-correction-insert-confirm)
+    add_test(NAME detail_engine_insert_active_tab_stale
+        COMMAND test_detail_engine --end-hidden-span-correction-insert-active-tab-stale)
+    add_test(NAME detail_engine_insert_no_clear COMMAND test_detail_engine --insert-confirm-no-clear)
+    add_test(NAME detail_engine_insert_forward COMMAND test_detail_engine --insert-confirm-forward)
+    add_test(NAME detail_engine_insert_commit_output COMMAND test_detail_engine --insert-confirm-commit)
+    add_test(NAME detail_engine_insert_error COMMAND test_detail_engine --insert-confirm-error)
+    add_test(NAME detail_engine_insert_error_forward_stale_commit
+        COMMAND test_detail_engine --insert-confirm-error-forward-stale-commit)
+    add_test(NAME detail_engine_insert_commit_forward_stale_commit
+        COMMAND test_detail_engine --insert-confirm-commit-forward-stale-commit)
+    add_test(NAME detail_engine_insert_focus_race
+        COMMAND test_detail_engine --insert-confirm-focus-race)
+    add_test(NAME detail_engine_insert_quarantine COMMAND test_detail_engine --insert-confirm-quarantine)
+    add_test(NAME detail_engine_insert_input_drift COMMAND test_detail_engine --insert-confirm-drift)
+    add_test(NAME detail_engine_insert_stale_display COMMAND test_detail_engine --insert-confirm-stale-display)
+    add_test(NAME detail_engine_insert_span_capability
+        COMMAND test_detail_engine --end-hidden-span-correction-insert-capability)
+    add_test(NAME detail_engine_insert_span_capability_off
+        COMMAND test_detail_engine --end-hidden-span-correction-insert-span-off)
+    set_tests_properties(detail_engine_insert_capability detail_engine_insert_capability_off
+        detail_engine_insert_capability_legacy_viewer detail_engine_insert_confirm
+        detail_engine_insert_no_clear detail_engine_insert_forward detail_engine_insert_commit_output
+        detail_engine_insert_error detail_engine_insert_quarantine detail_engine_insert_input_drift
+        detail_engine_insert_stale_display detail_engine_insert_double_click
+        detail_engine_insert_stale_request detail_engine_insert_focus_out
+        detail_engine_insert_other_context detail_engine_insert_timeout
+        detail_engine_insert_type22 detail_engine_insert_type26
+        detail_engine_insert_active_tab_stale
+        detail_engine_insert_error_forward_stale_commit
+        detail_engine_insert_commit_forward_stale_commit
+        detail_engine_insert_focus_race
+        detail_engine_insert_span_capability detail_engine_insert_span_capability_off
+        PROPERTIES TIMEOUT 15)
     add_test(NAME detail_engine_audio_dictionaries COMMAND test_detail_engine --audio-dictionaries)
     set_tests_properties(detail_engine_audio_dictionaries PROPERTIES TIMEOUT 15)
     add_test(NAME detail_engine_audio_navigation COMMAND test_detail_engine --audio-navigation)

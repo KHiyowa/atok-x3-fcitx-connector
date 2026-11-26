@@ -64,6 +64,10 @@ void Engine::handlePredictionReply(const Request &q,const Reply &r) {
 
 void Engine::handleInputReply(const Request &q,const Reply &r) {
     if (auxService_ && auxService_->onReply(q,r)) return;
+    if (q.internal && r.request && r.request==cancelledInsertRequest_) {
+        if (r.type==Done) cancelledInsertRequest_=0;
+        return;
+    }
     if (q.inputModeQuery && r.type==AuxReply) {
         if (q.epoch!=epoch_ || resetChecking_ || !active_ || q.session!=session_) return;
         if (modeReplySeen_) { client_.abort("duplicate input mode AUX reply"); return; }
@@ -75,7 +79,12 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         characterTypeReplyBytes_=r.opaqueBytes; characterTypeReplySeen_=true; return;
     }
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
-    if (r.type==Done && r.code) { if(q.type==Key){keyActionSnapshotPending_=false;keyActionSnapshot_.windowActions.clear();keyActionHideQuerySnapshotValid_=false;} client_.abort("worker rejected request"); return; }
+    if (r.type==Done && r.code) {
+        if (q.type==Key) { keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; }
+        if (detailInsert_.pending && q.internal) cancelDetailInsert("internal_request_error");
+        else client_.abort("worker rejected request");
+        return;
+    }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
     if (r.type==Snapshot && q.type!=QueryExplain && explainDisplayed_ &&
         (!r.state.focused || !sameSnapshotIdentity(explainExpectedSnapshot_,r.state))) {
@@ -132,34 +141,82 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         else if (!r.state.focused) hideDetail(DetailReason::SnapshotUnfocused);
     }
     if (q.internal && q.type==Focus) {
-        if (r.type!=Snapshot && r.type!=Done) client_.abort("unexpected output during reset focus barrier");
+        if (r.type!=Snapshot && r.type!=Done) {
+            if (detailInsert_.pending) cancelDetailInsert("focus_reply",r.type==Done?0:r.request);
+            else client_.abort("unexpected output during reset focus barrier");
+        }
         return;
     }
     if (q.internal && resetChecking_ && (q.type==State || (resetCancel_ && q.type==Key))) {
         // Quarantine notices are advisory, including for an internal exact
         // Escape used to cancel reset state.
-        if (r.type==InputQuarantined) return;
+        if (r.type==InputQuarantined) {
+            if (detailInsert_.pending) cancelDetailInsert("quarantined",r.request);
+            return;
+        }
         if (r.type==Snapshot) {
             if (resetSawState_ || !r.state.focused) {
-                client_.abort("reset requires one focused LE snapshot"); return;
+                if (detailInsert_.pending) cancelDetailInsert("state_gate",r.type==Done?0:r.request);
+                else client_.abort("reset requires one focused LE snapshot");
+                return;
             }
             resetSawState_=true;
             resetEmpty_=r.state.preedit.utf8.empty() && !r.state.visible;
+            if (detailInsert_.pending) {
+                const bool identityMatches=q.session==detailInsert_.session &&
+                    session_==detailInsert_.session &&
+                    epoch_==detailInsert_.epoch && focusGeneration_==detailInsert_.focusGeneration &&
+                    detailDisplay_.contextGeneration==detailInsert_.contextGeneration &&
+                    detailDisplay_.generation==detailInsert_.compositionGeneration &&
+                    detailDisplay_.ordinal==detailInsert_.ordinal &&
+                    detailDisplay_.currentSpan==detailInsert_.currentSpan &&
+                    detailDisplay_.snapshotValid &&
+                    sameSnapshotIdentity(detailInsert_.sourceState,
+                        detailInsert_.escapeIssued ? detailDisplay_.snapshot : r.state);
+                if (!identityMatches ||
+                    (inputQuarantined_ && inputQuarantineSession_==session_)) {
+                    cancelDetailInsert("state_identity",r.type==Done?0:r.request);
+                    return;
+                }
+                if (detailInsert_.escapeIssued) {
+                    if (!resetEmpty_) {
+                        cancelDetailInsert("escape_did_not_clear",r.type==Done?0:r.request);
+                        return;
+                    }
+                    detailInsert_.verifiedState=r.state;
+                    detailInsert_.verifiedValid=true;
+                } else if (resetEmpty_) {
+                    detailInsert_.verifiedState=r.state;
+                    detailInsert_.verifiedValid=true;
+                }
+            }
             if (resetCancel_ && !resetEmpty_) {
-                client_.abort("internal Escape did not clear LE composition");
+                if (detailInsert_.pending) cancelDetailInsert("escape_did_not_clear",r.type==Done?0:r.request);
+                else client_.abort("internal Escape did not clear LE composition");
                 return;
             }
             return;
         }
         if (r.type==Done) {
-            if (!resetSawState_) { client_.abort("reset transaction missing LE snapshot"); return; }
+            if (!resetSawState_) {
+                if (detailInsert_.pending) cancelDetailInsert("missing_state");
+                else client_.abort("reset transaction missing LE snapshot");
+                return;
+            }
             if (!resetEmpty_) {
+                if (detailInsert_.pending && detailInsert_.escapeIssued) {
+                    cancelDetailInsert("second_escape_blocked",r.type==Done?0:r.request);
+                    return;
+                }
                 resetCancel_=true; resetSawState_=false;
-                client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true});
+                if (detailInsert_.pending) detailInsert_.escapeIssued=true;
+                if (!client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true}) &&
+                    detailInsert_.pending) cancelDetailInsert("escape_queue_failed");
                 return;
             }
             resetChecking_=false;
             clearPanel();
+            if (detailInsert_.pending) commitDetailInsert();
             if (handoffCancel_) {
                 if (active_) {
                     handoffCancel_=false;
@@ -191,7 +248,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             }
             return;
         }
-        client_.abort("unexpected output during reset STATE validation");
+        if (detailInsert_.pending) cancelDetailInsert("unexpected_reply",r.type==Done?0:r.request);
+        else client_.abort("unexpected output during reset STATE validation");
         return;
     }
     if (q.type==State && r.type==Snapshot && prediction_.visible) {
@@ -208,7 +266,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
     }
     if (r.type==Done) {
         if(q.type==Key) {
-            if(explainKeyClosePending_) {
+            if(explainKeyClosePending_ && q.epoch==epoch_) {
                 explainKeyClosePending_=false;
                 if(!r.code && keyActionSnapshotPending_ && q.epoch==epoch_ &&
                    sameSnapshotIdentity(explainExpectedSnapshot_,keyActionSnapshot_)) {
@@ -359,7 +417,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             } else pendingHandoffTarget_.unwatch();
         }
         if (q.type==Create) { created_=true; drainDeferredKeysIfReady(); }
-        if (q.type==Key && !keys_.empty()) keys_.pop_front();
+        if (q.type==Key && !q.internal && !keys_.empty()) keys_.pop_front();
         if (q.inputModeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
                 modeQueryPending_=false; modeKnown_=false; return;
@@ -408,6 +466,10 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         return;
     }
     if (r.type==Forward) {
+        if (detailInsert_.pending && q.internal) {
+            cancelDetailInsert("internal_forward",r.request);
+            return;
+        }
         if (q.type!=Key || q.session!=session_ || keys_.empty()) {
             client_.abort("unexpected FORWARD without pending KEY"); return;
         }

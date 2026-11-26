@@ -33,6 +33,14 @@ struct DetailNavigationApplied {
     std::string dictionaryId, word;
 };
 
+struct DetailInsertAction {
+    std::string token, requestToken;
+    uint32_t session=0;
+    uint64_t contextGeneration=0, compositionGeneration=0;
+    uint32_t ordinal=0, activeTab=0;
+    std::string dictionaryId, targetKind, text;
+};
+
 // The engine's answer to one navigation action. For a miss the resolved
 // dictionary fields stay empty and only the miss flag is set.
 struct DetailNavigationResult {
@@ -59,6 +67,7 @@ class DetailBridge {
 public:
     using NavigationHandler = std::function<void(const DetailNavigationAction &)>;
     using NavigationAppliedHandler = std::function<void(const DetailNavigationApplied &)>;
+    using InsertHandler = std::function<void(const DetailInsertAction &)>;
     explicit DetailBridge(fcitx::EventLoop &loop);
     ~DetailBridge();
     DetailBridge(const DetailBridge &) = delete;
@@ -70,6 +79,8 @@ public:
     void setNavigationHandler(NavigationHandler handler);
     // Separate receipt for a visible page actually applied by the viewer.
     void setNavigationAppliedHandler(NavigationAppliedHandler handler);
+    void setInsertHandler(InsertHandler handler);
+    void setInsertCapability(bool candidates,bool spans);
     // Send the result of the outstanding traversal back to the viewer. Writes
     // only to the private helper socket, never to the process stdout.
     bool navigationResult(const DetailNavigationResult &result);
@@ -106,5 +117,6 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+bool validInsertText(const std::string &text,std::size_t *units=nullptr,std::size_t *bytes=nullptr);
 }
 #endif

@@ -228,6 +228,8 @@ const char *Engine::detailReasonName(DetailReason reason) {
     case DetailReason::HelperStarted: return "helper_started";
     case DetailReason::HelperUnavailable: return "helper_unavailable";
     case DetailReason::FeatureOff: return "feature_off";
+    case DetailReason::Insert: return "insert";
+    case DetailReason::InsertCancelled: return "insert_cancelled";
     case DetailReason::SettingsChanged: return "settings_changed";
     case DetailReason::KeyPress: return "key_press";
     case DetailReason::Lookup: return "lookup";
@@ -299,6 +301,11 @@ Engine::Engine(fcitx::Instance *instance)
         detailEnvExplicit_=true;
         detailHelperPath_=helper;
     }
+    const char *confirmInsert=std::getenv("ATOK_DETAIL_CONFIRM_INSERT");
+    detailInsertEnabled_=!confirmInsert || std::string_view(confirmInsert)=="1";
+    const char *confirmSpan=std::getenv("ATOK_DETAIL_CONFIRM_INSERT_SPAN");
+    detailInsertSpanEnabled_=detailInsertEnabled_ &&
+        (!confirmSpan || std::string_view(confirmSpan)=="1");
     detailSettings_.available=detailEnvExplicit_ || access(ATOK_DEFAULT_DETAIL_VIEWER,X_OK)==0;
         const char *modeSave=std::getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         const char *modeOnly=std::getenv("ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY");
@@ -1075,6 +1082,7 @@ void Engine::traceDictionary(const char *state, uint32_t request, uint32_t ordin
 }
 void Engine::syncDetailFeature() {
     if (detailSettings_.mode!=DetailMode::Automatic && detailSettings_.mode!=DetailMode::Manual) {
+        clearDetailInsert();
         if (detailBridge_) {
             // Send the last hide before closing the helper's stdin.  The
             // bridge performs a non-blocking fd close and a bounded detached
@@ -1091,6 +1099,7 @@ bool Engine::ensureDetailBridge() {
     detailBridge_.reset();
     auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
     const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
+    bridge->setInsertCapability(detailInsertEnabled_,detailInsertSpanEnabled_);
     if (!bridge->start(path)) {
         // A missing, unsafe or otherwise unstartable helper disables only the
         // optional detail window; normal input remains untouched.
@@ -1101,6 +1110,7 @@ bool Engine::ensureDetailBridge() {
     detailBridge_=std::move(bridge);
     detailBridge_->setNavigationHandler([this](const DetailNavigationAction &action){ navigationAction(action); });
     detailBridge_->setNavigationAppliedHandler([this](const DetailNavigationApplied &applied){ navigationApplied(applied); });
+    detailBridge_->setInsertHandler([this](const DetailInsertAction &action){ detailInsertAction(action); });
     traceDetail("helper",DetailReason::HelperStarted);
     return true;
 }
@@ -1442,8 +1452,8 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
 }
 void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
     detailDisplay_.dictionaryIds.clear();
-    for(const auto &entry:entries) detailDisplay_.dictionaryIds.push_back(entry.id.utf8);
     if(includeHomonym) detailDisplay_.dictionaryIds.push_back("homonym");
+    for(const auto &entry:entries) detailDisplay_.dictionaryIds.push_back(entry.id.utf8);
 }
 void Engine::sendNavigationCancel() {
     // An engine-side rejection is not a miss: tell the waiting viewer to clear
@@ -1650,6 +1660,126 @@ void Engine::navigationAction(const DetailNavigationAction &action) {
         clearDictionarySearch();
     }
 }
+void Engine::detailInsertAction(const DetailInsertAction &action) {
+    const auto noncePrefix=action.token+"-insert-";
+    const bool nonceForDisplay=action.requestToken.rfind(noncePrefix,0)==0 &&
+        action.requestToken.size()>noncePrefix.size() &&
+        std::all_of(action.requestToken.begin()+static_cast<std::ptrdiff_t>(noncePrefix.size()),
+                    action.requestToken.end(),[](unsigned char c){return c>='0'&&c<='9';});
+    if (!detailBridge_ || !detailBridge_->enabled() || !detailInsertEnabled_ ||
+        detailInsert_.pending || !detailDisplay_.displayed ||
+        detailDisplay_.generation==insertBlockedDisplay_ ||
+        !active_ || failed_ || resetChecking_ || !created_ || !session_ ||
+        !client_.alive() || client_.busy() || !keys_.empty() || !deferredKeys_.empty() ||
+        !context_.get() || !context_.get()->hasFocus() ||
+        (inputQuarantined_ && inputQuarantineSession_==session_) ||
+        detailSettings_.pending || modeQueryPending_ || characterTypeQueryPending_ ||
+        characterTypeFailed_ || (auxService_ && auxService_->savePending()) ||
+        dictionarySearch_.pending || detailFetch_.currentSpanPending ||
+        detailFetch_.ensuring || detailFetch_.queryPending) return;
+    if (!nonceForDisplay || consumedInsertRequestTokens_.size()>=256 ||
+        std::find(consumedInsertRequestTokens_.begin(),consumedInsertRequestTokens_.end(),
+                  action.requestToken)!=consumedInsertRequestTokens_.end()) return;
+    if (detailDisplay_.currentSpan && !detailInsertSpanEnabled_) return;
+    if (!latestSnapshotValid_ || !latestSnapshot_.focused || !detailDisplay_.snapshotValid ||
+        action.session!=session_ ||
+        action.contextGeneration!=detailDisplay_.contextGeneration ||
+        action.compositionGeneration!=detailDisplay_.generation ||
+        action.token!=std::to_string(detailDisplay_.generation) ||
+        action.ordinal!=detailDisplay_.ordinal) return;
+    if (detailDisplay_.currentSpan) {
+        if (action.ordinal!=0 || action.targetKind!="span" ||
+            !(detailDisplay_.spanLinkCorrection ? coherentCorrectionSpan(latestSnapshot_)
+                                                : coherentCurrentSpan(latestSnapshot_)) ||
+            latestSnapshot_.preedit.utf8!=detailDisplay_.snapshot.preedit.utf8 ||
+            latestSnapshot_.cursor!=detailDisplay_.snapshot.cursor ||
+            latestSnapshot_.feedback!=detailDisplay_.snapshot.feedback) return;
+    } else {
+        if (action.ordinal==0 ||
+            (!action.targetKind.empty() && action.targetKind!="candidate") ||
+            !coherentDetailCandidate(latestSnapshot_,true) ||
+            latestSnapshot_.ordinal!=action.ordinal ||
+            snapshotPageKey(latestSnapshot_)!=snapshotPageKey(detailDisplay_.snapshot) ||
+            !sameSnapshotIdentity(detailDisplay_.snapshot,latestSnapshot_)) return;
+    }
+    if (action.activeTab>=detailDisplay_.dictionaryIds.size() ||
+        detailDisplay_.dictionaryIds[action.activeTab]!=action.dictionaryId ||
+        !validInsertText(action.text)) return;
+
+    detailInsert_=DetailInsertState{};
+    detailInsert_.pending=true;
+    detailInsert_.text=action.text;
+    detailInsert_.requestToken=action.requestToken;
+    detailInsert_.sourceState=detailDisplay_.snapshot;
+    detailInsert_.session=session_;
+    detailInsert_.epoch=epoch_;
+    detailInsert_.focusGeneration=focusGeneration_;
+    detailInsert_.contextGeneration=detailDisplay_.contextGeneration;
+    detailInsert_.compositionGeneration=detailDisplay_.generation;
+    detailInsert_.ordinal=action.ordinal;
+    detailInsert_.dictionaryId=action.dictionaryId;
+    detailInsert_.currentSpan=detailDisplay_.currentSpan;
+    consumedInsertRequestTokens_.push_back(action.requestToken);
+    resetChecking_=true; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
+    if (!client_.enqueue({Focus,session_,integers({1}),0,true}) ||
+        !client_.enqueue({State,session_,{},0,true})) {
+        cancelDetailInsert("queue_failed");
+        return;
+    }
+    traceDetail("insert_start",DetailReason::Insert,0,0,action.ordinal,
+                detailDisplay_.generation,0);
+}
+
+void Engine::clearDetailInsert() {
+    detailInsert_=DetailInsertState{};
+}
+
+void Engine::cancelDetailInsert(const char *why,uint32_t request) {
+    if (!detailInsert_.pending) return;
+    const auto blocked=detailInsert_.compositionGeneration;
+    traceDetail("insert_cancelled",DetailReason::InsertCancelled,0,0,
+                detailInsert_.ordinal,blocked,0);
+    (void)why;
+    if(request) cancelledInsertRequest_=request;
+    clearDetailInsert();
+    insertBlockedDisplay_=blocked;
+    resetChecking_=false; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
+    if (client_.alive() && session_ && active_ && context_.get() && context_.get()->hasFocus())
+        client_.enqueue({Focus,session_,integers({1}),epoch_});
+    drainDeferredKeysIfReady();
+}
+
+void Engine::commitDetailInsert() {
+    auto *ic=context_.get();
+    const bool valid=detailInsert_.pending && client_.alive() && active_ && created_ &&
+        !failed_ && !handoffCancel_ && detailInsert_.session==session_ &&
+        detailInsert_.epoch==epoch_ && detailInsert_.focusGeneration==focusGeneration_ &&
+        detailDisplay_.displayed && detailDisplay_.snapshotValid &&
+        detailDisplay_.generation==detailInsert_.compositionGeneration &&
+        detailDisplay_.contextGeneration==detailInsert_.contextGeneration &&
+        detailDisplay_.ordinal==detailInsert_.ordinal &&
+        detailDisplay_.currentSpan==detailInsert_.currentSpan &&
+        !(inputQuarantined_ && inputQuarantineSession_==session_) &&
+        ic && ic->hasFocus() && detailInsert_.verifiedValid &&
+        detailInsert_.verifiedState.preedit.utf8.empty() &&
+        !detailInsert_.verifiedState.visible &&
+        detailInsert_.verifiedState.focused &&
+        validInsertText(detailInsert_.text);
+    if (!valid) {
+        traceDetail("insert_dropped",DetailReason::InsertCancelled,0,0,
+                    detailInsert_.ordinal,detailInsert_.compositionGeneration,0);
+        clearDetailInsert();
+        return;
+    }
+    auto text=std::move(detailInsert_.text);
+    const auto ordinal=detailInsert_.ordinal;
+    const auto generation=detailInsert_.compositionGeneration;
+    hideDetail(DetailReason::Insert);
+    ic->commitString(text);
+    traceDetail("insert_committed",DetailReason::Insert,0,0,ordinal,generation,0);
+    clearDetailInsert();
+}
+
 void Engine::maybeQueryDetail(const Request &q) {
     if (!detailBridge_ || !detailBridge_->enabled() || (q.type!=Key && q.type!=Lookup) ||
         q.epoch!=epoch_ || !active_ || resetChecking_ || !created_ || session_!=q.session ||
@@ -1965,6 +2095,7 @@ void Engine::failure(const std::string &reason) {
     // supervised worker's exit code or terminating signal here.
     traceSettings("client_failure", "worker_failed", 0);
     clearInputQuarantineStatus();
+    clearDetailInsert();
     observeNativeWorkerExit("failure");
     if (auxService_) auxService_->close();
     clearPrediction(); prediction_.disabled=false; explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("worker_failure"); hideDetail(DetailReason::WorkerFailure);
@@ -2035,6 +2166,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             return;
         }
         if(explainDisplayed_) closeExplainPane("context_change");
+        clearDetailInsert();
         explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
         hideDetail(DetailReason::ContextChange);
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
@@ -2043,6 +2175,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         keys_.clear(); nativeForwardedCodes_.clear();
     }
     if (!session_) {
+        clearDetailInsert();
         clearInputQuarantineStatus();
         const char *allow=std::getenv("ATOK_FCITX_ALLOW_ISOLATED");
         const char *path=std::getenv("ATOK_FCITX_SOCKET");
@@ -2145,6 +2278,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
 void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_) return;
+    clearDetailInsert();
     if (workerStarting_) {
         clearInputQuarantineStatus();
         workerStarting_=false; active_=false; startupKeys_.clear(); conversionPressActions_.clear(); conversionBarrierPending_=0;
@@ -2182,6 +2316,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("reset",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext() || !session_ || !client_.alive()) return;
+    clearDetailInsert();
     nativeForwardedCodes_.clear();
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
     clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
@@ -2204,6 +2339,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
     if (pendingHandoffTarget_.get()==ic) pendingHandoffTarget_.unwatch();
     if (context_.get()!=ic || !session_) return;
+    clearDetailInsert();
     // This observer runs before the InputContext's UI teardown. Do not remove
     // actions or request a status-area refresh through the dying context.
     inputQuarantined_=false;

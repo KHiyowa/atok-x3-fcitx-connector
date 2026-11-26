@@ -22,6 +22,19 @@ static bool acceptsApplied(const std::string &json,atok::DetailNavigationApplied
     if(capture)*capture=value;
     return true;
 }
+static std::string insertAction(const std::string &text="\"safe text\"",
+    const std::string &identity="\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":2,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"candidate\"")
+{
+    return "{\"version\":1,\"action\":\"insert\",\"token\":\"8\",\"requestToken\":\"8-insert-1\","
+        "\"identity\":{\"activeTab\":0,"+identity+"},\"text\":"+text+"}";
+}
+static bool acceptsInsert(const std::string &json,atok::DetailInsertAction *capture=nullptr)
+{
+    atok::JsonValue root;atok::JsonParser parser(json);atok::DetailInsertAction value;
+    if(!atok::validUtf8(json)||!parser.parse(root)||!atok::decodeInsert(root,value))return false;
+    if(capture)*capture=value;
+    return true;
+}
 int main()
 {
     atok::DetailNavigationAction decoded;
@@ -83,5 +96,36 @@ int main()
     auto array=action();array.pop_back();array+=",\"unused\":[";
     for(int i=0;i<1024;++i){if(i)array+=",";array+="0";}
     array+="]}";assert(!accepts(array));
+    atok::DetailInsertAction inserted;
+    assert(acceptsInsert(insertAction(),&inserted)&&inserted.text=="safe text"&&
+           inserted.session==1&&inserted.ordinal==2&&inserted.targetKind=="candidate");
+    auto secondTabInsert=insertAction();
+    secondTabInsert.replace(secondTabInsert.find("\"activeTab\":0"),13,"\"activeTab\":1");
+    assert(acceptsInsert(secondTabInsert,&inserted)&&inserted.activeTab==1);
+    auto missingActiveTab=insertAction();
+    missingActiveTab.erase(missingActiveTab.find("\"activeTab\":0,"),14);
+    assert(!acceptsInsert(missingActiveTab));
+    assert(acceptsInsert(insertAction("\"span text\"",
+        "\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":0,\"dictionaryId\":\"span-only:0\",\"targetKind\":\"span\""),
+        &inserted)&&inserted.ordinal==0&&inserted.dictionaryId=="span-only:0");
+    assert(acceptsInsert(insertAction("\"span text\"",
+        "\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":0,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"span\""),
+        &inserted)&&inserted.ordinal==0&&inserted.dictionaryId=="electronic:0");
+    assert(acceptsInsert(insertAction("\"legacy candidate\"",
+        "\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":2,\"dictionaryId\":\"electronic:0\""),
+        &inserted)&&inserted.targetKind.empty());
+    assert(!acceptsInsert(insertAction("\"\"")));
+    for (const auto *bad : {"\"bad\\ntext\"","\"bad\\ttext\"","\"bad\\u0001text\"",
+                            "\"bad\\u007ftext\"","\"bad\\u0085text\"","\"bad\\u2028text\"",
+                            "\"bad\\u2029text\"","\"bad\\ue000text\"","\"bad\\ufff9text\"",
+                            "\"\\ud840\"","\"atok-image:1\"","\"atok-copy:1\""}) assert(!acceptsInsert(insertAction(bad)));
+    assert(!acceptsInsert(insertAction("\""+std::string(4097,'x')+"\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":0,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":2,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"candidate\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":0,\"ordinal\":2,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"candidate\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":65536,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"candidate\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":1,\"dictionaryId\":\"electronic:10\",\"targetKind\":\"candidate\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":1,\"dictionaryId\":\"homonym\",\"targetKind\":\"candidate\"")));
+    assert(!acceptsInsert(insertAction("\"safe\"","\"session\":1,\"contextGeneration\":3,\"compositionGeneration\":8,\"ordinal\":1,\"dictionaryId\":\"electronic:0\",\"targetKind\":\"explain\"")));
+    auto duplicateInsert=insertAction();duplicateInsert.insert(1,"\"version\":1,");assert(!acceptsInsert(duplicateInsert));
     return 0;
 }
