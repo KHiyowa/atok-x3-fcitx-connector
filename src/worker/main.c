@@ -1967,6 +1967,7 @@ static int aux_get(const wire_message *m, int saving)
     uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
     uint16_t **abbrev_allocations=NULL; unsigned abbrev_emitted=0;
+    dicset_profile *candidate_key_profile=NULL;
     /* The installed native dictionary route is authorized by its own explicit
      * argv capability and the pinned native store, never by fresh attestation.
      * Its dedicated route is strict: a PropertyAux index/command or an unknown
@@ -2032,6 +2033,40 @@ static int aux_get(const wire_message *m, int saving)
     }
     if (readonly_style_query_shape(integers,ni,ns) &&
         !readonly_style_units(input[0].units,input[0].length)) goto done;
+    /* This one fixed, read-only PropertyAux query is answered from the
+     * already validated profile store for ordinary input sessions. It must
+     * not enter the synchronous LE host path: a blocked AUX_GET would stop
+     * every later KEY on the worker's single event loop. GUI roles, Save,
+     * other settings, and shape variants retain their existing LE behavior. */
+    if (!saving && ordinary_session(m->session) && index==4 && ni==5 && ns==2 &&
+        integers[0]==5 && integers[1]==2 && integers[2]==0x04200003u &&
+        integers[4]==1) {
+        static const uint16_t section_units[]={0x5165,0x529b,0x30fb,0x5909,0x63db};
+        static const uint16_t key_units[]={0x5019,0x88dc,0x9078,0x629e,0x30ad,0x30fc};
+        static const uint16_t numeric_units[]={0x6570,0x5b57};
+        static const uint16_t alphabet_units[]={0x82f1,0x5b57};
+        const aux_value section={(uint32_t)(sizeof(section_units)/sizeof(section_units[0])),
+                                 (uint16_t *)section_units};
+        const aux_value key={(uint32_t)(sizeof(key_units)/sizeof(key_units[0])),
+                             (uint16_t *)key_units};
+        if (units_same(&input[0],&section) && units_same(&input[1],&key)) {
+            int alphabet=0;
+            if (read_profile(&candidate_key_profile,host_native_mode())==0)
+                alphabet=dicset_profile_candidate_key_alphabet(candidate_key_profile);
+            const uint32_t reply_ints[]={7,3,0x04300003u,integers[3],1,0,1};
+            const aux_value reply_texts[]={
+                {section.length,(uint16_t *)section_units},
+                {key.length,(uint16_t *)key_units},
+                {alphabet?(uint32_t)(sizeof(alphabet_units)/sizeof(alphabet_units[0])):
+                          (uint32_t)(sizeof(numeric_units)/sizeof(numeric_units[0])),
+                 (uint16_t *)(alphabet?alphabet_units:numeric_units)}
+            };
+            if (aux_wire_encode(index,reply_ints,7,reply_texts,3,&encoded,&encoded_len)<0) {
+                result=-2; failure_reason="encode"; goto done;
+            }
+            result=0; goto done;
+        }
+    }
     texts=calloc(ns ? ns : 1,sizeof(*texts)); storage=calloc(ns ? ns : 1,sizeof(*storage));
     if (!texts || !storage) { result=-2; failure_reason="allocation"; goto done; }
     for (uint32_t i=0;i<ns;++i) {
@@ -2177,6 +2212,7 @@ static int aux_get(const wire_message *m, int saving)
     result=0;
 done:
     if (saving==1 && attempted && result<0) save_unknown=1;
+    dicset_profile_free(candidate_key_profile);
     if (called) host_aux_get_done(m->session);
     for (size_t i=0;i<profile_emitted;++i) free(profile_allocations[i]);
     free(profile_allocations);

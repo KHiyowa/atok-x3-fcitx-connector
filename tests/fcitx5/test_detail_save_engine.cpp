@@ -30,8 +30,13 @@ int main(int argc,char **argv) {
     const bool lateDestroy=argc>1&&std::string(argv[1])=="--late-destroy";
     const bool disabledStaleDictionary=argc>1&&std::string(argv[1])=="--disabled-stale-dictionary";
     const bool dictionaryToggle=disabledStaleDictionary||(argc>1&&std::string(argv[1])=="--dictionary-toggle");
+    const bool candidateAlphabet=argc>1&&std::string(argv[1])=="--candidate-key-alphabet";
+    const bool candidateInvalid=argc>1&&std::string(argv[1])=="--candidate-key-invalid";
+    const bool candidateError=argc>1&&std::string(argv[1])=="--candidate-key-error";
+    const bool candidateMalformed=argc>1&&std::string(argv[1])=="--candidate-key-malformed";
+    autoCandidateKeyReadback=!(candidateAlphabet||candidateInvalid||candidateError||candidateMalformed);
     try {
-        Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary](int fd) {
+        Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary,candidateAlphabet,candidateInvalid,candidateError,candidateMalformed](int fd) {
             bool shown=false;std::u16string display=u"する",delay=u"する";
             uint32_t actionSequence=0;
             bool dictionaryEnabled=true;
@@ -67,6 +72,29 @@ int main(int argc,char **argv) {
                     writeBytes(fd,response(q,AuxReply,integers({4,6,0,6,0,command+0x100000,token,1,0})));
                 } else if(type==AuxGet) {
                     auto values=texts();check(values.size()>=2,"getter text shape");
+                    if(values.size()==2&&values[1]==u"候補選択キー") {
+                        check(u32(q.data()+40)==0x04200003&&u32(q.data()+24)==5&&
+                              u32(q.data()+28)==2&&u32(q.data()+48)==1,
+                              "candidate-key query uses the fixed single-key read-only shape");
+                        if(candidateError&&saves) {
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            writeBytes(fd,response(q,Done,integers({3})));continue;
+                        }
+                        if(candidateMalformed) {
+                            auto malformed=response(q,AuxReply,integers({}));
+                            malformed[7]=2; // invalid version, but matching type/request/session
+                            writeBytes(fd,malformed);
+                            if(type!=Destroy)writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,dictionaryEnabled)));
+                            writeBytes(fd,response(q,Done,integers({0})));continue;
+                        }
+                        auto aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+                        saveText(aux,u"入力・変換");saveText(aux,u"候補選択キー");
+                        const bool alphabet=candidateAlphabet||((candidateInvalid||candidateError)&&!saves);
+                        saveText(aux,candidateInvalid&&saves?u"英字X":alphabet?u"英字":u"数字");
+                        writeBytes(fd,response(q,AuxReply,aux));
+                        if(type!=Destroy)writeBytes(fd,responseSession(q,Snapshot,1,saveState(shown,dictionaryEnabled)));
+                        writeBytes(fd,response(q,Done,integers({0})));continue;
+                    }
                     if(values.size()==2&&values[1]==u"入力文字種") {
                         auto aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
                         saveText(aux,u"入力・変換");saveText(aux,u"入力文字種");saveText(aux,u"ひらがな");
@@ -196,6 +224,10 @@ int main(int argc,char **argv) {
                         captureStart=std::filesystem::file_size(capture);key(FcitxKey_a);stage=3;since=now;
                     } else if(stage==3&&now-since>1800000&&!engine.busy()) {
                         check(ic.inputPanel().candidateList()!=nullptr,"saved mode keeps candidate list");
+                        if(candidateAlphabet)check(ic.inputPanel().candidateList()->label(0).toString()=="A",
+                            "Finish readback refreshes the visible ordinary candidate label");
+                        if(candidateInvalid||candidateError||candidateMalformed)check(ic.inputPanel().candidateList()->label(0).toString()=="1",
+                            "invalid or failed optional setting keeps numeric labels and input alive");
                         check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
                             (disabledStaleDictionary&&cycle==1 ? "ordinary-short-comment" :
                              dictionaryToggle&&cycle==1 ? "ordinary-short-comment ▶" :

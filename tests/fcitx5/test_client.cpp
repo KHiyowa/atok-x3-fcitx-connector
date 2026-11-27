@@ -96,6 +96,26 @@ void check(bool value, const char *message) { if (!value) throw std::runtime_err
 bool allowPredictionRequests=false;
 void writeBytes(int fd, const Bytes &data, bool fragmented);
 Bytes response(const Bytes &q, uint32_t type, const Bytes &payload);
+bool autoCandidateKeyReadback=true;
+bool isCandidateKeyQuery(const Bytes &frame) {
+    return frame.size()>=82 && u32(frame.data()+8)==AuxGet &&
+        u32(frame.data()+40)==0x04200003 && u32(frame.data()+24)==5 &&
+        u32(frame.data()+28)==2 && u32(frame.data()+52)==5 &&
+        u32(frame.data()+66)==6 && u32(frame.data()+70)==0x501988dc &&
+        u32(frame.data()+74)==0x9078629e;
+}
+void answerCandidateKeyReadback(int fd,const Bytes &q) {
+    Bytes aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+    auto append=[&](std::initializer_list<uint16_t> value) {
+        put(aux,value.size());
+        for(auto c:value){aux.push_back(c>>8);aux.push_back(c);}
+    };
+    append({0x5165,0x529b,0x30fb,0x5909,0x63db});
+    append({0x5019,0x88dc,0x9078,0x629e,0x30ad,0x30fc});
+    append({0x6570,0x5b57});
+    writeBytes(fd,response(q,AuxReply,aux),false);
+    writeBytes(fd,response(q,Done,integers({0})),false);
+}
 Bytes readFrame(int fd) {
     for (;;) {
         Bytes data(4); size_t offset=0;
@@ -107,6 +127,10 @@ Bytes readFrame(int fd) {
         if (!allowPredictionRequests && data.size()>=20 && u32(data.data()+8)==QueryPrediction) {
             writeBytes(fd,response(data,Error,integers({1})),false);
             writeBytes(fd,response(data,Done,integers({1})),false);
+            continue;
+        }
+        if (autoCandidateKeyReadback && isCandidateKeyQuery(data)) {
+            answerCandidateKeyReadback(fd,data);
             continue;
         }
         return data;
@@ -132,6 +156,10 @@ void drainPredictionQueries(int fd, const char *unexpected) {
         check(length>=16 && length<=MaxFrame,"probe frame length");
         Bytes frame(length+4); size_t got=0;
         while (got<frame.size()) { n=recv(fd,frame.data()+got,frame.size()-got,0); check(n>0,"EOF mid extra request"); got+=n; }
+        if(isCandidateKeyQuery(frame)) {
+            answerCandidateKeyReadback(fd,frame);
+            continue;
+        }
         check(u32(frame.data()+8)==QueryPrediction,unexpected);
         check(frame.size()==24 && u32(frame.data()+20)==2,"prediction query schema");
         writeBytes(fd,response(frame,Error,integers({1})));
@@ -3752,12 +3780,16 @@ void contextHandoffKeepsVerifiedModeTest() {
 
 void propertyAuxMenuTest(bool dicut=false) {
     unsetenv("ATOK_DICUT_ALLOW_INITIAL_VIEW");
+    autoCandidateKeyReadback=false;
     Mock mock([](int fd) {
         for (auto type : {Create,Focus}) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==type,"menu test initial worker requests");
             writeBytes(fd,response(q,Done,integers({0})));
         }
+        auto candidate=readFrame(fd);
+        check(isCandidateKeyQuery(candidate),"candidate setting readback must be the only extra startup request");
+        answerCandidateKeyReadback(fd,candidate);
         uint8_t probe; check(recv(fd,&probe,1,0)==0,"menu must not send extra worker operations");
     });
     char trial[]="/tmp/opencode/atok-gui-menu-XXXXXX";
@@ -3833,6 +3865,7 @@ void propertyAuxMenuTest(bool dicut=false) {
         run(instance.eventLoop());
     }
     mock.wait();
+    autoCandidateKeyReadback=true;
     for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_SESSION","ATOK_PROPERTYAUX_LAUNCHER","ATOK_PROPERTYAUX_PYTHON","ATOK_DICUT_SESSION","ATOK_DICUT_LAUNCHER","ATOK_DICUT_PYTHON","ATOK_DICUT_ALLOW_INITIAL_VIEW","DISPLAY","XAUTHORITY"}) unsetenv(key);
     unlink(launcher.c_str()); unlink(authority.c_str()); unlink(capture.c_str()); rmdir(ipc.c_str()); rmdir(session.c_str());
     std::cout<<"PASS PropertyAux menu: isolated action, guarded launch, direct argv\n";

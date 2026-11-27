@@ -14,6 +14,10 @@ void dicset_profile_free(dicset_profile *p);
 int dicset_profile_edict_key(const char *key);
 int dicset_profile_lookup(const dicset_profile *p, const char *section,
                           const char *key, const char **out);
+/* Fixed read-only PropertyAux setting. Returns 1 only for the exact saved
+ * value "英字"; missing, malformed, unsupported, or any other value is the
+ * product-default numeric policy (0). */
+int dicset_profile_candidate_key_alphabet(const dicset_profile *p);
 int dicset_profile_userdic_value(const dicset_profile *p, const char *section,
                                  const char *actual, const char **out);
 int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,

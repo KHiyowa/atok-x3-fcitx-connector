@@ -281,6 +281,7 @@ Engine::Engine(fcitx::Instance *instance)
     traceDetail_ = traces.detail;
     client_.setOptionalFaultHandler([this](uint32_t type) {
         if (type==QueryExplain && explainQueryPending_) explainFault_=true;
+        if (type==AuxGet && candidateKeys_.pending) candidateKeys_.error=true;
         if (type==QueryCurrentSpanCache && detailFetch_.currentSpanPending) {
             traceDetail("optional_fault",DetailReason::CacheReplyMalformed,-1,
                         detailFetch_.requestId,0,detailFetch_.ticket,detailFetch_.ticket);
@@ -727,7 +728,7 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
                 modeQueryPending_=client_.enqueue(std::move(q));
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
             }
-            clearPrediction(); refreshDetailSettings();
+            clearPrediction(); refreshDetailSettings(); refreshCandidateKeyPolicy();
         }, allowNativeSave, allowDicut, installed);
     if (!service->start(path)) return false;
     auxService_=std::move(service);
@@ -1825,7 +1826,9 @@ void Engine::showCandidates(const SnapshotData &state) {
     ic->inputPanel().setCandidateList(std::make_unique<LookupList>(state,
         [this, lifetime, generation](uint32_t action, uint32_t ordinal) {
             if (lifetime.lock()) lookup(generation, action, ordinal);
-        }, context_, detailSettings_.mode!=DetailMode::Disabled));
+        }, context_, detailSettings_.mode!=DetailMode::Disabled, false,
+        candidateKeys_.alphabet ? detail_internal::CandidateKeyPolicy::Alphabet :
+                                  detail_internal::CandidateKeyPolicy::Numeric));
     syncDetailAnchor();
 }
 void Engine::clearPrediction(bool updateUI) {
@@ -2229,6 +2232,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                     else dispatchDeferredKey(key);
                                 }
                                 if (focused && queued.empty()) refreshDetailSettings();
+                                if (focused) refreshCandidateKeyPolicy();
                                 if (auto *ic=context_.get()) {
                                     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
                                     if (dicutAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,dicutAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
@@ -2274,6 +2278,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
         }
         refreshDetailSettings();
+        refreshCandidateKeyPolicy();
     }
     if (workerStarting_) return;
     if (propertyAuxAction_) { ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,propertyAuxAction_.get()); ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea); }
@@ -2591,6 +2596,7 @@ void Engine::reply(const Request &q, const Reply &r) {
     if (q.type==QueryCurrentSpan || q.type==QueryCurrentSpanCache) { handleCurrentSpanReply(q,r); return; }
     if (q.detailSettingsProbe) { handleDetailSettingsProbeReply(q,r); return; }
     if (q.detailSettingsQuery) { handleDetailSettingsQueryReply(q,r); return; }
+    if (q.candidateKeyQuery) { handleCandidateKeyReply(q,r); return; }
     if (q.type==QueryDictionaryAvailability) { handleDictionaryAvailabilityReply(q,r); return; }
     if (q.type==EnsureDetail) { handleEnsureDetailReply(q,r); return; }
     if (q.type==GetDetail) { handleGetDetailReply(q,r); return; }

@@ -109,9 +109,32 @@ static void abbrev_profile_tests(void)
     dicset_profile_free(profile);
 }
 
+static void candidate_key_profile_tests(void)
+{
+    const char *ascii=
+        "[入力・変換]\n候補選択キー=英字\n"
+        "[other]\n候補選択キー=数字\n";
+    dicset_profile *p=dicset_profile_parse(ascii,strlen(ascii));assert(p);
+    assert(dicset_profile_candidate_key_alphabet(p)==1);
+    dicset_profile_free(p);
+    const char *numeric="[入力・変換]\n候補選択キー=数字\n";
+    p=dicset_profile_parse(numeric,strlen(numeric));assert(p);
+    assert(dicset_profile_candidate_key_alphabet(p)==0);
+    dicset_profile_free(p);
+    const char *missing="[入力・変換]\nother=英字\n";
+    p=dicset_profile_parse(missing,strlen(missing));assert(p);
+    assert(dicset_profile_candidate_key_alphabet(p)==0);
+    dicset_profile_free(p);
+    const char *unknown="[入力・変換]\n候補選択キー=独自配列\n";
+    p=dicset_profile_parse(unknown,strlen(unknown));assert(p);
+    assert(dicset_profile_candidate_key_alphabet(p)==0);
+    dicset_profile_free(p);
+}
+
 int main(void)
 {
     abbrev_profile_tests();
+    candidate_key_profile_tests();
     const char data[]=
         "; synthetic fixture\n# no product data\n"
         "[辞書セット１]\n"

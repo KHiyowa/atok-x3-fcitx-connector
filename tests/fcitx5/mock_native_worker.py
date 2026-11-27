@@ -41,8 +41,17 @@ def aux_character_type_reply():
     return data + text("入力・変換") + text("入力文字種") + text("ひらがな")
 
 
+def aux_candidate_key_reply(token):
+    data = integers(4, 7, 3, 7, 3, 0x04300003, token, 1, 0, 1)
+    return data + text("入力・変換") + text("候補選択キー") + text("数字")
+
+
 def aux_get_payload(key):
     return integers(4, 5, 2, 5, 2, 0x04200003, 1, 1) + text("入力・変換") + text(key)
+
+
+def aux_candidate_key_payload():
+    return integers(4, 5, 2, 5, 2, 0x04200003, 30, 1) + text("入力・変換") + text("候補選択キー")
 
 
 path = pathlib.Path(sys.argv[2])
@@ -68,6 +77,8 @@ try:
                 send(AUX_REPLY, aux_mode_reply())
             elif payload == aux_get_payload("入力文字種"):
                 send(AUX_REPLY, aux_character_type_reply())
+            elif payload == aux_candidate_key_payload():
+                send(AUX_REPLY, aux_candidate_key_reply(30))
             else:
                 raise ValueError("unexpected AUX_GET payload")
         elif kind == KEY:

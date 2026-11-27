@@ -331,6 +331,9 @@ if(BUILD_TESTING)
     add_executable(test_insert_nonce tests/fcitx5/test_insert_nonce.cpp)
     target_compile_options(test_insert_nonce PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME insert_nonce COMMAND test_insert_nonce)
+    add_executable(test_candidate_key_labels tests/fcitx5/test_candidate_key_labels.cpp)
+    target_compile_options(test_candidate_key_labels PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME candidate_key_labels COMMAND test_candidate_key_labels)
     add_executable(test_home_release tests/fcitx5/test_home_release.cpp)
     target_compile_options(test_home_release PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME home_release COMMAND test_home_release)
@@ -1061,13 +1064,20 @@ if(BUILD_TESTING)
         set_tests_properties(window_actions_${window_action} PROPERTIES TIMEOUT 15)
     endforeach()
     add_test(NAME detail_save_engine COMMAND test_detail_save_engine)
+    add_test(NAME detail_save_engine_candidate_key COMMAND test_detail_save_engine --candidate-key-alphabet)
+    add_test(NAME detail_save_engine_candidate_key_invalid COMMAND test_detail_save_engine --candidate-key-invalid)
+    add_test(NAME detail_save_engine_candidate_key_error COMMAND test_detail_save_engine --candidate-key-error)
+    add_test(NAME detail_save_engine_candidate_key_malformed COMMAND test_detail_save_engine --candidate-key-malformed)
     add_test(NAME detail_save_engine_inactive COMMAND test_detail_save_engine --inactive)
     add_test(NAME detail_save_engine_early_key COMMAND test_detail_save_engine --early-key)
     add_test(NAME detail_save_engine_probe_failure COMMAND test_detail_save_engine --probe-failure)
     add_test(NAME detail_save_engine_late_destroy COMMAND test_detail_save_engine --late-destroy)
     add_test(NAME detail_save_engine_dictionary_toggle COMMAND test_detail_save_engine --dictionary-toggle)
     add_test(NAME detail_save_engine_disabled_stale_dictionary COMMAND test_detail_save_engine --disabled-stale-dictionary)
-    set_tests_properties(detail_save_engine detail_save_engine_inactive detail_save_engine_early_key
+    set_tests_properties(detail_save_engine detail_save_engine_candidate_key
+        detail_save_engine_candidate_key_invalid detail_save_engine_candidate_key_error
+        detail_save_engine_candidate_key_malformed
+        detail_save_engine_inactive detail_save_engine_early_key
         detail_save_engine_probe_failure detail_save_engine_late_destroy detail_save_engine_dictionary_toggle
         detail_save_engine_disabled_stale_dictionary PROPERTIES TIMEOUT 30)
     add_test(NAME detail_engine COMMAND test_detail_engine)

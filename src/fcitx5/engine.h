@@ -81,6 +81,8 @@ private:
     void handleCurrentSpanReply(const Request &, const Reply &);
     void handleDetailSettingsProbeReply(const Request &, const Reply &);
     void handleDetailSettingsQueryReply(const Request &, const Reply &);
+    void handleCandidateKeyReply(const Request &, const Reply &);
+    void refreshCandidateKeyPolicy();
     void handleDictionaryAvailabilityReply(const Request &, const Reply &);
     void handleEnsureDetailReply(const Request &, const Reply &);
     void handleGetDetailReply(const Request &, const Reply &);
@@ -310,6 +312,17 @@ private:
         Bytes replyBytes;
         bool available=false;
     };
+    struct CandidateKeyState {
+        bool alphabet=false;
+        bool pending=false;
+        uint64_t generation=1;
+        uint64_t inputGeneration=0;
+        uint32_t token=30;
+        bool replySeen=false, error=false;
+        bool snapshotSeen=false;
+        SnapshotData snapshot;
+        Bytes replyBytes;
+    };
     struct DictionaryAvailabilityState {
         uint64_t serial=0, inputGeneration=0;
         uint64_t pendingInputGeneration=0, pendingEpoch=0;
@@ -362,6 +375,7 @@ private:
         uint32_t cursor=0, kind=0;
     };
     DetailSettingsState detailSettings_;
+    CandidateKeyState candidateKeys_;
     fcitx::TrackableObjectReference<fcitx::InputContext> context_;
     uint32_t session_=0, nextSession_=1;
     bool active_=false, created_=false, failed_=false;

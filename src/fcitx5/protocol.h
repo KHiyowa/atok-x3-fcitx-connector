@@ -96,6 +96,9 @@ struct Request {
     bool detailSettingsProbe=false; // Idle STATE probe for the ATOK detail preference.
     bool detailSettingsQuery=false; // Read-only GetProperty; errors fail only the detail feature.
     uint64_t detailSettingsGeneration=0; // Local stale-result guard; never encoded.
+    bool candidateKeyQuery=false; // Optional candidate-label setting readback.
+    uint64_t candidateKeyGeneration=0; // Local stale-result guard; never encoded.
+    uint64_t candidateKeyInputGeneration=0; // Local input-state guard; never encoded.
 };
 struct Reply {
     uint32_t type=0, request=0, session=0, code=0;
@@ -124,5 +127,6 @@ bool spanLinkReplyMatches(const Reply &reply, const Request &request, uint32_t r
 // frame envelope but leaves the AUX payload opaque for the engine's strict,
 // feature-local validator, so a malformed setting cannot tear down input.
 Reply decodeDetailSettingsAuxReply(const Bytes &frame);
+Reply decodeCandidateKeyAuxReply(const Bytes &frame);
 } // namespace atok
 #endif

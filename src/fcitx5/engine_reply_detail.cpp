@@ -6,6 +6,69 @@
 namespace atok {
 using namespace detail_internal;
 
+void Engine::refreshCandidateKeyPolicy() {
+    ++candidateKeys_.generation;
+    if (!candidateKeys_.generation) ++candidateKeys_.generation;
+    candidateKeys_.pending=false;
+    candidateKeys_.replySeen=false;
+    candidateKeys_.error=false;
+    candidateKeys_.snapshotSeen=false;
+    candidateKeys_.snapshot=SnapshotData{};
+    candidateKeys_.replyBytes.clear();
+    if (!active_ || !session_ || !created_ || resetChecking_ || !client_.alive() ||
+        (auxService_ && auxService_->savePending())) return;
+    Request q{AuxGet,session_,candidateKeyQueryPayload(candidateKeys_.token),epoch_};
+    q.candidateKeyQuery=true;
+    q.candidateKeyGeneration=candidateKeys_.generation;
+    q.candidateKeyInputGeneration=dictionaryAvailability_.inputGeneration;
+    candidateKeys_.inputGeneration=q.candidateKeyInputGeneration;
+    candidateKeys_.pending=client_.enqueue(std::move(q));
+}
+
+void Engine::handleCandidateKeyReply(const Request &q,const Reply &r) {
+    if (!candidateKeyRequestCurrent(candidateKeys_.pending,q.candidateKeyGeneration,
+        candidateKeys_.generation,q.session,session_,q.epoch,epoch_,
+        q.candidateKeyInputGeneration,dictionaryAvailability_.inputGeneration,active_,resetChecking_,
+        auxService_ && auxService_->savePending())) return;
+    if (r.type==AuxReply) {
+        if (r.session!=q.session || !r.request || candidateKeys_.replySeen) {
+            candidateKeys_.error=true;
+            return;
+        }
+        candidateKeys_.replyBytes=r.opaqueBytes;
+        candidateKeys_.replySeen=true;
+        return;
+    }
+    if (r.type==Snapshot) {
+        if (r.session!=q.session) return;
+        if (candidateKeys_.snapshotSeen) { candidateKeys_.error=true; return; }
+        candidateKeys_.snapshotSeen=true;
+        candidateKeys_.snapshot=r.state;
+        return;
+    }
+    if (r.type==Error || r.type==Commit || r.type==Forward ||
+        (r.type!=Done && r.type!=Snapshot)) candidateKeys_.error=true;
+    if (r.type!=Done) return;
+
+    CandidateKeyPolicy policy=CandidateKeyPolicy::Numeric;
+    const bool valid=!candidateKeys_.error && !r.code && candidateKeys_.replySeen &&
+        decodeCandidateKeyPolicy(candidateKeys_.replyBytes,candidateKeys_.token,policy);
+    const bool alphabet=valid && policy==CandidateKeyPolicy::Alphabet;
+    const bool changed=candidateKeys_.alphabet!=alphabet;
+    const auto snapshot=candidateKeys_.snapshot;
+    const bool snapshotSeen=candidateKeys_.snapshotSeen;
+    candidateKeys_.pending=false;
+    candidateKeys_.replySeen=false;
+    candidateKeys_.replyBytes.clear();
+    candidateKeys_.error=false;
+    candidateKeys_.alphabet=alphabet;
+    if (candidateKeySnapshotMayRefresh(valid,changed,snapshotSeen,snapshot.focused,
+        snapshot.visible,!snapshot.candidates.empty(),context_.get()&&context_.get()->hasFocus())) {
+        showCandidates(snapshot);
+        context_.get()->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
+}
+
 void Engine::handleAudioChunkReply(const Request &q,const Reply &r) {
         const bool supported=q.type==QueryDictionaries || q.type==SearchDictionary || q.type==QuerySpanLink ||
             q.type==QueryCurrentSpan || q.type==QueryCurrentSpanCache;

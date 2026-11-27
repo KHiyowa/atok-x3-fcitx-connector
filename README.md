@@ -35,7 +35,7 @@ Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから�
 
 | 領域 | 現行の範囲 |
 |---|---|
-| 入力・キー | 通常入力をactiveにできるcontextは同時に1つ。context切替は安全なidle後の直列handoffで、2 contextの同時多重化はしない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、候補一覧・クリック・ページ移動、部分確定、inline preedit、reset。変換／無変換キーは各4択の独立設定で配送を制御する。固定End横取りは廃止し、ATOKのSHOW/PAGE/HIDE通知を使う。 |
+| 入力・キー | 通常入力をactiveにできるcontextは同時に1つ。context切替は安全なidle後の直列handoffで、2 contextの同時多重化はしない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、候補一覧・クリック・ページ移動、部分確定、inline preedit、reset。ATOK設定の候補選択キーが「英字」の場合、現在pageの候補表示ラベルをA/S/D/F/G/H/J/K/Lにする。変換／無変換キーは各4択の独立設定で配送を制御する。固定End横取りは廃止し、ATOKのSHOW/PAGE/HIDE通知を使う。 |
 | 予測・校正 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 |
 | 詳細表示 | 同音語用例、電子辞典本文・検索・リンク参照、校正解説、音声、タブ、KWin/LayerShell配置。 |
 | 設定・辞書GUI | インストール済みGTK2設定GUIとDicUTを隔離環境で確認。全設定項目の解放ではない。 |
@@ -48,6 +48,7 @@ Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから�
   検証とは区別し、未確認の設定・入力を試す際はデータ保護に注意する。
 - 同時にactiveな複数input contextの並行入力は対象外。直列handoffはEngine合成試験で確認済みだが、実GUIでのcontext切替は未確認。
 - 複数候補の表示・クリックはEngine試験（2件）とprotocolの1..8件範囲で確認済みだが、実LE・実GUIでの複数候補受入は未確認。
+- 候補ラベルでは通常入力roleの固定GetProperty要求だけ、検証済み設定profileを読み「数字／英字」を返す。LE同期AUX読取りを通さず、不在・読取失敗・未知値は数字にする。カスタム選択キー配列は読み取らないため、既定の英字列と異なる配列では画面表示と実際のキー操作が一致しない可能性がある。予測候補にはラベルを付けない。malformed AUX_REPLY等の機能内エラーは数字へfallbackするが、共通socket/transport timeout・破損は従来fail-closedで入力を停止し得る。実GUIは未検証。
 - 汎用reset、長時間安定性、全設定項目、全キー再割当は未完了または対象外。
 - KWin/LayerShell横配置は、layer-shell非対応環境で通常windowへ自動的に切り替える保証がない。
 - 候補一覧表示前の同音語用例（DETAIL-001）、校正支援の長文解説（PROOFREAD-001）は未完了。

@@ -237,7 +237,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                 characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
                 if (!characterTypeQueryPending_) { client_.abort("could not queue post-reset character type query"); return; }
             }
-            if (active_) refreshDetailSettings();
+            if (active_) { refreshDetailSettings(); refreshCandidateKeyPolicy(); }
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
             if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
@@ -414,9 +414,14 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                 active_=true;
                 client_.enqueue({Focus,session_,integers({1}),epoch_});
                 refreshDetailSettings();
+                refreshCandidateKeyPolicy();
             } else pendingHandoffTarget_.unwatch();
         }
-        if (q.type==Create) { created_=true; drainDeferredKeysIfReady(); }
+        if (q.type==Create) {
+            created_=true;
+            if (active_) refreshCandidateKeyPolicy();
+            drainDeferredKeysIfReady();
+        }
         if (q.type==Key && !q.internal && !keys_.empty()) keys_.pop_front();
         if (q.inputModeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {

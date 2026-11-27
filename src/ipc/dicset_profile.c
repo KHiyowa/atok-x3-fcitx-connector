@@ -108,6 +108,16 @@ int dicset_profile_lookup(const dicset_profile *p,const char *section,const char
     for(entry *e=p->head;e;e=e->next)if(!strcmp(e->section,section)&&!strcmp(e->key,key)){if(!*e->value)return 1;*out=e->value;return 0;}
     return 1;
 }
+int dicset_profile_candidate_key_alphabet(const dicset_profile *p)
+{
+    if(!p)return 0;
+    const char *value=NULL;
+    for(const entry *e=p->head;e;e=e->next)
+        if(!strcmp(e->section,"入力・変換")&&!strcmp(e->key,"候補選択キー")) {
+            value=e->value;break;
+        }
+    return value&&!strcmp(value,"英字");
+}
 static int safe_userdic_value(const char *value)
 {
     if(!value||value[0]!='1'||value[1]!=',')return 0;

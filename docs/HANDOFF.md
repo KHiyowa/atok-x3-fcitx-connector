@@ -1,5 +1,14 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-28 候補選択キーのworker profile readbackと隔離実LE確認（検証済み）
+
+- branch `fix/property-candidate-settings`、基点HEAD `e91309486118e26a432564292e4457e478a3d01c`。通常入力roleの候補選択キーGetProperty固定shapeだけを`aux_get`内で`host_aux_get`前に判定し、既存`read_profile(&profile,host_native_mode())`経由でprofileを読む。既存のowner/mode、`O_NOFOLLOW`、regular file、inode/metadata race、legacy store tmpfs要件は維持。数値／token・section/keyの完全一致、`saving==false`、ordinary roleを要求する。GUI role、他key、他shape、SaveはLE pathを維持する。不在・読取／parse異常・key欠落・未知値は数字として返し、候補選択キーqueryをLEにfallbackしない。profile read helperの戻り値は「英字」の完全一致だけalphabet、それ以外はnumeric。
+- 実LEはnetwork none、read-only product/runtime、private native store、UID 1000の隔離workerで確認。生成worker SHA-256 `adabc43e8dca5171593c8b2cdd20ddc109212f3052a7742f9cb6ade0b5f1db3c`。実LE SaveだけではFinish前の通常input readbackは「数字」のまま、Finish後は「英字」に変わり、GUI role終了後も維持。workerを再起動した新しいgenerationでも「英字」を取得し、後続新workerでも維持した。キーSの既存KEY/COMMIT経路は動作継続を確認。全wire shape・store値・試行は`/tmp/opencode/candkey_worker_reflect_result_20261128.json`、生ログは`/tmp/opencode/candkey_worker_reflect_run_20261128.log`。保存済み過去結果は上書きしていない。これはheadless実LE検証であり、実Fcitx／GUI入力の成功ではない。
+- m32 readonly FOP Dockerで新規worker fixtureをnative store・legacy storeそれぞれplainおよびASan/UBSanで実行。profile helperは英字／数字／未知／欠落値を検証。workerはfake `host_aux_get`を使い、固定queryではLE host呼出0回・token echo・schema応答を検査、他key／他queryとGUI roleでは従来host pathを確認。store file不在時も数字応答。repoとIIIMF sourceはRO、legacy profile storeは専用tmpfs、network none。
+- Fcitx側はmalformed AUX_REPLY（version不正）のみ`candidateKeyQuery && wireType==AuxReply`でoptional-faultとして扱う。Snapshot／Done等の破損は従来どおりfatal。候補label再描画はsession／epoch／request generation／入力generation／active/reset/savePending、reply妥当性、query自身の可視Snapshot、focusを要求し、古い`latestSnapshot_`からのfallbackを行わない。候補ラベル、保存Finish後の英字反映、不正値／ERROR／malformed AUX後の入力継続など関連5 CTestはDebug **5/5**、ASan/UBSan **5/5 PASS**。m32 FOPも全体終了成功。
+- 最新の`sh tools/docker/check-fcitx5.sh`はDebug **323/323 PASS**（588.69秒）、ASan/UBSan **323/323 PASS**（600.80秒）。両構成でIIIMF依存CTestはIIIMF_SOURCE_DIR未指定のため登録されずskipされている。runner末尾`audit_repository.py`はworktree Git metadataをコンテナから解決できずexit 1だが、CTestは両方完了し成功。host側`python3 tools/audit_repository.py --working-tree`は**955 files PASS**、`git diff --check`もPASS。最新結果は`docs/evidence/REPORT.md`末尾を参照。
+- 共通AsyncClient timeoutや真のtransport破損は今回もfail-closedで、共通socket closeとEngine failureにより入力は停止する。新worker経路が除去するのは通常入力roleのこの候補設定queryがLE同期AUXで詰まる経路であって、transport故障全般の局所化ではない。timeout testは未実施。カスタム選択キー配列は未対応、予測候補はラベルなし、実GUI／Fcitx／native Wayland／XWaylandは未検証。本番環境へ導入しない。
+
 ## 2026-11-27 insert nonceの定数メモリ化とHome release回帰確認
 
 - trackerは現在のdisplayとserial high-waterのみを保持し、エンジンのdisplay/generation identity gateを通過したinsertのみをconsumeする。古いdisplayの再送はgateによって拒否される。また、serial 302〜600の連続受理と重複拒否のテストを追加した。

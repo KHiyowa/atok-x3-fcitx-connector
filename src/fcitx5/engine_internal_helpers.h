@@ -5,6 +5,7 @@
 // of the candidate/detail identity rules.
 #include "protocol.h"
 #include "kana_save_policy.h"
+#include "candidate_key_labels.h"
 #include <fcitx/candidatelist.h>
 #include <fcitx-utils/utf8.h>
 #include <functional>
@@ -169,7 +170,13 @@ inline Bytes detailSettingsQueryPayload() {
     appendAuxText(b,{0x540c,0x97f3,0x8a9e,0x7528,0x4f8b,0x306e,0x9045,0x5ef6,0x8868,0x793a});
     return b;
 }
-
+inline Bytes candidateKeyQueryPayload(uint32_t token) {
+    // Fixed read-only PropertyAux GetProperty; never expose an AUX command to IPC callers.
+    Bytes b=integers({4,5,2,5,2,0x04200003,token,1});
+    appendAuxText(b,{0x5165,0x529b,0x30fb,0x5909,0x63db});
+    appendAuxText(b,{0x5019,0x88dc,0x9078,0x629e,0x30ad,0x30fc});
+    return b;
+}
 using LookupCallback = std::function<void(uint32_t, uint32_t)>;
 class LookupWord : public fcitx::CandidateWord {
 public:
@@ -193,13 +200,14 @@ class LookupList : public fcitx::CandidateList, public fcitx::PageableCandidateL
 public:
     LookupList(const SnapshotData &state, LookupCallback callback,
                fcitx::TrackableObjectReference<fcitx::InputContext> context,
-               bool homonymMarkersEnabled=true, bool prediction=false)
+               bool homonymMarkersEnabled=true, bool prediction=false,
+               CandidateKeyPolicy keyPolicy=CandidateKeyPolicy::Numeric)
         : cursor_(prediction && state.pageOrdinal==0 ? -1 : int(state.pageOrdinal)-1), previous_(state.pageStart>0),
           next_(state.pageStart+state.candidates.size()<state.total), noLabels_(prediction), callback_(std::move(callback)) {
         setPageable(this);
         for (size_t i=0; i<state.candidates.size(); ++i) {
             if (prediction) labels_.emplace_back(fcitx::Text(std::string{}));
-            else labels_.emplace_back(std::to_string(i+1));
+            else labels_.emplace_back(candidateKeyLabel(i,keyPolicy));
             std::string comment=state.comments[i].utf8;
             const uint32_t flags = (i<state.detailFlags.size()) ? state.detailFlags[i] : 0u;
             const bool showHomonym = homonymMarkersEnabled && (flags & 1u);
@@ -209,7 +217,7 @@ public:
                 if (showHomonym) comment += "▶";
                 if (showDictionary) comment += "＞";
             }
-            const std::string customLabel = prediction ? std::string{} : std::to_string(i+1) + ". ";
+            const std::string customLabel = prediction ? std::string{} : candidateKeyLabel(i,keyPolicy) + ". ";
             words_.push_back(std::make_unique<LookupWord>(state.candidates[i].utf8,comment,customLabel,
                 state.pageStart+i+1, callback_, context));
         }

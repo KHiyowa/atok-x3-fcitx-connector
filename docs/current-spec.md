@@ -27,6 +27,7 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 | 領域 | 現行の動作 | 専門文書 |
 |---|---|---|
 | 入力 | 通常入力をactiveにできるcontextは同時に1つ。context切替は旧frontendとLEのFOCUS=0がidleになった後の直列handoffで、2 contextを同時に多重化しない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、preedit、候補一覧、候補クリック、ページ移動、部分確定、focus/handoff、reset、古い応答の破棄。inline preeditは標準。 | [`fcitx5-prototype.md`](fcitx5-prototype.md)、[`ipc-v1.md`](ipc-v1.md) |
+| 候補ラベル | 通常入力roleの固定shape GetPropertyだけ、保存済みの「候補選択キー」を安全なprofile read-only経路から返す。「英字」なら通常候補pageの表示をA/S/D/F/G/H/J/K/Lへ切替。予測候補は従来どおりラベルなし。GUI role、他のkey、異なるshapeは従来のLE経路を使う。 | 本変更の制約を参照 |
 | キー配送 | ATOKへKEYを渡し、返却されたFORWARDだけを元キーへ戻す。Henkan／Muhenkanは独立したアドオン設定の各4択で配送を制御し、既定では常にATOKを優先する。Fcitx選択時はglobal割当後、未処理ならアプリへ渡す。詳細窓は固定End横取りではなく、成功したKEYに付くSHOW/PAGE/HIDE通知を使う。PageUp/PageDown等も固定の候補操作へ変換しない。 | [`key-routing-desktop-test.md`](key-routing-desktop-test.md)、[`ipc-v1.md`](ipc-v1.md)、[`window-actions-desktop-test.md`](window-actions-desktop-test.md) |
 | 予測・校正候補 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 | [`prediction-investigation.md`](prediction-investigation.md)、[`ipc-v1.md`](ipc-v1.md) |
 | 詳細表示 | 別プロセスのQt6 `atok-detail-viewer` に、同音語用例・電子辞典本文・校正解説を表示。校正対象spanの辞典表示・認証済みページを起点とした最大4語のspan-link連鎖も通常機能。type 22／26の候補なしrootからリンク先へ移動した後、表示・入力identityとfocusが一致し、explain表示や処理中要求がない場合、Homeで保存rootを再表示する。HomeはLEへ送らず、root leaseを保って後続リンクを可能にする。明示的な選択文字列の確定機能はdisplay identityを再検証し、display単位の単調nonceで再送を拒否する。`detail`/`explain` scope、タブ、辞典内参照、外部リンクの明示クリック、KWin/LayerShell配置、明示クリックの音声再生。 | [`electronic-dictionary-popup-design.md`](electronic-dictionary-popup-design.md)、[`detail-window-desktop-test.md`](detail-window-desktop-test.md) |
@@ -35,6 +36,8 @@ Kubuntu / Fcitx5 上で、ATOK X3 の32bit LEを直接64bitプロセスへ読み
 | ヘルプ | Fcitxメニューから公開先の製品ヘルプを開く。新規stageは `/usr/share/doc/atokx3` のみを配置し、既存 `/opt/atokx3/doc` を変更しない。 | [`vm-install-test.md`](vm-install-test.md) |
 | 入力文字種 | 保存された全角英数／半角英数に合わせてFcitx側のキーマップを切り替える。キー操作による一時変更の常時追跡は対象外。 | [`character-type-desktop-test.md`](character-type-desktop-test.md)、[`fcitx-kana-config.md`](fcitx-kana-config.md) |
 | 導入物 | 64bit addon、32bit worker、Qt viewer、GTK2 bridge、ヘルプ等を外部資産からstageする。ホストへの導入は別承認。 | [`vm-install-test.md`](vm-install-test.md)、[`docker-testing.md`](docker-testing.md) |
+
+候補ラベル設定のprofileがない、値が不正・未知の場合は製品既定の「数字」にし、候補key照会をLEへ再送しない。不正なAUX応答／ERROR／DONE失敗はラベル機能だけの失敗として扱い、数字ラベルで入力を続ける。候補照会は通常入力roleの固定queryに限りLEを経由しないため、当該queryがLE同期AUX処理で後続KEYを塞ぐ経路を排除する。一方、socket切断など共通transport自体の異常・timeoutは従来仕様どおり共通接続を閉じてEngine全体をfail-closedにする。このtransport障害まで局所化・入力継続できるとはしない。カスタム選択キー配列は未対応のため、既定英字列と実際のカスタム配列が異なる場合は表示とキー操作が一致しない可能性がある。実GUI／実Fcitx／native Wayland／XWaylandは未検証。本変更の隔離実LE・Docker検証結果は`docs/evidence/REPORT.md`末尾を参照。
 
 ### 2.1 詳細表示の現行範囲
 

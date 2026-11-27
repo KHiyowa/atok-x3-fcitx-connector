@@ -611,4 +611,15 @@ Reply decodeDetailSettingsAuxReply(const Bytes &frame) {
     r.opaqueBytes.assign(frame.begin()+20,frame.end());
     return r;
 }
+Reply decodeCandidateKeyAuxReply(const Bytes &frame) {
+    if (frame.size()<20 || u32(frame.data())!=frame.size()-4 ||
+        frame.size()-4>MaxFrame || u32(frame.data()+4)!=3 ||
+        u32(frame.data()+8)!=AuxReply)
+        throw std::runtime_error("invalid candidate-key AUX frame");
+    Reply r;
+    r.type=AuxReply; r.request=u32(frame.data()+12); r.session=u32(frame.data()+16);
+    if (!r.request) throw std::runtime_error("zero candidate-key request ID");
+    r.opaqueBytes.assign(frame.begin()+20,frame.end());
+    return r;
+}
 } // namespace atok

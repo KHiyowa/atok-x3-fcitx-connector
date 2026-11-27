@@ -88,7 +88,7 @@ bool AsyncClient::enqueue(Request r) {
     if (!alive()) return false;
     auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
     if (queue_.size()+decisionFollowups_.size()>=256) {
-        if (r.auxTag || r.detailSettingsProbe || r.detailSettingsQuery) return false;
+        if (r.auxTag || r.detailSettingsProbe || r.detailSettingsQuery || r.candidateKeyQuery) return false;
         abort("IPC queue limit exceeded"); return false;
     }
     const auto session=r.session, type=static_cast<uint32_t>(r.type);
@@ -251,8 +251,8 @@ void AsyncClient::frames() {
             throw std::runtime_error("unexpected request/session correlation");
         Reply r;
         try {
-            r=(current_->detailSettingsQuery && u32(frame.data()+8)==AuxReply)
-                ? decodeDetailSettingsAuxReply(frame) : decode(frame);
+            r=((current_->detailSettingsQuery || current_->candidateKeyQuery) && u32(frame.data()+8)==AuxReply)
+                ? (current_->candidateKeyQuery ? decodeCandidateKeyAuxReply(frame) : decodeDetailSettingsAuxReply(frame)) : decode(frame);
             if (current_->type==QueryCurrentSpanCache &&
                 wireType==CurrentSpanCacheReply &&
                 ((current_->payload.size()!=4&&current_->payload.size()!=8) ||
@@ -271,6 +271,7 @@ void AsyncClient::frames() {
             // current-span cache query localizes only its designated reply
             // type; malformed transaction-control/state/input frames stay fatal.
             if (((current_->type==QueryExplain || current_->type==QuerySpanLink) ||
+                 (current_->candidateKeyQuery && wireType==AuxReply) ||
                  (current_->type==QueryCurrentSpanCache &&
                   wireType==CurrentSpanCacheReply) ||
                  (quarantineCapableRequest && wireType==InputQuarantined)) && optionalFault_) {
