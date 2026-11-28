@@ -1,5 +1,12 @@
 # 新環境・新セッションへの引き継ぎ
 
+## 2026-11-28 codec-3候補系Getの保存値破壊を修正
+
+- HEAD `78adcfb`からの第2修正。`dicset_profile`のbitmask whitelistへ候補系codec-3の7項目を追加し、worker側key判定・応答生成上限・割当配列・解放ループを合計9項目へ拡張。純正GUI bulk Getの106 keyには9対象すべてが同居するため、旧上限2のままでは不足していた。
+- 値幅は候補の自動追加=4、半角全角カタカナ／英字／数字／記号候補の追加=各2、後変換候補の追加=5、かな英字置換候補の追加=2。各保存値の0/1文字列を加工せず返す。欠損キーは従来どおりprofileへ追加せず、LE既定値を維持（自動追加の既定1111を新規に保存しない）。
+- REDはprofile helperと106-key bulk相当worker fixtureで確認。Docker m32 readonly FOP全体exit 0、profile unittest 8/8、bitmask plain／ASan/UBSan/LSan fixture PASS。隔離fresh-store実LEでは既存句読点6値のSave→Finish→Get／worker再起動後Get・入力効果、および候補7項目それぞれの個別Save→Finish→Get→再起動後Get、全9値のbulk Get→Save→Finish→再起動後Getを確認。実GUI／Fcitx／Waylandは未確認。詳細・制約・ログは`docs/evidence/REPORT.md`末尾。
+- 変更は別コミット済み（このセッションの最後にhash記載）。実store・本番GUI・Fcitx設定は使用・変更していない。
+
 ## 2026-11-28 候補選択キーのworker profile readbackと隔離実LE確認（検証済み）
 
 - branch `fix/property-candidate-settings`、基点HEAD `e91309486118e26a432564292e4457e478a3d01c`。通常入力roleの候補選択キーGetProperty固定shapeだけを`aux_get`内で`host_aux_get`前に判定し、既存`read_profile(&profile,host_native_mode())`経由でprofileを読む。既存のowner/mode、`O_NOFOLLOW`、regular file、inode/metadata race、legacy store tmpfs要件は維持。数値／token・section/keyの完全一致、`saving==false`、ordinary roleを要求する。GUI role、他key、他shape、SaveはLE pathを維持する。不在・読取／parse異常・key欠落・未知値は数字として返し、候補選択キーqueryをLEにfallbackしない。profile read helperの戻り値は「英字」の完全一致だけalphabet、それ以外はnumeric。

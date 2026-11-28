@@ -573,3 +573,8 @@ docker run --rm --init --network=none --cap-drop=ALL \
 - 位置づけ: 5.5 の隔離native結果（保存成功・Get失敗）と整合する方向だが、VM実機では**未検証**。
   実デスクトップでスペース入力が直ったとは扱わない。
 - 当方は新VM節を読んだ上で、REPORT全体のmergeは行わないよう利用者へ伝えている。
+
+## 2026-11-28 追記: codec-3 bitmask bulk Get whitelist
+
+- 2026-11-28の第2修正で、以前「実測済み2 maskのみ」と記したworker Get overlayを、実測された候補系7項目を含む計9項目へ拡張した。本文の過去記述は当時の状態を示す履歴であり、現在の実装範囲としては本追記を優先する。追加項目名・bit幅・試験範囲は`docs/evidence/REPORT.md`末尾を参照。
+- m32 Docker readonly FOP、9項目同時bulk worker fixture、profile helper、隔離実LEの個別Save→Finish→再起動後Get、および9項目のbulk Get→Save→Finish→再起動後Getを確認した。欠損候補はprofile helper上で不在のまま扱い、LE既定値を合成しない。実GUI／Fcitx／Wayland、候補表示・選択の実効果は未確認。

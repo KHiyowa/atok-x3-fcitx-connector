@@ -347,14 +347,24 @@ static int units_same(const aux_value *a,const aux_value *b)
     return a->length==b->length&&
         (a->length==0||(a->units&&b->units&&!memcmp(a->units,b->units,(size_t)a->length*sizeof(uint16_t))));
 }
+/* All verified codec-3 bitmask items can share one bulk Get, so the emitted
+ * budget and allocation table must cover every item, not just the first two. */
+#define BITMASK_KEY_LIMIT 9
 static const char *bitmask_key_name(const aux_value *key)
 {
     if(units_name_eq(key,"句読点モード"))return "句読点モード";
     if(units_name_eq(key,"スペースキー全角入力"))return "スペースキー全角入力";
+    if(units_name_eq(key,"半角全角候補の自動追加"))return "半角全角候補の自動追加";
+    if(units_name_eq(key,"半角全角カタカナ候補の追加"))return "半角全角カタカナ候補の追加";
+    if(units_name_eq(key,"半角全角英字候補の追加"))return "半角全角英字候補の追加";
+    if(units_name_eq(key,"半角全角数字候補の追加"))return "半角全角数字候補の追加";
+    if(units_name_eq(key,"半角全角記号候補の追加"))return "半角全角記号候補の追加";
+    if(units_name_eq(key,"後変換候補の追加"))return "後変換候補の追加";
+    if(units_name_eq(key,"かな英字置換候補の追加"))return "かな英字置換候補の追加";
     return NULL;
 }
 /* Overlay the live profile's verified codec-3 bitmask text over the LE reply
- * for the two empirically confirmed items only. The engine's per-context
+ * for the nine empirically confirmed items. The engine's per-context
  * ATOKOPENPARM image is never seeded in this runtime, so LE renders these
  * masks as all-ones regardless of the store; the store is what the engine
  * reloads at restart, so it is the correct answer for the GUI. Only an
@@ -393,7 +403,7 @@ static int bitmask_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,ui
         if(found<0){result=-1;break;}
         if(found>0)continue; /* whitelisted but absent: keep the LE value */
         uint32_t length=0;uint16_t *units=utf8_to_units(value,&length);
-        if(!units||*emitted>=2){free(units);result=-1;break;}
+        if(!units||*emitted>=BITMASK_KEY_LIMIT){free(units);result=-1;break;}
         values[2*i+2].units=units;
         values[2*i+2].length=length;
         allocated[(*emitted)++]=units;
@@ -1964,7 +1974,7 @@ static int aux_get(const wire_message *m, int saving)
     const char *failure_detail=NULL; /* abbrev_value metadata only; reset per call */
     unsigned failure_fields=0; /* bounded fieldcount metadata; reset per call */
     uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
-    uint16_t *bitmask_allocations[2]={0}; unsigned bitmask_emitted=0;
+    uint16_t *bitmask_allocations[BITMASK_KEY_LIMIT]={0}; unsigned bitmask_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
     uint16_t **abbrev_allocations=NULL; unsigned abbrev_emitted=0;
     dicset_profile *candidate_key_profile=NULL;
@@ -2216,7 +2226,7 @@ done:
     if (called) host_aux_get_done(m->session);
     for (size_t i=0;i<profile_emitted;++i) free(profile_allocations[i]);
     free(profile_allocations);
-    for (size_t i=0;i<2;++i) free(bitmask_allocations[i]);
+    for (size_t i=0;i<BITMASK_KEY_LIMIT;++i) free(bitmask_allocations[i]);
     for (size_t i=0;i<edict_emitted;++i) free(edict_allocations[i]);
     free(edict_allocations);
     for (size_t i=0;i<abbrev_emitted;++i) free(abbrev_allocations[i]);

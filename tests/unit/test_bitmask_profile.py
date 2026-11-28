@@ -59,13 +59,69 @@ class BitmaskProfileTest(unittest.TestCase):
                     self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
                                      (-1, b'unchanged'))
 
+    def test_candidate_bitmask_keys_preserve_exact_text_and_width(self):
+        widths = {
+            '半角全角候補の自動追加': 4,
+            '半角全角カタカナ候補の追加': 2,
+            '半角全角英字候補の追加': 2,
+            '半角全角数字候補の追加': 2,
+            '半角全角記号候補の追加': 2,
+            '後変換候補の追加': 5,
+            'かな英字置換候補の追加': 2,
+        }
+        for key, width in widths.items():
+            for value in ('1' * width, '0' * width, '1' * (width - 1) + '0',
+                          '0' + '1' * (width - 1)):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                     (0, value.encode()))
+
+    def test_candidate_bitmask_wrong_width_is_error_not_fabricated_default(self):
+        widths = {
+            '半角全角候補の自動追加': 4,
+            '半角全角カタカナ候補の追加': 2,
+            '半角全角英字候補の追加': 2,
+            '半角全角数字候補の追加': 2,
+            '半角全角記号候補の追加': 2,
+            '後変換候補の追加': 5,
+            'かな英字置換候補の追加': 2,
+        }
+        for key, width in widths.items():
+            for value in ('', '1' * (width - 1), '1' * (width + 1), '1' * (width - 1) + 'x'):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                     (-1, b'unchanged'))
+
+    def test_all_verified_bitmasks_coexist_in_one_profile(self):
+        values = {
+            '句読点モード': '0111',
+            'スペースキー全角入力': '10110',
+            '半角全角候補の自動追加': '0111',
+            '半角全角カタカナ候補の追加': '01',
+            '半角全角英字候補の追加': '10',
+            '半角全角数字候補の追加': '01',
+            '半角全角記号候補の追加': '10',
+            '後変換候補の追加': '10110',
+            'かな英字置換候補の追加': '01',
+        }
+        text = '[入力・変換]\n' + ''.join(key + '=' + value + '\n' for key, value in values.items())
+        for key, value in values.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.query(text, key=key), (0, value.encode()))
+
     def test_missing_and_unverified_keys_do_not_expand_the_whitelist(self):
         text = '[入力・変換]\n入力文字種=全角カタカナ\n未知のビット設定=0101\n'
         self.assertEqual(self.query(text), (1, b'unchanged'))
-        for key in ('入力文字種', '未知のビット設定', '句読点モード/../x'):
+        for key in ('入力文字種', '未知のビット設定', '句読点モード/../x',
+                    '半角全角候補の自動追加/../x'):
             self.assertEqual(self.query(text, key=key), (1, b'unchanged'))
         self.assertEqual(self.query('[Other]\n句読点モード=0000\n', section='Other'),
                          (1, b'unchanged'))
+        self.assertEqual(self.query('[Other]\n半角全角英字候補の追加=01\n', section='Other',
+                                    key='半角全角英字候補の追加'), (1, b'unchanged'))
+        # Absent whitelisted keys stay absent: never invent an all-ones default.
+        self.assertEqual(self.query('[入力・変換]\n句読点モード=0111\n',
+                                    key='後変換候補の追加'), (1, b'unchanged'))
 
     def test_each_query_uses_its_profile_not_a_saved_value_cache(self):
         self.assertEqual(self.query('[入力・変換]\n句読点モード=0111\n'), (0, b'0111'))
