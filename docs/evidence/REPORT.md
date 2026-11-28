@@ -8696,3 +8696,8 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 実LEの隔離fresh-store再試験では、更新workerで句読点モード6値（`1111`, `0111`, `1011`, `1101`, `1110`, `0000`）をSave→Finish→Get／新worker再起動後Getし、各readbackと実入力効果がPASS。Dockerは`--network=none`、read-only root/product/runtime、UID/GID 1000、private fresh store。生成worker SHA-256 `ab7e0dedd4eb891e54e4ebbe61523a012e32e1b7d1bb417387f59b3df88cb55c`、結果は`/tmp/opencode/bitmask-real-20261128/punct-sanity/`。
 - 追加7候補項目も、各fresh native storeの隔離実LEでGet baseline→個別Save→Finish→Get→worker再起動後Getを実行し、すべて保存値一致。半角全角候補の自動追加は既定baseline `1111`から`0111`へ、他6項目もそれぞれ幅2または5の混合値へ変更・維持できた。全9項目の同時bulk Get→同じ値でbulk Save→Finish→bulk Getを行い、さらにworker再起動後も9値すべて一致した。候補7項目のログは`/tmp/opencode/bitmask-real-20261128/candidate-save-restart.log`。これは隔離native LE IPCの保存・再読出し確認であり、実際の候補選択効果を証明しない。
 - 純正GUI相当の106-key bulkは合成host fixtureで確認した。実純正GUI／Fcitx／Wayland／XWaylandは未確認。実store、本番GUI、Fcitx設定は使用・変更していない。`git diff --check` PASS。
+
+### 追試: Debug／ASan・UBSan CTest
+
+- `ATOK_EXTERNAL_DIR="/home/khiyowa/ATOK for Linux X3/investigation" sh tools/docker/check-fcitx5.sh` を実行し、Docker Debug **472/472 PASS**（586.00秒）、ASan/UBSan **472/472 PASS**（602.36秒）。両構成で全CTestが完了。
+- CTest完了後、runner末尾の`audit_repository.py --working-tree`だけはコンテナからworktree Git metadata `/home/khiyowa/ATOK for Linux X3/atok-x3-main-docs/.git`の実体である`/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/.git/worktrees/atok-x3-main-docs`を解決できず失敗し、runner全体はexit 1。CTest成功とaudit失敗を区別する。全出力はOpenCode shell log `/home/khiyowa/.local/share/opencode/shell/10a057de9afc9ba6d4a7456bec2ccabcbad39d9c/sh_2218c3370001NshJX9T2hWlUFF.out`。

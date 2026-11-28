@@ -4,7 +4,7 @@
 
 - HEAD `78adcfb`からの第2修正。`dicset_profile`のbitmask whitelistへ候補系codec-3の7項目を追加し、worker側key判定・応答生成上限・割当配列・解放ループを合計9項目へ拡張。純正GUI bulk Getの106 keyには9対象すべてが同居するため、旧上限2のままでは不足していた。
 - 値幅は候補の自動追加=4、半角全角カタカナ／英字／数字／記号候補の追加=各2、後変換候補の追加=5、かな英字置換候補の追加=2。各保存値の0/1文字列を加工せず返す。欠損キーは従来どおりprofileへ追加せず、LE既定値を維持（自動追加の既定1111を新規に保存しない）。
-- REDはprofile helperと106-key bulk相当worker fixtureで確認。Docker m32 readonly FOP全体exit 0、profile unittest 8/8、bitmask plain／ASan/UBSan/LSan fixture PASS。隔離fresh-store実LEでは既存句読点6値のSave→Finish→Get／worker再起動後Get・入力効果、および候補7項目それぞれの個別Save→Finish→Get→再起動後Get、全9値のbulk Get→Save→Finish→再起動後Getを確認。実GUI／Fcitx／Waylandは未確認。詳細・制約・ログは`docs/evidence/REPORT.md`末尾。
+- REDはprofile helperと106-key bulk相当worker fixtureで確認。Docker m32 readonly FOP全体exit 0、profile unittest 8/8、bitmask plain／ASan/UBSan/LSan fixture PASS。隔離fresh-store実LEでは既存句読点6値のSave→Finish→Get／worker再起動後Get・入力効果、および候補7項目それぞれの個別Save→Finish→Get→再起動後Get、全9値のbulk Get→Save→Finish→再起動後Getを確認。Docker Debug **472/472 PASS**、ASan/UBSan **472/472 PASS**。runner末尾のrepository auditはコンテナからworktree Git metadataを解決できず失敗したが、CTestは両構成で完了・成功。実GUI／Fcitx／Waylandは未確認。詳細・制約・ログは`docs/evidence/REPORT.md`末尾。
 - 変更は別コミット済み（このセッションの最後にhash記載）。実store・本番GUI・Fcitx設定は使用・変更していない。
 
 ## 2026-11-28 候補選択キーのworker profile readbackと隔離実LE確認（検証済み）
