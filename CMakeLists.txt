@@ -471,6 +471,12 @@ if(BUILD_TESTING)
         add_test(NAME detail_dictionary_tabs COMMAND test_detail_dictionary_tabs)
         set_tests_properties(detail_dictionary_tabs PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
         if(ATOK_DETAIL_LAYER_SHELL)
+            atok_add_detail_test(test_detail_layer_shell_registry_remove
+                SOURCES tests/unit/test_detail_layer_shell_registry_remove.cpp
+                INCLUDES src/detail
+                DEFINITIONS ${ATOK_DETAIL_VIEWER_DEFINITIONS})
+            add_test(NAME detail_layer_shell_registry_remove
+                COMMAND test_detail_layer_shell_registry_remove)
             atok_add_detail_test(test_detail_layer_surface_updates
                 SOURCES tests/unit/test_detail_layer_surface_updates.cpp
                 INCLUDES src/detail

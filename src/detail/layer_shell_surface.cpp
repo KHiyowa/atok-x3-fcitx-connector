@@ -26,7 +26,9 @@ void registryGlobal(void *data, wl_registry *, std::uint32_t, const char *interf
         static_cast<LayerShellGlobalProbe *>(data)->layerShell=true;
 }
 
-const wl_registry_listener registryListener={registryGlobal,nullptr};
+void registryGlobalRemove(void *, wl_registry *, std::uint32_t) {}
+
+const wl_registry_listener registryListener={registryGlobal,registryGlobalRemove};
 #endif
 
 } // namespace
