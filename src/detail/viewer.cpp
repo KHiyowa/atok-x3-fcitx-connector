@@ -1531,12 +1531,18 @@ private:
         navDictionary_=ids_[static_cast<std::size_t>(current)];
         const QString sourcePage=static_cast<std::size_t>(current)<tabPageTokens_.size()
             ? tabPageTokens_[static_cast<std::size_t>(current)] : QString();
-        navSourceTab_=spanApplyAckNegotiated_ &&
+        const bool acknowledgedSpanPage=spanApplyAckNegotiated_ &&
             (sourcePage.startsWith(QStringLiteral("span-page-")) ||
-             sourcePage.startsWith(QStringLiteral("span-result-"))) ? current : -1;
-        // Candidate navigation also replaces the clicked slot. Resolved IDs
-        // may already belong to a different tab; that tab must stay untouched.
-        navCandidateSourceTab_=spanApplyAckNegotiated_ ? -1 : current;
+             sourcePage.startsWith(QStringLiteral("span-result-")));
+        // Pre-ack legacy span pages have no per-page token, but retain their
+        // historical clicked-slot replacement behavior. Ordinary candidate
+        // navigation remains provider-ID based.
+        navSourceTab_=acknowledgedSpanPage ||
+            (!spanApplyAckNegotiated_ && displayTargetKind_==QStringLiteral("span"))
+                ? current : -1;
+        // Ordinary candidate pages are keyed by the provider dictionary ID:
+        // navigation updates that provider's existing tab, or appends a new
+        // one. Span pages remain presentation slots replaced by the result.
         navSourceExplainCount_=static_cast<int>(explainTabs_.ids.size());
         armNavigationTimeout();
     }
@@ -1605,9 +1611,7 @@ private:
         // resolving by ID (which may be duplicated across detail slots).
         const int sourceSlot=navSourceTab_>=0
             ? navSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_
-            : navCandidateSourceTab_>=0
-                ? navCandidateSourceTab_+static_cast<int>(explainTabs_.ids.size())-navSourceExplainCount_
-                : -1;
+            : -1;
         int sourceGroupIndex=-1;
         int index=-1;
         if(sourceSlot>=0) {
@@ -1646,7 +1650,6 @@ private:
                 if (ids_[i]==id) { index=static_cast<int>(i); break; }
         }
         navSourceTab_=-1;
-        navCandidateSourceTab_=-1;
         const bool append=index<0;
         if (append && ids_.size()>=11) { cancelNavigationAudio(); return true; }
         if(append) index=detailTabs_.ids.empty()
@@ -2032,7 +2035,6 @@ private:
     bool pendingNavigation_=false;
     bool spanApplyAckNegotiated_=false;
     int navSourceTab_=-1;
-    int navCandidateSourceTab_=-1;
     int navSourceExplainCount_=0;
     bool applyingDisplay_=false;
     // Set while a notification-driven tab select is applied, so the

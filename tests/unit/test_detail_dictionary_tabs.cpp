@@ -281,11 +281,11 @@ int main(int argc,char **argv)
     assert(internalBrowser->toPlainText().contains(QStringLiteral("Second record")));
     assert(QMetaObject::invokeMethod(internalBrowser,"anchorClicked",Qt::DirectConnection,Q_ARG(QUrl,internalHandle)));
     assert(navigations.size()==2); // replaced record, same tab and sender generation
-    auto *internalTabs=internal.findChild<QTabBar*>();assert(internalTabs&&internalTabs->count()==1);
+    auto *internalTabs=internal.findChild<QTabBar*>();assert(internalTabs&&internalTabs->count()==2);
     auto internalHide=linkedHide;assert(internal.message(internalHide));
     assert(internal.message(navigationResult)&&!internal.isVisible()); // stale success cannot reopen
-    // Ordinary candidate navigation must update the clicked source tab, not
-    // hijack another tab merely because the worker resolves to its ID.
+    // Candidate navigation selects and updates the resolved provider's
+    // existing tab, without consuming the clicked source tab.
     std::vector<QJsonObject> ordinaryActions;
     Viewer ordinary({},[&](const QJsonObject &request) {
         ordinaryActions.push_back(request); return true;
@@ -315,19 +315,14 @@ int main(int argc,char **argv)
         {"dictionary",QJsonObject{{"id","resolved-id"},{"name","Resolved source"},
             {"format","atok"},{"body","<A href=\"next-target\">Retained source link</A>"}}}};
     assert(ordinary.message(ordinaryResult));
-    assert(ordinaryTabs->count()==3&&ordinaryTabs->currentIndex()==1);
-    assert(ordinaryTabs->tabText(1)==QStringLiteral("Resolved source"));
-    assert(ordinaryTabs->tabText(2)==QStringLiteral("Source B"));
+    assert(ordinaryTabs->count()==3&&ordinaryTabs->currentIndex()==2);
+    assert(ordinaryTabs->tabText(1)==QStringLiteral("Source A"));
+    assert(ordinaryTabs->tabText(2)==QStringLiteral("Resolved source"));
+    ordinaryTabs->setCurrentIndex(1);
+    assert(ordinaryBrowser->toPlainText().contains(QStringLiteral("First source link")));
+    ordinaryTabs->setCurrentIndex(2);
     assert(ordinaryBrowser->toPlainText().contains(QStringLiteral("Retained source link")));
     ordinaryTabs->setCurrentIndex(2);
-    assert(ordinaryBrowser->toPlainText().contains(QStringLiteral("Untouched source link")));
-    auto untouchedCursor=ordinaryBrowser->document()->find(QStringLiteral("Untouched source link"));
-    assert(!untouchedCursor.isNull());
-    const auto untouchedHandle=QUrl(untouchedCursor.charFormat().anchorHref());
-    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
-        Q_ARG(QUrl,untouchedHandle)));
-    assert(ordinaryActions.back()["identity"].toObject()["dictionaryId"]=="resolved-id");
-    ordinaryTabs->setCurrentIndex(1);
     auto retainedCursor=ordinaryBrowser->document()->find(QStringLiteral("Retained source link"));
     assert(!retainedCursor.isNull());
     assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
@@ -339,8 +334,29 @@ int main(int argc,char **argv)
         {"identity",retryAction["identity"]},{"word",retryAction["word"]},{"miss",true},
         {"dictionary",QJsonObject{{"id",""},{"name",""},{"format","atok"},{"body",""}}}};
     assert(ordinary.message(ordinaryMiss));
-    assert(ordinaryTabs->currentIndex()==1&&ordinaryTabs->tabText(2)=="Source B"&&
+    assert(ordinaryTabs->currentIndex()==2&&ordinaryTabs->tabText(1)=="Source A"&&
         ordinaryBrowser->toPlainText().contains(QStringLiteral("Retained source link")));
+    // A result with a provider ID not yet represented by a tab is appended,
+    // and subsequent anchor requests use that provider identity.
+    ordinaryTabs->setCurrentIndex(1);
+    ordinaryFirst=ordinaryBrowser->document()->find(QStringLiteral("First source link"));
+    assert(!ordinaryFirst.isNull());
+    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(ordinaryFirst.charFormat().anchorHref()))));
+    const auto newProviderAction=ordinaryActions.back();
+    auto newProviderResult=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",newProviderAction["token"]},{"requestToken",newProviderAction["requestToken"]},
+        {"identity",newProviderAction["identity"]},{"word",newProviderAction["word"]},{"miss",false},
+        {"dictionary",QJsonObject{{"id","new-provider"},{"name","New provider"},
+            {"format","atok"},{"body","<A href=\"final-target\">New provider link</A>"}}}};
+    assert(ordinary.message(newProviderResult));
+    assert(ordinaryTabs->count()==4&&ordinaryTabs->currentIndex()==3);
+    assert(ordinaryTabs->tabText(1)=="Source A"&&ordinaryTabs->tabText(3)=="New provider");
+    auto newProviderCursor=ordinaryBrowser->document()->find(QStringLiteral("New provider link"));
+    assert(!newProviderCursor.isNull());
+    assert(QMetaObject::invokeMethod(ordinaryBrowser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(newProviderCursor.charFormat().anchorHref()))));
+    assert(ordinaryActions.back()["identity"].toObject()["dictionaryId"]=="new-provider");
     // Current-span pages require an explicit receipt only after the complete
     // display/navigation result has been applied to a visible tab.
     std::vector<QJsonObject> spanReverse;
@@ -515,6 +531,9 @@ int main(int argc,char **argv)
         {"dictionary",QJsonObject{{"id","electronic:0"},{"name","Old engine result"},
             {"format","atok"},{"body","<A href=\"legacy-next\">Legacy next</A>"}}}};
     assert(legacySpan.message(legacyResult)&&legacyBrowser->toPlainText().contains("Legacy next"));
+    auto *legacyTabs=legacySpan.findChild<QTabBar*>();assert(legacyTabs&&legacyTabs->count()==2);
+    assert(legacyTabs->currentIndex()==0&&legacyTabs->tabText(0)==QStringLiteral("Old engine result")&&
+        legacyTabs->tabText(1)==QStringLiteral("Other source"));
     assert(legacyReverse.size()==1); // no unnegotiated apply receipt
     auto legacyNext=legacyBrowser->document()->find(QStringLiteral("Legacy next"));assert(!legacyNext.isNull());
     assert(QMetaObject::invokeMethod(legacyBrowser,"anchorClicked",Qt::DirectConnection,

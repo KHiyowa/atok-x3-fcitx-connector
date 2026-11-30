@@ -247,6 +247,51 @@ void verifyConfirmWithExplainTab()
     assert(identity["activeTab"].toInt()==0);
 }
 
+void verifyInsertIdentityAfterNavigation()
+{
+    std::vector<QJsonObject> navigations,insertions;
+    Viewer viewer({},[&](const QJsonObject &action){navigations.push_back(action);return true;});
+    viewer.setInsertHandler([&](const QJsonObject &action){insertions.push_back(action);return true;});
+    auto message=display(QStringLiteral("after-navigation"),4,QStringLiteral("homonym"),
+        QStringLiteral("candidate"),2,QStringLiteral("candidate"));
+    auto displayIdentity=message["identity"].toObject();
+    displayIdentity["session"]=17;
+    displayIdentity["contextGeneration"]=23;
+    message["identity"]=displayIdentity;
+    message["insertCapability"]=1;
+    message["dictionaries"]=QJsonArray{
+        QJsonObject{{"id","homonym"},{"name","Candidate"},{"body","candidate"}},
+        QJsonObject{{"id","source-a"},{"name","Source A"},{"format","atok"},
+            {"body","<A href=\"provider-word\">Source link</A>"}}};
+    assert(viewer.message(message));
+    auto *tabs=viewer.findChild<QTabBar*>();assert(tabs&&tabs->count()==2);
+    tabs->setCurrentIndex(1);
+    auto *browser=browserOf(viewer);
+    auto link=browser->document()->find(QStringLiteral("Source link"));assert(!link.isNull());
+    assert(QMetaObject::invokeMethod(browser,"anchorClicked",Qt::DirectConnection,
+        Q_ARG(QUrl,QUrl(link.charFormat().anchorHref()))));
+    assert(navigations.size()==1);
+    const auto request=navigations.back();
+    auto result=QJsonObject{{"version",1},{"action","navigation"},
+        {"token",request["token"]},{"requestToken",request["requestToken"]},
+        {"identity",request["identity"]},{"word",request["word"]},{"miss",false},
+        {"dictionary",QJsonObject{{"id","electronic:2"},{"name","New provider"},
+            {"format","atok"},{"body","<KWIC subst=\"safe text\">raw provider text</KWIC>"}}}};
+    assert(viewer.message(result));
+    assert(tabs->count()==3&&tabs->currentIndex()==2);
+    selectText(browser,QStringLiteral("raw provider text"));
+    auto cursor=browser->document()->find(QStringLiteral("raw provider text"));
+    sendContextMenu(browser,pointForCursor(browser,cursor));
+    auto *menu=menuOf(viewer);assert(menu&&menu->isVisible());
+    auto *confirm=menu->findChild<QPushButton*>(QString::fromLatin1(kConfirmItemName));
+    assert(confirm);
+    physicalPressDeliveredToViewport(viewer,browser,confirm);
+    assert(insertions.size()==1);
+    const auto identity=insertions.back()["identity"].toObject();
+    assert(identity["activeTab"].toInt()==2);
+    assert(identity["dictionaryId"].toString()==QStringLiteral("electronic:2"));
+}
+
 void verifyConfirmRejectsControls()
 {
     Viewer viewer;
@@ -589,6 +634,7 @@ int main(int argc,char **argv)
     verifyExplicitConfirm(QStringLiteral("confirm-q26"),9,QStringLiteral("span-only:0"),
                           QStringLiteral("span"),0);
     verifyConfirmWithExplainTab();
+    verifyInsertIdentityAfterNavigation();
     verifyConfirmRejectsControls();
     verifyConfirmBoundsAndCapabilityShape();
     verifyConfirmNotNegotiated();
