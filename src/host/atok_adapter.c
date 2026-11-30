@@ -817,7 +817,8 @@ int atok_adapter_instruction(atok_adapter *a, unsigned op, const void *operand)
         clear(&a->preedit); free(a->preedit_feedback); a->preedit_feedback=NULL; a->caret = 0;
         atok_adapter_clear_prediction(a);
         atok_adapter_clear_explain(a);
-        clear_homonyms(a); clear_availability(a); clear_electronic(a); return 1;
+        clear_homonyms(a); clear_availability(a); clear_electronic(a);
+        invalidate_hidden_page(a); return 1;
     case IMM_COMMIT: {
         a->electronic_key_granted=0;
         if(a->electronic_key_active)a->electronic_key_invalidated=1;

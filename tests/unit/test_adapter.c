@@ -21,6 +21,28 @@ static IMText text(UTFCHAR *data, unsigned length)
 }
 int main(void)
 {
+    {
+        atok_adapter ending;
+        sink s = {0};
+        atok_adapter_init(&ending, output, &s);
+        atok_adapter_focus(&ending, 1);
+        UTFCHAR candidate[] = {'x'};
+        IMText page_strings[19] = {{0}};
+        page_strings[0] = text(candidate, 1);
+        int values[43] = {43, 19, (int)0x81101003u, 0, 2, 2, 1, 1};
+        IMAuxDrawCallbackStruct page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, values, 19, page_strings};
+        int hide[] = {4, 0, (int)0x81101002u, 0};
+        IMAuxDrawCallbackStruct hidden = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, hide, 0, NULL};
+        assert(atok_adapter_instruction(&ending, IMM_AUX_DRAW_2, &page) == 1);
+        assert(atok_adapter_instruction(&ending, IMM_AUX_DRAW_2, &hidden) == 1);
+        assert(ending.total == 2 && ending.page_count == 1);
+        assert(atok_adapter_instruction(&ending, IMM_PREEDIT_DONE, NULL) == 1);
+        assert(!ending.total && !ending.ordinal && !ending.page_count &&
+               !ending.page_ordinal && !ending.page_start);
+        atok_adapter_destroy(&ending);
+    }
     atok_adapter a, b;
     sink sa = {0}, sb = {0};
     atok_adapter_init(&a, output, &sa); atok_adapter_init(&b, output, &sb);
