@@ -21,7 +21,11 @@ void Engine::handlePredictionReply(const Request &q,const Reply &r) {
             return;
         }
         if (r.session!=q.session || r.type==Commit || r.type==Forward || r.type==Error || (r.type==Done && r.code)) {
-            if(r.type==Error || (r.type==Done && r.code==1)) prediction_.disabled=true;
+            // E_STATE(3) and E_ENGINE(5) are transient: this one-shot display
+            // is discarded, but the next input may query again. E_REQUEST(1)
+            // and session-level failures remain permanently disabled so an
+            // unsupported worker is not retried on every keystroke.
+            if((r.type==Error && r.code!=3 && r.code!=5) || (r.type==Done && r.code==1)) prediction_.disabled=true;
             poison();
             if(r.type==Done) clearPrediction();
             return;
