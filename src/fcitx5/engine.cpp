@@ -2530,14 +2530,11 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
 }
 bool Engine::submitKey(const DeferredKey &event) {
     const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
-    if (effectiveKana && (!kanaLayout_ || !kanaLayout_->available())) {
-        client_.abort("standard kana XKB layout unavailable"); return true;
-    }
-    if (effectiveKana && !event.release && !event.raw.code()) {
-        client_.abort("kana input requires a frontend XKB hardware keycode"); return true;
-    }
+    const bool canMapKana=effectiveKana && kanaLayout_ &&
+        kanaLayout_->available() && event.raw.code();
     auto mapped=event.release ? std::nullopt :
-        (kanaMode_ && !alphabetCharacterType_ ? kanaLayout_->map(event.raw) : mapKey(event.raw));
+        (effectiveKana ? (canMapKana ? kanaLayout_->map(event.raw) : std::nullopt)
+                       : mapKey(event.raw));
     if (mapped) {
         ++candidateGeneration_;
         keys_.push_back({event.raw, event.time, *mapped, false});

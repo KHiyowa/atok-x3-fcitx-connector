@@ -1014,6 +1014,11 @@ if(BUILD_TESTING)
     atok_add_engine_test(test_prediction_engine
         EXTRA_SOURCES tests/fcitx5/test_prediction_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
+    atok_add_engine_test(test_kana_keysym_recovery_red
+        EXTRA_SOURCES tests/fcitx5/test_kana_keysym_recovery_red.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
+    add_test(NAME kana_keysym_recovery_red COMMAND test_kana_keysym_recovery_red)
+    set_tests_properties(kana_keysym_recovery_red PROPERTIES TIMEOUT 15)
     add_test(NAME prediction_engine COMMAND test_prediction_engine)
     add_test(NAME prediction_engine_multi COMMAND test_prediction_engine --multi)
     add_test(NAME prediction_engine_multi_first COMMAND test_prediction_engine --multi-first)
