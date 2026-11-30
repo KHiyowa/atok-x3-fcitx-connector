@@ -6,6 +6,7 @@
 static int valid_utf16(const uint16_t *s, uint32_t n)
 {
     for (uint32_t i = 0; i < n; ++i) {
+        if (s[i] == 0) return 0;
         if (s[i] >= 0xd800 && s[i] <= 0xdbff) {
             if (++i >= n || s[i] < 0xdc00 || s[i] > 0xdfff) return 0;
         } else if (s[i] >= 0xdc00 && s[i] <= 0xdfff) return 0;

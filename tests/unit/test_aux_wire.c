@@ -35,6 +35,18 @@ int main(void)
         assert(aux_wire_encode(4, NULL, 0, &invalid, 1, &wire, &length) < 0);
     }
     {
+        uint16_t embedded_nul[] = {'a', 0, 'b'};
+        aux_value invalid = {3, embedded_nul};
+        assert(aux_wire_encode(4, NULL, 0, &invalid, 1, &wire, &length) < 0);
+    }
+    {
+        unsigned char embedded_nul[] = {
+            0,0,0,4, 0,0,0,0, 0,0,0,1, 0,0,0,3,
+            0,'a', 0,0, 0,'b'
+        };
+        assert(aux_wire_decode(embedded_nul, sizeof(embedded_nul), &ix, &ni, &out, &ns) < 0);
+    }
+    {
         unsigned char malformed[] = {0,0,0,1, 0,0,0,0, 0,0,0,1, 0,0,0,1};
         assert(aux_wire_decode(malformed, sizeof(malformed), &ix, &ni, &out, &ns) < 0);
     }
