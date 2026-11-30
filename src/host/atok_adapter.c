@@ -35,7 +35,9 @@ static int reject_electronic_metadata(const char *reason)
 {
     /* Fixed categories only: never emit dictionary metadata or string data. */
     fprintf(stderr,"LE adapter: electronic metadata rejected reason=%s\n",reason);
-    return -1;
+    /* Electronic dictionary metadata is optional.  Once recognized, malformed
+       metadata revokes its cache but must not abort the enclosing LE callback. */
+    return 1;
 }
 static int electronic_diag_enabled(void)
 {

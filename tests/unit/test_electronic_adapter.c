@@ -76,10 +76,10 @@ int main(void)
     body_ints[6]=2; // missing segment must be rejected
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&payload)==1);
     ints[4]=11; // never silently clamp an oversized list
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
     int short_ints[]={4,0,(int)0x8c100003u,0};
     IMAuxDrawCallbackStruct short_metadata={"jp.co.justsystem.atokx3.BasicAux",1,4,short_ints,0,0};
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==1);
     short_ints[2]=(int)0x8c100004u;
     assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&short_metadata)==1);
     body_ints[6]=1;
@@ -99,7 +99,7 @@ int main(void)
     // A repeated non-empty path stays ambiguous after LE reordering: reject.
     strings[3]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=name1};
     strings[4]=(IMText){.encoding=UTF16_CODESET,.char_length=2,.text.utf_chars=dpath0};
-    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==-1);
+    assert(atok_adapter_instruction(&a,IMM_AUX_DRAW_2,&metadata)==1);
     assert(atok_adapter_electronic_count(&a)==0);
     // Empty placeholders are not identities. The all-empty metadata earlier
     // already proves duplicate empty names/paths are not rejected.
