@@ -314,9 +314,10 @@ static char *utf8_from_units(const uint16_t *s,size_t n)
     }
     out[k]=0; return out;
 }
-static uint16_t *utf8_to_units(const char *s,uint32_t *length)
+static uint16_t *utf8_to_units_bounded(const char *s,uint32_t *length,size_t maxBytes)
 {
-    size_t n=strlen(s); if (n>65536) return NULL;
+    if(!s||!length)return NULL;
+    size_t n=strnlen(s,maxBytes+1); if(n>maxBytes)return NULL;
     uint16_t *out=malloc((n+1)*sizeof(*out)); if (!out) return NULL;
     size_t i=0,u=0;
     while(i<n){
@@ -334,6 +335,12 @@ static uint16_t *utf8_to_units(const char *s,uint32_t *length)
     }
     if(!u){free(out);return NULL;}
     *length=(uint32_t)u;return out;
+}
+static uint16_t *utf8_to_units(const char *s,uint32_t *length)
+{
+    uint16_t *out=utf8_to_units_bounded(s,length,65536);
+    if(out&&*length>32768){free(out);return NULL;}
+    return out;
 }
 static int units_name_eq(const aux_value *v,const char *name)
 {
@@ -622,15 +629,10 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
             }
         } else if(found>=0) {
             if (found==0 && value && *value && !values[2*i+2].length) {
-                size_t n=strlen(value); uint16_t *units=malloc((n+1)*sizeof(*units)); if (!units) { free(key); free(section); dicset_profile_free(profile); return -1; }
-                size_t u=0;
-                for (size_t j=0;j<n;) { unsigned char c=value[j++]; uint32_t cp; unsigned need;
-                    if (c<0x80) { cp=c; need=0; } else if ((c&0xe0)==0xc0) { cp=c&31; need=1; } else if ((c&0xf0)==0xe0) { cp=c&15; need=2; } else if ((c&0xf8)==0xf0) { cp=c&7; need=3; } else { free(units); free(key); free(section); dicset_profile_free(profile); return -1; }
-                    for (unsigned x=0;x<need;++x) { if (j>=n) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; } unsigned char d=value[j++]; if (!d || (d&0xc0)!=0x80) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; } cp=(cp<<6)|(d&63); }
-                    if ((cp<0x80 && need) || (cp<0x800 && need>1) || (cp<0x10000 && need>2) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) { free(units); free(key); free(section); dicset_profile_free(profile); return -1; }
-                    if (cp<0x10000) units[u++]=(uint16_t)cp; else { cp-=0x10000; units[u++]=0xd800+(cp>>10); units[u++]=0xdc00+(cp&1023); }
-                }
-                values[2*i+2].units=units; values[2*i+2].length=(uint32_t)u;
+                uint32_t u=0;
+                uint16_t *units=utf8_to_units_bounded(value,&u,3u*32768u);
+                if(!units){free(key);free(section);dicset_profile_free(profile);return -1;}
+                values[2*i+2].units=units; values[2*i+2].length=u;
                 allocated[(*emitted)++]=units;
             }
         }

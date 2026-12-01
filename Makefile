@@ -1,5 +1,5 @@
-.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile test-span-link-anchor check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle test-gui-private-trial
-test: test-kana-baseline test-dicset-profile test-span-link-anchor nativeunit test-gui-private-trial
+.PHONY: test probe check-probe audit worker check-ipc fcitx5 check-fcitx5 propertyaux check-propertyaux test-kana-save-policy test-kana-baseline test-dicset-profile test-dicset-inline test-span-link-anchor check-stage check-install nativeunit check-native-worker check-dicut-close-lifecycle test-gui-private-trial
+test: test-kana-baseline test-dicset-profile test-dicset-inline test-span-link-anchor nativeunit test-gui-private-trial
 	sh tests/unit/test_adapter.sh
 	sh tests/unit/test_wire.sh
 	mkdir -p build/unit
@@ -38,6 +38,8 @@ test-dicset-profile:
 	mkdir -p build/unit
 	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isrc/ipc tests/unit/test_dicset_profile.c src/ipc/dicset_profile.c -o build/unit/test_dicset_profile
 	build/unit/test_dicset_profile
+test-dicset-inline: worker
+	CC='$(CC)' sh tests/unit/test_dicset_inline_utf8.sh
 test-span-link-anchor:
 	sh tests/unit/test_span_link_anchor.sh
 probe:
