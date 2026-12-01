@@ -262,13 +262,13 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             if (modeReadbackEnabled() && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-                modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
+                modeQueryPending_=client_.enqueue(std::move(q)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
                 if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
             } else if (modeReadbackEnabled() && active_ && modeKnown_ && !characterTypeKnown_ &&
                        !characterTypeQueryPending_ && !characterTypeFailed_ &&
                        !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
-                characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+                characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
                 if (!characterTypeQueryPending_) { client_.abort("could not queue post-reset character type query"); return; }
             }
             if (active_) { refreshDetailSettings(); refreshCandidateKeyPolicy(); }
@@ -480,29 +480,29 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         if (q.type==Key && !q.internal && !keys_.empty()) keys_.pop_front();
         if (q.inputModeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
-                modeQueryPending_=false; modeKnown_=false; return;
+                if (modeQueryEpoch_==q.epoch) { modeQueryPending_=false; modeKnown_=false; modeQueryEpoch_=0; } return;
             }
             if (!modeReplySeen_ || !decodeInputMode(modeReplyBytes_,queriedMode_) ||
                 (queriedMode_!=0 && queriedMode_!=1)) { client_.abort("input mode query missing valid LE AUX reply"); return; }
             modeReplyBytes_.clear();
-            kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false;
+            kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false; modeQueryEpoch_=0;
             characterTypeKnown_=false; characterTypeFailed_=false;
             Request character{AuxGet,session_,characterTypeQueryPayload(),epoch_}; character.characterTypeQuery=true;
-            characterTypeQueryPending_=client_.enqueueAhead(std::move(character)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            characterTypeQueryPending_=client_.enqueueAhead(std::move(character)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
             if (!characterTypeQueryPending_) { client_.abort("could not queue character type readback"); return; }
         }
         if (q.characterTypeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {
-                characterTypeQueryPending_=false; return;
+                if (characterTypeQueryEpoch_==q.epoch) { characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; } return;
             }
             bool alphabet=false;
             if (!characterTypeReplySeen_ || !decodeCharacterType(characterTypeReplyBytes_,1,alphabet)) {
-                characterTypeQueryPending_=false; characterTypeFailed_=true; deferredKeys_.clear();
+                characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=true; deferredKeys_.clear();
                 client_.abort("character type query missing valid LE AUX reply");
                 return;
             }
             characterTypeReplyBytes_.clear(); alphabetCharacterType_=alphabet; characterTypeKnown_=true;
-            characterTypeQueryPending_=false;
+            characterTypeQueryPending_=false; characterTypeQueryEpoch_=0;
         }
         if (q.inputModeQuery || q.characterTypeQuery) drainDeferredKeysIfReady();
         maybeQueryDetail(q);

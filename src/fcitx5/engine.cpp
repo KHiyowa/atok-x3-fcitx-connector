@@ -722,10 +722,11 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
             // belong to the pre-save settings. The settings refresh below
             // closes them before its probe/GetProperty transactions can run.
             modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
-            characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false;
-            if (active_ && !resetChecking_) {
+            characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false;
+            if (active_ && !resetChecking_ && !modeQueryPending_) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
                 modeQueryPending_=client_.enqueue(std::move(q));
+                modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0;
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
             }
             clearPrediction(); refreshDetailSettings(); refreshCandidateKeyPolicy();
@@ -2223,7 +2224,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                                 client_.enqueue({Focus,session_,integers({focused ? 1u : 0u}),epoch_});
                                 if (focused && modeReadbackEnabled() && !modeKnown_) {
                                     Request query{AuxGet,session_,modeQueryPayload(),epoch_}; query.inputModeQuery=true;
-                                    modeQueryPending_=client_.enqueue(std::move(query)); modeReplySeen_=false; queriedMode_=-1;
+                                    modeQueryPending_=client_.enqueue(std::move(query)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
                                     if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
@@ -2272,10 +2273,10 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         client_.enqueue({Focus, session_, integers({1}), epoch_});
         if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-            modeQueryPending_=client_.enqueue(std::move(q)); modeReplySeen_=false; queriedMode_=-1;
+            modeQueryPending_=client_.enqueue(std::move(q)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
         } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ && !characterTypeQueryPending_ && !characterTypeFailed_) {
             Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
-            characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
         }
         refreshDetailSettings();
         refreshCandidateKeyPolicy();
@@ -2312,8 +2313,8 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     detailSettings_.probeSeen=false; detailSettings_.replySeen=false; detailSettings_.replyBytes.clear();
     syncDetailFeature();
     handoffReady_=false;
-    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
-    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; } modeQueryEpoch_=0;
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
     if (client_.alive() && !resetChecking_) {
@@ -2337,8 +2338,8 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     detailSettings_.mode=DetailMode::Unknown; detailSettings_.pending=false; detailSettings_.attempted=false;
     detailSettings_.probeSeen=false; detailSettings_.replySeen=false; detailSettings_.replyBytes.clear();
     syncDetailFeature();
-    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; }
-    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+    if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; } modeQueryEpoch_=0;
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
@@ -2370,9 +2371,9 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // config default while the LE kept its own stored mode.  A pending query
     // belongs to the destroyed session and its late replies are dropped by the
     // epoch/session checks, so it must not gate the new context forever.
-    modeKnown_=false; modeQueryPending_=false; modeReplySeen_=false; queriedMode_=-1;
+    modeKnown_=false; modeQueryPending_=false; modeQueryEpoch_=0; modeReplySeen_=false; queriedMode_=-1;
     modeReplyBytes_.clear();
-    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
     kanaMode_=false;
     if (workerStarting_) {
         workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
@@ -2380,6 +2381,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     }
     pendingHandoffTarget_.unwatch(); handoffCancel_=false;
     active_=false; created_=false;
+    compositionActive_=false;
     // The pre-input-method destroy watcher runs while the frontend is tearing
     // down its UI. Invalidate callbacks/state, but never schedule UI work on it.
     ++candidateGeneration_; candidatesVisible_=false;

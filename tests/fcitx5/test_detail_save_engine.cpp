@@ -34,19 +34,36 @@ int main(int argc,char **argv) {
     const bool candidateInvalid=argc>1&&std::string(argv[1])=="--candidate-key-invalid";
     const bool candidateError=argc>1&&std::string(argv[1])=="--candidate-key-error";
     const bool candidateMalformed=argc>1&&std::string(argv[1])=="--candidate-key-malformed";
+    const bool overlap=argc>1&&std::string(argv[1])=="--overlapped-native-finish";
+    const bool staleMode=argc>1&&std::string(argv[1])=="--stale-mode-done";
     autoCandidateKeyReadback=!(candidateAlphabet||candidateInvalid||candidateError||candidateMalformed);
     try {
-        Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary,candidateAlphabet,candidateInvalid,candidateError,candidateMalformed](int fd) {
+        struct PipePair {
+            int fd[2]{-1,-1};
+            ~PipePair(){for(int &value:fd)if(value>=0)close(value);}
+        } saveReady,finishGate,overlapGate,modeSeen,queryHeld,queryRelease;
+        check(pipe2(saveReady.fd,O_CLOEXEC|O_NONBLOCK)==0 &&
+              pipe2(finishGate.fd,O_CLOEXEC)==0 &&
+              pipe2(overlapGate.fd,O_CLOEXEC)==0 &&
+              pipe2(modeSeen.fd,O_CLOEXEC|O_NONBLOCK)==0 &&
+              pipe2(queryHeld.fd,O_CLOEXEC)==0 &&
+              pipe2(queryRelease.fd,O_CLOEXEC)==0,"save synchronization pipes");
+        Mock mock([earlyKey,probeFailure,dictionaryToggle,disabledStaleDictionary,candidateAlphabet,candidateInvalid,candidateError,candidateMalformed,
+                   overlap,staleMode,&overlapGate,&modeSeen,&queryHeld,&queryRelease](int fd) {
             bool shown=false;std::u16string display=u"する",delay=u"する";
             uint32_t actionSequence=0;
             bool dictionaryEnabled=true;
             bool cachedDictionaryEnabled=true;
             bool readbackOwed=false;
             unsigned saves=0;
+            unsigned overlapFinishes=0;
+            bool overlapHeld=false;
+            unsigned staleModeQueries=0;
             for(;;) {
                 unsigned char first[4];auto n=recv(fd,first,4,MSG_PEEK);
                 if(n==0)break;
                 if(n<0&&errno==EINTR)continue;
+                if(n<0&&errno==ECONNRESET&&(overlap||staleMode))break;
                 check(n>0,"save fixture receive");
                 auto q=readFrame(fd);auto type=u32(q.data()+8),sid=u32(q.data()+16);
                 uint32_t windowActionKind=0;
@@ -60,6 +77,11 @@ int main(int argc,char **argv) {
                 };
                 if(type==NativeAuxSave) {
                     auto command=u32(q.data()+40),token=u32(q.data()+44);
+                    if(overlap && command==0x04200008 && !overlapHeld) {
+                        overlapHeld=true;char marker=0;
+                        check(read(overlapGate.fd[0],&marker,1)==1,"overlap dispatch barrier");
+                    }
+                    if(overlap && command==0x0420000b)++overlapFinishes;
                     if(command==0x0420000a){readbackOwed=true;++saves;}
                     if(command==0x04200004) {
                         auto values=texts();check(values.size()==3,"save key shape");
@@ -72,6 +94,27 @@ int main(int argc,char **argv) {
                     writeBytes(fd,response(q,AuxReply,integers({4,6,0,6,0,command+0x100000,token,1,0})));
                 } else if(type==AuxGet) {
                     auto values=texts();check(values.size()>=2,"getter text shape");
+                    if(overlap && sid==1 && overlapFinishes==2 && values.size()==2 &&
+                       values[1]==u"漢字入力モード") {
+                        const char marker='m';
+                        check(write(modeSeen.fd[1],&marker,1)==1,"record post-save mode query");
+                    }
+                    if(staleMode && sid==1 && values.size()==2 && values[1]==u"漢字入力モード") {
+                        // The first query belongs to the initial activation. The
+                        // second one is queued by the first save's Finish DONE; the
+                        // fixture holds it until the frontend has switched focus on
+                        // the same input context, so its DONE is answered in a new
+                        // epoch while a newer query is already pending.
+                        if(++staleModeQueries==2) {
+                            const char marker='q';
+                            check(write(queryHeld.fd[1],&marker,1)==1,"record held mode query");
+                            char release=0;
+                            check(read(queryRelease.fd[0],&release,1)==1,"release held mode query");
+                        } else if(staleModeQueries>2) {
+                            const char marker='m';
+                            check(write(modeSeen.fd[1],&marker,1)==1,"record post-switch mode query");
+                        }
+                    }
                     if(values.size()==2&&values[1]==u"候補選択キー") {
                         check(u32(q.data()+40)==0x04200003&&u32(q.data()+24)==5&&
                               u32(q.data()+28)==2&&u32(q.data()+48)==1,
@@ -176,7 +219,9 @@ int main(int argc,char **argv) {
             auto activate=[&]{fcitx::InputContextEvent e(&ic,fcitx::EventType::InputContextFocusIn);engine.activate(entry,e);};
             activate();
             auto key=[&](fcitx::KeySym sym){fcitx::KeyEvent e(&ic,fcitx::Key(sym));engine.keyEvent(entry,e);check(e.accepted(),"save-transition key accepted");};
-            unsigned cycle=0,stage=0;pid_t child=-1;uint64_t since=0;size_t captureStart=0;
+            unsigned cycle=0,stage=0,overlapModes=0,staleModes=0;
+            bool overlapGuiOk=false,overlapKeyAccepted=false,staleGuiOk=false,staleKeyAccepted=false;
+            pid_t child=-1;uint64_t since=0;size_t captureStart=0;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     if(stage==0&&!engine.busy()) {
@@ -194,6 +239,58 @@ int main(int argc,char **argv) {
                                     for(;;){auto r=decode(readFrame(fd));check(r.type!=Error,"save GUI request failed");if(r.type==Done){check(!r.code,"save GUI DONE failed");break;}}
                                 };
                                 request(Create);
+                                if(overlap) {
+                                    auto save=integers({4,4,2,4,2,0x04200008,17});
+                                    saveText(save,u"入力・変換");saveText(save,u"同音語用例の表示");
+                                    auto finish=integers({4,4,1,4,1,0x0420000b,0});
+                                    saveText(finish,u"同音語用例の表示");
+                                    for(const auto &payload:{save,finish,save,finish})
+                                        writeBytes(fd,encode({NativeAuxSave,1,payload},++id));
+                                    const auto barrier=++id;
+                                    writeBytes(fd,encode({Focus,1,integers({1})},barrier));
+                                    for(;;) {
+                                        auto r=decode(readFrame(fd));
+                                        check(r.type!=Error,"overlap dispatch rejected");
+                                        if(r.type==Done&&r.request==barrier){check(!r.code,"overlap barrier failed");break;}
+                                    }
+                                    const char marker='g';
+                                    check(write(overlapGate.fd[1],&marker,1)==1,"release overlap saves");
+                                    unsigned completed=0;
+                                    while(completed<4) {
+                                        auto r=decode(readFrame(fd));check(r.type!=Error,"overlap save failed");
+                                        if(r.type==Done){check(!r.code,"overlap save Done failed");++completed;}
+                                    }
+                                    request(Destroy);close(fd);_exit(0);
+                                }
+                                if(staleMode) {
+                                    auto save=integers({4,4,2,4,2,0x04200008,17});
+                                    saveText(save,u"入力・変換");saveText(save,u"同音語用例の表示");
+                                    auto finish=integers({4,4,1,4,1,0x0420000b,0});
+                                    saveText(finish,u"同音語用例の表示");
+                                    // First pair: its Finish DONE queues the mode
+                                    // readback that the fixture then holds open.
+                                    writeBytes(fd,encode({NativeAuxSave,1,save},++id));
+                                    writeBytes(fd,encode({NativeAuxSave,1,finish},++id));
+                                    char held=0;
+                                    check(read(queryHeld.fd[0],&held,1)==1,
+                                        "GUI waits for the held mode readback");
+                                    // Second pair queues behind that held query.
+                                    writeBytes(fd,encode({NativeAuxSave,1,save},++id));
+                                    writeBytes(fd,encode({NativeAuxSave,1,finish},++id));
+                                    const char ready='r';
+                                    check(write(saveReady.fd[1],&ready,1)==1,
+                                        "GUI queued the second save pair");
+                                    char proceed=0;
+                                    check(read(finishGate.fd[0],&proceed,1)==1,
+                                        "GUI waits for the focus switch");
+                                    unsigned completed=0;
+                                    while(completed<4) {
+                                        auto r=decode(readFrame(fd));
+                                        check(r.type!=Error,"stale epoch save rejected");
+                                        if(r.type==Done){check(!r.code,"stale epoch save Done failed");++completed;}
+                                    }
+                                    request(Destroy);close(fd);_exit(0);
+                                }
                                 for(auto name:{u"同音語用例の表示",u"同音語用例の遅延表示"}) {
                                     auto b=integers({4,5,3,5,3,0x04200004,17,1});saveText(b,u"入力・変換");saveText(b,name);
                                     saveText(b,name==std::u16string(u"同音語用例の表示")&&
@@ -212,8 +309,26 @@ int main(int argc,char **argv) {
                         }
                         stage=1;since=now;
                     } else if(stage==1) {
+                        if(staleMode) {
+                            // The GUI has queued the second save pair behind the held
+                            // readback. Give the AUX relay one loop pass to enqueue it
+                            // before the frontend switches focus.
+                            char ready=0;
+                            if(read(saveReady.fd[0],&ready,1)==1) {
+                                stage=13;since=now;
+                                event->setTime(now+30000);event->setOneShot();return true;
+                            }
+                        }
                         int status=0;auto result=waitpid(child,&status,WNOHANG);
                         if(result==child) {
+                            if(overlap||staleMode) {
+                                // The final assertions below report the cause, so a
+                                // failed GUI child must not abort the timer first.
+                                if(staleMode)staleGuiOk=WIFEXITED(status)&&WEXITSTATUS(status)==0;
+                                else overlapGuiOk=WIFEXITED(status)&&WEXITSTATUS(status)==0;
+                                stage=12;since=now;
+                                event->setTime(now+5000);event->setOneShot();return true;
+                            }
                             check(WIFEXITED(status)&&WEXITSTATUS(status)==0,"GUI save/reopen succeeded");
                             if(inactive)activate();
                             if(earlyKey){captureStart=std::filesystem::file_size(capture);key(FcitxKey_a);stage=3;}
@@ -246,10 +361,82 @@ int main(int argc,char **argv) {
                             key(FcitxKey_Return);++cycle;stage=0;
                         }
                         else check(now-since<1500000,"manual End must work after save/reenable");
+                    } else if(stage==12) {
+                        char marker;
+                        while(read(modeSeen.fd[0],&marker,1)==1) {
+                            if(staleMode)++staleModes;else ++overlapModes;
+                        }
+                        if(now-since>1500000) {
+                            fcitx::KeyEvent e(&ic,fcitx::Key(FcitxKey_a));
+                            try { engine.keyEvent(entry,e);
+                                if(staleMode)staleKeyAccepted=e.accepted();else overlapKeyAccepted=e.accepted();
+                            }
+                            catch(const std::exception &) {}
+                            instance.eventLoop().exit();return true;
+                        }
+                    } else if(stage==13) {
+                        // Focus-out then focus-in on the same input context while the
+                        // previous epoch's readback is still unanswered. The new
+                        // activation queues its own readback, and the held DONE then
+                        // arrives before the second Finish completion.
+                        ic.focusOut();
+                        fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                        engine.deactivate(entry,out);
+                        ic.focusIn();
+                        activate();
+                        const char release='q';
+                        check(write(queryRelease.fd[1],&release,1)==1,"release the held mode readback");
+                        const char proceed='g';
+                        check(write(finishGate.fd[1],&proceed,1)==1,
+                              "release the queued saves after the focus switch");
+                        stage=1;since=now;
                     }
                     event->setTime(now+5000);event->setOneShot();return true;
                 });
             run(instance.eventLoop(),23000000);
+            if(overlap) {
+                char marker;
+                while(read(modeSeen.fd[0],&marker,1)==1)++overlapModes;
+                std::ifstream input(tracePath);
+                std::string diagnostic((std::istreambuf_iterator<char>(input)),{});
+                check(diagnostic.find("duplicate input mode AUX reply")==std::string::npos,
+                      "overlapped saves must not abort on duplicate input mode reply");
+                check(overlapModes==1,"overlapped saves must issue one post-save mode query");
+                check(overlapGuiOk,"overlapped native saves must not disable the save GUI");
+                check(overlapKeyAccepted,"input remains available after overlapped saves");
+            }
+            if(staleMode) {
+                char marker;
+                while(read(modeSeen.fd[0],&marker,1)==1)++staleModes;
+                std::ifstream input(tracePath);
+                std::string diagnostic((std::istreambuf_iterator<char>(input)),{});
+                const bool duplicateSeen=diagnostic.find("duplicate input mode AUX reply")!=std::string::npos;
+                // The fixture is only meaningful if the second Finish completed
+                // after the focus switch. Assert that interleaving explicitly so a
+                // future change cannot turn this into a trivially passing test.
+                bool saveAfterSwitch=false;
+                {
+                    std::istringstream lines(diagnostic);std::string line;
+                    while(std::getline(lines,line))
+                        if(line.find("component=settings event=save_callback")!=std::string::npos&&
+                           line.find("epoch=2 ")!=std::string::npos)saveAfterSwitch=true;
+                }
+                std::cout<<"STALE_MODE_DIAG mode_queries="<<staleModes<<" gui_ok="<<staleGuiOk
+                         <<" key_accepted="<<staleKeyAccepted<<" duplicate_reply="<<duplicateSeen<<std::endl;
+                check(saveAfterSwitch,"the second save Finish must complete after the focus switch");
+                if(std::getenv("ATOK_STALE_MODE_DUMP")) {
+                    std::istringstream lines(diagnostic);std::string line;
+                    while(std::getline(lines,line))
+                        if(line.find("component=settings")!=std::string::npos||
+                           line.find("lifecycle")!=std::string::npos)std::cout<<line<<'\n';
+                }
+                check(staleModes==1,
+                      "a focus switch during a save must leave one post-save mode query");
+                check(!duplicateSeen,
+                      "a stale epoch readback DONE must not release the current readback");
+                check(staleGuiOk,"the save GUI must survive a focus switch during a save");
+                check(staleKeyAccepted,"input remains available after the stale epoch readback");
+            }
         }
         mock.wait();
         std::ifstream traceInput(tracePath);

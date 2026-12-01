@@ -216,6 +216,8 @@ private:
     bool alphabetCharacterType_=false, characterTypeKnown_=false, characterTypeQueryPending_=false, characterTypeReplySeen_=false, characterTypeFailed_=false;
     Bytes characterTypeReplyBytes_;
     bool propertyModeOptIn_=false, propertyNativeSaveOptIn_=false, modeQueryPending_=false, modeKnown_=false;
+    // Epoch owning each pending readback; stale DONE replies must not clear newer work.
+    uint64_t modeQueryEpoch_=0, characterTypeQueryEpoch_=0;
     bool modeReplySeen_=false;
     int queriedMode_=-1;
     Bytes modeReplyBytes_;

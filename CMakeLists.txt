@@ -1109,12 +1109,17 @@ if(BUILD_TESTING)
     add_test(NAME detail_save_engine_late_destroy COMMAND test_detail_save_engine --late-destroy)
     add_test(NAME detail_save_engine_dictionary_toggle COMMAND test_detail_save_engine --dictionary-toggle)
     add_test(NAME detail_save_engine_disabled_stale_dictionary COMMAND test_detail_save_engine --disabled-stale-dictionary)
+    add_test(NAME detail_save_engine_overlapped_native_finish
+        COMMAND test_detail_save_engine --overlapped-native-finish)
+    add_test(NAME detail_save_engine_stale_mode_done
+        COMMAND test_detail_save_engine --stale-mode-done)
     set_tests_properties(detail_save_engine detail_save_engine_candidate_key
         detail_save_engine_candidate_key_invalid detail_save_engine_candidate_key_error
         detail_save_engine_candidate_key_malformed
         detail_save_engine_inactive detail_save_engine_early_key
         detail_save_engine_probe_failure detail_save_engine_late_destroy detail_save_engine_dictionary_toggle
-        detail_save_engine_disabled_stale_dictionary PROPERTIES TIMEOUT 30)
+        detail_save_engine_disabled_stale_dictionary detail_save_engine_overlapped_native_finish
+        detail_save_engine_stale_mode_done PROPERTIES TIMEOUT 30)
     add_test(NAME detail_engine COMMAND test_detail_engine)
     add_test(NAME detail_engine_explain COMMAND test_detail_engine --explain)
     add_test(NAME detail_engine_explain_shared_viewer COMMAND test_detail_engine --explain-dictionaries)
