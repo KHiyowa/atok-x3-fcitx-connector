@@ -620,7 +620,7 @@ static int dicset_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                 if(userdic_found<0) { free(key); free(section); dicset_profile_free(profile); return -1; }
                 if(userdic_found==0) {
                     uint32_t userdic_length=0;
-                    uint16_t *userdic_units=utf8_to_units(userdic_value,&userdic_length);
+                    uint16_t *userdic_units=utf8_to_units_bounded(userdic_value,&userdic_length,3u*32768u);
                     if(!userdic_units) { free(key); free(section); dicset_profile_free(profile); return -1; }
                     values[2*i+2].units=userdic_units;
                     values[2*i+2].length=userdic_length;
