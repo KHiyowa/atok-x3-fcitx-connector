@@ -4826,6 +4826,119 @@ void escapeRecoveryForcesModeReadbackTest(bool queuePressure=false,bool resetBlo
              <<(failPriority?"; failure releases priority slot":"")<<"\n";
 }
 
+void escapeRecoveryRebasesActualKeyEventTest()
+{
+    Mock mock([](int fd) {
+        for(auto type:{Create,Focus}) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==type,"actual-key recovery starts with Create/Focus");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto mode=readFrame(fd);
+        check(u32(mode.data()+8)==AuxGet,"initial mode readback");
+        writeBytes(fd,inputModeReply(mode,false));
+        writeBytes(fd,response(mode,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
+        auto initial=readFrame(fd);
+        check(u32(initial.data()+8)==Key&&u32(initial.data()+24)==0x61,
+              "initial actual key uses the verified non-kana mode");
+        writeBytes(fd,response(initial,Done,integers({0})));
+
+        auto escape=readFrame(fd);
+        while(u32(escape.data()+8)!=Key) {
+            check(u32(escape.data()+8)==AuxGet,
+                  "only auxiliary readback may precede the actual Escape");
+            writeBytes(fd,response(escape,Error,integers({1})));
+            writeBytes(fd,response(escape,Done,integers({1})));
+            escape=readFrame(fd);
+        }
+        check(u32(escape.data()+8)==Key&&u32(escape.data()+20)==27&&
+              u32(escape.data()+24)==0xff1b&&u32(escape.data()+28)==0,
+              ("actual Escape keyEvent reaches the worker, type="+
+               std::to_string(u32(escape.data()+8))+" code="+
+               std::to_string(u32(escape.data()+20))+" char="+
+               std::to_string(u32(escape.data()+24))).c_str());
+        writeBytes(fd,responseSession(escape,InputQuarantined,
+                    u32(escape.data()+16),integers({1,2})));
+        writeBytes(fd,response(escape,Done,integers({0})));
+
+        mode=readFrame(fd);
+        check(u32(mode.data()+8)==AuxGet&&u32(mode.data()+40)==0x04200003,
+              "Escape reason 2 forces a fresh mode readback");
+        writeBytes(fd,inputModeReply(mode,true));
+        writeBytes(fd,response(mode,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
+        auto rebased=readFrame(fd);
+        while(u32(rebased.data()+8)!=Key) {
+            check(u32(rebased.data()+8)==AuxGet,
+                  "only auxiliary readback may precede the rebased ordinary key");
+            writeBytes(fd,response(rebased,Error,integers({1})));
+            writeBytes(fd,response(rebased,Done,integers({1})));
+            rebased=readFrame(fd);
+        }
+        check(u32(rebased.data()+8)==Key&&u32(rebased.data()+24)==0xff81,
+              "ordinary keyEvent queued before recovery is rebased and sent");
+        writeBytes(fd,response(rebased,Done,integers({0})));
+
+        auto end=readFrame(fd);
+        check(u32(end.data()+8)==Destroy,"actual-key recovery destroys its session");
+        writeBytes(fd,response(end,Done,integers({0})));
+        uint8_t probe;
+        check(recv(fd,&probe,1,0)==0,"actual-key recovery leaves no queued work");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    unsetenv("ATOK_FCITX_DETAIL_HELPER");
+    {
+        char arg0[]="atok-escape-actual-key-recovery",arg1[]="--disable=all";
+        char *args[]={arg0,arg1};optind=0;
+        fcitx::Instance instance(2,args);instance.initialize();
+        TestContext ic(instance.inputContextManager());ic.focusIn();
+        Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        fcitx::KeyEvent initial(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+        engine.keyEvent(entry,initial);
+        check(initial.accepted(),"initial key waits for verified input mode");
+        unsigned stage=0;
+        auto timer=instance.eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *event,uint64_t) {
+                if(!engine.busy()) {
+                    if(stage==0) {
+                        check(EngineQuarantineTestAccess::focusGeneration(engine)!=0,
+                              "actual-key recovery fixture needs a nonzero focus generation");
+                        EngineQuarantineTestAccess::arm(engine);
+                        fcitx::KeyEvent escape(&ic,fcitx::Key(FcitxKey_Escape),false,124);
+                        engine.keyEvent(entry,escape);
+                        check(escape.accepted(),"Escape is sent through actual keyEvent");
+                        fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38),
+                                           false,125);
+                        engine.keyEvent(entry,key);
+                        check(key.accepted(),"ordinary keyEvent queues behind Escape recovery");
+                        stage=1;
+                    } else if(stage==1) {
+                        check(EngineQuarantineTestAccess::kanaMode(engine),
+                              "post-recovery mode is observed before the queued key completes");
+                        ic.destroyForTest();
+                        stage=2;
+                    } else {
+                        instance.eventLoop().exit();
+                        stage=3;
+                    }
+                }
+                event->setNextInterval(5000);event->setOneShot();return true;
+            });
+        run(instance.eventLoop(),2000000);
+        check(stage==3,"actual-key recovery scenario completed");
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout<<"PASS actual keyEvent Escape recovery rebases queued ordinary key\n";
+}
+
 /* Regression guard for the normal case: a plain focus handoff between two live
    contexts reuses one LE session and must NOT issue another mode readback or
    drop the verified kana mapping.  Only context destruction invalidates it. */
@@ -5504,12 +5617,16 @@ int main(int argc, char **argv) {
         if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-priority-failure") {
             escapeRecoveryForcesModeReadbackTest(true,false,false,false,false,false,false,true); return 0;
         }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-actual-key") {
+            escapeRecoveryRebasesActualKeyEventTest(); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--handoff-mode") { contextHandoffKeepsVerifiedModeTest(); return 0; }
         propertyAuxMenuTest(); propertyAuxMenuTest(true);
         nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();
         propertyAuxAutomaticModeTest(false); propertyAuxAutomaticModeTest(true); propertyAuxAutomaticModeTest(false,true);
         destroyedContextForcesModeReadbackTest(); destroyedContextForcesModeReadbackTest(true);
         contextHandoffKeepsVerifiedModeTest();
+        escapeRecoveryRebasesActualKeyEventTest();
         unsolicitedAfterDoneTest();
         malformedOptionalDoneTest();
         malformedCorrectionCacheTest();

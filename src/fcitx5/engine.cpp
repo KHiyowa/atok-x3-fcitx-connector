@@ -2806,7 +2806,8 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (replayingConversionGlobalOnly_) return;
     if (workerStarting_ && context_.get()==event.inputContext()) {
         if (startupKeys_.size()>=256) return;
-        startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                false,false,focusGeneration_});
         event.filterAndAccept(); return;
     }
     if (!active_ || failed_ || context_.get()!=event.inputContext() || !client_.alive()) return;
@@ -2995,7 +2996,8 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         if (prediction_.inputGeneration!=dictionaryAvailability_.inputGeneration)
             prediction_.lookupPending=true;
     }
-    if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
+    if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                   false,false,focusGeneration_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
     if (!client_.hasQueueCapacity()) {
