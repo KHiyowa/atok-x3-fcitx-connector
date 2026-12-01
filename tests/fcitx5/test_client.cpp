@@ -32,6 +32,22 @@
 
 namespace atok {
 struct EngineQuarantineTestAccess {
+    static void failWorkerForRetryTest(Engine &engine) {
+        engine.client_.abort("synthetic transport loss");
+    }
+    static bool failedForRetryTest(const Engine &engine) { return engine.failed_; }
+    static bool createdForRetryTest(const Engine &engine) { return engine.created_; }
+    static void primeStaleReadbacksForRetryTest(Engine &engine) {
+        engine.modeQueryPending_=true;
+        engine.modeQueryEpoch_=engine.epoch_;
+        engine.characterTypeQueryPending_=true;
+        engine.characterTypeQueryEpoch_=engine.epoch_;
+        engine.detailSettings_.pending=true;
+    }
+    static bool staleReadbacksForRetryTest(const Engine &engine) {
+        return engine.modeQueryPending_ || engine.characterTypeQueryPending_ ||
+            engine.detailSettings_.pending;
+    }
     static uint32_t session(const Engine &engine) { return engine.session_; }
     static void primeCandidateKeysForDestroyTest(Engine &engine) {
         engine.active_=true;

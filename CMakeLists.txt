@@ -966,6 +966,14 @@ if(BUILD_TESTING)
             ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
             ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
     add_test(NAME fcitx_ipc COMMAND test_fcitx_ipc)
+    atok_add_engine_test(test_worker_retry
+        EXTRA_SOURCES tests/fcitx5/test_worker_retry.cpp
+        DEFINITIONS
+            ${ATOK_ENGINE_TEST_DEFINITIONS}
+            ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
+            ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
+    add_test(NAME worker_retry COMMAND test_worker_retry)
+    set_tests_properties(worker_retry PROPERTIES TIMEOUT 15)
     atok_add_engine_test(test_destroy_composition
         EXTRA_SOURCES tests/fcitx5/test_destroy_composition_red.cpp
         DEFINITIONS
