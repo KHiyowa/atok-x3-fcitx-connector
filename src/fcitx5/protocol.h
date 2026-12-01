@@ -6,6 +6,7 @@
 #include <vector>
 #include <optional>
 #include <map>
+#include <functional>
 
 namespace atok {
 enum Type : uint32_t { Create=1, Focus, Key, Lookup, Destroy, State, Stop, AuxGet=8, AuxSave=9, CreateGui=10,
@@ -99,6 +100,11 @@ struct Request {
     bool candidateKeyQuery=false; // Optional candidate-label setting readback.
     uint64_t candidateKeyGeneration=0; // Local stale-result guard; never encoded.
     uint64_t candidateKeyInputGeneration=0; // Local input-state guard; never encoded.
+    bool recoveryModeKey=false; // Queued user KEY has raw FE data for recovery-only re-encoding.
+    uint64_t recoveryModeKeyId=0; // Correlates this exact queued KEY with the local pending-key ledger.
+    std::array<uint32_t,3> recoveryModeRawKey{};
+    uint64_t recoveryModeFocusGeneration=0; // Informational origin; recovery rewrites all later same-session KEYs.
+    std::function<void()> recoveryModeFallback{}; // Local frontend passthrough if the new mode cannot map this key.
 };
 struct Reply {
     uint32_t type=0, request=0, session=0, code=0;

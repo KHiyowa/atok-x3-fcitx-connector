@@ -270,7 +270,15 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             if (modeReadbackEnabled() && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-                modeQueryPending_=client_.enqueue(std::move(q)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+                const bool recoveryReadback=recoveryModeReadbackPending_;
+                modeQueryPending_=recoveryReadback
+                    ? client_.enqueueAheadRecovery(std::move(q))
+                    : client_.enqueue(std::move(q));
+                modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+                if (modeQueryPending_ && recoveryReadback) {
+                    recoveryModeReadbackPending_=false;
+                    recoveryCharacterReadbackPending_=true;
+                }
                 if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
             } else if (modeReadbackEnabled() && active_ && modeKnown_ && !characterTypeKnown_ &&
                        !characterTypeQueryPending_ && !characterTypeFailed_ &&
@@ -483,7 +491,14 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false; modeQueryEpoch_=0;
             characterTypeKnown_=false; characterTypeFailed_=false;
             Request character{AuxGet,session_,characterTypeQueryPayload(),epoch_}; character.characterTypeQuery=true;
-            characterTypeQueryPending_=client_.enqueueAhead(std::move(character)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            const bool recoveryReadback=recoveryCharacterReadbackPending_;
+            characterTypeQueryPending_=recoveryReadback
+                ? client_.enqueueAheadRecovery(std::move(character))
+                : client_.enqueueAhead(std::move(character));
+            characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0;
+            characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            if(characterTypeQueryPending_&&recoveryReadback)
+                recoveryCharacterReadbackPending_=false;
             if (!characterTypeQueryPending_) { client_.abort("could not queue character type readback"); return; }
         }
         if (q.characterTypeQuery) {
@@ -498,6 +513,10 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             }
             characterTypeReplyBytes_.clear(); alphabetCharacterType_=alphabet; characterTypeKnown_=true;
             characterTypeQueryPending_=false; characterTypeQueryEpoch_=0;
+            if(recoveryKeyRebasePending_) {
+                rebaseQueuedKeysAfterRecovery();
+                if(!client_.alive()) return;
+            }
         }
         if (q.inputModeQuery || q.characterTypeQuery) drainDeferredKeysIfReady();
         maybeQueryDetail(q);

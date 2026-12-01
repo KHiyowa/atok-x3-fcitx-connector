@@ -212,6 +212,100 @@ struct EngineQuarantineTestAccess {
         notice.noticeReason=reason;
         engine.reply(request,notice);
     }
+    static void armEscapeRecovery(Engine &engine) {
+        engine.inputQuarantined_=true;
+        engine.inputQuarantineSession_=engine.session_;
+        engine.syncInputQuarantineStatus();
+        Request request{Key,engine.session_,integers({27,0xff1b,0}),engine.epoch_};
+        Reply notice;
+        notice.type=InputQuarantined;
+        notice.request=1;
+        notice.session=engine.session_;
+        notice.noticeSchema=1;
+        notice.noticeReason=2;
+        engine.reply(request,notice);
+    }
+    static bool modeKnown(const Engine &engine) { return engine.modeKnown_; }
+    static bool kanaMode(const Engine &engine) { return engine.kanaMode_; }
+    static bool characterTypeKnown(const Engine &engine) { return engine.characterTypeKnown_; }
+    static bool alphabetCharacterType(const Engine &engine) { return engine.alphabetCharacterType_; }
+    static bool failed(const Engine &engine) { return engine.failed_; }
+    static bool recoveryPriorityReserved(const Engine &engine) {
+        return engine.client_.recoveryPriorityQueued();
+    }
+    static void setResetChecking(Engine &engine,bool value) { engine.resetChecking_=value; }
+    static void setSavePending(Engine &engine,bool value) {
+        if(!engine.auxService_) {
+            engine.auxService_=std::make_unique<AuxService>(
+                engine.instance_->eventLoop(),
+                [](Request){return true;},
+                [&engine]()->std::optional<AuxService::Binding> {
+                    return AuxService::Binding{engine.session_,engine.epoch_};
+                },
+                [](){return 1u;});
+        }
+        engine.auxService_->savePending_=value;
+    }
+    static bool fillReadbackQueue(Engine &engine,unsigned count) {
+        for(unsigned i=0;i<count;i++)
+            if(!engine.client_.enqueue({State,engine.session_,{},engine.epoch_})) return false;
+        return engine.client_.alive();
+    }
+    static bool enqueueAlreadyEncodedKanaKey(Engine &engine,bool unmappable=false,
+                                              bool previousEpoch=false,bool previousFocus=false) {
+        const fcitx::Key raw(FcitxKey_a,fcitx::KeyStates(),unmappable?0:38);
+        auto mapped=unmappable
+            ? std::optional<std::array<uint32_t,3>>(std::array<uint32_t,3>{65,97,0})
+            : engine.kanaLayout_->map(raw);
+        if(!mapped) return false;
+        uint64_t id=engine.nextRecoveryModeKeyId_++;
+        if(!id) id=engine.nextRecoveryModeKeyId_++;
+        engine.keys_.push_back({raw,0,*mapped,false,0,id});
+        Request request{Key,engine.session_,
+            integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),
+            previousEpoch&&engine.epoch_ ? engine.epoch_-1 : engine.epoch_};
+        request.recoveryModeKey=true;
+        request.recoveryModeKeyId=id;
+        request.recoveryModeRawKey={uint32_t(raw.sym()),
+                                    static_cast<uint32_t>(raw.states()),
+                                    uint32_t(raw.code())};
+        request.recoveryModeFocusGeneration=previousFocus&&engine.focusGeneration_
+            ? engine.focusGeneration_-1 : engine.focusGeneration_;
+        const auto ref=engine.context_;
+        const auto sid=engine.session_;
+        const auto keyEpoch=request.epoch;
+        const auto keyFocus=request.recoveryModeFocusGeneration;
+        request.recoveryModeFallback=[&engine,ref,sid,keyEpoch,keyFocus,raw] {
+            auto *target=ref.get();
+            if(target && target==engine.context_.get() && sid==engine.session_ &&
+               keyEpoch==engine.epoch_ && keyFocus==engine.focusGeneration_ &&
+               engine.active_ && target->hasFocus())
+                engine.forwardRawKey(target,raw,false,0);
+        };
+        return engine.client_.enqueue(std::move(request));
+    }
+    static bool enqueueState(Engine &engine) {
+        return engine.client_.enqueue({State,engine.session_,{},engine.epoch_});
+    }
+    static bool enqueueFollowupRebaseDecision(Engine &engine) {
+        return engine.client_.enqueueDecision([&engine]() -> std::optional<Request> {
+            if(!enqueueAlreadyEncodedKanaKey(engine)) return std::nullopt;
+            engine.kanaMode_=false;
+            engine.modeKnown_=true;
+            engine.alphabetCharacterType_=false;
+            engine.characterTypeKnown_=true;
+            engine.rebaseQueuedKeysAfterRecovery();
+            return Request{State,engine.session_,{},engine.epoch_};
+        });
+    }
+    static void deliverStaleModeQueryReply(Engine &engine) {
+        const uint64_t oldEpoch=engine.epoch_ ? engine.epoch_-1 : engine.epoch_+1;
+        Request old{AuxGet,engine.session_,{},oldEpoch};
+        old.inputModeQuery=true;
+        Reply aux;aux.type=AuxReply;aux.session=engine.session_;aux.request=1;
+        aux.opaqueBytes=integers({1});
+        engine.reply(old,aux);
+    }
 };
 }
 #include <unistd.h>
@@ -4319,6 +4413,240 @@ void destroyedContextForcesModeReadbackTest(bool omitSecondReadback=false) {
              <<(omitSecondReadback?"; missing reply drops deferred key":"")<<"\n";
 }
 
+void escapeRecoveryForcesModeReadbackTest(bool queuePressure=false,bool resetBlocked=false,
+                                          bool saveBlocked=false,bool unmappable=false,
+                                          bool conversionPlaceholder=false,bool staleEpoch=false,
+                                          bool staleFocus=false,bool failPriority=false) {
+    for(const char *key:{"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE",
+                         "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY","ATOK_FCITX_ENABLE_NATIVE",
+                         "ATOKX3_NATIVE_WORKER","ATOKX3_LE_MODULE","ATOK_FCITX_DETAIL_HELPER"})
+        unsetenv(key);
+    Mock mock([queuePressure,resetBlocked,saveBlocked,unmappable,conversionPlaceholder,
+               staleEpoch,staleFocus,failPriority](int fd) {
+        for(auto type:{Create,Focus}) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==type,"Escape recovery fixture starts with Create/Focus");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        auto mode=readFrame(fd);
+        check(u32(mode.data()+8)==AuxGet,"initial activation reads input mode");
+        writeBytes(fd,inputModeReply(mode,!unmappable));
+        writeBytes(fd,response(mode,Done,integers({0})));
+        answerDefaultCharacterTypeReadback(fd);
+        auto initialKey=readFrame(fd);
+        check(u32(initialKey.data()+8)==Key&&
+              u32(initialKey.data()+24)==(unmappable?0x61u:0xff81u),
+              "initial verified mode maps the first key correctly");
+        writeBytes(fd,response(initialKey,Done,integers({0})));
+        if(conversionPlaceholder) {
+            auto active=readFrame(fd);
+            check(u32(active.data()+8)==State,
+                  "decision-followup fixture holds an active request");
+            writeBytes(fd,response(active,Done,integers({0})));
+            auto decision=readFrame(fd);
+            check(u32(decision.data()+8)==State,
+                  "decision callback result is sent before its followup KEY");
+            writeBytes(fd,response(decision,Done,integers({0})));
+            auto followup=readFrame(fd);
+            check(u32(followup.data()+8)==Key&&u32(followup.data()+24)==0x61,
+                  "queued decisionFollowups_ KEY uses the re-based mode mapping");
+            writeBytes(fd,response(followup,Done,integers({0})));
+            auto destroy=readFrame(fd);
+            check(u32(destroy.data()+8)==Destroy,
+                  "decision-followup fixture tears down after the rewritten KEY");
+            writeBytes(fd,response(destroy,Done,integers({0})));
+            uint8_t probe;check(recv(fd,&probe,1,0)==0,
+                                "decision-followup fixture leaves no queued work");
+            return;
+        }
+
+        const unsigned drainCount=queuePressure?1u:(resetBlocked||saveBlocked)?1u:0u;
+        if(drainCount) {
+            for(unsigned i=0;i<drainCount;i++) {
+                auto stateRequest=readFrame(fd);
+                check(u32(stateRequest.data()+8)==State,
+                      "barrier/queue work drains before recovery readback retry");
+                if(failPriority) return;
+                writeBytes(fd,response(stateRequest,Done,integers({0})));
+            }
+        }
+        mode=readFrame(fd);
+        check(u32(mode.data()+8)==AuxGet&&u32(mode.data()+40)==0x04200003,
+              queuePressure ? "full queue recovery readback takes the bounded priority slot" :
+              (resetBlocked||saveBlocked) ? "reset/save completion drain retries recovery readback" :
+                              "Escape recovery re-reads input mode before queued KEY");
+        writeBytes(fd,inputModeReply(mode,unmappable));
+        writeBytes(fd,response(mode,Done,integers({0})));
+        auto character=readFrame(fd);
+        check(u32(character.data()+8)==AuxGet&&u32(character.data()+40)==0x04200003,
+              "recovered input mode is followed by character type readback");
+        const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+        const auto key=text({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+        Bytes aux=integers({4,7,3,7,3,0x04300003,u32(character.data()+44),1,0,1});
+        const auto characterLabel=unmappable
+            ? text({0x3072,0x3089,0x304c,0x306a})
+            : text({0x5168,0x89d2,0x82f1,0x6570});
+        for(const auto &part:{section,key,characterLabel})
+            aux.insert(aux.end(),part.begin(),part.end());
+        writeBytes(fd,response(character,AuxReply,aux));
+        writeBytes(fd,response(character,Done,integers({0})));
+        if(queuePressure) {
+            if(conversionPlaceholder) {
+                auto conversion=readFrame(fd);
+                check(u32(conversion.data()+8)==Key,
+                      "conversion decision is resolved after readback; its placeholder is not rewritten");
+                writeBytes(fd,response(conversion,Done,integers({0})));
+            }
+            const unsigned stateCount=conversionPlaceholder?254u:255u;
+            for(unsigned i=0;i<stateCount;i++) {
+                auto stateRequest=readFrame(fd);
+                check(u32(stateRequest.data()+8)==State,
+                      "priority readback stays ahead of the remaining saturated queue");
+                writeBytes(fd,response(stateRequest,Done,integers({0})));
+            }
+            if(!unmappable && !staleEpoch && !staleFocus) {
+                auto encodedKey=readFrame(fd);
+                check(u32(encodedKey.data()+8)==Key&&u32(encodedKey.data()+24)==0x61,
+                      "already-encoded KEY is rebased to the fresh recovered mode before send");
+                writeBytes(fd,response(encodedKey,Done,integers({0})));
+            }
+        }
+        auto deferred=readFrame(fd);
+        check(u32(deferred.data()+8)==Key&&
+              u32(deferred.data()+24)==(unmappable?0xff81u:0x61u),
+              ("deferred KEY is released only after both fresh readbacks; type="+
+               std::to_string(u32(deferred.data()+8))+" value="+
+               std::to_string(u32(deferred.data()+24))).c_str());
+        writeBytes(fd,response(deferred,Done,integers({0})));
+        auto end=readFrame(fd);
+        while(u32(end.data()+8)!=Destroy) {
+            if(u32(end.data()+8)==Focus || u32(end.data()+8)==State) {
+                writeBytes(fd,response(end,Done,integers({0})));
+            } else if(u32(end.data()+8)==AuxGet) {
+                const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+                Bytes settings=integers({4,7,5,7,5,0x04300003,u32(end.data()+44),1,0,2});
+                const auto key1=text({0x540c,0x97f3,0x8a9e,0x7528,0x4f8b,0x306e,0x8868,0x793a});
+                const auto key2=text({0x540c,0x97f3,0x8a9e,0x7528,0x4f8b,0x306e,0x9045,0x5ef6,0x8868,0x793a});
+                const auto enabled=text({0x3059,0x308b});
+                for(const auto &part:{section,key1,enabled,key2,enabled})
+                    settings.insert(settings.end(),part.begin(),part.end());
+                writeBytes(fd,response(end,AuxReply,settings));
+                writeBytes(fd,response(end,Done,integers({0})));
+            } else {
+                check(false,("unexpected fixture teardown request type="+
+                             std::to_string(u32(end.data()+8))).c_str());
+            }
+            end=readFrame(fd);
+        }
+        writeBytes(fd,response(end,Done,integers({0})));
+        uint8_t probe;check(recv(fd,&probe,1,0)==0,"recovery fixture leaves no queued work");
+    });
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-escape-readback",arg1[]="--disable=all";char *args[]={arg0,arg1};optind=0;
+        fcitx::Instance instance(2,args);instance.initialize();
+        TestContext ic(instance.inputContextManager());ic.focusIn();
+        Engine engine(&instance);fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        fcitx::KeyEvent first(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+        engine.keyEvent(entry,first);check(first.accepted(),"initial key waits for verified mode");
+        unsigned stage=0;
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+5000,0,[&](fcitx::EventSourceTime *event,uint64_t) {
+                if(!stage&&!engine.busy()) {
+                    check(EngineQuarantineTestAccess::modeKnown(engine)&&
+                          EngineQuarantineTestAccess::kanaMode(engine)==!unmappable&&
+                          EngineQuarantineTestAccess::characterTypeKnown(engine)&&
+                          !EngineQuarantineTestAccess::alphabetCharacterType(engine),
+                          "initial mode and character type are known");
+                    if(queuePressure) {
+                        if(conversionPlaceholder) {
+                            check(EngineQuarantineTestAccess::enqueueState(engine),
+                                  "decision-followup fixture starts an active request");
+                            check(EngineQuarantineTestAccess::enqueueFollowupRebaseDecision(engine),
+                                  "decision callback queues a tagged KEY behind itself");
+                        } else {
+                            check(EngineQuarantineTestAccess::fillReadbackQueue(engine,256),
+                                  "fixture fills the bounded request queue");
+                        }
+                        if(!conversionPlaceholder)
+                            check(EngineQuarantineTestAccess::enqueueAlreadyEncodedKanaKey(
+                                      engine,unmappable,staleEpoch,staleFocus),
+                                  "fixture queued an already-encoded KEY with explicit epoch/focus origin");
+                    }
+                    if(resetBlocked)EngineQuarantineTestAccess::setResetChecking(engine,true);
+                    if(saveBlocked)EngineQuarantineTestAccess::setSavePending(engine,true);
+                    if(!conversionPlaceholder) {
+                        EngineQuarantineTestAccess::armEscapeRecovery(engine);
+                        check(!EngineQuarantineTestAccess::modeKnown(engine)&&
+                              !EngineQuarantineTestAccess::characterTypeKnown(engine),
+                              "recovery notice invalidates both cached settings");
+                    }
+                    if(resetBlocked) {
+                        check(EngineQuarantineTestAccess::enqueueState(engine),
+                              "queue reset-boundary drain marker");
+                        EngineQuarantineTestAccess::setResetChecking(engine,false);
+                    }
+                    if(saveBlocked) {
+                        check(EngineQuarantineTestAccess::enqueueState(engine),
+                              "queue save-boundary drain marker");
+                        EngineQuarantineTestAccess::setSavePending(engine,false);
+                    }
+                    if(!conversionPlaceholder) {
+                        fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+                        engine.keyEvent(entry,next);check(next.accepted(),"post-recovery key is deferred");
+                    }
+                    stage=1;
+                } else if(stage==1&&!engine.busy()) {
+                    if(conversionPlaceholder) {
+                        check(!EngineQuarantineTestAccess::kanaMode(engine),
+                              "decision-followup rebase used the callback's updated mode");
+                        ic.destroyForTest();stage=2;
+                    } else {
+                    if(failPriority) {
+                        check(EngineQuarantineTestAccess::failed(engine),
+                              "worker disconnect while recovery readback is reserved marks failure");
+                        check(!EngineQuarantineTestAccess::recoveryPriorityReserved(engine),
+                              "worker failure releases the bounded recovery priority slot");
+                        instance.eventLoop().exit();stage=3;return false;
+                    }
+                    EngineQuarantineTestAccess::deliverStaleModeQueryReply(engine);
+                    check(EngineQuarantineTestAccess::modeKnown(engine)&&
+                          EngineQuarantineTestAccess::kanaMode(engine)==unmappable&&
+                          EngineQuarantineTestAccess::characterTypeKnown(engine)&&
+                          EngineQuarantineTestAccess::alphabetCharacterType(engine)==!unmappable,
+                          "fresh mode and character type replace stale cached settings");
+                    check(!EngineQuarantineTestAccess::recoveryPriorityReserved(engine),
+                          "successful readback clears its one-slot priority reservation");
+                    if(unmappable)
+                        check(!ic.forwards.empty(),
+                              "unmappable queued kana key is forwarded instead of aborting or entering LE");
+                    ic.destroyForTest();stage=2;
+                    }
+                } else if(stage==2&&!engine.busy()) {
+                    instance.eventLoop().exit();stage=3;return false;
+                }
+                event->setNextInterval(5000);event->setOneShot();return true;
+            });
+        run(instance.eventLoop(),6000000);
+        check(stage==3,"Escape recovery readback fixture completed");
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    mock.wait();
+    std::cout<<"PASS Escape recovery refreshes mode and character type"
+             <<(queuePressure?"; full-queue priority":"")
+             <<(resetBlocked?"; reset-deferred":"")
+             <<(saveBlocked?"; save-deferred":"")
+             <<(unmappable?"; kana-map fallback":"")
+             <<(conversionPlaceholder?"; conversion placeholder":"")
+             <<(staleEpoch?"; stale epoch":"")
+             <<(staleFocus?"; stale focus":"")
+             <<(failPriority?"; failure releases priority slot":"")<<"\n";
+}
+
 /* Regression guard for the normal case: a plain focus handoff between two live
    contexts reuses one LE session and must NOT issue another mode readback or
    drop the verified kana mapping.  Only context destruction invalidates it. */
@@ -4955,6 +5283,33 @@ int main(int argc, char **argv) {
         if (argc==2 && std::string(argv[1])=="--unsolicited-after-done") { unsolicitedAfterDoneTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--destroy-mode-readback") { destroyedContextForcesModeReadbackTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--destroy-mode-missing-readback") { destroyedContextForcesModeReadbackTest(true); return 0; }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery") {
+            escapeRecoveryForcesModeReadbackTest(); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-queue") {
+            escapeRecoveryForcesModeReadbackTest(true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-reset") {
+            escapeRecoveryForcesModeReadbackTest(false,true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-save") {
+            escapeRecoveryForcesModeReadbackTest(false,false,true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-unmappable") {
+            escapeRecoveryForcesModeReadbackTest(true,false,false,true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-placeholder") {
+            escapeRecoveryForcesModeReadbackTest(true,false,false,false,true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-stale-epoch") {
+            escapeRecoveryForcesModeReadbackTest(true,false,false,false,false,true,false); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-stale-focus") {
+            escapeRecoveryForcesModeReadbackTest(true,false,false,false,false,false,true); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--escape-mode-recovery-priority-failure") {
+            escapeRecoveryForcesModeReadbackTest(true,false,false,false,false,false,false,true); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--handoff-mode") { contextHandoffKeepsVerifiedModeTest(); return 0; }
         propertyAuxMenuTest(); propertyAuxMenuTest(true);
         nativeEngineStartupTest(); nativeWorkerExitDiagnosticTest();

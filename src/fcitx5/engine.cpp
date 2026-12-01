@@ -282,6 +282,7 @@ Engine::Engine(fcitx::Instance *instance)
         }
     });
     client_.setLocalDrainHook([this] {
+        retryRecoveryModeReadback();
         drainDeferredKeysIfReady();
         retryPredictionLookup();
         tryResumePendingHandoff();
@@ -492,6 +493,60 @@ Engine::Engine(fcitx::Instance *instance)
         return detailAnchorRequest();
     }, traceDetail_);
 #endif
+}
+void Engine::retryRecoveryModeReadback() {
+    if (modeQueryPending_ || characterTypeQueryPending_) {
+        recoveryModeReadbackPending_=false;
+        return;
+    }
+    if (!recoveryModeReadbackPending_ || !modeReadbackEnabled() || !active_ ||
+        resetChecking_ || !created_ || !client_.alive() ||
+        (auxService_ && auxService_->savePending())) return;
+    auto *ic=context_.get();
+    if (!ic || !ic->hasFocus()) return;
+    Request query{AuxGet,session_,modeQueryPayload(),epoch_};
+    query.inputModeQuery=true;
+    modeQueryPending_=client_.enqueueAheadRecovery(std::move(query));
+    if (modeQueryPending_) {
+        modeQueryEpoch_=epoch_;
+        modeReplySeen_=false;
+        queriedMode_=-1;
+        recoveryModeReadbackPending_=false;
+        recoveryCharacterReadbackPending_=true;
+    }
+}
+void Engine::rebaseQueuedKeysAfterRecovery() {
+    const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
+    client_.rewriteQueuedRecoveryKeys(session_,[this,effectiveKana](Request &request,
+                                                                    std::function<void()> &local) {
+        // Never reinterpret input captured under another focus/activation.
+        // The local callback retires its ledger entry and forwards only when
+        // its original context is still the active, focused context.
+        if (request.epoch!=epoch_ ||
+            request.recoveryModeFocusGeneration!=focusGeneration_) {
+            local=std::move(request.recoveryModeFallback);
+            return;
+        }
+        const auto &raw=request.recoveryModeRawKey;
+        fcitx::Key key(static_cast<fcitx::KeySym>(raw[0]),fcitx::KeyStates(raw[1]),raw[2]);
+        auto mapped=effectiveKana
+            ? (kanaLayout_ && kanaLayout_->available() && key.code()
+                ? kanaLayout_->map(key) : std::nullopt)
+            : mapKey(key);
+        // Match ordinary submitKey(): if the new kana map cannot express this
+        // queued key, preserve its FIFO slot and forward its original raw key
+        // to the originating, still-focused frontend context.
+        if(!mapped) {
+            local=std::move(request.recoveryModeFallback);
+            return;
+        }
+        request.payload=integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]});
+        auto pending=std::find_if(keys_.begin(),keys_.end(),[&](const PendingKey &item) {
+            return item.recoveryKeyId==request.recoveryModeKeyId;
+        });
+        if(pending!=keys_.end()) pending->wire=*mapped;
+    });
+    recoveryKeyRebasePending_=false;
 }
 void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
                                    uint64_t capturedFocusGeneration) {
@@ -2321,6 +2376,8 @@ void Engine::failure(const std::string &reason) {
     workerStarting_=false; workerReadyTimer_.reset(); startupKeys_.clear();
     modeQueryPending_=false; modeKnown_=false; modeReplySeen_=false;
     modeQueryEpoch_=0; queriedMode_=-1; modeReplyBytes_.clear();
+    recoveryModeReadbackPending_=false; recoveryCharacterReadbackPending_=false;
+    recoveryKeyRebasePending_=false;
     kanaMode_=false;
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0;
     characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
@@ -2512,7 +2569,15 @@ void Engine::finishActivate(fcitx::InputContext *ic, bool handoff) {
         client_.enqueue({Focus, session_, integers({1}), epoch_});
         if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-            modeQueryPending_=client_.enqueue(std::move(q)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+            const bool recoveryReadback=recoveryModeReadbackPending_;
+            modeQueryPending_=recoveryReadback
+                ? client_.enqueueAheadRecovery(std::move(q))
+                : client_.enqueue(std::move(q));
+            modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+            if (modeQueryPending_ && recoveryReadback) {
+                recoveryModeReadbackPending_=false;
+                recoveryCharacterReadbackPending_=true;
+            }
             if (handoff && !modeQueryPending_) { client_.abort("could not queue handoff input mode query"); return; }
         } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ && !characterTypeQueryPending_ && !characterTypeFailed_) {
             Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
@@ -2702,6 +2767,8 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // epoch/session checks, so it must not gate the new context forever.
     modeKnown_=false; modeQueryPending_=false; modeQueryEpoch_=0; modeReplySeen_=false; queriedMode_=-1;
     modeReplyBytes_.clear();
+    recoveryModeReadbackPending_=false; recoveryCharacterReadbackPending_=false;
+    recoveryKeyRebasePending_=false;
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
     kanaMode_=false;
     if (workerStarting_) {
@@ -2943,8 +3010,32 @@ bool Engine::submitKey(const DeferredKey &event) {
                        : mapKey(event.raw));
     if (mapped) {
         ++candidateGeneration_;
-        keys_.push_back({event.raw, event.time, *mapped, false});
-        const bool queued=client_.enqueue({Key, session_, integers({(*mapped)[0], (*mapped)[1], (*mapped)[2]}),event.epoch});
+        uint64_t recoveryKeyId=nextRecoveryModeKeyId_++;
+        if(!recoveryKeyId) recoveryKeyId=nextRecoveryModeKeyId_++;
+        keys_.push_back({event.raw,event.time,*mapped,false,0,recoveryKeyId});
+        Request request{Key,session_,integers({(*mapped)[0],(*mapped)[1],(*mapped)[2]}),event.epoch};
+        request.recoveryModeKey=true;
+        request.recoveryModeKeyId=recoveryKeyId;
+        request.recoveryModeRawKey={static_cast<uint32_t>(event.raw.sym()),
+                                    static_cast<uint32_t>(event.raw.states()),
+                                    static_cast<uint32_t>(event.raw.code())};
+        request.recoveryModeFocusGeneration=event.focusGeneration;
+        const auto ref=context_;
+        const auto sid=session_;
+        const auto keyEpoch=event.epoch;
+        const auto keyFocus=event.focusGeneration;
+        const auto raw=event.raw; const auto keyTime=event.time;
+        request.recoveryModeFallback=[this,ref,sid,keyEpoch,keyFocus,raw,keyTime,recoveryKeyId] {
+            auto pending=std::find_if(keys_.begin(),keys_.end(),[recoveryKeyId](const PendingKey &key) {
+                return key.recoveryKeyId==recoveryKeyId;
+            });
+            if(pending!=keys_.end()) keys_.erase(pending);
+            auto *ic=ref.get();
+            if(ic && sid==session_ && keyEpoch==epoch_ && keyFocus==focusGeneration_ &&
+               active_ && ic==context_.get() && ic->hasFocus())
+                forwardRawKey(ic,raw,false,keyTime);
+        };
+        const bool queued=client_.enqueue(std::move(request));
         return queued;
     } else {
         // Defer even passthrough/release keys behind pending commits. Do not retain KeyEvent.
@@ -2984,6 +3075,17 @@ void Engine::reply(const Request &q, const Reply &r) {
         if (r.noticeReason==2) {
             if (!inputQuarantined_ || inputQuarantineSession_!=q.session) return;
             clearInputQuarantineStatus();
+            if (modeReadbackEnabled() && q.type==Key &&
+                q.payload==integers({27,0xff1b,0})) {
+                modeKnown_=false;
+                characterTypeKnown_=false;
+                characterTypeFailed_=false;
+                characterTypeQueryPending_=false;
+                characterTypeQueryEpoch_=0;
+                recoveryModeReadbackPending_=true;
+                recoveryKeyRebasePending_=true;
+                retryRecoveryModeReadback();
+            }
         } else {
             inputQuarantined_=true;
             inputQuarantineSession_=q.session;

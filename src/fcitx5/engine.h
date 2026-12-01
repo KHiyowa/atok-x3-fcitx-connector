@@ -43,6 +43,7 @@ private:
         std::array<uint32_t, 3> wire;
         bool forwarded=false;
         uint64_t token=0;
+        uint64_t recoveryKeyId=0;
     };
     // Stable reasons for the opt-in detail diagnostics.  They are emitted as
     // short names so a field report can distinguish a normal empty lookup from
@@ -162,6 +163,8 @@ private:
     void completeDetailReadback(bool valid, const char *queryDoneReason=nullptr,
                                 uint32_t request=0);
     void drainDeferredKeysIfReady();
+    void retryRecoveryModeReadback();
+    void rebaseQueuedKeysAfterRecovery();
     void tryResumePendingHandoff();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void routeConversionTrigger(fcitx::KeyEvent &, bool barrierReserved=false,
@@ -235,6 +238,8 @@ private:
     bool alphabetCharacterType_=false, characterTypeKnown_=false, characterTypeQueryPending_=false, characterTypeReplySeen_=false, characterTypeFailed_=false;
     Bytes characterTypeReplyBytes_;
     bool propertyModeOptIn_=false, propertyNativeSaveOptIn_=false, modeQueryPending_=false, modeKnown_=false;
+    bool recoveryModeReadbackPending_=false, recoveryCharacterReadbackPending_=false;
+    bool recoveryKeyRebasePending_=false;
     // Epoch owning each pending readback; stale DONE replies must not clear newer work.
     uint64_t modeQueryEpoch_=0, characterTypeQueryEpoch_=0;
     bool modeReplySeen_=false;
@@ -490,6 +495,7 @@ private:
     std::deque<PendingKey> keys_;
     std::deque<uint32_t> nativeForwardedCodes_;
     uint64_t nextPendingKeyToken_=1;
+    uint64_t nextRecoveryModeKeyId_=1;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> destroyWatcher_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> cursorWatcher_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> conversionTriggerWatcher_;

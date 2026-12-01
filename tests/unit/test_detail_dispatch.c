@@ -365,6 +365,25 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     assert(input_is_quarantined(7));
     assert(!quarantine_host_create_calls||!quarantine_host_focus_calls);
     for(unsigned i=0;i<count;i++)assert(types[i]!=W_INPUT_QUARANTINED);
+    int saw_engine_error=0,saw_failed_done=0;
+    for(unsigned i=0;i<count;i++) {
+        if(types[i]==W_ERROR&&codes[i]==E_ENGINE)saw_engine_error=1;
+        if(types[i]==W_DONE&&codes[i]==E_ENGINE)saw_failed_done=1;
+    }
+    assert(saw_engine_error&&saw_failed_done);
+    /* The failed rebuild must leave a recoverable quarantine, not a false
+     * success; a later Escape can still prove and release it normally. */
+    reset();
+    quarantine_test_recover_emit=0;
+    request_id=escape.request=50;
+    assert(dispatch(&escape)==0);
+    assert(!input_is_quarantined(7));
+    int saw_recovery_notice=0,saw_success_done=0;
+    for(unsigned i=0;i<count;i++) {
+        if(types[i]==W_INPUT_QUARANTINED)saw_recovery_notice=1;
+        if(types[i]==W_DONE&&codes[i]==0)saw_success_done=1;
+    }
+    assert(saw_recovery_notice&&saw_success_done);
     quarantine_test_recover=0;quarantine_test_recover_emit=0;quarantine_test_destroy=0;
     worker_test_set_input_quarantine(7,0,0);
     reset();

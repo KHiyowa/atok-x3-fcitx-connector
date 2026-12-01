@@ -23,6 +23,11 @@ public:
     bool connect(const std::string &path);
     bool enqueue(Request request);
     bool enqueueAhead(Request request);
+    // One bounded emergency slot preserves the recovery readback barrier even
+    // when ordinary work has filled the 256-request queue.
+    bool enqueueAheadRecovery(Request request);
+    size_t rewriteQueuedRecoveryKeys(uint32_t session,
+                                     const std::function<void(Request &,std::function<void()> &)> &rewrite);
     bool cancelQueuedAux(uint64_t tag);
     bool enqueueLocal(std::function<void()> callback);
     // Place a state-dependent request decision at this exact queue position.
@@ -36,6 +41,7 @@ public:
     void setOptionalFaultHandler(OptionalFaultHandler handler) { optionalFault_=std::move(handler); }
     void close();
     bool alive() const { return fd_>=0; }
+    bool recoveryPriorityQueued() const { return recoveryPriorityQueued_; }
     bool busy() const { return connecting_ || current_.has_value() || decisionActive_ ||
                                !queue_.empty() || !decisionFollowups_.empty(); }
     bool hasQueueCapacity() const {
@@ -49,6 +55,7 @@ private:
         std::optional<Request> request;
         std::function<void()> local;
         std::function<std::optional<Request>()> decision;
+        bool recoveryPriority=false;
     };
     void pump();
     void interest();
@@ -74,6 +81,7 @@ private:
     // after that decision, ahead of later already-queued input.
     std::deque<Work> decisionFollowups_;
     bool decisionActive_=false;
+    bool recoveryPriorityQueued_=false;
     std::optional<Request> current_;
     Bytes outgoing_, incoming_;
     size_t sent_=0;

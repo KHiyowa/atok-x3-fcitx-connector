@@ -9,6 +9,7 @@
 
 namespace atok {
 class AuxService {
+    friend struct EngineQuarantineTestAccess;
 public:
     struct Binding { uint32_t session; uint64_t epoch; };
     using Enqueue=std::function<bool(Request)>;

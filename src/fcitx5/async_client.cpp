@@ -39,6 +39,7 @@ void AsyncClient::close() {
     if (timer_) timer_->setEnabled(false);
     if (fd_>=0) ::close(fd_);
     fd_=-1; connecting_=false; queue_.clear(); decisionFollowups_.clear(); current_.reset();
+    recoveryPriorityQueued_=false;
     incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
     quarantineCapableSessions_.clear();
 }
@@ -104,6 +105,38 @@ bool AsyncClient::enqueueAhead(Request r) {
     if (decisionActive_) return true;
     pump(); return alive();
 }
+bool AsyncClient::enqueueAheadRecovery(Request r) {
+    if (fd_<0 || recoveryPriorityQueued_) return false;
+    recoveryPriorityQueued_=true;
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    Work work{std::move(r),{},{}};
+    work.recoveryPriority=true;
+    destination.push_front(std::move(work));
+    if (decisionActive_) return true;
+    pump(); return alive();
+}
+size_t AsyncClient::rewriteQueuedRecoveryKeys(
+    uint32_t session,
+    const std::function<void(Request &,std::function<void()> &)> &rewrite) {
+    size_t count=0;
+    auto update=[&](std::deque<Work> &queue) {
+        for(auto &work:queue) {
+            if(!work.request || work.request->type!=Key ||
+               work.request->session!=session || !work.request->recoveryModeKey) continue;
+            std::function<void()> local;
+            rewrite(*work.request,local);
+            if(local) {
+                work.request.reset();
+                work.local=std::move(local);
+                work.decision={};
+            }
+            ++count;
+        }
+    };
+    update(queue_);
+    update(decisionFollowups_);
+    return count;
+}
 bool AsyncClient::cancelQueuedAux(uint64_t tag) {
     if (!tag) return false;
     bool removed=false;
@@ -151,6 +184,7 @@ void AsyncClient::pump() {
     if (!alive() || connecting_ || current_) return;
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
+        if (work.recoveryPriority) recoveryPriorityQueued_=false;
         if (work.decision) {
             decisionActive_=true;
             work.request=work.decision();

@@ -1039,6 +1039,26 @@ if(BUILD_TESTING)
     endforeach()
     add_test(NAME fcitx_ipc_unsolicited_after_done COMMAND test_fcitx_ipc --unsolicited-after-done)
     set_tests_properties(fcitx_ipc_unsolicited_after_done PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_escape_mode_recovery COMMAND test_fcitx_ipc --escape-mode-recovery)
+    add_test(NAME fcitx_escape_mode_recovery_queue COMMAND test_fcitx_ipc --escape-mode-recovery-queue)
+    add_test(NAME fcitx_escape_mode_recovery_reset COMMAND test_fcitx_ipc --escape-mode-recovery-reset)
+    add_test(NAME fcitx_escape_mode_recovery_save COMMAND test_fcitx_ipc --escape-mode-recovery-save)
+    add_test(NAME fcitx_escape_mode_recovery_unmappable
+        COMMAND test_fcitx_ipc --escape-mode-recovery-unmappable)
+    add_test(NAME fcitx_escape_mode_recovery_placeholder
+        COMMAND test_fcitx_ipc --escape-mode-recovery-placeholder)
+    add_test(NAME fcitx_escape_mode_recovery_stale_epoch
+        COMMAND test_fcitx_ipc --escape-mode-recovery-stale-epoch)
+    add_test(NAME fcitx_escape_mode_recovery_stale_focus
+        COMMAND test_fcitx_ipc --escape-mode-recovery-stale-focus)
+    add_test(NAME fcitx_escape_mode_recovery_priority_failure
+        COMMAND test_fcitx_ipc --escape-mode-recovery-priority-failure)
+    set_tests_properties(fcitx_escape_mode_recovery fcitx_escape_mode_recovery_queue
+        fcitx_escape_mode_recovery_reset fcitx_escape_mode_recovery_save
+        fcitx_escape_mode_recovery_unmappable fcitx_escape_mode_recovery_placeholder
+        fcitx_escape_mode_recovery_stale_epoch fcitx_escape_mode_recovery_stale_focus
+        fcitx_escape_mode_recovery_priority_failure
+        PROPERTIES TIMEOUT 15)
     set_tests_properties(fcitx_ipc PROPERTIES TIMEOUT 30)
     add_test(NAME fcitx_installed_menu COMMAND test_fcitx_ipc --installed-menu)
     set_tests_properties(fcitx_installed_menu PROPERTIES TIMEOUT 10)

@@ -2644,7 +2644,10 @@ static int dispatch(const wire_message *m)
                     host_span_link_invalidate(s);
                     int was_focused=s->ui.focused || refresh_focus_pending(m->session);
                     if (was_focused) refresh_focus_set(m->session);
-                    if(host_destroy(m->session)==0&&host_create(m->session)==0) {
+                    int destroyed=host_destroy(m->session)==0;
+                    int created=destroyed ? host_create(m->session)==0 : 0;
+                    if (destroyed && !created) err=E_ENGINE;
+                    if(destroyed&&created) {
                         host_session *fresh=host_find(m->session);
                         if(fresh) {
                             dictionary_identity_clear(dictionary_identity_slot(fresh));
