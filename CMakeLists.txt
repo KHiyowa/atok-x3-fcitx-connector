@@ -1357,11 +1357,41 @@ if(BUILD_TESTING)
     add_test(NAME detail_lifetime_viewer_restart_page COMMAND test_detail_lifetime_engine --viewer-restart-page)
     add_test(NAME detail_lifetime_viewer_restart_cooldown COMMAND test_detail_lifetime_engine --viewer-restart-cooldown)
     add_test(NAME detail_lifetime_viewer_restart_explain COMMAND test_detail_lifetime_engine --viewer-restart-explain)
+    add_test(NAME detail_lifetime_viewer_worker_local_reject
+        COMMAND test_detail_lifetime_engine --viewer-worker-local-reject)
+    add_test(NAME detail_ensure_error_foreign_snapshot
+        COMMAND test_detail_lifetime_engine --ensure-error-foreign-snapshot)
+    add_test(NAME detail_ensure_error_1 COMMAND test_detail_lifetime_engine --ensure-error-1)
+    add_test(NAME detail_ensure_error_5 COMMAND test_detail_lifetime_engine --ensure-error-5)
+    add_test(NAME detail_ensure_error_unexpected COMMAND test_detail_lifetime_engine --ensure-error-unknown)
+    add_test(NAME detail_ensure_error_unknown_code
+        COMMAND test_detail_lifetime_engine --ensure-error-code-unknown)
+    add_test(NAME detail_ensure_error_side_effect COMMAND test_detail_lifetime_engine --ensure-error-side-effect)
+    add_test(NAME detail_ensure_error_forward COMMAND test_detail_lifetime_engine --ensure-error-forward)
+    add_test(NAME detail_ensure_error_session_mismatch COMMAND test_detail_lifetime_engine --ensure-error-session-mismatch)
+    add_test(NAME detail_ensure_error_done_mismatch COMMAND test_detail_lifetime_engine --ensure-error-done-mismatch)
+    add_test(NAME detail_ensure_error_done_code_mismatch
+        COMMAND test_detail_lifetime_engine --ensure-error-done-code-mismatch)
+    add_test(NAME detail_ensure_error_partial_snapshot COMMAND test_detail_lifetime_engine --ensure-error-partial)
+    add_test(NAME detail_ensure_error_stale_e_state COMMAND test_detail_lifetime_engine --ensure-error-stale-3)
+    add_test(NAME detail_ensure_error_after_reject_snapshot
+        COMMAND test_detail_lifetime_engine --ensure-error-after-reject-snapshot)
+    add_test(NAME detail_ensure_error_stale_partial
+        COMMAND test_detail_lifetime_engine --ensure-error-stale-partial)
     set_tests_properties(detail_lifetime_key_navigation detail_lifetime_close detail_lifetime_focus
         detail_lifetime_race detail_lifetime_empty detail_lifetime_close_pending
         detail_lifetime_auto_delay detail_lifetime_auto_heartbeat
         detail_lifetime_viewer_restart detail_lifetime_viewer_restart_page
-        detail_lifetime_viewer_restart_cooldown detail_lifetime_viewer_restart_explain PROPERTIES TIMEOUT 15)
+        detail_lifetime_viewer_restart_cooldown detail_lifetime_viewer_restart_explain
+        detail_lifetime_viewer_worker_local_reject detail_ensure_error_foreign_snapshot
+        detail_ensure_error_1 detail_ensure_error_5
+        detail_ensure_error_unexpected detail_ensure_error_unknown_code
+        detail_ensure_error_side_effect
+        detail_ensure_error_forward
+        detail_ensure_error_session_mismatch detail_ensure_error_done_mismatch
+        detail_ensure_error_done_code_mismatch
+        detail_ensure_error_partial_snapshot detail_ensure_error_stale_e_state
+        detail_ensure_error_after_reject_snapshot detail_ensure_error_stale_partial PROPERTIES TIMEOUT 15)
     add_executable(test_dicut_relay tests/fcitx5/test_dicut_relay.cpp)
     target_link_libraries(test_dicut_relay PRIVATE atok_ipc)
     target_compile_options(test_dicut_relay PRIVATE -Wall -Wextra -Werror)

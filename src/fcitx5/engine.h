@@ -261,6 +261,21 @@ private:
         uint64_t pendingGeneration=0;
         int queryRetries=0;
     };
+    // Error replies precede DONE. Keep the narrowly recoverable local ENSURE
+    // rejection outside DetailFetchState: hideDetail() clears that state, but
+    // the matching DONE still has to be consumed without touching a newer pane.
+    struct LocalEnsureReject {
+        bool pending=false;
+        uint64_t ticket=0, epoch=0;
+        uint32_t session=0, errorCode=0, request=0;
+    } localEnsureReject_;
+    // Snapshot receipt belongs to a wire transaction, not the fetch lifetime:
+    // input can invalidate that ticket before its ERROR/DONE arrives.
+    struct EnsureReplyObservation {
+        bool valid=false, snapshotSeen=false;
+        uint64_t ticket=0, epoch=0;
+        uint32_t session=0, request=0;
+    } ensureReplyObservation_;
     struct DetailDisplayState {
         bool displayed=false;
         SnapshotData snapshot;

@@ -337,6 +337,35 @@ void Engine::handleDictionaryAvailabilityReply(const Request &q,const Reply &r) 
 void Engine::handleEnsureDetailReply(const Request &q,const Reply &r) {
         if (!detailBridge_ || !detailBridge_->enabled()) { clearDetailFetch(); return; }
         if (r.type==Snapshot) {
+            const bool rejectedTransaction=localEnsureReject_.pending &&
+                q.auxTag==localEnsureReject_.ticket && q.epoch==localEnsureReject_.epoch &&
+                q.session==localEnsureReject_.session;
+            if (rejectedTransaction) {
+                if (r.session==q.session) {
+                    localEnsureReject_=LocalEnsureReject{};
+                    failDetailClosed(DetailReason::UnexpectedReply);
+                }
+                // Snapshots from other surviving sessions are worker
+                // broadcasts, not replies from the rejected Ensure session.
+                return;
+            }
+            if (r.session==q.session && q.auxTag && r.request) {
+                const bool sameObservation=ensureReplyObservation_.valid &&
+                    ensureReplyObservation_.ticket==q.auxTag &&
+                    ensureReplyObservation_.epoch==q.epoch &&
+                    ensureReplyObservation_.session==q.session;
+                if (sameObservation && ensureReplyObservation_.request &&
+                    ensureReplyObservation_.request!=r.request) {
+                    failDetailClosed(DetailReason::ReplySessionMismatch);
+                    return;
+                }
+                if (!sameObservation)
+                    ensureReplyObservation_={true,true,q.auxTag,q.epoch,q.session,r.request};
+                else {
+                    ensureReplyObservation_.request=r.request;
+                    ensureReplyObservation_.snapshotSeen=true;
+                }
+            }
             // The ensure transaction's own snapshot refreshes the ordinal this
             // request was issued for.  It is not a detail query completion.
             if (r.session==session_ && q.session==session_ && q.epoch==epoch_ && active_ &&
@@ -362,6 +391,59 @@ void Engine::handleEnsureDetailReply(const Request &q,const Reply &r) {
         }
         if (r.session!=q.session) { failDetailClosed(DetailReason::ReplySessionMismatch); return; }
         if (r.type==Commit || r.type==Forward) { failDetailClosed(DetailReason::ReplySideEffect); return; }
+        const bool rejectTicket=localEnsureReject_.pending &&
+            q.auxTag==localEnsureReject_.ticket && q.epoch==localEnsureReject_.epoch &&
+            q.session==localEnsureReject_.session;
+        if (rejectTicket) {
+            if (r.type==Done && r.request==localEnsureReject_.request &&
+                r.code==localEnsureReject_.errorCode && localEnsureReject_.errorCode==3) {
+                ensureReplyObservation_=EnsureReplyObservation{};
+                localEnsureReject_=LocalEnsureReject{};
+                return;
+            }
+            // Once ERROR 3 has arrived, only its matching DONE is legal.
+            // Do not let an unknown or mismatched completion be swallowed.
+            localEnsureReject_=LocalEnsureReject{};
+            failDetailClosed(DetailReason::UnexpectedReply);
+            return;
+        }
+        if (r.type==Error && r.code==3) {
+            const bool observedTransaction=ensureReplyObservation_.valid &&
+                q.auxTag==ensureReplyObservation_.ticket &&
+                q.epoch==ensureReplyObservation_.epoch &&
+                q.session==ensureReplyObservation_.session;
+            if (observedTransaction && ensureReplyObservation_.request &&
+                ensureReplyObservation_.request!=r.request) {
+                failDetailClosed(DetailReason::ReplySessionMismatch);
+                return;
+            }
+            if ((observedTransaction && ensureReplyObservation_.snapshotSeen) ||
+                (q.auxTag==detailFetch_.ticket && detailFetch_.ensureSnapshotSeen)) {
+                ensureReplyObservation_=EnsureReplyObservation{};
+                failDetailClosed(DetailReason::WorkerError);
+                return;
+            }
+            const bool liveTicket=q.auxTag && r.request &&
+                q.session==session_ && q.epoch==epoch_ && q.auxTag==detailFetch_.ticket &&
+                detailFetch_.ensuring && active_ && !failed_ && !resetChecking_ &&
+                context_.get() && context_.get()->hasFocus();
+            if (!liveTicket) {
+                // A well-formed stale local rejection may be ignored, but a
+                // partial transaction cannot be reclassified as transient.
+                if (!q.auxTag || !r.request) {
+                    failDetailClosed(DetailReason::UnexpectedReply);
+                    return;
+                }
+                localEnsureReject_={true,q.auxTag,q.epoch,q.session,r.code,r.request};
+                return;
+            }
+            localEnsureReject_={true,q.auxTag,q.epoch,q.session,r.code,r.request};
+            // E_STATE here means this LE ensure could not run in the current
+            // input state. Retire its snapshot and quiet timer, but do not
+            // disable the helper or automatically replay the old request.
+            hideDetail(DetailReason::SnapshotHidden);
+            return;
+        }
         if (r.type==Error || (r.type==Done && r.code)) { failDetailClosed(DetailReason::WorkerError); return; }
         if (r.type!=Done) { failDetailClosed(DetailReason::UnexpectedReply); return; }
         if (!q.auxTag || q.auxTag!=detailFetch_.ticket || !detailFetch_.ensuring || q.epoch!=epoch_ ||
@@ -369,6 +451,11 @@ void Engine::handleEnsureDetailReply(const Request &q,const Reply &r) {
             !context_.get()->hasFocus()) {
             const auto reason=q.auxTag!=detailFetch_.ticket ? DetailReason::StaleTicket : DetailReason::StaleEpoch;
             traceDetail("stale_discard",reason,-1,0,0,q.auxTag,detailFetch_.ticket);
+            if (ensureReplyObservation_.valid &&
+                ensureReplyObservation_.ticket==q.auxTag &&
+                ensureReplyObservation_.epoch==q.epoch &&
+                ensureReplyObservation_.session==q.session)
+                ensureReplyObservation_=EnsureReplyObservation{};
             if (q.auxTag==detailFetch_.ticket) clearDetailFetch();
             return;
         }
@@ -381,6 +468,7 @@ void Engine::handleEnsureDetailReply(const Request &q,const Reply &r) {
             clearDetailFetch();
             return;
         }
+        ensureReplyObservation_=EnsureReplyObservation{};
         detailFetch_.ensureSent=true; detailFetch_.ensuring=false;
         traceDetail("ensure",DetailReason::EnsureComplete,-1,0,detailFetch_.expectedOrdinal,detailFetch_.ticket,detailFetch_.ticket);
         // Release this transaction and let the already armed quiet reservation

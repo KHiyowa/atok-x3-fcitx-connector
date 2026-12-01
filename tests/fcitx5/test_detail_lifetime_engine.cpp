@@ -174,7 +174,21 @@ int main(int argc, char **argv)
     const bool restartCooldownMode=mode=="--viewer-restart-cooldown";
     const bool restartExplainMode=mode=="--viewer-restart-explain";
     const bool restartTest=restartMode||restartPageMode||restartCooldownMode||restartExplainMode;
-    check(navigationMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode || restartTest,
+    const bool foreignEnsureSnapshotMode=mode=="--ensure-error-foreign-snapshot";
+    const bool localRejectMode=mode=="--viewer-worker-local-reject" || foreignEnsureSnapshotMode;
+    const std::vector<std::string> ensureErrorModes={
+        "--ensure-error-1","--ensure-error-5","--ensure-error-unknown",
+        "--ensure-error-code-unknown",
+        "--ensure-error-side-effect","--ensure-error-forward","--ensure-error-session-mismatch",
+        "--ensure-error-done-mismatch","--ensure-error-done-code-mismatch",
+        "--ensure-error-partial","--ensure-error-stale-3",
+        "--ensure-error-after-reject-snapshot","--ensure-error-stale-partial"
+    };
+    const bool ensureErrorMode=std::find(ensureErrorModes.begin(),ensureErrorModes.end(),mode)!=ensureErrorModes.end();
+    const bool staleEnsureErrorMode=mode=="--ensure-error-stale-3";
+    const bool staleEnsurePartialMode=mode=="--ensure-error-stale-partial";
+    check(navigationMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode ||
+          restartTest || localRejectMode || ensureErrorMode,
         "unknown lifetime mode");
     try {
         // The marker directory must exist before the mock process is forked
@@ -185,18 +199,24 @@ int main(int argc, char **argv)
         const std::string marksPath=marks;
         check(setenv("ATOK_LIFETIME_MOCK_MARKS",marksPath.c_str(),1)==0,"marker env");
         Mock mock([navigationMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode,
-                   restartMode,restartPageMode,restartCooldownMode,restartExplainMode,restartTest](int fd) {
+                   restartMode,restartPageMode,restartCooldownMode,restartExplainMode,restartTest,localRejectMode,
+                   foreignEnsureSnapshotMode,ensureErrorMode,staleEnsureErrorMode,
+                   staleEnsurePartialMode,mode](int fd) {
             bool shown = false;
             unsigned keyCount = 0;
             bool navigationKeySeen = false;
             uint32_t prevType = 0;
             uint32_t actionSequence=0;
             unsigned restartExplainQueryCount=0;
+            unsigned localEnsures=0,localGets=0;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
                 if (!n) break;
                 if (n < 0 && errno == EINTR) continue;
+                 if (n < 0 && (mode=="--ensure-error-session-mismatch" ||
+                               mode=="--ensure-error-code-unknown" ||
+                               mode=="--ensure-error-done-code-mismatch")) break;
                 check(n > 0, "mock read");
                 auto q = readFrame(fd);
                 auto type = u32(q.data()+8);
@@ -207,7 +227,7 @@ int main(int argc, char **argv)
                     auto aux=integers({4,7,5,7,5,0x04300003,token,1,0,2});
                     utf16Text(aux,u"入力・変換");
                     utf16Text(aux,u"同音語用例の表示");utf16Text(aux,u"する");
-                    utf16Text(aux,u"同音語用例の遅延表示");utf16Text(aux,u"する");
+                    utf16Text(aux,u"同音語用例の遅延表示");utf16Text(aux,(localRejectMode||ensureErrorMode)?u"しない":u"する");
                     writeBytes(fd,response(q,AuxReply,aux));
                     writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
                     writeBytes(fd,response(q,Done,integers({0})));
@@ -215,6 +235,8 @@ int main(int argc, char **argv)
                 }
                 if (type == Key) {
                     ++keyCount;
+                    if(ensureErrorMode && keyCount==2) writeMockMark("ensure-error-key-2");
+                    if(ensureErrorMode && keyCount==3) writeMockMark("ensure-error-key-3");
                     auto code = u32(q.data()+20);
                     if (navigationMode && code==0x26) {
                         check(u32(q.data()+24)==0xff52 && u32(q.data()+28)==0,
@@ -245,11 +267,95 @@ int main(int argc, char **argv)
                     put(explanation,0);utf16Text(explanation,u"拝読");asciiText(explanation,"01");
                     writeBytes(fd,response(q,ExplainReply,explanation));
                 }
+                if(type==EnsureDetail && (localRejectMode||ensureErrorMode)) {
+                    ++localEnsures;
+                    const auto mark=std::string(localRejectMode?"local-ensure-":"ensure-error-")+std::to_string(localEnsures);
+                    writeMockMark(mark.c_str());
+                    if(localEnsures==1 && localRejectMode) {
+                        writeBytes(fd,response(q,Error,integers({3})));
+                        if(foreignEnsureSnapshotMode)
+                            writeBytes(fd,responseSession(q,Snapshot,u32(q.data()+16)+7,
+                                                          selectedDetailState(true)));
+                        writeBytes(fd,response(q,Done,integers({3})));
+                        continue;
+                    }
+                    if(ensureErrorMode && !staleEnsureErrorMode) {
+                        if(localEnsures>1) {
+                            // A later explicit SHOW is allowed to ask again,
+                            // but must not make a negative fixture recover.
+                            writeBytes(fd,response(q,Error,integers({1})));
+                            writeBytes(fd,response(q,Done,integers({1})));
+                        } else if(mode=="--ensure-error-1") {
+                            writeBytes(fd,response(q,Error,integers({1})));
+                            writeBytes(fd,response(q,Done,integers({1})));
+                        } else if(mode=="--ensure-error-5") {
+                            writeBytes(fd,response(q,Error,integers({5})));
+                            writeBytes(fd,response(q,Done,integers({5})));
+                        } else if(mode=="--ensure-error-code-unknown") {
+                            writeBytes(fd,response(q,Error,integers({9})));
+                            writeBytes(fd,response(q,Done,integers({9})));
+                        } else if(mode=="--ensure-error-unknown") {
+                            auto unexpected=integers({1,0,0});
+                            asciiText(unexpected,"");asciiText(unexpected,"");asciiText(unexpected,"");
+                            writeBytes(fd,response(q,DetailReply,unexpected));
+                            writeBytes(fd,response(q,Done,integers({0})));
+                        } else if(mode=="--ensure-error-side-effect") {
+                            writeBytes(fd,response(q,Commit,text({'x'})));
+                            writeBytes(fd,response(q,Done,integers({0})));
+                        } else if(mode=="--ensure-error-forward") {
+                            writeBytes(fd,response(q,Forward,integers({10,10,0})));
+                            writeBytes(fd,response(q,Done,integers({0})));
+                        } else if(mode=="--ensure-error-session-mismatch") {
+                            writeBytes(fd,responseSession(q,Error,u32(q.data()+16)+7,integers({3})));
+                            writeBytes(fd,response(q,Done,integers({3})));
+                        } else if(mode=="--ensure-error-done-mismatch") {
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            auto doneFrame=response(q,Done,integers({3}));
+                            const uint32_t wrong=u32(q.data()+12)+1;
+                            doneFrame[12]=static_cast<uint8_t>(wrong>>24);
+                            doneFrame[13]=static_cast<uint8_t>(wrong>>16);
+                            doneFrame[14]=static_cast<uint8_t>(wrong>>8);
+                            doneFrame[15]=static_cast<uint8_t>(wrong);
+                            writeBytes(fd,doneFrame);
+                        } else if(mode=="--ensure-error-done-code-mismatch") {
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            writeBytes(fd,response(q,Done,integers({1})));
+                        } else if(mode=="--ensure-error-partial") {
+                            writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            writeBytes(fd,response(q,Done,integers({3})));
+                        } else if(mode=="--ensure-error-after-reject-snapshot") {
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                            writeBytes(fd,response(q,Done,integers({3})));
+                        } else if(staleEnsurePartialMode && localEnsures==1) {
+                            writeBytes(fd,response(q,Snapshot,selectedDetailState(true)));
+                            writeMockMark("ensure-error-partial-snapshot-1");
+                            usleep(300000);
+                            writeMockMark("ensure-error-e3-sent");
+                            writeBytes(fd,response(q,Error,integers({3})));
+                            writeBytes(fd,response(q,Done,integers({3})));
+                        }
+                        continue;
+                    }
+                    if(localEnsures==1 && staleEnsureErrorMode) {
+                        usleep(300000);
+                        writeBytes(fd,response(q,Error,integers({3})));
+                        writeBytes(fd,response(q,Done,integers({3})));
+                        continue;
+                    }
+                }
                 if (type == GetDetail) {
+                    if(localRejectMode||ensureErrorMode) {
+                        ++localGets;
+                        const auto mark=std::string(localRejectMode?"local-get-":"ensure-error-get-")+std::to_string(localGets);
+                        writeMockMark(mark.c_str());
+                    }
                     if(closePendingMode) writeMockMark("close-pending-first-getdetail");
                     uint32_t kind = 1;
                     std::string body;
-                    if(restartMode||restartPageMode||restartCooldownMode||restartExplainMode)
+                    if(localRejectMode||ensureErrorMode) body="detail-local-new";
+                    else if(restartMode||restartPageMode||restartCooldownMode||restartExplainMode)
                         body=keyCount<=1?"detail-old":"detail-new";
                     else if (navigationMode) {
                         if (keyCount == 2 && navigationKeySeen) kind = 0;
@@ -287,7 +393,7 @@ int main(int argc, char **argv)
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
                 if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,
-                    restartTest && type==Key && shown ? ++actionSequence:0,
+                    (restartTest||localRejectMode||ensureErrorMode) && type==Key && shown ? ++actionSequence:0,
                     restartPageMode && keyCount==2 ? 2u : 1u,
                     restartExplainMode && type==QueryExplain,
                     restartExplainMode && type==QueryExplain && restartExplainQueryCount==2 ? "b" : "")));
@@ -317,11 +423,11 @@ int main(int argc, char **argv)
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
         const auto starts=marksPath+"/starts",exited=marksPath+"/exited";
         const auto instanceCaptures=marksPath+"/helper";
-        if(restartTest) {
+        if(restartTest||localRejectMode||ensureErrorMode) {
             setenv("ATOK_LIFETIME_RESTART_STARTS",starts.c_str(),1);
             setenv("ATOK_LIFETIME_RESTART_INSTANCE_CAPTURE",instanceCaptures.c_str(),1);
             if(restartCooldownMode) setenv("ATOK_LIFETIME_RESTART_CRASH_TWICE",exited.c_str(),1);
-            else setenv("ATOK_LIFETIME_RESTART_ONCE",exited.c_str(),1);
+            else if(restartTest) setenv("ATOK_LIFETIME_RESTART_ONCE",exited.c_str(),1);
             if(restartExplainMode) setenv("ATOK_LIFETIME_RESTART_REQUIRE_EXPLAIN","1",1);
         }
         {
@@ -338,9 +444,169 @@ int main(int argc, char **argv)
             std::string newCompositionBaseline;
             std::string displayedFrames, framesAfterHide;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
-                    fcitx::now(CLOCK_MONOTONIC)+10000,restartTest?1000:0,
+                    fcitx::now(CLOCK_MONOTONIC)+10000,(restartTest||localRejectMode||ensureErrorMode)?1000:0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     const std::string bytes=readCapture(capture);
+                    if(localRejectMode) {
+                        if(stage==0 && !engine.busy()) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
+                            engine.keyEvent(entry,key);check(key.accepted(),"initial local-rejection SHOW");
+                            stage=1;ready=now;
+                        } else if(stage==1 && mockMarkSeen("local-ensure-1") && !engine.busy()) {
+                            check(countDisplayFrames(bytes,"detail")==0,"rejected ensure must not display detail");
+                            check(!mockMarkSeen("local-get-1"),"rejected ensure must not fetch detail");
+                            stage=2;ready=now;
+                        } else if(stage==2 && now-ready>300000u && !engine.busy()) {
+                            check(!mockMarkSeen("local-ensure-2") && !mockMarkSeen("local-get-1"),
+                                  "local rejection must not automatically resend requests");
+                            check(ic.commits.empty() && ic.forwards.empty(),"local rejection has no input outputs");
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                            engine.keyEvent(entry,key);check(key.accepted(),"fresh SHOW after local rejection");
+                            stage=3;ready=now;
+                        } else if(stage==3 && bytes.find("detail-local-new")!=std::string::npos) {
+                            check(mockMarkSeen("local-ensure-2") && mockMarkSeen("local-get-1"),
+                                  "fresh SHOW must issue new ensure and detail requests");
+                            check(!mockMarkSeen("local-ensure-3") && !mockMarkSeen("local-get-2"),
+                                  "fresh SHOW must not duplicate detail requests");
+                            check(readCapture(starts)=="S","local rejection must preserve the same helper");
+                            check(countDisplayFrames(bytes,"detail")==1,"only fresh detail may be displayed");
+                            check(ic.commits.empty() && ic.forwards.empty(),"detail recovery has no input outputs");
+                            fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                            engine.keyEvent(entry,enter);check(enter.accepted(),"commit after local detail rejection");
+                            stage=4;ready=now;
+                        } else if(stage==4 && !engine.busy() && ic.commits==std::vector<std::string>{"a"}) {
+                            check(readCapture(starts)=="S","normal input must keep the original helper");
+                            instance.eventLoop().exit();return true;
+                        }
+                        check(stage==0 || now-ready<3500000u,"fresh SHOW must recover a locally rejected ensure");
+                        event->setTime(now+10000);event->setOneShot();return true;
+                    }
+                    if(ensureErrorMode) {
+                        if(stage==0 && !engine.busy()) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
+                            engine.keyEvent(entry,key);check(key.accepted(),"initial Ensure error test key");
+                            stage=1;ready=now;
+                        } else if(staleEnsurePartialMode && stage==1 &&
+                                  mockMarkSeen("ensure-error-partial-snapshot-1")) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                            engine.keyEvent(entry,key);check(key.accepted(),
+                                "input supersedes Ensure after its partial snapshot");
+                            stage=2;ready=now;
+                        } else if(staleEnsurePartialMode && stage==2 &&
+                                  mockMarkSeen("ensure-error-e3-sent") &&
+                                  mockMarkSeen("ensure-error-key-2") && !engine.busy()) {
+                            check(!mockMarkSeen("ensure-error-2") &&
+                                  !mockMarkSeen("ensure-error-get-1") &&
+                                  countDisplayFrames(bytes,"detail")==0,
+                                  "stale partial E_STATE must not recover detail");
+                            check(ic.commits.empty() && ic.forwards.empty(),
+                                  "stale partial E_STATE must not leak outputs");
+                            stage=3;ready=now;
+                        } else if(staleEnsurePartialMode && stage==3 &&
+                                  now-ready>300000u && !engine.busy()) {
+                            check(!mockMarkSeen("ensure-error-2") &&
+                                  !mockMarkSeen("ensure-error-get-1") &&
+                                  countDisplayFrames(bytes,"detail")==0,
+                                  "superseding SHOW after stale partial E_STATE must remain closed");
+                            check(ic.commits.empty() && ic.forwards.empty(),
+                                  "superseding SHOW after stale partial E_STATE must not leak outputs");
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_c));
+                            engine.keyEvent(entry,key);
+                            check(key.accepted(),
+                                  "fresh SHOW remains accepted after stale partial E_STATE");
+                            stage=4;ready=now;
+                        } else if(staleEnsurePartialMode && stage==4 &&
+                                  mockMarkSeen("ensure-error-key-3") &&
+                                  now-ready>300000u && !engine.busy()) {
+                            check(!mockMarkSeen("ensure-error-2"),
+                                  "fresh SHOW after stale partial E_STATE must not retry Ensure");
+                            check(!mockMarkSeen("ensure-error-get-1") &&
+                                  bytes.find("detail-local-new")==std::string::npos,
+                                  "fresh SHOW after stale partial E_STATE must not fetch or display detail");
+                            check(ic.commits.empty() && ic.forwards.empty(),
+                                  "fresh SHOW after stale partial E_STATE must not leak outputs");
+                            check(readCapture(starts)=="S",
+                                  "stale partial E_STATE must preserve running helper");
+                            stage=3;
+                            instance.eventLoop().exit();return true;
+                        } else if(staleEnsureErrorMode && stage==1 &&
+                                  mockMarkSeen("ensure-error-1")) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                            engine.keyEvent(entry,key);check(key.accepted(),
+                                "new input supersedes the in-flight Ensure ticket");
+                            stage=2;ready=now;
+                        } else if(staleEnsureErrorMode && stage==2 &&
+                                  bytes.find("detail-local-new")!=std::string::npos) {
+                            check(mockMarkSeen("ensure-error-2") &&
+                                  mockMarkSeen("ensure-error-get-1"),
+                                  "fresh SHOW must complete after stale E_STATE");
+                            check(countDisplayFrames(bytes,"detail")==1,
+                                  "stale E_STATE must not close the fresh detail pane");
+                            check(readCapture(starts)=="S",
+                                  "stale E_STATE must preserve helper");
+                            fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                            engine.keyEvent(entry,enter);
+                            check(enter.accepted(),"commit after stale Ensure rejection");
+                            stage=3;ready=now;
+                        } else if(staleEnsureErrorMode && stage==3 && !engine.busy() &&
+                                  ic.commits==std::vector<std::string>{"a"}) {
+                            instance.eventLoop().exit();return true;
+                        } else if(!staleEnsureErrorMode && stage==1 &&
+                                  mockMarkSeen("ensure-error-1") && !engine.busy()) {
+                            check(countDisplayFrames(bytes,"detail")==0,
+                                  "invalid Ensure reply must not display detail");
+                            check(!mockMarkSeen("ensure-error-get-1"),
+                                  "invalid Ensure reply must not query detail");
+                            stage=2;ready=now;
+                        } else if(!staleEnsureErrorMode && stage==2 &&
+                                  now-ready>300000u && !engine.busy()) {
+                            check(!mockMarkSeen("ensure-error-2") &&
+                                  !mockMarkSeen("ensure-error-get-1"),
+                                  "failed Ensure must not retry automatically");
+                             if(mode=="--ensure-error-done-mismatch" ||
+                                mode=="--ensure-error-done-code-mismatch" ||
+                                mode=="--ensure-error-session-mismatch" ||
+                                mode=="--ensure-error-code-unknown") {
+                                 check(countDisplayFrames(bytes,"detail")==0,
+                                       "mismatched worker reply must not recover Ensure");
+                                 instance.eventLoop().exit();return true;
+                             }
+                             check(ic.commits.empty() && ic.forwards.empty(),
+                                   "invalid Ensure reply must not leak commit or forward");
+                             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                             engine.keyEvent(entry,key);
+                             check(key.accepted(),"new input remains accepted after Ensure failure");
+                             check(ic.commits.empty() && ic.forwards.empty(),
+                                   "new SHOW must not leak commit or forward");
+                             stage=3;ready=now;
+                         } else if(!staleEnsureErrorMode && stage==3 &&
+                                   mockMarkSeen("ensure-error-key-2") && !engine.busy() &&
+                                   now-ready>300000u) {
+                              check(!mockMarkSeen("ensure-error-2"),
+                                    "fresh SHOW must not retry the failed Ensure");
+                             check(!mockMarkSeen("ensure-error-get-1"),
+                                   "rejected fresh Ensure must not fetch detail");
+                             check(bytes.find("detail-local-new")==std::string::npos,
+                                   "rejected fresh Ensure must not display detail");
+                             check(ic.commits.empty() && ic.forwards.empty(),
+                                   "rejected Ensure and fresh SHOW must not leak outputs");
+                             fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                             engine.keyEvent(entry,enter);
+                             check(enter.accepted(),"Return remains accepted after Ensure failure");
+                             stage=4;ready=now;
+                         } else if(!staleEnsureErrorMode && stage==4 && !engine.busy() &&
+                                   ic.commits==std::vector<std::string>{"a"}) {
+                            check(readCapture(starts)=="S",
+                                  "Ensure failure must not restart helper");
+                            check(countDisplayFrames(readCapture(capture),"detail")==0,
+                                  "invalid Ensure response must remain fail-closed");
+                            instance.eventLoop().exit();return true;
+                        }
+                        check(stage==0 || now-ready<5000000u,
+                              staleEnsureErrorMode ? "stale Ensure E_STATE must preserve fresh pane" :
+                                                     "invalid Ensure response must fail closed but keep input");
+                        event->setTime(now+10000);event->setOneShot();return true;
+                    }
                     if(restartTest) {
                         if(restartDeadline) check(now<restartDeadline,"viewer restart test exceeded global deadline");
                         if(stage==0 && !engine.busy()) {
@@ -659,7 +925,24 @@ int main(int argc, char **argv)
                     event->setTime(now+10000); event->setOneShot(); return true;
                 });
             run(instance.eventLoop(),12000000);
-            check(stage==4 || stage==6 || stage==7 || closeMode || focusMode || emptyMode || closePendingMode,"detail lifetime mode incomplete");
+            if (ensureErrorMode && (mode=="--ensure-error-session-mismatch" ||
+                                    mode=="--ensure-error-done-mismatch" ||
+                                    mode=="--ensure-error-done-code-mismatch" ||
+                                    mode=="--ensure-error-code-unknown") && stage<=2) {
+                check(countDisplayFrames(readCapture(capture),"detail")==0,
+                      "correlation mismatch must not display detail");
+                check(!mockMarkSeen("ensure-error-get-1"),
+                      "correlation mismatch must not issue GetDetail");
+            }
+            check(stage==4 || stage==6 || stage==7 || (ensureErrorMode && stage==3) ||
+                   (ensureErrorMode && stage==1 &&
+                    (mode=="--ensure-error-session-mismatch" || mode=="--ensure-error-done-mismatch" ||
+                     mode=="--ensure-error-done-code-mismatch" || mode=="--ensure-error-code-unknown")) ||
+                   (ensureErrorMode && stage==2 &&
+                    (mode=="--ensure-error-session-mismatch" || mode=="--ensure-error-done-mismatch" ||
+                     mode=="--ensure-error-done-code-mismatch" || mode=="--ensure-error-code-unknown")) ||
+                  closeMode || focusMode || emptyMode || closePendingMode,
+                  ("detail lifetime mode incomplete stage="+std::to_string(stage)+" mode="+mode).c_str());
         }
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
