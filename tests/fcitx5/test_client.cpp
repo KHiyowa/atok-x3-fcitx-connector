@@ -49,6 +49,42 @@ struct EngineQuarantineTestAccess {
             engine.detailSettings_.pending;
     }
     static uint32_t session(const Engine &engine) { return engine.session_; }
+    static size_t deferredCount(const Engine &engine) { return engine.deferredKeys_.size(); }
+    static bool drainingDeferred(const Engine &engine) { return engine.drainingDeferredKeys_; }
+    static size_t conversionBarriers(const Engine &engine) { return engine.conversionBarrierPending_; }
+    static void routeConversionForTest(Engine &engine,fcitx::KeyEvent &event) {
+        engine.routeConversionTrigger(event);
+    }
+    static void routeFrontendForTest(Engine &engine,fcitx::KeyEvent &event) {
+        engine.routeQueuedFrontendKey(event);
+    }
+    static void blockClientForReservationTest(Engine &engine) {
+        if (!engine.client_.enqueue({State,engine.session_,{},engine.epoch_}))
+            throw std::runtime_error("queue transport barrier for decision reservation test");
+    }
+    static void queueMixedReservationsForLifecycleTest(Engine &engine, fcitx::InputContext &ic) {
+        blockClientForReservationTest(engine);
+        fcitx::KeyEvent inflight(&ic,fcitx::Key(FcitxKey_Henkan));
+        engine.routeConversionTrigger(inflight);
+        if (!inflight.accepted() || engine.conversionBarrierPending_!=1)
+            throw std::runtime_error("decision reservation is submitted before lifecycle transition");
+        engine.resetChecking_=true;
+        fcitx::KeyEvent conversion(&ic,fcitx::Key(FcitxKey_Henkan));
+        engine.routeConversionTrigger(conversion);
+        fcitx::KeyEvent replay(&ic,fcitx::Key(FcitxKey_x));
+        engine.routeQueuedFrontendKey(replay);
+        engine.resetChecking_=false;
+        if (!conversion.accepted() || !replay.accepted() ||
+            engine.deferredKeys_.size()!=2 || engine.conversionBarrierPending_!=3)
+            throw std::runtime_error("conversion and frontend replay reservations remain deferred");
+    }
+    static void queueFrontendReplayBeforeInputForTest(Engine &engine) {
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_x),false,0,engine.epoch_,
+                                        false,true,engine.focusGeneration_});
+        ++engine.conversionBarrierPending_;
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_y),false,0,engine.epoch_});
+        engine.drainDeferredKeysIfReady();
+    }
     static void primeCandidateKeysForDestroyTest(Engine &engine) {
         engine.active_=true;
         engine.created_=true;
@@ -1396,6 +1432,207 @@ void resetQueueLimitTest() {
     }
     mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
 }
+void resetQueueDrain256Test() {
+    Mock mock([](int fd) {
+        bool sawCreate=false, sawInitialFocus=false, sawResetState=false;
+        while (!sawResetState) {
+            auto q=readFrame(fd);
+            const auto type=u32(q.data()+8);
+            if (type==Create) sawCreate=true;
+            else if (type==Focus && sawCreate) sawInitialFocus=true;
+            else if (type==State && sawInitialFocus) {
+                sawResetState=true;
+                writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+                writeBytes(fd,response(q,Done,integers({0})));
+                continue;
+            } else check(type==Focus || type==AuxGet || type==QueryPrediction,
+                         "unexpected request before reset barrier");
+            if (type==AuxGet || type==QueryPrediction) {
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+            } else writeBytes(fd,response(q,Done,integers({0})));
+        }
+
+        size_t keys=0;
+        for (;;) {
+            unsigned char peek=0;
+            const auto available=recv(fd,&peek,1,MSG_PEEK);
+            if (available==0) {
+                check(keys==257,"worker connection closes only after all deferred keys");
+                break;
+            }
+            check(available>0,"read worker request after reset barrier");
+            auto q=readFrame(fd);
+            const auto type=u32(q.data()+8);
+            if (type==Destroy) {
+                check(keys==257,"reset drain delivers all deferred keys before destroy");
+                writeBytes(fd,response(q,Done,integers({0})));
+                break;
+            }
+            if (type==Key) {
+                check(keys<257,"reset drain does not duplicate deferred keys");
+                const uint32_t cycle=static_cast<uint32_t>(keys%26);
+                const uint32_t expectedCode=keys==256 ? 0x1cu : 'A'+cycle;
+                const uint32_t expectedChar=keys==256
+                    ? static_cast<uint32_t>(FcitxKey_Henkan) : 'a'+cycle;
+                check(u32(q.data()+20)==expectedCode &&
+                      u32(q.data()+24)==expectedChar &&
+                      u32(q.data()+28)==0,
+                      "reset-drained keys retain FIFO order and route-specific mapping");
+                if (!keys) usleep(100000);
+                ++keys;
+                writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+                writeBytes(fd,response(q,Done,integers({0})));
+            } else if (type==AuxGet || type==QueryPrediction) {
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+            } else {
+                check(type==Focus || type==State,"unexpected request after reset barrier");
+                writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+                writeBytes(fd,response(q,Done,integers({0})));
+            }
+        }
+    },15);
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-reset-drain-256",arg1[]="--disable=all";
+        char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,in);
+        unsigned phase=0;
+        bool extra=false;
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+            [&](fcitx::EventSourceTime *source,uint64_t) {
+                if (!phase && !engine.busy()) {
+                    engine.reset(entry,in);
+                    fcitx::KeyEvent reserved(&ic,fcitx::Key(FcitxKey_Henkan));
+                    atok::EngineQuarantineTestAccess::routeConversionForTest(engine,reserved);
+                    check(reserved.accepted() &&
+                          atok::EngineQuarantineTestAccess::conversionBarriers(engine)==1,
+                          "conversion key is reserved during reset");
+                    fcitx::KeyEvent replay(&ic,fcitx::Key(FcitxKey_x));
+                    atok::EngineQuarantineTestAccess::routeFrontendForTest(engine,replay);
+                    check(replay.accepted() &&
+                          atok::EngineQuarantineTestAccess::conversionBarriers(engine)==2,
+                          "frontend replay is reserved during reset");
+                    engine.reset(entry,in);
+                    check(atok::EngineQuarantineTestAccess::conversionBarriers(engine)==0,
+                          "duplicate reset retires discarded conversion and frontend replay reservations");
+                    phase=1;
+                    for (unsigned i=0;i<256;++i) {
+                        const auto symbol=static_cast<fcitx::KeySym>(FcitxKey_a+static_cast<int>(i%26));
+                        fcitx::KeyEvent key(&ic,fcitx::Key(symbol));
+                        engine.keyEvent(entry,key);
+                        check(key.accepted(),"all 256 keys are accepted during reset barrier");
+                    }
+                } else if (phase==1 && !extra && engine.busy() &&
+                           atok::EngineQuarantineTestAccess::deferredCount(engine)>0) {
+                    extra=true;
+                    fcitx::KeyEvent press(&ic,fcitx::Key(FcitxKey_Henkan));
+                    atok::EngineQuarantineTestAccess::routeConversionForTest(engine,press);
+                    check(press.accepted(),
+                          "fresh conversion press during drain is deferred behind existing input");
+                    fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_Henkan),true);
+                    atok::EngineQuarantineTestAccess::routeConversionForTest(engine,release);
+                    check(release.accepted(),
+                          "fresh conversion release during drain stays paired in the deferred FIFO");
+                    fcitx::KeyEvent frontend(&ic,fcitx::Key(FcitxKey_x));
+                    atok::EngineQuarantineTestAccess::routeFrontendForTest(engine,frontend);
+                    check(frontend.accepted(),
+                          "frontend replay during deferred drain joins the same FIFO");
+                } else if (phase==1 && !engine.busy()) {
+                    check(atok::EngineQuarantineTestAccess::session(engine)!=0 &&
+                          atok::EngineQuarantineTestAccess::createdForRetryTest(engine),
+                          "session remains alive after draining reset input");
+                    check(atok::EngineQuarantineTestAccess::deferredCount(engine)==0 &&
+                          atok::EngineQuarantineTestAccess::conversionBarriers(engine)==0 &&
+                          !atok::EngineQuarantineTestAccess::drainingDeferred(engine),
+                          "deferred keys and conversion press/release barriers drain without re-entry");
+                    check(ic.forwards.size()==2 &&
+                          ic.forwards[0].sym()==FcitxKey_Henkan && ic.releases[0] &&
+                          ic.forwards[1].sym()==FcitxKey_x && !ic.releases[1] &&
+                          ic.deliveryOrder==std::vector<std::string>({"release","press"}),
+                          "conversion release then one frontend replay are delivered in FIFO order");
+                    check(ic.commits.empty(),"reset drain does not synthesize commits");
+                    phase=2;
+                    instance.eventLoop().exit();
+                }
+                source->setNextInterval(5000); source->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),10000000);
+        check(extra,"fresh key arrived while the drain still had deferred input");
+        check(phase==2,"reset drain with fresh input reached its completion assertions");
+    }
+    mock.wait();
+    std::cout << "PASS reset barrier drains 256 ordered keys and retains session\n";
+}
+void frontendReplayFifoTest() {
+    Mock mock([](int fd) {
+        unsigned keys=0;
+        for (;;) {
+            unsigned char probe=0;
+            const auto available=recv(fd,&probe,1,MSG_PEEK);
+            if (available==0) break;
+            check(available>0,"frontend replay mock read");
+            auto q=readFrame(fd);
+            const auto type=u32(q.data()+8);
+            if (type==Key) {
+                const auto expected=keys ? static_cast<uint32_t>('y') : static_cast<uint32_t>('x');
+                check(u32(q.data()+24)==expected,
+                      "frontend replay must retain its FIFO position before later deferred input");
+                ++keys;
+            } else if (type==AuxGet || type==QueryPrediction) {
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+                continue;
+            } else if (type==Destroy) {
+                break;
+            }
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        check(keys==2,"both frontend replay and following input are delivered");
+    },5);
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-frontend-replay-fifo",arg1[]="--disable=all";
+        char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        auto stage=instance.watchEvent(fcitx::EventType::InputContextKeyEvent,
+            fcitx::EventWatcherPhase::PreInputMethod,[&](fcitx::Event &event) {
+                engine.keyEvent(entry,static_cast<fcitx::KeyEvent &>(event));
+            });
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,in);
+        unsigned phase=0;
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *source,uint64_t) {
+                if (!phase && !engine.busy()) {
+                    phase=1;
+                    atok::EngineQuarantineTestAccess::blockClientForReservationTest(engine);
+                    atok::EngineQuarantineTestAccess::queueFrontendReplayBeforeInputForTest(engine);
+                    check(atok::EngineQuarantineTestAccess::deferredCount(engine)==0 &&
+                          atok::EngineQuarantineTestAccess::conversionBarriers(engine)==1,
+                          "submitted frontend decision retains its barrier after leaving the deferred queue");
+                } else if (phase && !engine.busy()) {
+                    instance.eventLoop().exit();
+                }
+                source->setNextInterval(5000); source->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),3000000);
+    }
+    mock.wait();
+    std::cout << "PASS frontend replay preserves deferred FIFO order\n";
+}
 void destroyingContextMustNotUpdateUITest() {
     Mock mock([](int fd) {
         while (true) {
@@ -1433,7 +1670,11 @@ void destroyingContextMustNotUpdateUITest() {
                         auto actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
                         check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)!=actions.end(),
                               "quarantine action is attached before context destruction");
+                        atok::EngineQuarantineTestAccess::queueMixedReservationsForLifecycleTest(engine,*ic);
                         destroyed=true; ic->destroyForTest();
+                        check(atok::EngineQuarantineTestAccess::deferredCount(engine)==0 &&
+                              atok::EngineQuarantineTestAccess::conversionBarriers(engine)==1,
+                              "destroy retires deferred reservations but preserves submitted decision");
                         check(!updates,"Engine must not update preedit on a context being destroyed");
                         phase=1;
                     } else if(phase==1) {
@@ -1456,9 +1697,13 @@ void destroyingContextMustNotUpdateUITest() {
                         actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
                         check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)!=actions.end(),
                               "new quarantine status attaches to the new context");
+                        atok::EngineQuarantineTestAccess::queueMixedReservationsForLifecycleTest(engine,*ic);
                         ic->focusOut();
                         fcitx::InputContextEvent out(ic.get(),fcitx::EventType::InputContextFocusOut);
                         engine.deactivate(entry,out);
+                        check(atok::EngineQuarantineTestAccess::deferredCount(engine)==0 &&
+                              atok::EngineQuarantineTestAccess::conversionBarriers(engine)==1,
+                              "deactivate retires deferred reservations but preserves submitted decision");
                         actions=ic->statusArea().actions(fcitx::StatusGroup::InputMethod);
                         check(std::find(actions.begin(),actions.end(),ownedQuarantineAction)==actions.end(),
                               "deactivation detaches but does not destroy the engine-owned action");
@@ -4263,6 +4508,15 @@ int main(int argc, char **argv) {
     std::cout << std::unitbuf;
     try {
         if (argc==2 && std::string(argv[1])=="--character-type-save") { propertyAuxCharacterTypeSaveTest(); return 0; }
+        if (argc==2 && std::string(argv[1])=="--reset-queue-drain-256") {
+            resetQueueDrain256Test(); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--frontend-replay-fifo") {
+            frontendReplayFifoTest(); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--reset-barrier-lifecycle") {
+            destroyingContextMustNotUpdateUITest(); return 0;
+        }
         if (argc==4 && std::string(argv[1])=="--character-type") {
             propertyAuxCharacterTypeTest(argv[2],std::string(argv[3])=="kana"); return 0;
         }
@@ -4393,6 +4647,7 @@ int main(int argc, char **argv) {
         for (int mode=0;mode<=8;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
+        resetQueueDrain256Test();
         destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

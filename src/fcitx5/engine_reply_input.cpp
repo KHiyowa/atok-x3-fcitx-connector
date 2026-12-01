@@ -283,15 +283,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
             if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
-            auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-            for (size_t i=0;i<deferred.size();++i) {
-                if (!client_.alive()) break;
-                if (!dispatchDeferredKey(deferred[i])) {
-                    for (size_t remaining=i;remaining<deferred.size();++remaining)
-                        deferredKeys_.push_back(std::move(deferred[remaining]));
-                    break;
-                }
-            }
+            drainDeferredKeysIfReady();
             return;
         }
         if (detailInsert_.pending) cancelDetailInsert("unexpected_reply",r.type==Done?0:r.request);

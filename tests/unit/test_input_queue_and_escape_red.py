@@ -24,16 +24,24 @@ class InputQueueAndEscape(unittest.TestCase):
         # The serialized transaction queue cannot silently drop requests.
         self.assertIn('IPC queue limit exceeded', CLIENT)
 
-    def test_drain_returns_keys_the_transport_cannot_take(self):
-        # Draining 256 deferred keys can outgrow the transport queue while a
-        # mode query is still in flight; a rejected enqueue must keep the
-        # remaining keys queued instead of dying on the transport limit.
-        self.assertIn('bool Engine::dispatchDeferredKey', ENGINE,
-                      'dispatching a deferred key must report transport rejection')
+    def test_drain_checks_capacity_before_dispatch(self):
+        # enqueue() aborts on overflow, so restoring keys after a rejected
+        # enqueue is too late. Preserve the queue and stop before that point.
         start = ENGINE.index('void Engine::drainDeferredKeysIfReady')
         drain = ENGINE[start:ENGINE.index('\n}', start)]
-        self.assertIn('push_back', drain,
-                      'a rejected drain must keep the remaining deferred keys')
+        self.assertIn('hasQueueCapacity()', drain)
+        self.assertNotIn('std::move(deferredKeys_)', drain)
+
+    def test_handoff_waits_for_active_deferred_drain(self):
+        start = ENGINE.index('void Engine::tryResumePendingHandoff')
+        handoff = ENGINE[start:ENGINE.index('\n}', start)]
+        self.assertIn('drainingDeferredKeys_', handoff)
+        activation = ENGINE[ENGINE.index('void Engine::activate('):]
+        self.assertIn('drainingDeferredKeys_ || !deferredKeys_.empty()', activation)
+        hook = ENGINE[ENGINE.index('client_.setLocalDrainHook'):ENGINE.index(
+            'if (const char *helper=', ENGINE.index('client_.setLocalDrainHook'))]
+        self.assertLess(hook.index('drainDeferredKeysIfReady()'),
+                        hook.index('tryResumePendingHandoff()'))
 
     def test_reset_escape_is_retried_with_a_bound(self):
         # A candidate window plus an uncommitted span needs more than one

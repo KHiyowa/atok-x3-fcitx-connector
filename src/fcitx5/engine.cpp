@@ -281,7 +281,11 @@ Engine::Engine(fcitx::Instance *instance)
             clearDictionarySearch();
         }
     });
-    client_.setLocalDrainHook([this] { retryPredictionLookup(); tryResumePendingHandoff(); });
+    client_.setLocalDrainHook([this] {
+        drainDeferredKeysIfReady();
+        retryPredictionLookup();
+        tryResumePendingHandoff();
+    });
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // This selects the executable only. The ATOK property readback below
         // remains authoritative and can disable the detail feature.
@@ -494,6 +498,18 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
     auto *ic=event.inputContext();
     if (!ic || !active_ || !session_ || ic!=context_.get() || !ic->hasFocus() || failed_)
         return;
+    if (!barrierReserved &&
+        (resetChecking_ || drainingDeferredKeys_ || !deferredKeys_.empty())) {
+        if (deferredKeys_.size()>=256) {
+            event.filterAndAccept();
+            return;
+        }
+        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                 true,false,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_});
+        ++conversionBarrierPending_;
+        event.filterAndAccept();
+        return;
+    }
     // Put both halves at their original place in the serialized client queue.
     // The decision is deliberately made only when preceding KEY/mode work has
     // completed, so an Enter that cleared composition wins over this trigger.
@@ -636,6 +652,18 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
                                    uint64_t capturedFocusGeneration) {
     auto *ic=event.inputContext();
     if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
+    if (!barrierReserved &&
+        (resetChecking_ || drainingDeferredKeys_ || !deferredKeys_.empty())) {
+        if (deferredKeys_.size()>=256) {
+            event.filterAndAccept();
+            return;
+        }
+        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                 false,true,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_});
+        ++conversionBarrierPending_;
+        event.filterAndAccept();
+        return;
+    }
     if (!barrierReserved) ++conversionBarrierPending_;
     const auto ref=context_;
     const auto raw=event.rawKey();
@@ -667,6 +695,38 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
             ~ReplayGuard() { flag=false; token=0; }
         } guard(replayingConversionTrigger_,conversionReplayToken_,conversionReplayRequest_);
         fcitx::KeyEvent replay(target,raw,release,time);
+        struct FrontendReplayMarker {
+            fcitx::InputContext *&context;
+            fcitx::InputContext *oldContext;
+            fcitx::Key &raw;
+            fcitx::Key oldRaw;
+            bool &release;
+            bool oldRelease;
+            int &time;
+            int oldTime;
+            uint64_t &epoch;
+            uint64_t oldEpoch;
+            uint64_t &focusGeneration;
+            uint64_t oldFocusGeneration;
+            FrontendReplayMarker(fcitx::InputContext *&contextValue,fcitx::Key &rawValue,
+                                 bool &releaseValue,int &timeValue,uint64_t &epochValue,
+                                 uint64_t &focusGenerationValue,fcitx::InputContext *ic,
+                                 const fcitx::Key &key,bool isRelease,int keyTime,
+                                 uint64_t keyEpoch,uint64_t keyFocusGeneration)
+                : context(contextValue),oldContext(contextValue),raw(rawValue),oldRaw(rawValue),
+                  release(releaseValue),oldRelease(releaseValue),time(timeValue),oldTime(timeValue),
+                  epoch(epochValue),oldEpoch(epochValue),focusGeneration(focusGenerationValue),
+                  oldFocusGeneration(focusGenerationValue) {
+                context=ic; raw=key; release=isRelease; time=keyTime;
+                epoch=keyEpoch; focusGeneration=keyFocusGeneration;
+            }
+            ~FrontendReplayMarker() {
+                context=oldContext; raw=oldRaw; release=oldRelease; time=oldTime;
+                epoch=oldEpoch; focusGeneration=oldFocusGeneration;
+            }
+        } replayMarker(frontendReplayContext_,frontendReplayRaw_,frontendReplayRelease_,
+                       frontendReplayTime_,frontendReplayEpoch_,frontendReplayFocusGeneration_,
+                       target,raw,release,time,epoch,focusGeneration);
         const bool accepted=target->keyEvent(replay);
         if (!accepted) forwardRawKey(target,raw,release,time);
         return std::nullopt;
@@ -1192,16 +1252,25 @@ void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uin
 }
 void Engine::drainDeferredKeysIfReady() {
     if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || resetChecking_ ||
-        (auxService_ && auxService_->savePending())) return;
-    auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-    for (size_t i=0;i<deferred.size();++i) {
-        if (!client_.alive()) break;
-        if (!dispatchDeferredKey(deferred[i])) {
-            for (size_t remaining=i;remaining<deferred.size();++remaining)
-                deferredKeys_.push_back(std::move(deferred[remaining]));
+        (auxService_ && auxService_->savePending()) || drainingDeferredKeys_) return;
+    drainingDeferredKeys_=true;
+    while (!resetChecking_ && !modeQueryPending_ && !characterTypeQueryPending_ &&
+           !characterTypeFailed_ && !detailSettings_.pending &&
+           !(modeReadbackEnabled() && !modeKnown_) &&
+           !(auxService_ && auxService_->savePending()) &&
+           !deferredKeys_.empty() && client_.alive() && client_.hasQueueCapacity()) {
+        const auto epoch=epoch_;
+        auto key=std::move(deferredKeys_.front());
+        deferredKeys_.pop_front();
+        if (key.epoch!=epoch) continue;
+        if (!dispatchDeferredKey(key)) {
+            if (client_.alive() && epoch_==epoch && key.epoch==epoch_)
+                deferredKeys_.push_front(std::move(key));
             break;
         }
+        if (!client_.alive() || epoch_!=epoch) break;
     }
+    drainingDeferredKeys_=false;
 }
 void Engine::scheduleDetailRetry() {
     if (detailFetch_.queryPending) return;
@@ -1683,7 +1752,8 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
         detailInsert_.pending || !detailDisplay_.displayed ||
         detailDisplay_.generation==insertBlockedDisplay_ ||
         !active_ || failed_ || resetChecking_ || !created_ || !session_ ||
-        !client_.alive() || client_.busy() || !keys_.empty() || !deferredKeys_.empty() ||
+        !client_.alive() || client_.busy() || drainingDeferredKeys_ ||
+        !keys_.empty() || !deferredKeys_.empty() ||
         !context_.get() || !context_.get()->hasFocus() ||
         (inputQuarantined_ && inputQuarantineSession_==session_) ||
         detailSettings_.pending || modeQueryPending_ || characterTypeQueryPending_ ||
@@ -2183,12 +2253,23 @@ void Engine::failure(const std::string &reason) {
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
     armWorkerRetry();
 }
+void Engine::discardDeferredKeys() {
+    size_t reservations=0;
+    for (const auto &key : deferredKeys_)
+        if (key.conversionTrigger || key.frontendReplay) ++reservations;
+    deferredKeys_.clear();
+    // Decision callbacks already submitted to AsyncClient own their reservations;
+    // only retire reservations for entries that are still in this queue.
+    conversionBarrierPending_ = reservations > conversionBarrierPending_
+        ? 0 : conversionBarrierPending_ - reservations;
+}
 void Engine::tryResumePendingHandoff() {
     auto *target=pendingHandoffTarget_.get();
     if (!target) return;
     if (!target->hasFocus()) { pendingHandoffTarget_.unwatch(); return; }
     if (active_ || !handoffReady_ || !created_ || !client_.alive() || client_.busy() ||
-        resetChecking_ || compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ ||
+        resetChecking_ || compositionActive_ || drainingDeferredKeys_ ||
+        !deferredKeys_.empty() || modeQueryPending_ ||
         detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
     if (explainDisplayed_) closeExplainPane("context_change");
     clearDetailInsert();
@@ -2308,17 +2389,11 @@ bool Engine::startSession(fcitx::InputContext *ic) {
                                     if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
-                                for (size_t i=0;i<queued.size();++i) {
-                                    const auto &key=queued[i];
+                                for (auto &key:queued) {
                                     if (key.epoch!=epoch_ || !focused) continue;
-                                    if (modeQueryPending_ || characterTypeQueryPending_ || detailSettings_.pending) {
-                                        deferredKeys_.push_back(key);
-                                    } else if (!dispatchDeferredKey(key)) {
-                                        for (size_t remaining=i;remaining<queued.size();++remaining)
-                                            deferredKeys_.push_back(std::move(queued[remaining]));
-                                        break;
-                                    }
+                                    deferredKeys_.push_back(std::move(key));
                                 }
+                                drainDeferredKeysIfReady();
                                 if (focused && queued.empty()) refreshDetailSettings();
                                 if (focused) refreshCandidateKeyPolicy();
                                 if (auto *ic=context_.get()) {
@@ -2410,7 +2485,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         // Rebind the single LE context only after the old frontend has gone
         // idle and its FOCUS=0 barrier has completed. Never multiplex sessions.
         if (active_ || !handoffReady_ || !created_ || client_.busy() || resetChecking_ ||
-            compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ || detailSettings_.pending ||
+            compositionActive_ || drainingDeferredKeys_ || !deferredKeys_.empty() ||
+            modeQueryPending_ || detailSettings_.pending ||
             (auxService_ && auxService_->savePending())) {
             if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
             // Snapshot every gate before any cancellation is queued, so the
@@ -2422,6 +2498,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             const int gateBusy=client_.busy() ? 1 : 0;
             const int gateResetChecking=resetChecking_ ? 1 : 0;
             const int gateCompositionActive=compositionActive_ ? 1 : 0;
+            const int gateDrainingDeferred=drainingDeferredKeys_ ? 1 : 0;
             const std::size_t gateDeferredKeys=deferredKeys_.size();
             const int gateModeQueryPending=modeQueryPending_ ? 1 : 0;
             const int gateDetailSettingsPending=detailSettings_.pending ? 1 : 0;
@@ -2439,6 +2516,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                          << " busy=" << gateBusy
                          << " resetChecking=" << gateResetChecking
                          << " compositionActive=" << gateCompositionActive
+                         << " drainingDeferredKeys=" << gateDrainingDeferred
                          << " deferredKeys=" << gateDeferredKeys
                          << " modeQueryPending=" << gateModeQueryPending
                          << " detailSettingsPending=" << gateDetailSettingsPending
@@ -2475,7 +2553,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
         !event.inputContext()->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
     const auto deactivatedFromEpoch=epoch_;
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; deferredKeys_.clear(); startupKeys_.clear(); conversionPressActions_.clear(); nativeForwardedCodes_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("deactivate"); hideDetail(DetailReason::Deactivate); active_=false; ++epoch_; discardDeferredKeys(); startupKeys_.clear(); conversionPressActions_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     detachInputQuarantineStatus();
     conversionOffFromEpoch_=replayingConversionTrigger_ ? deactivatedFromEpoch : 0;
     conversionOffToEpoch_=replayingConversionTrigger_ ? epoch_ : 0;
@@ -2507,7 +2585,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     clearDetailInsert();
     nativeForwardedCodes_.clear();
     keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; detailDisplay_.preferredDictionary.clear(); explainKeyClosePending_=false;
-    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; deferredKeys_.clear(); clearPanel();
+    clearPrediction(); explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("reset"); hideDetail(DetailReason::Reset); ++epoch_; discardDeferredKeys(); clearPanel();
     ++detailSettings_.generation; if (!detailSettings_.generation) ++detailSettings_.generation;
     detailSettings_.mode=DetailMode::Unknown; detailSettings_.pending=false; detailSettings_.attempted=false;
     detailSettings_.probeSeen=false; detailSettings_.replySeen=false; detailSettings_.replyBytes.clear();
@@ -2558,7 +2636,8 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear(); alphabetCharacterType_=false;
     kanaMode_=false;
     if (workerStarting_) {
-        workerStarting_=false; startupKeys_.clear(); session_=0; active_=false; created_=false;
+        workerStarting_=false; startupKeys_.clear(); conversionBarrierPending_=0;
+        session_=0; active_=false; created_=false;
         context_.unwatch(); if (nativeWorker_) nativeWorker_->stop(); ++epoch_; return;
     }
     pendingHandoffTarget_.unwatch(); handoffCancel_=false;
@@ -2569,7 +2648,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
     resetChecking_=false; resetCancel_=false; resetEscapeAttempts_=0;
-    deferredKeys_.clear(); conversionPressActions_.clear(); ++epoch_;
+    discardDeferredKeys(); conversionPressActions_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
@@ -2609,15 +2688,53 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         event.filterAndAccept();
         return;
     }
-    if (resetChecking_) {
+    // A queued frontend replay has already reached the head of the deferred
+    // FIFO. It must continue through normal Engine handling, but must not be
+    // treated as fresh input by any barrier below. Conversion-key replays are
+    // either global-only (handled above) or carry their ATOK placeholder token.
+    const auto replayRaw=event.rawKey();
+    const bool frontendReplay=replayingConversionTrigger_ &&
+        !replayingConversionGlobalOnly_ && !conversionReplayToken_ &&
+        event.inputContext()==frontendReplayContext_ &&
+        replayRaw.code()==frontendReplayRaw_.code() &&
+        replayRaw.sym()==frontendReplayRaw_.sym() &&
+        replayRaw.states()==frontendReplayRaw_.states() &&
+        event.isRelease()==frontendReplayRelease_ && event.time()==frontendReplayTime_;
+    if (frontendReplay &&
+        (frontendReplayEpoch_!=epoch_ || frontendReplayFocusGeneration_!=focusGeneration_ ||
+         !event.inputContext()->hasFocus())) {
+        event.filterAndAccept();
+        return;
+    }
+    if (resetChecking_ ||
+        (!frontendReplay && (drainingDeferredKeys_ || !deferredKeys_.empty()))) {
         if (deferredKeys_.size()>=256) return;
-        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
+                             frontendReplay ? frontendReplayEpoch_ : epoch_,
+                             false,frontendReplay,
+                             frontendReplay ? frontendReplayFocusGeneration_ : focusGeneration_};
+        if (frontendReplay) {
+            deferredKeys_.push_front(std::move(deferred));
+            ++conversionBarrierPending_;
+        } else {
+            deferredKeys_.push_back(std::move(deferred));
+        }
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (modeReadbackEnabled() && !modeKnown_) ||
+    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ ||
+        detailSettings_.pending || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
         if (deferredKeys_.size()>=256) return;
-        deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
+        DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
+                             frontendReplay ? frontendReplayEpoch_ : epoch_,
+                             false,frontendReplay,
+                             frontendReplay ? frontendReplayFocusGeneration_ : focusGeneration_};
+        if (frontendReplay) {
+            deferredKeys_.push_front(std::move(deferred));
+            ++conversionBarrierPending_;
+        } else {
+            deferredKeys_.push_back(std::move(deferred));
+        }
         event.filterAndAccept(); return;
     }
     auto raw=event.rawKey();

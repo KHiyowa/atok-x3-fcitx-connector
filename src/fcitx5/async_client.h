@@ -38,6 +38,9 @@ public:
     bool alive() const { return fd_>=0; }
     bool busy() const { return connecting_ || current_.has_value() || decisionActive_ ||
                                !queue_.empty() || !decisionFollowups_.empty(); }
+    bool hasQueueCapacity() const {
+        return queue_.size()+decisionFollowups_.size()<256;
+    }
     // Request currently being sent, if any; 0 while wire-idle.
     uint32_t currentRequestType() const { return current_ ? current_->type : 0; }
     void abort(const std::string &reason);
@@ -61,6 +64,7 @@ private:
     uint64_t timeout_;
     int fd_=-1;
     bool connecting_=false;
+    bool localDrainActive_=false;
     std::function<void()> localDrainHook_;
     OptionalFaultHandler optionalFault_;
     std::unordered_set<uint32_t> quarantineCapableSessions_;

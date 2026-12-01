@@ -966,6 +966,8 @@ if(BUILD_TESTING)
             ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
             ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
     add_test(NAME fcitx_ipc COMMAND test_fcitx_ipc)
+    add_test(NAME fcitx_frontend_replay_fifo COMMAND test_fcitx_ipc --frontend-replay-fifo)
+    set_tests_properties(fcitx_frontend_replay_fifo PROPERTIES TIMEOUT 15)
     add_test(NAME reset_two_escapes COMMAND test_fcitx_ipc --reset-two-escapes)
     add_test(NAME reset_three_escapes COMMAND test_fcitx_ipc --reset-three-escapes)
     atok_add_engine_test(test_worker_retry
@@ -1074,6 +1076,12 @@ if(BUILD_TESTING)
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
     add_test(NAME fcitx_native_failure_cleanup COMMAND test_native_failure_cleanup)
     set_tests_properties(fcitx_native_failure_cleanup PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_native_startup_destroy
+        COMMAND test_native_failure_cleanup --startup-destroy)
+    set_tests_properties(fcitx_native_startup_destroy PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_native_startup_deactivate
+        COMMAND test_native_failure_cleanup --startup-deactivate)
+    set_tests_properties(fcitx_native_startup_deactivate PROPERTIES TIMEOUT 15)
     add_test(NAME fcitx_native_failure_unresponsive
         COMMAND test_native_failure_cleanup --unresponsive)
     set_tests_properties(fcitx_native_failure_unresponsive PROPERTIES TIMEOUT 30)

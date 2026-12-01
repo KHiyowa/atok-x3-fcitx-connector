@@ -179,6 +179,8 @@ private:
         uint64_t focusGeneration=0;
     };
     bool dispatchDeferredKey(const DeferredKey &);
+    void discardDeferredKeys();
+    bool drainingDeferredKeys_=false;
     bool submitKey(const DeferredKey &);
     bool nativeWayland(const fcitx::InputContext *ic) const;
     void forwardRawKey(fcitx::InputContext *ic, const fcitx::Key &key, bool release, int time);
@@ -491,6 +493,11 @@ private:
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> focusInWatcher_, focusOutWatcher_;
     bool replayingConversionTrigger_=false;
     bool replayingConversionGlobalOnly_=false;
+    fcitx::InputContext *frontendReplayContext_=nullptr;
+    fcitx::Key frontendReplayRaw_;
+    bool frontendReplayRelease_=false;
+    int frontendReplayTime_=0;
+    uint64_t frontendReplayEpoch_=0, frontendReplayFocusGeneration_=0;
     std::unordered_map<uint32_t, ConversionKeyAction> conversionPressActions_;
     uint64_t conversionReplayToken_=0;
     std::optional<Request> conversionReplayRequest_;

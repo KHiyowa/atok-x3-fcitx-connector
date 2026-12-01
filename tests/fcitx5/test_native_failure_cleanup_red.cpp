@@ -10,9 +10,16 @@ int main(int argc, char **argv)
     // --unresponsive: the worker closes the connection but survives SIGTERM.
     // Tearing such a worker down must not block the Fcitx event thread.
     const bool unresponsive=argc>1&&std::string(argv[1])=="--unresponsive";
+    const bool startupDestroy=argc>1&&std::string(argv[1])=="--startup-destroy";
+    const bool startupDeactivate=argc>1&&std::string(argv[1])=="--startup-deactivate";
+    const bool startupLifecycle=startupDestroy||startupDeactivate;
     char scratch[]="/tmp/opencode/native-failure-cleanup-XXXXXX";
     check(mkdtemp(scratch),"native cleanup scratch");
     const std::string base=scratch, runtime=base+"/runtime", data=base+"/data";
+    struct ScratchCleanup {
+        const std::string &path;
+        ~ScratchCleanup() { std::filesystem::remove_all(path); }
+    } cleanup{base};
     check(mkdir(runtime.c_str(),0700)==0 && mkdir(data.c_str(),0700)==0,
           "native cleanup private dirs");
     const std::string wrapper=base+"/worker", le=base+"/le";
@@ -28,7 +35,7 @@ int main(int argc, char **argv)
     setenv("XDG_RUNTIME_DIR",runtime.c_str(),1);
     setenv("XDG_DATA_HOME",data.c_str(),1);
     setenv("ATOK_TEST_MOCK_KEYS_PATH",(base+"/worker.keys").c_str(),1);
-    setenv("ATOK_TEST_MOCK_EXIT",unresponsive?"hang":"7",1);
+    setenv("ATOK_TEST_MOCK_EXIT",unresponsive?"hang":startupLifecycle?"0":"7",1);
     unsetenv("ATOK_TEST_MOCK_EXIT_DELAY_MS");
     {
         char arg0[]="atok-native-cleanup",arg1[]="--disable=all";
@@ -39,6 +46,48 @@ int main(int argc, char **argv)
         fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
         fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
         engine.activate(entry,activation);
+        if (startupLifecycle) {
+            fcitx::KeyEvent henkan(&ic,fcitx::Key(FcitxKey_Henkan));
+            ic.keyEvent(henkan);
+            check(henkan.accepted(),"Henkan is reserved while native startup is pending");
+            fcitx::KeyEvent replay(&ic,fcitx::Key(FcitxKey_x));
+            ic.keyEvent(replay);
+            check(replay.accepted(),"frontend replay is reserved after startup Henkan");
+            check(atok::EngineQuarantineTestAccess::conversionBarriers(engine)==2,
+                  "startup Henkan and frontend replay each own a barrier");
+            if (startupDeactivate) {
+                fcitx::InputContextEvent deactivation(
+                    &ic,fcitx::EventType::InputContextFocusOut);
+                engine.deactivate(entry,deactivation);
+                check(atok::EngineQuarantineTestAccess::conversionBarriers(engine)==0,
+                      "deactivate during startup retires conversion and frontend replay barriers");
+                return 0;
+            }
+            ic.destroyForTest();
+            check(atok::EngineQuarantineTestAccess::conversionBarriers(engine)==0,
+                  "destroy during startup retires conversion and frontend replay barriers");
+            TestContext replacement(instance.inputContextManager()); replacement.focusIn();
+            fcitx::InputContextEvent replacementActivation(
+                &replacement,fcitx::EventType::InputContextFocusIn);
+            engine.activate(entry,replacementActivation);
+            fcitx::KeyEvent ordinary(&replacement,fcitx::Key(FcitxKey_a));
+            engine.keyEvent(entry,ordinary);
+            check(ordinary.accepted(),"ordinary key buffers during replacement startup");
+            auto finish=instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,1,
+                [&](fcitx::EventSourceTime *timer,uint64_t) {
+                    if (!replacement.commits.empty()) {
+                        check(replacement.commits==std::vector<std::string>({"a"}),
+                              "replacement receives only its ordinary key, not stale startup keys");
+                        instance.eventLoop().exit(); return false;
+                    }
+                    timer->setNextInterval(5000); timer->setOneShot(); return true;
+                });
+            run(instance.eventLoop(),3000000);
+            check(replacement.commits==std::vector<std::string>({"a"}),
+                  "ordinary key reaches the worker after startup context recreation");
+            return 0;
+        }
         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
         engine.keyEvent(entry,key);
         check(key.accepted(),"native cleanup startup key buffered");

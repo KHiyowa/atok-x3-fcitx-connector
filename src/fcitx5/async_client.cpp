@@ -134,11 +134,20 @@ bool AsyncClient::enqueueDecision(std::function<std::optional<Request>()> decisi
     return alive();
 }
 void AsyncClient::setLocalDrainHook(std::function<void()> hook) {
-    if (fd_>=0 && !connecting_ && !current_ && queue_.empty()) hook();
     localDrainHook_=std::move(hook);
+    if (fd_>=0 && !connecting_ && !current_ && queue_.empty() &&
+        decisionFollowups_.empty() && localDrainHook_ && !localDrainActive_) {
+        localDrainActive_=true;
+        try {
+            localDrainHook_();
+        } catch (...) {
+            localDrainActive_=false;
+            throw;
+        }
+        localDrainActive_=false;
+    }
 }
 void AsyncClient::pump() {
-    const bool hadWork=!queue_.empty() || current_.has_value();
     if (!alive() || connecting_ || current_) return;
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
@@ -170,11 +179,18 @@ void AsyncClient::pump() {
             quarantineCapableSessions_.insert(current_->session);
         outgoing_=encode(*current_, ++serial_); log("request_accepted",serial_,current_->session,static_cast<uint32_t>(current_->type),0,queue_.size()); deadline(); break;
     }
-    if (hadWork && alive() && !connecting_ && !current_ && queue_.empty()) {
-        // The idle boundary was crossed inside this call. Give the owner a
-        // single chance to re-evaluate before the interest update; the hook
-        // may enqueue and trigger a new pump.
-        if (localDrainHook_) localDrainHook_();
+    if (alive() && !connecting_ && !current_ && queue_.empty() &&
+        decisionFollowups_.empty() && localDrainHook_ && !localDrainActive_) {
+        // The owner may enqueue work re-entrantly. Suppress nested idle-hook
+        // calls while allowing the nested pump to start that work.
+        localDrainActive_=true;
+        try {
+            localDrainHook_();
+        } catch (...) {
+            localDrainActive_=false;
+            throw;
+        }
+        localDrainActive_=false;
     }
     interest();
 }
