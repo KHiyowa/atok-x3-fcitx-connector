@@ -59,7 +59,7 @@ private:
     bool guiCreatePending_=false, cleanupGuiContext_=false;
     bool bindingDeclared_=false;
     uint32_t deferredDestroyRequest_=0;
-    std::map<uint32_t,bool> seenIds_;
+    uint32_t maxRequestId_=0;
     std::map<uint64_t,Route> routes_;
     Bytes incoming_, outgoing_;
     size_t sent_=0;

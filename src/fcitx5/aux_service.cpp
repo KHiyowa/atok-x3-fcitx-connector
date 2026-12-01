@@ -146,7 +146,7 @@ void AuxService::close() {
     if (listener_>=0) ::close(listener_);
     peer_=-1; listener_=-1; listenerSource_.reset(); peerSource_.reset();
     if (!path_.empty()) { struct stat st{}; if (lstat(path_.c_str(),&st)==0 && S_ISSOCK(st.st_mode) && st.st_uid==geteuid() && st.st_dev==socketDev_ && st.st_ino==socketIno_) unlink(path_.c_str()); path_.clear(); }
-    incoming_.clear(); outgoing_.clear(); routes_.clear(); seenIds_.clear(); binding_.reset(); guiWorkerSession_=0; dicutRole_=false;
+    incoming_.clear(); outgoing_.clear(); routes_.clear(); maxRequestId_=0; binding_.reset(); guiWorkerSession_=0; dicutRole_=false;
 }
 void AuxService::invalidateBinding() {
     // Input focus/binding lifetime is independent of the GUI AUX transport.
@@ -160,7 +160,7 @@ void AuxService::acceptPeer() {
     if (generation_==UINT64_MAX) { ::close(fd); return; }
     peer_=fd; ++generation_; binding_=bindingGetter_ ? bindingGetter_() : std::nullopt;
     log("accept",0,0,0,0,generation_);
-    incoming_.clear(); outgoing_.clear(); sent_=0; seenIds_.clear(); bindingDeclared_=false;
+    incoming_.clear(); outgoing_.clear(); sent_=0; maxRequestId_=0; bindingDeclared_=false;
     if (!guiCreatePending_ && !guiWorkerSession_) cleanupGuiContext_=false;
     peerSource_=loop_.addIOEvent(fd,{fcitx::IOEventFlag::In},[this](fcitx::EventSourceIO *,int,fcitx::IOEventFlags f) { try { io(f); } catch (...) { rejectPeer(); } return true; });
 }
@@ -196,7 +196,8 @@ void AuxService::frames() {
         if (u32(frame.data()+4)!=3 || !u32(frame.data()+12)) { rejectPeer(); return; }
         uint32_t type=u32(frame.data()+8), id=u32(frame.data()+12), sid=u32(frame.data()+16);
         log("frame",id,sid,type,0,generation_);
-        if (seenIds_.size()>=4096 || !seenIds_.emplace(id,true).second) { rejectPeer(id,sid); return; }
+        if (id<=maxRequestId_) { rejectPeer(id,sid); return; }
+        maxRequestId_=id;
         Bytes payload(frame.begin()+20,frame.end());
         if (!dispatch(type,id,sid,payload)) {
             if (peer_>=0) { sendFrame(WireError,id,sid,word(1)); sendFrame(WireDone,id,sid,word(1)); }
@@ -454,7 +455,7 @@ void AuxService::rejectPeer(uint32_t id,uint32_t sid,uint32_t code) {
     if (id && sid) sendFrame(WireError,id,sid,word(code));
     if (peerSource_) peerSource_->setEnabled(false);
     ::close(peer_); peer_=-1; peerSource_.reset(); if (generation_!=UINT64_MAX) ++generation_;
-    incoming_.clear(); outgoing_.clear(); sent_=0; seenIds_.clear(); binding_.reset();
+    incoming_.clear(); outgoing_.clear(); sent_=0; maxRequestId_=0; binding_.reset();
     if (guiCreatePending_) cleanupGuiContext_=true;
     else if (guiWorkerSession_) {
         const bool destroying=std::any_of(routes_.begin(),routes_.end(),[this](const auto &entry) {

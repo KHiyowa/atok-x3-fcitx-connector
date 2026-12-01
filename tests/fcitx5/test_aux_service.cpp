@@ -225,8 +225,8 @@ int main() {
                     send(AuxGet,17,1,auxGetPayload(0xff200001,4,4,0)); // wrong per-command arity
                     send(AuxGet,18,2,integers({4,5,0,5,0,0xff200006})); // truncated integer array/count mismatch
                     send(Key,19,2,integers({65,97,0}));
-                    send(AuxGet,30,1,auxGetPayload(0x04200005,4,4,1));
-                    send(AuxGet,31,2,auxGetPayload(0x04200006,4,4,1)); phase=2;
+                    send(AuxGet,20,1,auxGetPayload(0x04200005,4,4,1));
+                    send(AuxGet,21,2,auxGetPayload(0x04200006,4,4,1)); phase=2;
                 }
                 if(phase==2 && replies.size()>=38) {
                     check(worker.size()==12,"all allowed read-only AUX commands reach worker; rejected commands do not");
@@ -242,26 +242,26 @@ int main() {
                            "HelpInfo and AAP metadata are accepted and mapped to the requesting GUI context");
                     for (uint32_t id=9;id<=13;++id) check(findReply(id).type==AuxReply,"all worker read-only commands accepted");
                     for (uint32_t id=14;id<=19;++id) check(findReply(id).type==Error,"Save/unknown/index/arity/count/KEY rejected GUI-locally");
-                    check(findReply(30).type==AuxReply && findReply(31).type==AuxReply,"key and romanization reads accepted");
-                    send(Destroy,20,2); send(Destroy,21,1); phase=3;
+                    check(findReply(20).type==AuxReply && findReply(21).type==AuxReply,"key and romanization reads accepted");
+                    send(Destroy,22,2); send(Destroy,23,1); phase=3;
                 }
                 if(phase==3 && worker.size()>=13) {
                     check(worker.size()==13&&worker[12].type==Destroy&&worker[12].session==42,"only GUI worker context destroyed");
                     for(const auto &q:worker) check(q.type!=Stop&&!(q.type==Destroy&&q.session==11),"no STOP/input DESTROY");
-                    send(Create,22,1); phase=4;
+                    send(Create,24,1); phase=4;
                 }
-                if(phase==4 && std::any_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==22; })) {
-                    holdNextAux=true; send(AuxGet,23,1,auxGetPayload(0xff200006)); phase=5;
+                if(phase==4 && std::any_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==24; })) {
+                    holdNextAux=true; send(AuxGet,25,1,auxGetPayload(0xff200006)); phase=5;
                 }
                 if(phase==5 && heldAux) {
-                    close(gui); gui=connectGui(sock); send(Focus,24,2,integers({1})); phase=6;
+                    close(gui); gui=connectGui(sock); send(Focus,26,2,integers({1})); phase=6;
                 }
-                if(phase==6 && std::any_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==24; })) {
+                if(phase==6 && std::any_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==26; })) {
                     Reply a{}; a.type=AuxReply; a.session=heldAux->session; a.opaqueBytes=integers({0xff200006,0,0});
                     check(servicePtr->onReply(*heldAux,a),"late AUX reply consumed");
                     Reply d{}; d.type=Done; d.session=heldAux->session;
                     check(servicePtr->onReply(*heldAux,d),"late AUX DONE consumed");
-                    check(std::none_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==23; }),"stale GUI generation receives no reply");
+                    check(std::none_of(replies.begin(),replies.end(),[](const Reply &r) { return r.request==25; }),"stale GUI generation receives no reply");
                     for(const auto &q:worker) check(q.type!=Stop&&!(q.type==Destroy&&q.session==11),"peer cleanup never stops/destroys input context");
                     done=true; loop.exit(); return true;
                 }
