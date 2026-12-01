@@ -24,15 +24,17 @@ static int simulate_cache_key;
 static int quarantine_test_recover, quarantine_test_recover_fail, quarantine_test_recover_emit, quarantine_test_recover_other_emit, quarantine_host_key_calls;
 static int quarantine_host_lookup_calls;
 static int quarantine_test_destroy, quarantine_test_create;
+static int quarantine_test_create_unfocus;
 static unsigned quarantine_host_destroy_calls, quarantine_host_create_calls;
 static unsigned quarantine_host_focus_calls;
 static int quarantine_host_focus_value;
+static int quarantine_host_focus_result;
 host_session *host_find(uint32_t id) { return id==7 ? &session : id==8&&quarantine_test_two_sessions ? &other_session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &session : index==1&&quarantine_test_two_sessions ? &other_session : NULL; }
 int host_open(const char *m,atok_output_fn o) { (void)m;(void)o;return 0; }
-int host_create(uint32_t id) { (void)id;++quarantine_host_create_calls;return quarantine_test_create?0:-1; }
+int host_create(uint32_t id) { (void)id;++quarantine_host_create_calls;if(quarantine_test_create_unfocus)session.ui.focused=0;return quarantine_test_create?0:-1; }
 int host_destroy(uint32_t id) { (void)id;++quarantine_host_destroy_calls;return quarantine_test_destroy?0:-1; }
-int host_focus(uint32_t id,int f) { (void)id;++quarantine_host_focus_calls;quarantine_host_focus_value=f;return -1; }
+int host_focus(uint32_t id,int f) { (void)id;++quarantine_host_focus_calls;quarantine_host_focus_value=f;if(!quarantine_host_focus_result&&id==7)session.ui.focused=f;return quarantine_host_focus_result; }
 int host_key(uint32_t id,int c,int ch,int m)
 {
     ++quarantine_host_key_calls;
@@ -327,6 +329,31 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     quarantine_test_recover=0;quarantine_test_recover_emit=0;
     quarantine_test_destroy=0;quarantine_test_create=0;
     reset();
+    /* A recreated session must remain quarantined if restoring focus fails. */
+    session.ui.focused=1;
+    quarantine_host_focus_result=-1;
+    worker_test_set_input_quarantine(7,1,1);
+    quarantine_test_recover=1;quarantine_test_recover_emit=1;
+    quarantine_test_destroy=1;quarantine_test_create=1;
+    quarantine_test_create_unfocus=1;quarantine_test_recover_fail=1;
+    request_id=escape.request=148;
+    assert(dispatch(&escape)==0);
+    assert(input_is_quarantined(7) && !session.ui.focused);
+    for(unsigned i=0;i<count;i++)assert(types[i]!=W_INPUT_QUARANTINED);
+    /* A second failed restoration still cannot release quarantine. */
+    request_id=escape.request=149;
+    assert(dispatch(&escape)==0);
+    assert(input_is_quarantined(7) && !session.ui.focused);
+    for(unsigned i=0;i<count;i++)assert(types[i]!=W_INPUT_QUARANTINED);
+    quarantine_host_focus_result=0;
+    request_id=escape.request=150;
+    assert(dispatch(&escape)==0);
+    assert(!input_is_quarantined(7) && session.ui.focused);
+    quarantine_test_create_unfocus=0;quarantine_test_recover_fail=0;
+    quarantine_test_recover=0;quarantine_test_recover_emit=0;
+    quarantine_test_destroy=0;quarantine_test_create=0;
+    worker_test_set_input_quarantine(7,0,0);
+    reset();
     /* A rebuild the host refuses must keep the session protected. */
     quarantine_host_destroy_calls=0;quarantine_host_create_calls=0;
     quarantine_host_focus_calls=0;quarantine_host_focus_value=-1;
@@ -365,23 +392,24 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     reset();
     unsigned char valid_key_payload[12]={0,0,0,1,0,0,0,0,0,0,0,0};
     rejected_key.data=valid_key_payload;
-    refresh_poison=1;
+    refresh_poison_set(7);
     assert(dispatch(&rejected_key)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
     assert(!session.ui.electronic_key_active);
-    refresh_poison=0;
+    refresh_poison_clear(7);
     reset();
     quarantine_test_create=1;
     wire_message create={W_CREATE,900,51,0,NULL};
-    refresh_poison=1;
+    refresh_poison_set(7);
     assert(dispatch(&create)==0);
-    assert(!refresh_poison);
+    assert(refresh_poisoned(7));
     int create_done=0;
     for(unsigned i=0;i<count;i++) if(types[i]==W_DONE) {
         assert(sessions[i]==51&&codes[i]==0);
         create_done=1;
     }
     assert(create_done);
+    refresh_poison_clear(7);
     quarantine_test_create=0;
     reset();
     assert(dispatch(&rejected_key)==0);

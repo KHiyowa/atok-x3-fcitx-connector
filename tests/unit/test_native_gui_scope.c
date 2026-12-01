@@ -13,6 +13,7 @@
 
 static host_session native_session;
 static host_session other_session;
+static host_session third_session;
 static IMAuxDrawCallbackStruct reply;
 static uint32_t reply_ints[8];
 static uint32_t sent_types[8];
@@ -22,26 +23,37 @@ static int aux_int_reply_count;
 static unsigned fixture_create_calls, fixture_destroy_calls;
 static int fixture_create_ok=1;
 static unsigned fixture_focus_calls;
+static int fixture_focus_fail;
 static int aux_refresh_bad;
 
-host_session *host_find(uint32_t id) { return id==1 ? &native_session : id==2 && other_session.id==2 ? &other_session : NULL; }
-host_session *host_slot(int index) { return index==0 ? &native_session : index==1 && other_session.id==2 ? &other_session : NULL; }
+host_session *host_find(uint32_t id) { return id==1 ? &native_session : id==2 && other_session.id==2 ? &other_session : id==3 && third_session.id==3 ? &third_session : NULL; }
+host_session *host_slot(int index) { return index==0 ? &native_session : index==1 && other_session.id==2 ? &other_session : index==2 && third_session.id==3 ? &third_session : NULL; }
 int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
 int host_create(uint32_t id) {
     ++fixture_create_calls;
     if (!fixture_create_ok) return -1;
+    if (id==2) other_session.id=2;
     if (id==2) other_session.ui.focused=0;
+    if (id==3) third_session.id=3;
+    if (id==3) third_session.ui.focused=0;
     return 0;
 }
 int host_destroy(uint32_t id) {
     ++fixture_destroy_calls;
     if (id==2) other_session.ui.focused=0;
+    if (id==3) third_session.ui.focused=0;
     return 0;
 }
 int host_focus(uint32_t id,int focused) {
-    if (id!=2) return -1;
+    if (id!=2 && id!=3) return -1;
     ++fixture_focus_calls;
-    other_session.ui.focused=focused;
+    if (fixture_focus_fail) return -1;
+    if (focused) {
+        other_session.ui.focused=0;
+        third_session.ui.focused=0;
+    }
+    if (id==2) other_session.ui.focused=focused;
+    else third_session.ui.focused=focused;
     return 0;
 }
 int host_key(uint32_t id,int code,int character,int modifiers)
@@ -194,8 +206,7 @@ int main(void)
     assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
            sent_types[2]==W_DONE && sent_codes[2]==0);
 
-    /* A failed live settings reload must rebuild the idle ordinary session so
-     * it reloads the saved settings, instead of poisoning all input forever. */
+    /* A failed live settings reload rebuilds this idle ordinary session. */
     other_session=(host_session){0}; other_session.id=2; other_session.ui.focused=1;
     fixture_create_calls=fixture_destroy_calls=0;
     fixture_focus_calls=0;
@@ -205,7 +216,7 @@ int main(void)
     aux_refresh_bad=1; /* the ordinary session's live reload reply is malformed */
     sent_count=0; assert(dispatch(&ns)==0); /* Main Finish 0x0420000a */
     aux_refresh_bad=0;
-    assert(!refresh_poison);
+    assert(!refresh_poison_overflow && !refresh_poisoned(2));
     assert(fixture_destroy_calls==1 && fixture_create_calls==1);
     assert(fixture_focus_calls==1 && other_session.ui.focused);
     assert(!native_save_pending && !native_property_pending);
@@ -218,6 +229,91 @@ int main(void)
     wire_message ok={W_KEY,3,2,12,ordinary_key};
     sent_count=0; assert(dispatch(&ok)==0);
     assert(!(sent_types[0]==W_ERROR && sent_codes[0]==E_STATE));
+    /* Creating an unrelated fresh session must not unprotect a session
+     * whose settings rebuild failed to restore focus. */
+    fixture_focus_fail=1;
+    sent_count=0; assert(dispatch(&np)==0);
+    aux_refresh_bad=1;
+    sent_count=0; assert(dispatch(&ns)==0);
+    aux_refresh_bad=0; fixture_focus_fail=0;
+    wire_message create_other={W_CREATE,4,3,0,NULL};
+    sent_count=0; assert(dispatch(&create_other)==0);
+    /* A later focus event is not proof that settings were reloaded safely. */
+    other_session.ui.focused=1;
+    sent_count=0; assert(dispatch(&ok)==0);
+    assert(sent_types[0]==W_ERROR && sent_codes[0]==E_STATE);
+    /* A later refresh retry must retain the original focus intent even
+     * though the recreated context itself is currently unfocused. */
+    other_session.ui.focused=0;
+    unsigned focus_calls_before_retry=fixture_focus_calls;
+    sent_count=0; assert(dispatch(&np)==0);
+    aux_refresh_bad=1;
+    sent_count=0; assert(dispatch(&ns)==0);
+    aux_refresh_bad=0;
+    assert(!refresh_poisoned(2) && other_session.ui.focused &&
+           fixture_focus_calls==focus_calls_before_retry+1);
+    /* A successful explicit focus-out cancels the stale restoration intent:
+     * a later settings rebuild must not steal focus back. */
+    fixture_focus_fail=1;
+    sent_count=0; assert(dispatch(&np)==0);
+    aux_refresh_bad=1;
+    sent_count=0; assert(dispatch(&ns)==0);
+    aux_refresh_bad=0; fixture_focus_fail=0;
+    assert(refresh_focus_pending(2));
+    unsigned focus_calls_before_unfocus=fixture_focus_calls;
+    unsigned char unfocus_payload[4]={0};
+    wire_message unfocus={W_FOCUS,40,2,4,unfocus_payload};
+    fixture_focus_fail=1;
+    sent_count=0; assert(dispatch(&unfocus)==0);
+    assert(sent_count>=2 && sent_types[0]==W_ERROR &&
+           sent_codes[0]==E_ENGINE && sent_types[sent_count-1]==W_DONE &&
+           sent_codes[sent_count-1]==E_ENGINE);
+    assert(!other_session.ui.focused && refresh_focus_pending(2));
+    fixture_focus_fail=0;
+    sent_count=0; assert(dispatch(&unfocus)==0);
+    assert(!other_session.ui.focused && !refresh_focus_pending(2));
+    assert(fixture_focus_calls==focus_calls_before_unfocus+2);
+    focus_calls_before_unfocus=fixture_focus_calls;
+    assert(sent_count>=2 && sent_types[0]==W_SNAPSHOT &&
+           sent_types[sent_count-1]==W_DONE && sent_codes[sent_count-1]==0);
+    assert(rebuild_ordinary_sessions(1)==0);
+    assert(!other_session.ui.focused && fixture_focus_calls==focus_calls_before_unfocus);
+    /* A newer explicit focus on another session supersedes old recovery
+     * intent. The real host_focus(1) moves focus away from every other
+     * context, so a later rebuild must not restore the former session. */
+    unsigned char focus_payload_old[4]={0,0,0,1};
+    wire_message focus_old={W_FOCUS,41,2,4,focus_payload_old};
+    sent_count=0; assert(dispatch(&focus_old)==0);
+    unsigned char focus_payload[4]={0,0,0,1};
+    wire_message focus_third={W_FOCUS,42,3,4,focus_payload};
+    assert(other_session.ui.focused==1 && third_session.ui.focused==0);
+    fixture_focus_fail=1;
+    sent_count=0; assert(dispatch(&np)==0);
+    aux_refresh_bad=1;
+    sent_count=0; assert(dispatch(&ns)==0);
+    aux_refresh_bad=0;
+    assert(refresh_focus_pending(2));
+    sent_count=0; assert(dispatch(&focus_third)==0);
+    assert(sent_types[0]==W_ERROR && sent_codes[0]==E_ENGINE);
+    assert(refresh_focus_pending(2));
+    fixture_focus_fail=0;
+    sent_count=0; assert(dispatch(&focus_third)==0);
+    assert(sent_types[0]==W_SNAPSHOT && third_session.ui.focused &&
+           !other_session.ui.focused && !refresh_focus_pending(2));
+    assert(refresh_poisoned(2));
+    focus_calls_before_unfocus=fixture_focus_calls;
+    assert(rebuild_ordinary_sessions(1)==0);
+    assert(!other_session.ui.focused && third_session.ui.focused &&
+           fixture_focus_calls==focus_calls_before_unfocus+1);
+    /* A successful destroy of the affected id retires only its poison. */
+    wire_message destroy_poisoned={W_DESTROY,5,2,0,NULL};
+    sent_count=0; assert(dispatch(&destroy_poisoned)==0);
+    assert(!refresh_poisoned(2));
+    other_session.id=0;
+    wire_message recreate_poisoned={W_CREATE,6,2,0,NULL};
+    sent_count=0; assert(dispatch(&recreate_poisoned)==0);
+    assert(!refresh_poisoned(2) && other_session.id==2);
+    third_session.id=0;
     other_session.id=0;
 
     /* A pending native-save transaction belongs to its session. Destroying a
@@ -309,5 +405,15 @@ int main(void)
     status=0;
     assert(waitpid(child,&status,0)==child);
     assert(WIFEXITED(status) && WEXITSTATUS(status)==9);
+    /* Capacity exhaustion cannot silently forget a poisoned id.  Once the
+     * fixed table is full the conservative worker-wide latch fails closed. */
+    memset(refresh_poison_ids,0,sizeof(refresh_poison_ids));
+    refresh_poison_overflow=0;
+    for (uint32_t id=100;id<100+HOST_SESSIONS;++id) refresh_poison_set(id);
+    assert(!refresh_poison_overflow);
+    refresh_poison_set(100+HOST_SESSIONS);
+    assert(refresh_poison_overflow && refresh_poisoned(999));
+    refresh_poison_clear(100);
+    assert(refresh_poisoned(999));
     return 0;
 }

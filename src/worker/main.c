@@ -142,7 +142,65 @@ static unsigned char gui_role[HOST_SESSIONS];
 #define REFRESH_FINISH_TOKEN 0x5eb007u
 static int refresh_in_progress;
 static int refresh_output_seen;
-static int refresh_poison;
+/* Session ids whose contexts could not be safely rebuilt after settings
+ * refresh.  Keep ids rather than host slot indices: host_destroy/create may
+ * move a session to another slot. */
+static uint32_t refresh_poison_ids[HOST_SESSIONS];
+static int refresh_poison_overflow;
+/* Focus is an input-safety requirement, not merely UI state.  Remember the
+ * pre-rebuild intent by session ID until a recreated context accepts focus. */
+static uint32_t refresh_focus_ids[HOST_SESSIONS];
+static int refresh_focus_overflow;
+static int refresh_focus_pending(uint32_t id)
+{
+    if (refresh_focus_overflow) return 1;
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (id && refresh_focus_ids[i]==id) return 1;
+    return 0;
+}
+static void refresh_focus_set(uint32_t id)
+{
+    if (!id) { refresh_focus_overflow=1; return; }
+    for (int i=0;i<HOST_SESSIONS;++i) if (refresh_focus_ids[i]==id) return;
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (!refresh_focus_ids[i]) { refresh_focus_ids[i]=id; return; }
+    refresh_focus_overflow=1;
+}
+static void refresh_focus_clear(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (id && refresh_focus_ids[i]==id) refresh_focus_ids[i]=0;
+}
+/* A successful focus-in is an explicit transfer of the worker's single
+ * active focus. No other session's retained recovery intent may reclaim it. */
+static void refresh_focus_clear_all(void)
+{
+    for (int i=0;i<HOST_SESSIONS;++i) refresh_focus_ids[i]=0;
+    refresh_focus_overflow=0;
+}
+static void refresh_poison_set(uint32_t id)
+{
+    if (!id) { refresh_poison_overflow=1; return; }
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (refresh_poison_ids[i]==id) return;
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (!refresh_poison_ids[i]) { refresh_poison_ids[i]=id; return; }
+    /* Losing the identity of a failed session must never fail open.  This
+     * worker-wide latch is intentionally not cleared by an unrelated create. */
+    refresh_poison_overflow=1;
+}
+static int refresh_poisoned(uint32_t id)
+{
+    if (refresh_poison_overflow) return 1;
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (id && refresh_poison_ids[i]==id) return 1;
+    return 0;
+}
+static void refresh_poison_clear(uint32_t id)
+{
+    for (int i=0;i<HOST_SESSIONS;++i)
+        if (id && refresh_poison_ids[i]==id) refresh_poison_ids[i]=0;
+}
 /* The narrow detail ensure is a state query, never an input operation.  Any
  * COMMIT/FORWARD callback observed while it runs is suppressed, never relayed
  * to the client, and fails the ensure closed. */
@@ -1965,20 +2023,41 @@ static int rebuild_ordinary_sessions(uint32_t owner)
         worker_span_link_lease_release_session(item,i);
         host_span_link_invalidate(item);
         uint32_t id=item->id;
-        int was_focused=item->ui.focused;
-        if (host_destroy(id)!=0||host_create(id)!=0) { failed=1; continue; }
+        int was_focused=item->ui.focused || refresh_focus_pending(item->id);
+        if (was_focused) refresh_focus_set(id);
+        if (host_destroy(id)!=0) {
+            refresh_poison_set(id);
+            failed=1;
+            continue;
+        }
+        if (host_create(id)!=0) {
+            refresh_poison_set(id);
+            failed=1;
+            continue;
+        }
         host_session *fresh=NULL;
         for (int k=0;k<HOST_SESSIONS;++k) {
             host_session *slot=host_slot(k);
             if (slot&&slot->id==id) { fresh=slot; break; }
         }
-        if (!fresh) { failed=1; continue; }
+        if (!fresh) {
+            refresh_poison_set(id);
+            failed=1;
+            continue;
+        }
         dictionary_identity_clear(dictionary_identity_slot(fresh));
         for (int k=0;k<HOST_SESSIONS;++k) {
             host_session *slot=host_slot(k);
             if (slot&&slot->id==id) gui_role[k]=ROLE_NORMAL;
         }
-        if (was_focused && (!worker_host_focus || worker_host_focus(id,1)!=0)) failed=1;
+        if (was_focused && (!worker_host_focus || worker_host_focus(id,1)!=0)) {
+            refresh_focus_set(id);
+            refresh_poison_set(id);
+            failed=1;
+            continue;
+        }
+        refresh_focus_clear(id);
+        refresh_poison_clear(id);
     }
     return failed?-1:0;
 }
@@ -2205,7 +2284,6 @@ static int aux_get(const wire_message *m, int saving)
         if (refresh_ordinary_sessions(m->session)<0) {
             native_save_pending=0; native_property_pending=0; native_save_owner=0;
             if (rebuild_ordinary_sessions(m->session)<0) {
-                refresh_poison=1;
                 fprintf(stderr,"IPC settings refresh failed; input blocked\n");
                 result=-2; failure_reason="reply_shape"; goto done;
             }
@@ -2484,7 +2562,10 @@ static int dispatch(const wire_message *m)
             if (used==HOST_SESSIONS) err=E_LIMIT;
             else if (host_create(m->session)<0) err=E_ENGINE;
             else {
-                if (m->type==W_CREATE) refresh_poison=0;
+                /* A successfully created context may retire only this id's
+                 * poison; an unrelated fresh session cannot unprotect it. */
+                refresh_poison_clear(m->session);
+                refresh_focus_clear(m->session);
                 dictionary_identity_clear(dictionary_identity_slot(host_find(m->session)));
                 for (int i=0;i<HOST_SESSIONS;++i) { host_session *slot=host_slot(i); if (slot && slot->id==m->session) gui_role[i]=(m->type==W_CREATE_GUI ? ROLE_PROPERTYAUX : m->type==W_CREATE_DICUT ? ROLE_DICUT : m->type==W_CREATE_NATIVE_GUI ? ROLE_NATIVE_PROPERTYAUX : m->type==W_CREATE_NATIVE_DICUT ? ROLE_NATIVE_DICUT : ROLE_NORMAL); }
             }
@@ -2514,6 +2595,12 @@ static int dispatch(const wire_message *m)
         if (n!=4 || wire_u32(p)>1) err=E_REQUEST;
         else if ((invalidate_hidden_detail_ensure(s),host_focus(m->session,(int)wire_u32(p)))<0) err=E_ENGINE;
         else {
+            /* A successful explicit focus transition supersedes stale
+             * restoration intent. Focus-in transfers the single focus away
+             * from all other sessions; failure retains every intent because
+             * the host's actual focus is then unknown. */
+            if (wire_u32(p)) refresh_focus_clear_all();
+            else refresh_focus_clear(m->session);
             if(!wire_u32(p))
                 worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
             if(!s->ui.focused){atok_adapter_clear_prediction(&s->ui);s->prediction_advertised=0;s->prediction_consumed=1;}
@@ -2530,7 +2617,7 @@ static int dispatch(const wire_message *m)
             (wire_u32(p+4)>=0xd800 && wire_u32(p+4)<=0xdfff) || wire_u32(p+8)>0xffff)
             err=E_REQUEST;
         else if ((worker_span_link_lease_release_session(s,dictionary_identity_slot(s)),
-                  refresh_poison)) err=E_STATE;
+                  refresh_poisoned(m->session))) err=E_STATE;
         else if(input_is_quarantined(m->session)) {
             int esc=wire_u32(p)==27&&wire_u32(p+4)==0xff1b&&wire_u32(p+8)==0;
             if(esc) {
@@ -2555,18 +2642,27 @@ static int dispatch(const wire_message *m)
                     dictionary_identity_clear(dictionary_identity_slot(s));
                     worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
                     host_span_link_invalidate(s);
-                    int was_focused=s->ui.focused;
+                    int was_focused=s->ui.focused || refresh_focus_pending(m->session);
+                    if (was_focused) refresh_focus_set(m->session);
                     if(host_destroy(m->session)==0&&host_create(m->session)==0) {
                         host_session *fresh=host_find(m->session);
-                        dictionary_identity_clear(dictionary_identity_slot(fresh));
-                        for(int i=0;i<HOST_SESSIONS;++i) {
-                            host_session *slot=host_slot(i);
-                            if(slot&&slot->id==m->session)gui_role[i]=ROLE_NORMAL;
+                        if(fresh) {
+                            dictionary_identity_clear(dictionary_identity_slot(fresh));
+                            for(int i=0;i<HOST_SESSIONS;++i) {
+                                host_session *slot=host_slot(i);
+                                if(slot&&slot->id==m->session)gui_role[i]=ROLE_NORMAL;
+                            }
+                            /* Recreate may move the session slot. Do not use
+                             * the pre-destroy `s`; recover only after restoring
+                             * focus on the new session. */
+                            if(!was_focused ||
+                               (worker_host_focus&&worker_host_focus(m->session,1)==0)) {
+                                refresh_focus_clear(m->session);
+                                recovered_notice_capable=quarantine_notice_capable(m->session);
+                                worker_test_set_input_quarantine(m->session,0,0);
+                                recovered_now=1;
+                            }
                         }
-                        if(was_focused)host_focus(m->session,1);
-                        recovered_notice_capable=quarantine_notice_capable(m->session);
-                        worker_test_set_input_quarantine(m->session,0,0);
-                        recovered_now=1;
                     }
                 }
             }
@@ -2584,7 +2680,7 @@ static int dispatch(const wire_message *m)
         break;
     case W_LOOKUP:
         if (n!=8 || wire_u32(p)>7 || wire_u32(p+4)>65535) err=E_REQUEST;
-        else if (refresh_poison) err=E_STATE;
+        else if (refresh_poisoned(m->session)) err=E_STATE;
         else if(input_is_quarantined(m->session)) { /* intentionally swallowed */ }
         else {
             worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
@@ -2603,6 +2699,8 @@ static int dispatch(const wire_message *m)
             host_span_link_invalidate(s);
             if (host_destroy(m->session)<0) err=E_ENGINE;
             else {
+                refresh_focus_clear(m->session);
+                refresh_poison_clear(m->session);
                 if (native_save_pending && native_save_owner==m->session) {
                     native_save_pending=0;
                     native_property_pending=0;
