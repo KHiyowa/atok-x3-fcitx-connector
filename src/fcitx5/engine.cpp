@@ -498,8 +498,42 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
     auto *ic=event.inputContext();
     if (!ic || !active_ || !session_ || ic!=context_.get() || !ic->hasFocus() || failed_)
         return;
+    const auto triggerSym=static_cast<uint32_t>(event.rawKey().sym());
+    if (event.isRelease()) {
+        auto held=conversionPressActions_.find(triggerSym);
+        if (held!=conversionPressActions_.end() && held->second==ConversionKeyAction::Consume) {
+            conversionPressActions_.erase(held);
+            event.filterAndAccept();
+            return;
+        }
+    }
+    if (!barrierReserved && !client_.hasQueueCapacity() &&
+        !resetChecking_ && !drainingDeferredKeys_) {
+        if (!deferForQueuePressure({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                    true,false,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_})) {
+            if (!event.isRelease())
+                conversionPressActions_[triggerSym]=ConversionKeyAction::Consume;
+            event.filterAndAccept();
+            return;
+        }
+        ++conversionBarrierPending_;
+        event.filterAndAccept();
+        return;
+    }
     if (!barrierReserved &&
         (resetChecking_ || drainingDeferredKeys_ || !deferredKeys_.empty())) {
+        if (queuePressureDeferred_ && !resetChecking_) {
+            if (!deferForQueuePressure({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                        true,false,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_})) {
+                if (!event.isRelease())
+                    conversionPressActions_[triggerSym]=ConversionKeyAction::Consume;
+                event.filterAndAccept();
+                return;
+            }
+            ++conversionBarrierPending_;
+            event.filterAndAccept();
+            return;
+        }
         if (deferredKeys_.size()>=256) {
             event.filterAndAccept();
             return;
@@ -652,8 +686,31 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
                                    uint64_t capturedFocusGeneration) {
     auto *ic=event.inputContext();
     if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
+    if (!barrierReserved && !client_.hasQueueCapacity() &&
+        !resetChecking_ && !drainingDeferredKeys_) {
+        if (!deferForQueuePressure({event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                    false,true,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_}))
+        {
+            event.filterAndAccept();
+            return;
+        }
+        ++conversionBarrierPending_;
+        event.filterAndAccept();
+        return;
+    }
     if (!barrierReserved &&
         (resetChecking_ || drainingDeferredKeys_ || !deferredKeys_.empty())) {
+        if (queuePressureDeferred_ && !resetChecking_) {
+            DeferredKey deferred{event.rawKey(),event.isRelease(),event.time(),epoch_,
+                                 false,true,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_};
+            if (!deferForQueuePressure(std::move(deferred))) {
+                event.filterAndAccept();
+                return;
+            }
+            ++conversionBarrierPending_;
+            event.filterAndAccept();
+            return;
+        }
         if (deferredKeys_.size()>=256) {
             event.filterAndAccept();
             return;
@@ -739,17 +796,19 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
 }
 bool Engine::dispatchDeferredKey(const DeferredKey &key) {
     auto *ic=context_.get();
-    if (!ic || key.epoch!=epoch_ || !active_ || !ic->hasFocus()) return true;
+    if (!ic || key.epoch!=epoch_ || !active_ || !ic->hasFocus()) {
+        if ((key.conversionTrigger || key.frontendReplay) && conversionBarrierPending_)
+            --conversionBarrierPending_;
+        return true;
+    }
     if (key.conversionTrigger) {
         fcitx::KeyEvent trigger(ic,key.raw,key.release,key.time);
         routeConversionTrigger(trigger,true,key.focusGeneration);
-        return true;
     } else if (key.frontendReplay) {
         fcitx::KeyEvent replay(ic,key.raw,key.release,key.time);
         routeQueuedFrontendKey(replay,true,key.focusGeneration);
-        return true;
-    }
-    return submitKey(key);
+    } else return submitKey(key);
+    return true;
 }
 bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                              bool allowDicut, bool installed) {
@@ -1274,7 +1333,11 @@ void Engine::drainDeferredKeysIfReady() {
         const auto epoch=epoch_;
         auto key=std::move(deferredKeys_.front());
         deferredKeys_.pop_front();
-        if (key.epoch!=epoch) continue;
+        if (key.epoch!=epoch) {
+            if ((key.conversionTrigger || key.frontendReplay) && conversionBarrierPending_)
+                --conversionBarrierPending_;
+            continue;
+        }
         if (!dispatchDeferredKey(key)) {
             if (client_.alive() && epoch_==epoch && key.epoch==epoch_)
                 deferredKeys_.push_front(std::move(key));
@@ -1283,6 +1346,7 @@ void Engine::drainDeferredKeysIfReady() {
         if (!client_.alive() || epoch_!=epoch) break;
     }
     drainingDeferredKeys_=false;
+    if (deferredKeys_.empty()) queuePressureDeferred_=false;
 }
 void Engine::scheduleDetailRetry() {
     if (detailFetch_.queryPending) return;
@@ -1975,6 +2039,13 @@ bool Engine::maybeQueryPrediction(const Request &q) {
     if (!client_.enqueue(std::move(query))) { clearPrediction(); return false; }
     return true;
 }
+bool Engine::deferForQueuePressure(DeferredKey key,bool front) {
+    if (deferredKeys_.size()>=256) return false;
+    if (front) deferredKeys_.push_front(std::move(key));
+    else deferredKeys_.push_back(std::move(key));
+    queuePressureDeferred_=true;
+    return true;
+}
 void Engine::retryPredictionLookup() {
     if (!prediction_.lookupPending) return;
     // Runs only on the idle drain boundary (the caller guarantees no current
@@ -2033,7 +2104,7 @@ void Engine::maybeQueryExplain(const Request &q) {
     if (q.type!=Key || q.epoch!=epoch_ || q.session!=session_ || !active_ || failed_ ||
         resetChecking_ || explainDisabled_ || explainQueryPending_ || !detailSettings_.available || !created_ ||
         !client_.alive() || !context_.get() || !context_.get()->hasFocus() ||
-        !latestSnapshotValid_ || !latestSnapshot_.focused) return;
+        !latestSnapshotValid_ || !latestSnapshot_.focused || !client_.hasQueueCapacity()) return;
     explainExpectedSnapshot_=latestSnapshot_;
     explainExpectedPreedit_=latestSnapshot_.preedit.utf8;
     explainExpectedEpoch_=epoch_;
@@ -2240,7 +2311,9 @@ void Engine::failure(const std::string &reason) {
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
     resetCancel_=false; resetSawState_=false; resetEscapeAttempts_=0;
-    deferredKeys_.clear(); conversionBarrierPending_=0; ++epoch_;
+    deferredKeys_.clear(); conversionBarrierPending_=0;
+    queuePressureDeferred_=false;
+    ++epoch_;
     spanHomeRelease_.reset();
     workerRetryEligible_=active_ && context_.get() && context_.get()->hasFocus();
     if (!workerRetryEligible_ && context_.get()) context_.unwatch();
@@ -2273,8 +2346,7 @@ void Engine::discardDeferredKeys() {
     for (const auto &key : deferredKeys_)
         if (key.conversionTrigger || key.frontendReplay) ++reservations;
     deferredKeys_.clear();
-    // Decision callbacks already submitted to AsyncClient own their reservations;
-    // only retire reservations for entries that are still in this queue.
+    queuePressureDeferred_=false;
     conversionBarrierPending_ = reservations > conversionBarrierPending_
         ? 0 : conversionBarrierPending_ - reservations;
 }
@@ -2705,7 +2777,22 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     }
     if (resetChecking_ ||
         (!frontendReplay && (drainingDeferredKeys_ || !deferredKeys_.empty()))) {
-        if (deferredKeys_.size()>=256) return;
+        if (queuePressureDeferred_ && !resetChecking_) {
+            DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
+                                 frontendReplay ? frontendReplayEpoch_ : epoch_,
+                                 false,frontendReplay,
+                                 frontendReplay ? frontendReplayFocusGeneration_ : focusGeneration_};
+            if (!deferForQueuePressure(std::move(deferred),frontendReplay)) {
+                if (frontendReplay) event.filterAndAccept();
+                return;
+            }
+            if (frontendReplay) ++conversionBarrierPending_;
+            event.filterAndAccept(); return;
+        }
+        if (deferredKeys_.size()>=256) {
+            if (frontendReplay) event.filterAndAccept();
+            return;
+        }
         DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
                              frontendReplay ? frontendReplayEpoch_ : epoch_,
                              false,frontendReplay,
@@ -2721,7 +2808,22 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ ||
         detailSettings_.pending || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
-        if (deferredKeys_.size()>=256) return;
+        if (queuePressureDeferred_ && !resetChecking_) {
+            DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
+                                 frontendReplay ? frontendReplayEpoch_ : epoch_,
+                                 false,frontendReplay,
+                                 frontendReplay ? frontendReplayFocusGeneration_ : focusGeneration_};
+            if (!deferForQueuePressure(std::move(deferred),frontendReplay)) {
+                if (frontendReplay) event.filterAndAccept();
+                return;
+            }
+            if (frontendReplay) ++conversionBarrierPending_;
+            event.filterAndAccept(); return;
+        }
+        if (deferredKeys_.size()>=256) {
+            if (frontendReplay) event.filterAndAccept();
+            return;
+        }
         DeferredKey deferred{replayRaw,event.isRelease(),event.time(),
                              frontendReplay ? frontendReplayEpoch_ : epoch_,
                              false,frontendReplay,
@@ -2829,6 +2931,10 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     if (submitKey({event.rawKey(),event.isRelease(),event.time(),epoch_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
+    if (!client_.hasQueueCapacity()) {
+        return deferForQueuePressure({event.raw,event.release,event.time,event.epoch,
+                                      false,false,event.focusGeneration},drainingDeferredKeys_);
+    }
     const bool effectiveKana=kanaMode_ && !alphabetCharacterType_;
     const bool canMapKana=effectiveKana && kanaLayout_ &&
         kanaLayout_->available() && event.raw.code();
@@ -2838,16 +2944,18 @@ bool Engine::submitKey(const DeferredKey &event) {
     if (mapped) {
         ++candidateGeneration_;
         keys_.push_back({event.raw, event.time, *mapped, false});
-        return client_.enqueue({Key, session_, integers({(*mapped)[0], (*mapped)[1], (*mapped)[2]}),event.epoch});
+        const bool queued=client_.enqueue({Key, session_, integers({(*mapped)[0], (*mapped)[1], (*mapped)[2]}),event.epoch});
+        return queued;
     } else {
         // Defer even passthrough/release keys behind pending commits. Do not retain KeyEvent.
         auto ref=context_; auto sid=session_; auto raw=event.raw;
         auto release=event.release; auto time=event.time; auto epoch=event.epoch;
-        return client_.enqueueLocal([this, ref, sid, raw, release, time, epoch] {
+        const bool queued=client_.enqueueLocal([this, ref, sid, raw, release, time, epoch] {
             auto *ic=ref.get();
             if (ic && sid==session_ && epoch==epoch_ && !resetChecking_ && active_ && ic->hasFocus())
                 forwardRawKey(ic,raw,release,time);
         });
+        return queued;
     }
 }
 bool Engine::nativeWayland(const fcitx::InputContext *ic) const {

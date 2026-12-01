@@ -58,6 +58,73 @@ struct EngineQuarantineTestAccess {
     static void routeFrontendForTest(Engine &engine,fcitx::KeyEvent &event) {
         engine.routeQueuedFrontendKey(event);
     }
+    static bool fillClientQueueForTest(Engine &engine,unsigned count=257) {
+        for (unsigned i=0;i<count;++i)
+            if (!engine.client_.enqueue({State,engine.session_,{},engine.epoch_})) return false;
+        return !engine.client_.hasQueueCapacity();
+    }
+    static size_t barriersForTest(const Engine &engine) { return engine.conversionBarrierPending_; }
+    static void enableExplainForQueueTest(Engine &engine) {
+        engine.detailSettings_.available=true;
+    }
+    static bool explainDisabledForTest(const Engine &engine) { return engine.explainDisabled_; }
+    static bool clientAliveForTest(const Engine &engine) { return engine.client_.alive(); }
+    static bool freshFrontendAppendsForTest(Engine &engine,fcitx::InputContext &ic) {
+        const bool oldPressure=engine.queuePressureDeferred_;
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_y),false,0,engine.epoch_});
+        engine.queuePressureDeferred_=true;
+        const fcitx::Key raw(FcitxKey_x,fcitx::KeyStates(),56);
+        fcitx::KeyEvent fresh(&ic,raw);
+        engine.routeQueuedFrontendKey(fresh);
+        const bool ordered=fresh.accepted() && engine.deferredKeys_.size()>=2 &&
+            engine.deferredKeys_[engine.deferredKeys_.size()-2].raw.sym()==FcitxKey_y &&
+            engine.deferredKeys_.back().raw.code()==56;
+        if (fresh.accepted() && engine.conversionBarrierPending_)
+            --engine.conversionBarrierPending_;
+        engine.deferredKeys_.pop_back();
+        engine.deferredKeys_.pop_back();
+        engine.queuePressureDeferred_=oldPressure;
+        return ordered;
+    }
+    static bool droppedEntriesRetireBarriersForTest(Engine &engine) {
+        const size_t baseline=engine.conversionBarrierPending_;
+        const uint64_t staleEpoch=engine.epoch_ ? engine.epoch_-1 : engine.epoch_+1;
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_Henkan),false,0,staleEpoch,
+                                        true,false,engine.focusGeneration_});
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_x),false,0,staleEpoch,
+                                        false,true,engine.focusGeneration_});
+        engine.conversionBarrierPending_+=2;
+        engine.drainDeferredKeysIfReady();
+        if (engine.conversionBarrierPending_!=baseline) return false;
+
+        const bool wasActive=engine.active_;
+        engine.active_=false;
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_Henkan),false,0,engine.epoch_,
+                                        true,false,engine.focusGeneration_});
+        engine.deferredKeys_.push_back({fcitx::Key(FcitxKey_x),false,0,engine.epoch_,
+                                        false,true,engine.focusGeneration_});
+        engine.conversionBarrierPending_+=2;
+        engine.drainDeferredKeysIfReady();
+        engine.active_=wasActive;
+        return engine.conversionBarrierPending_==baseline;
+    }
+    static bool deferredFrontendPairFifoForTest(const Engine &engine,uint32_t code) {
+        std::vector<const Engine::DeferredKey *> pair;
+        for (const auto &key : engine.deferredKeys_)
+            if (key.frontendReplay && static_cast<uint32_t>(key.raw.code())==code)
+                pair.push_back(&key);
+        return pair.size()==2 && !pair[0]->release && pair[1]->release;
+    }
+    static bool deferredOrdinaryPairForTest(const Engine &engine,uint32_t sym) {
+        bool press=false,release=false;
+        for (const auto &key : engine.deferredKeys_) {
+            if (static_cast<uint32_t>(key.raw.sym())!=sym || key.frontendReplay ||
+                key.conversionTrigger) continue;
+            press|=!key.release;
+            release|=key.release;
+        }
+        return press && release;
+    }
     static void blockClientForReservationTest(Engine &engine) {
         if (!engine.client_.enqueue({State,engine.session_,{},engine.epoch_}))
             throw std::runtime_error("queue transport barrier for decision reservation test");
@@ -1441,6 +1508,154 @@ void resetQueueLimitTest() {
         check(ic.commits.empty() && ic.forwards.empty(),"overflow must not synthesize output");
     }
     mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
+}
+void ordinaryQueuePressureTest() {
+    auto empty=[] { return integers({1,0,0,0,0,0,0,0,0,0}); };
+    Mock mock([&](int fd) {
+        std::vector<uint32_t> keyCodes;
+        for (;;) {
+            uint8_t peek=0;
+            const auto available=recv(fd,&peek,1,MSG_PEEK);
+            if (available==0) return;
+            check(available>0,"ordinary queue pressure mock peek");
+            auto q=readFrame(fd);
+            const auto type=u32(q.data()+8);
+            if (type==Destroy) {
+                writeBytes(fd,response(q,Done,integers({0})));
+                check(!keyCodes.empty() && keyCodes.front()=='A',
+                      "deferred ordinary KEY stays ahead of later FIFO work");
+                return;
+            }
+            if (type==Key) keyCodes.push_back(u32(q.data()+20));
+            if (type==Create || type==Focus || type==State || type==Key || type==Lookup) {
+                writeBytes(fd,response(q,Snapshot,empty()));
+                writeBytes(fd,response(q,Done,integers({0})));
+            } else if (type==QueryExplain) {
+                Bytes payload=integers({1,0,0,0,0});
+                auto preedit=text({});
+                payload.insert(payload.end(),preedit.begin(),preedit.end());
+                writeBytes(fd,response(q,ExplainReply,payload));
+                writeBytes(fd,response(q,Snapshot,empty()));
+                writeBytes(fd,response(q,Done,integers({0})));
+            } else {
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+            }
+        }
+    },20);
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-ordinary-queue-pressure",arg1[]="--disable=all";
+        char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn(); Engine engine(&instance);
+        fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,in);
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+5000,0,[&](fcitx::EventSourceTime *source,uint64_t) {
+                if (engine.busy()) { source->setNextInterval(5000); source->setOneShot(); return true; }
+                check(EngineQuarantineTestAccess::freshFrontendAppendsForTest(engine,ic),
+                      "fresh frontend replay appends behind existing deferred work");
+                check(EngineQuarantineTestAccess::droppedEntriesRetireBarriersForTest(engine),
+                      "epoch- and focus-dropped conversion/frontend entries retire their barriers");
+                EngineQuarantineTestAccess::enableExplainForQueueTest(engine);
+                fcitx::KeyEvent seed(&ic,fcitx::Key(FcitxKey_a));
+                engine.keyEvent(entry,seed);
+                check(seed.accepted(),"seed KEY is accepted before queue pressure");
+                check(EngineQuarantineTestAccess::fillClientQueueForTest(engine,256),
+                      "AsyncClient reaches its existing 256 queued-work limit without abort");
+                fcitx::KeyEvent normal(&ic,fcitx::Key(FcitxKey_a));
+                engine.keyEvent(entry,normal);
+                check(normal.accepted(),"ordinary key is retained behind a full IPC queue");
+                fcitx::KeyEvent conversionPress(&ic,fcitx::Key(FcitxKey_Henkan));
+                EngineQuarantineTestAccess::routeConversionForTest(engine,conversionPress);
+                fcitx::KeyEvent conversionRelease(&ic,fcitx::Key(FcitxKey_Henkan),true);
+                EngineQuarantineTestAccess::routeConversionForTest(engine,conversionRelease);
+                const fcitx::Key frontendRaw(FcitxKey_x,fcitx::KeyStates(),55);
+                fcitx::KeyEvent frontendPress(&ic,frontendRaw);
+                EngineQuarantineTestAccess::routeFrontendForTest(engine,frontendPress);
+                fcitx::KeyEvent frontendRelease(&ic,frontendRaw,true);
+                EngineQuarantineTestAccess::routeFrontendForTest(engine,frontendRelease);
+                check(conversionPress.accepted() && conversionRelease.accepted() &&
+                      frontendPress.accepted() && frontendRelease.accepted(),
+                      "conversion and frontend replay press/release stay accepted under pressure");
+                check(EngineQuarantineTestAccess::barriersForTest(engine)==4,
+                      "deferred conversion and frontend work owns four barrier reservations");
+                check(EngineQuarantineTestAccess::deferredFrontendPairFifoForTest(engine,55),
+                      "full-queue frontend press/release remain adjacent and FIFO ordered");
+                check(!EngineQuarantineTestAccess::explainDisabledForTest(engine) &&
+                      EngineQuarantineTestAccess::clientAliveForTest(engine),
+                      "KEY Done skips its optional explanation query under pressure without abort or permanent disable");
+                for (unsigned i=0;i<124;++i) {
+                    fcitx::KeyEvent press(&ic,fcitx::Key(FcitxKey_a));
+                    engine.keyEvent(entry,press);
+                    fcitx::KeyEvent release(&ic,fcitx::Key(FcitxKey_a),true);
+                    engine.keyEvent(entry,release);
+                    check(press.accepted() && release.accepted(),
+                          "ordinary press/release pairs drain FIFO capacity without losing either half");
+                }
+                fcitx::KeyEvent held(&ic,fcitx::Key(FcitxKey_b));
+                engine.keyEvent(entry,held);
+                fcitx::KeyEvent unrelatedRelease(&ic,fcitx::Key(FcitxKey_z),true);
+                engine.keyEvent(entry,unrelatedRelease);
+                check(held.accepted() && unrelatedRelease.accepted(),
+                      "a pending press reserves one FIFO slot for its later release");
+                fcitx::KeyEvent heldRelease(&ic,fcitx::Key(FcitxKey_b),true);
+                engine.keyEvent(entry,heldRelease);
+                check(heldRelease.accepted(),
+                      "normal release remains accepted in the final available FIFO slot");
+                check(EngineQuarantineTestAccess::deferredOrdinaryPairForTest(
+                          engine,static_cast<uint32_t>(FcitxKey_b)),
+                      "normal press and release remain retained in FIFO order when space permits");
+                fcitx::KeyEvent consumedConversion(&ic,fcitx::Key(FcitxKey_Henkan));
+                EngineQuarantineTestAccess::routeConversionForTest(engine,consumedConversion);
+                fcitx::KeyEvent consumedConversionRelease(&ic,fcitx::Key(FcitxKey_Henkan),true);
+                EngineQuarantineTestAccess::routeConversionForTest(engine,consumedConversionRelease);
+                check(consumedConversion.accepted() && consumedConversionRelease.accepted() &&
+                      EngineQuarantineTestAccess::barriersForTest(engine)==4,
+                      "conversion overflow preserves the existing paired Consume contract without barrier leakage");
+                fcitx::KeyEvent overflow(&ic,fcitx::Key(FcitxKey_z));
+                engine.keyEvent(entry,overflow);
+                check(!overflow.accepted(),"deferred FIFO overflow leaves the new press unaccepted");
+                const size_t fullCount=EngineQuarantineTestAccess::deferredCount(engine);
+                const fcitx::Key fullFrontendRaw(FcitxKey_x,fcitx::KeyStates(),57);
+                fcitx::KeyEvent fullFrontendPress(&ic,fullFrontendRaw);
+                EngineQuarantineTestAccess::routeFrontendForTest(engine,fullFrontendPress);
+                fcitx::KeyEvent fullFrontendRelease(&ic,fullFrontendRaw,true);
+                EngineQuarantineTestAccess::routeFrontendForTest(engine,fullFrontendRelease);
+                check(fullFrontendPress.accepted() && fullFrontendRelease.accepted() &&
+                      EngineQuarantineTestAccess::deferredCount(engine)==fullCount,
+                      "full frontend queue-pressure events are consumed without mutating the FIFO");
+                fcitx::KeyEvent invertedRelease(&ic,fcitx::Key(FcitxKey_c),true);
+                engine.keyEvent(entry,invertedRelease);
+                fcitx::KeyEvent afterReleasePress(&ic,fcitx::Key(FcitxKey_c));
+                engine.keyEvent(entry,afterReleasePress);
+                check(!invertedRelease.accepted() && !afterReleasePress.accepted() &&
+                      EngineQuarantineTestAccess::deferredCount(engine)==fullCount,
+                      "ordinary release-before-press overflow preserves pass-through without FIFO inversion");
+                check(engine.busy(),"queue pressure does not abort the worker connection");
+                source->setNextInterval(5000); source->setOneShot(); return true;
+            });
+        auto finish=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+10000,0,[&](fcitx::EventSourceTime *source,uint64_t) {
+                if (!engine.busy()) {
+                    check(EngineQuarantineTestAccess::barriersForTest(engine)==0 &&
+                          EngineQuarantineTestAccess::deferredCount(engine)==0,
+                          "deferred FIFO drains and releases every conversion barrier");
+                    check(EngineQuarantineTestAccess::createdForRetryTest(engine),
+                          "queue overflow keeps the session alive");
+                    check(EngineQuarantineTestAccess::clientAliveForTest(engine),
+                          "queue pressure preserves the IPC connection");
+                    instance.eventLoop().exit(); return true;
+                }
+                source->setNextInterval(10000); source->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),20000000);
+    }
+    mock.wait();
+    std::cout << "PASS ordinary / conversion / frontend queue pressure FIFO and bounded overflow\n";
 }
 void resetQueueDrain256Test() {
     Mock mock([](int fd) {
@@ -4529,6 +4744,9 @@ int main(int argc, char **argv) {
     setenv("FCITX_CONFIG_HOME",home,1);
     std::cout << std::unitbuf;
     try {
+        if (argc==2 && std::string(argv[1])=="--ordinary-queue-pressure") {
+            ordinaryQueuePressureTest(); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--character-type-save") { propertyAuxCharacterTypeSaveTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--reset-queue-drain-256") {
             resetQueueDrain256Test(); return 0;
@@ -4669,6 +4887,7 @@ int main(int argc, char **argv) {
         for (int mode=0;mode<=8;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();
+        ordinaryQueuePressureTest();
         resetQueueDrain256Test();
         destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
         return 0;

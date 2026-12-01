@@ -180,7 +180,9 @@ private:
     };
     bool dispatchDeferredKey(const DeferredKey &);
     void discardDeferredKeys();
+    bool deferForQueuePressure(DeferredKey key, bool front=false);
     bool drainingDeferredKeys_=false;
+    bool queuePressureDeferred_=false;
     bool submitKey(const DeferredKey &);
     bool nativeWayland(const fcitx::InputContext *ic) const;
     void forwardRawKey(fcitx::InputContext *ic, const fcitx::Key &key, bool release, int time);
