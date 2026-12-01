@@ -692,16 +692,19 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
     }
     event.filterAndAccept();
 }
-void Engine::dispatchDeferredKey(const DeferredKey &key) {
+bool Engine::dispatchDeferredKey(const DeferredKey &key) {
     auto *ic=context_.get();
-    if (!ic || key.epoch!=epoch_ || !active_ || !ic->hasFocus()) return;
+    if (!ic || key.epoch!=epoch_ || !active_ || !ic->hasFocus()) return true;
     if (key.conversionTrigger) {
         fcitx::KeyEvent trigger(ic,key.raw,key.release,key.time);
         routeConversionTrigger(trigger,true,key.focusGeneration);
+        return true;
     } else if (key.frontendReplay) {
         fcitx::KeyEvent replay(ic,key.raw,key.release,key.time);
         routeQueuedFrontendKey(replay,true,key.focusGeneration);
-    } else submitKey(key);
+        return true;
+    }
+    return submitKey(key);
 }
 bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool allowNativeSave,
                              bool allowDicut, bool installed) {
@@ -1206,9 +1209,13 @@ void Engine::drainDeferredKeysIfReady() {
     if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || resetChecking_ ||
         (auxService_ && auxService_->savePending())) return;
     auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-    for (const auto &key:deferred) {
+    for (size_t i=0;i<deferred.size();++i) {
         if (!client_.alive()) break;
-        dispatchDeferredKey(key);
+        if (!dispatchDeferredKey(deferred[i])) {
+            for (size_t remaining=i;remaining<deferred.size();++remaining)
+                deferredKeys_.push_back(std::move(deferred[remaining]));
+            break;
+        }
     }
 }
 void Engine::scheduleDetailRetry() {
@@ -2316,9 +2323,16 @@ bool Engine::startSession(fcitx::InputContext *ic) {
                                     if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
-                                for (const auto &key:queued) if (key.epoch==epoch_ && focused) {
-                                    if (modeQueryPending_ || characterTypeQueryPending_ || detailSettings_.pending) deferredKeys_.push_back(key);
-                                    else dispatchDeferredKey(key);
+                                for (size_t i=0;i<queued.size();++i) {
+                                    const auto &key=queued[i];
+                                    if (key.epoch!=epoch_ || !focused) continue;
+                                    if (modeQueryPending_ || characterTypeQueryPending_ || detailSettings_.pending) {
+                                        deferredKeys_.push_back(key);
+                                    } else if (!dispatchDeferredKey(key)) {
+                                        for (size_t remaining=i;remaining<queued.size();++remaining)
+                                            deferredKeys_.push_back(std::move(queued[remaining]));
+                                        break;
+                                    }
                                 }
                                 if (focused && queued.empty()) refreshDetailSettings();
                                 if (focused) refreshCandidateKeyPolicy();
@@ -2591,7 +2605,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     }
     if (replayingConversionGlobalOnly_) return;
     if (workerStarting_ && context_.get()==event.inputContext()) {
-        if (startupKeys_.size()>=256) { if (client_.alive()) client_.abort("native worker startup input queue limit exceeded"); return; }
+        if (startupKeys_.size()>=256) return;
         startupKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
@@ -2611,13 +2625,13 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         return;
     }
     if (resetChecking_) {
-        if (deferredKeys_.size()>=256) { client_.abort("reset input queue limit exceeded"); return; }
+        if (deferredKeys_.size()>=256) return;
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }
     if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
-        if (deferredKeys_.size()>=256) { client_.abort("input mode query queue limit exceeded"); return; }
+        if (deferredKeys_.size()>=256) return;
         deferredKeys_.push_back({event.rawKey(),event.isRelease(),event.time(),epoch_});
         event.filterAndAccept(); return;
     }

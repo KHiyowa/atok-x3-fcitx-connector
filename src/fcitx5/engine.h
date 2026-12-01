@@ -178,7 +178,7 @@ private:
         bool conversionTrigger=false, frontendReplay=false;
         uint64_t focusGeneration=0;
     };
-    void dispatchDeferredKey(const DeferredKey &);
+    bool dispatchDeferredKey(const DeferredKey &);
     bool submitKey(const DeferredKey &);
     bool nativeWayland(const fcitx::InputContext *ic) const;
     void forwardRawKey(fcitx::InputContext *ic, const fcitx::Key &key, bool release, int time);

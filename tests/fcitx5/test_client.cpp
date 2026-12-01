@@ -1389,9 +1389,10 @@ void resetQueueLimitTest() {
         fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn); engine.activate(entry,in); engine.reset(entry,in);
         for (int i=0;i<=256;++i) {
             fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
-            check(key.accepted()==(i<256),"reset input queue must be bounded and fail closed");
+            check(key.accepted()==(i<256),"reset input queue must be bounded and pass overflow through");
         }
-        check(!engine.busy() && ic.commits.empty() && ic.forwards.empty(),"overflow must discard deferred work without output");
+        check(engine.busy(),"overflow must not kill the live connection");
+        check(ic.commits.empty() && ic.forwards.empty(),"overflow must not synthesize output");
     }
     mock.wait(); std::cout << "PASS reset deferred input limit / no replay on overflow\n";
 }

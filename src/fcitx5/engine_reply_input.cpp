@@ -284,9 +284,13 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             resetCancel_=false;
             if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
             auto deferred=std::move(deferredKeys_); deferredKeys_.clear();
-            for (const auto &key:deferred) {
+            for (size_t i=0;i<deferred.size();++i) {
                 if (!client_.alive()) break;
-                dispatchDeferredKey(key);
+                if (!dispatchDeferredKey(deferred[i])) {
+                    for (size_t remaining=i;remaining<deferred.size();++remaining)
+                        deferredKeys_.push_back(std::move(deferred[remaining]));
+                    break;
+                }
             }
             return;
         }
