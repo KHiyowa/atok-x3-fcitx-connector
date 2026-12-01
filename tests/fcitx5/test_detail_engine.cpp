@@ -153,6 +153,9 @@ static int helperCapture()
     std::string insertPending;
     std::string homePending;
     bool homeLinkAckSent=false,homeReplayFollowupSent=false;
+    std::string sameIdRootToken,sameIdRootPage,sameIdRootRevision;
+    std::string sameIdFirstResultPage,sameIdFirstResultRevision,sameIdFirstIdentity;
+    bool sameIdSecondSent=false,sameIdThirdSent=false;
     std::string homeOldToken,homeOldIdentity,homeOldPage,homeOldRevision;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
@@ -167,15 +170,19 @@ static int helperCapture()
                 if(insertPending.size()<std::size_t(length)+4)break;
                 const auto json=insertPending.substr(4,length);
                 insertPending.erase(0,std::size_t(length)+4);
-                if(json.find("\"action\":\"display\"")==std::string::npos||
-                   json.find("\"insertCapability\":1")==std::string::npos)continue;
+                const char *insertMode=std::getenv("ATOK_TEST_DETAIL_INSERT_MODE");
+                const bool afterSpanNavigation=insertMode &&
+                    std::string(insertMode)=="--end-hidden-span-correction-insert-after-navigation";
+                if((afterSpanNavigation
+                        ? json.find("\"action\":\"navigation\"")==std::string::npos
+                        : json.find("\"action\":\"display\"")==std::string::npos||
+                          json.find("\"insertCapability\":1")==std::string::npos))continue;
                 const auto identityStart=json.find("\"identity\":{");
                 if(identityStart==std::string::npos)return 5;
                 const auto identityEnd=json.find('}',identityStart);
                 if(identityEnd==std::string::npos)return 6;
                 const auto identity=json.substr(identityStart,identityEnd-identityStart+1);
                 const auto token=rawJsonField(json,"token");
-                const char *insertMode=std::getenv("ATOK_TEST_DETAIL_INSERT_MODE");
                 const auto session=rawJsonField(identity,"session");
                 const auto context=rawJsonField(identity,"contextGeneration");
                 const auto generation=rawJsonField(identity,"compositionGeneration");
@@ -186,7 +193,7 @@ static int helperCapture()
                     (std::string(insertMode)=="--end-hidden-span-insert-confirm" ||
                      std::string(insertMode)=="--end-hidden-span-correction-insert-confirm" ||
                      std::string(insertMode)=="--end-hidden-span-correction-insert-active-tab-stale");
-                const auto activeId=spanTarget
+                const auto activeId=afterSpanNavigation ? std::string("electronic:1") : spanTarget
                     ? (std::string(insertMode)=="--end-hidden-span-insert-confirm"
                         ? std::string("electronic:1") : std::string("span-only:1"))
                     : std::string("electronic:0");
@@ -199,8 +206,10 @@ static int helperCapture()
                     pos=end+1;
                 }
                 const auto activeIt=std::find(ids.begin(),ids.end(),activeId);
-                if(activeIt==ids.end())return 10;
-                const auto activeTab=static_cast<std::size_t>(activeIt-ids.begin());
+                const auto activeTab=afterSpanNavigation ? 1u :
+                    activeIt==ids.end() ? ids.size() :
+                    static_cast<std::size_t>(activeIt-ids.begin());
+                if(activeTab>=11)return 10;
                 const std::string displayToken=token.size()>=2 ? token.substr(1,token.size()-2) : std::string{};
                 const std::string requestToken=insertMode && std::string(insertMode)=="--insert-confirm-stale-request"
                     ? "stale-request-nonce" : displayToken+"-insert-1";
@@ -214,9 +223,35 @@ static int helperCapture()
                     ",\"contextGeneration\":"+context+",\"compositionGeneration\":"+generation+
                     ",\"ordinal\":"+ordinal+",\"activeTab\":"+std::to_string(sentTab)+
                     ",\"dictionaryId\":\""+activeId+
-                    "\",\"targetKind\":\""+(spanTarget?"span":"candidate")+"\"},"
+                    "\",\"targetKind\":\""+((spanTarget||afterSpanNavigation)?"span":"candidate")+"\"},"
                     "\"text\":\"insert text\"}";
-                Bytes framed;put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
+                Bytes framed;
+                if(afterSpanNavigation) {
+                    const auto request=rawJsonField(json,"requestToken");
+                    const auto page=rawJsonField(json,"pageToken");
+                    const auto marker=json.find("\"revision\":");
+                    const auto revisionStart=marker==std::string::npos?marker:marker+11;
+                    const auto revisionEnd=revisionStart==std::string::npos?revisionStart:
+                        json.find_first_not_of("0123456789",revisionStart);
+                    const auto revision=revisionStart==std::string::npos?std::string{}:
+                        json.substr(revisionStart,revisionEnd==std::string::npos?
+                            std::string::npos:revisionEnd-revisionStart);
+                    auto appliedIdentity=identity;
+                    const std::string sourceId="\"dictionaryId\":\"span-only:1\"";
+                    const auto sourcePos=appliedIdentity.find(sourceId);
+                    if(sourcePos!=std::string::npos)
+                        appliedIdentity.replace(sourcePos,sourceId.size(),"\"dictionaryId\":\"electronic:1\"");
+                    const auto ack=std::string("{\"version\":1,\"action\":\"navigation-applied\",\"token\":")+
+                        token+",\"requestToken\":"+request+",\"pageToken\":"+page+
+                        ",\"revision\":"+revision+","+appliedIdentity+",\"word\":"+
+                        rawJsonField(json,"word")+"}";
+                    put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),"acknowledge linked tab before insert");
+                    usleep(150000);
+                    framed.clear();
+                }
+                put(framed,action.size());framed.insert(framed.end(),action.begin(),action.end());
                 usleep(150000);
                 if(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(framed.size()))return 8;
                 if(insertMode && std::string(insertMode)=="--insert-confirm-double" &&
@@ -353,6 +388,21 @@ static int helperCapture()
                     (std::getenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK")?sourcePageToken+"-stale":sourcePageToken)+
                     "\",\"revision\":"+revision+","+identity+",\"word\":\"\"}";
                 Bytes framed;put(framed,applied.size());framed.insert(framed.end(),applied.begin(),applied.end());
+                if(std::getenv("ATOK_TEST_DETAIL_SAME_ID_TABS")) {
+                    const std::string rootId="\"dictionaryId\":\"span-only:1\"";
+                    auto siblingIdentity=identity;
+                    const auto siblingPos=siblingIdentity.find(rootId);
+                    check(siblingPos!=std::string::npos,"sibling root tab identity");
+                    siblingIdentity.replace(siblingPos,rootId.size(),"\"dictionaryId\":\"span-only:0\"");
+                    const auto siblingPage=pageToken+":span-only:0";
+                    const auto siblingAck=std::string("{\"version\":1,\"action\":\"navigation-applied\",\"token\":\"")+
+                        json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\"root\",\"pageToken\":\""+
+                        siblingPage+"\",\"revision\":"+revision+","+siblingIdentity+",\"word\":\"\"}";
+                    put(framed,siblingAck.size());framed.insert(framed.end(),siblingAck.begin(),siblingAck.end());
+                    sameIdRootToken=json.substr(tokenBegin,tokenEnd-tokenBegin);
+                    sameIdRootPage=siblingPage;
+                    sameIdRootRevision=revision;
+                }
                 const bool legacy=std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")!=nullptr;
                 auto action=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
                     json.substr(tokenBegin,tokenEnd-tokenBegin)+"\",\"requestToken\":\""+
@@ -482,8 +532,29 @@ static int helperCapture()
                         "\",\"requestToken\":\""+request+"\",\"pageToken\":\""+page+
                         "\",\"revision\":"+revision+","+appliedIdentity+",\"word\":\""+word+"\"}";
                     Bytes framed;put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
-                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
-                          static_cast<ssize_t>(framed.size()),"acknowledge linked page before Home");
+                     check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                           static_cast<ssize_t>(framed.size()),"acknowledge linked page before Home");
+                    if(std::getenv("ATOK_TEST_DETAIL_SAME_ID_TABS")) {
+                        sameIdFirstResultPage=page;
+                        sameIdFirstResultRevision=revision;
+                        sameIdFirstIdentity=appliedIdentity;
+                        auto siblingIdentity=identity;
+                        const std::string oldId="\"dictionaryId\":\"span-only:1\"";
+                        const auto siblingPos=siblingIdentity.find(oldId);
+                        check(siblingPos!=std::string::npos,"sibling navigation source slot");
+                        siblingIdentity.replace(siblingPos,oldId.size(),"\"dictionaryId\":\"span-only:0\"");
+                        const auto siblingAction=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                            sameIdRootToken+"\",\"requestToken\":\"same-target-second\","+siblingIdentity+
+                            ",\"pageToken\":\""+sameIdRootPage+"\",\"revision\":"+sameIdRootRevision+
+                            ",\"word\":\"sibling-word\"}";
+                        Bytes next;put(next,siblingAction.size());
+                        next.insert(next.end(),siblingAction.begin(),siblingAction.end());
+                        check(send(STDIN_FILENO,next.data(),next.size(),MSG_NOSIGNAL)==
+                              static_cast<ssize_t>(next.size()),"navigate sibling tab to same target ID");
+                        homeLinkAckSent=true;
+                        sameIdSecondSent=true;
+                        continue;
+                    }
                     // Let the engine's event loop consume the receipt before
                     // the paired test process injects Home.
                     usleep(100000);
@@ -496,6 +567,31 @@ static int helperCapture()
                     homeOldToken=token;homeOldIdentity=identity;homeOldPage=page;
                     homeOldRevision=revision;
                     continue;
+                }
+                if(sameIdSecondSent&&!sameIdThirdSent &&
+                   json.find("\"action\":\"navigation\"")!=std::string::npos &&
+                   field(json,"requestToken")=="same-target-second") {
+                    const auto request=field(json,"requestToken"),page=field(json,"pageToken");
+                    const auto revision=number(json,"revision"),word=field(json,"word");
+                    check(!token.empty()&&!request.empty()&&!page.empty()&&!revision.empty()&&!word.empty(),
+                          "sibling linked page has apply identity");
+                    auto appliedIdentity=identity;
+                    const std::string sourceId="\"dictionaryId\":\"span-only:0\"";
+                    const auto sourcePos=appliedIdentity.find(sourceId);
+                    check(sourcePos!=std::string::npos,"sibling tab retains its own identity");
+                    appliedIdentity.replace(sourcePos,sourceId.size(),"\"dictionaryId\":\"electronic:1\"");
+                    const auto ack=std::string("{\"version\":1,\"action\":\"navigation-applied\",\"token\":\"")+
+                        token+"\",\"requestToken\":\""+request+"\",\"pageToken\":\""+page+
+                        "\",\"revision\":"+revision+","+appliedIdentity+",\"word\":\""+word+"\"}";
+                    const auto third=std::string("{\"version\":1,\"action\":\"navigate\",\"token\":\"")+
+                        token+"\",\"requestToken\":\"same-target-preserved-page\","+sameIdFirstIdentity+
+                        ",\"pageToken\":\""+sameIdFirstResultPage+"\",\"revision\":"+
+                        sameIdFirstResultRevision+",\"word\":\"third-word\"}";
+                    Bytes framed;put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
+                    put(framed,third.size());framed.insert(framed.end(),third.begin(),third.end());
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),"reuse first tab page after same-ID sibling transition");
+                    sameIdThirdSent=true;
                 }
                 const char *rootBodyEnv=std::getenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY");
                 const std::string rootBodyName=rootBodyEnv?rootBodyEnv:"correction-span-body";
@@ -573,6 +669,7 @@ int main(int argc, char **argv)
     const bool correctionSpanLateRootAck=mode=="--end-hidden-span-correction-schema2-late-ack";
     const bool correctionSpanLegacyViewer=mode=="--end-hidden-span-correction-schema2-legacy-viewer";
     const bool correctionSpanHomeReturn=mode=="--end-hidden-span-correction-schema2-home-return";
+    const bool correctionSpanSameTargetTabs=mode=="--end-hidden-span-correction-same-target-tabs";
     const bool spanHomeReturn=correctionSpanHomeReturn||q22SpanHomeReturn;
     const std::string spanHomeRootBody=q22SpanHomeReturn?"dictionary-body-B":"correction-span-body";
     const bool correctionSpanSchema2=correctionSpanFixture;
@@ -636,12 +733,14 @@ int main(int argc, char **argv)
     const bool insertSpanCapabilityOff=mode=="--end-hidden-span-correction-insert-span-off";
     const bool insertQ22=mode=="--end-hidden-span-insert-confirm";
     const bool insertQ26=mode=="--end-hidden-span-correction-insert-confirm" ||
-        mode=="--end-hidden-span-correction-insert-active-tab-stale";
+        mode=="--end-hidden-span-correction-insert-active-tab-stale" ||
+        mode=="--end-hidden-span-correction-insert-after-navigation";
     const bool insertSpanConfirm=insertQ22||insertQ26;
     const bool insertMode=mode.rfind("--insert-confirm",0)==0 || insertSpanConfirm;
     const bool insertSuccess=mode=="--insert-confirm" || mode=="--insert-confirm-double" ||
         mode=="--end-hidden-span-insert-confirm" ||
-        mode=="--end-hidden-span-correction-insert-confirm";
+        mode=="--end-hidden-span-correction-insert-confirm" ||
+        mode=="--end-hidden-span-correction-insert-after-navigation";
     const bool insertNoClear=mode=="--insert-confirm-no-clear";
     const bool insertForward=mode=="--insert-confirm-forward";
     const bool insertCommit=mode=="--insert-confirm-commit";
@@ -697,7 +796,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainUnknownError,explainSideEffect,explainPermanentNegative,explainStale,explainTransient,explainTransientCode,explainTransientMismatch,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,homeExplainFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainUnknownError,explainSideEffect,explainPermanentNegative,explainStale,explainTransient,explainTransientCode,explainTransientMismatch,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,correctionSpanSameTargetTabs,homeExplainFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -831,8 +930,10 @@ int main(int argc, char **argv)
                 if((correctionSpanSchema2 || q22SpanNavigationFixture) && type==27) {
                     check(!q22SpanGapFixture,"q22 identity gaps must not authorize q27");
                     ++spanLinkCount;
-                    check(spanLinkCount==((correctionSpanMultiHop || correctionSpanLegacyViewer || spanHomeReturn) &&
-                        spanLinkCount>1?2u:1u),
+                    const auto expectedSpanLinks=correctionSpanSameTargetTabs?3u:
+                        ((correctionSpanMultiHop || correctionSpanLegacyViewer || spanHomeReturn) &&
+                         spanLinkCount>1?2u:1u);
+                    check(spanLinkCount<=expectedSpanLinks,
                           "only the expected authenticated link hops may be requested");
                     if(correctionSpanLinkEState) {
                         writeBytes(fd,responseSession(q,InputQuarantined,99,integers({1,2})));
@@ -864,21 +965,32 @@ int main(int argc, char **argv)
                                q[offset+5+2*i]!=static_cast<uint8_t>(expected[i])) return false;
                         return true;
                     };
+                    const bool sameTargetRequest=correctionSpanSameTargetTabs &&
+                        spanLinkCount<=3 && u32(q.data()+20)==(spanLinkCount==3?2u:1u) &&
+                        u32(q.data()+24)==correctionRequest &&
+                        u32(q.data()+28)==(spanLinkCount==2?0u:1u) &&
+                        (spanLinkCount==3
+                            ? wireWord(36,"linked-word")&&wireWord(62,"third-word")
+                            : wireWord(32,spanLinkCount==1?"linked-word":"sibling-word"));
                     const bool requestMatches=q.size()>36 &&
+                          (correctionSpanSameTargetTabs ? sameTargetRequest :
                           spanLinkCount==((secondHop||rootRepeat||(spanHomeReturn&&spanLinkCount==2))?2u:1u) &&
                           u32(q.data()+20)==(secondHop?2u:1u) &&
                           u32(q.data()+24)==correctionRequest &&
                           u32(q.data()+28)==(correctionSpanNonroot?0u:1u) &&
                           (secondHop ? (q.size()==88 && u32(q.data()+32)==2 &&
                            wireWord(36,"linked-word") && wireWord(62,"second-word")) :
-                            spanHomeReturn&&spanLinkCount==2 ? wireWord(32,"linked-again") :
-                            rootRepeat ? (u32(q.data()+20)==1 && wireWord(32,"root-again")) :
-                            wireWord(32,"linked-word"));
+                             spanHomeReturn&&spanLinkCount==2 ? wireWord(32,"linked-again") :
+                             rootRepeat ? (u32(q.data()+20)==1 && wireWord(32,"root-again")) :
+                             wireWord(32,"linked-word")));
                     check(requestMatches,
                           "span link request matches selected root and q26/q22");
                     Bytes payload; put(payload,1); put(payload,correctionRequest);
-                    put(payload,correctionSpanNonroot?0:1); put(payload,1);
-                    asciiText(payload,spanHomeReturn&&spanLinkCount==2?"linked-again":
+                    put(payload,correctionSpanNonroot?0:
+                        (correctionSpanSameTargetTabs&&spanLinkCount==2?0:1)); put(payload,1);
+                    asciiText(payload,correctionSpanSameTargetTabs&&spanLinkCount==2?"sibling-word":
+                        correctionSpanSameTargetTabs&&spanLinkCount==3?"third-word":
+                        spanHomeReturn&&spanLinkCount==2?"linked-again":
                         secondHop?"second-word":rootRepeat?"root-again":"linked-word");
                     asciiText(payload,correctionSpanNonroot?"electronic:0":"electronic:1");
                     asciiText(payload,"Linked dictionary");
@@ -1306,6 +1418,8 @@ int main(int argc, char **argv)
             }
             if(spanHomeReturn)
                 check(spanLinkCount==2,"Home-restored root remains searchable under the same lease");
+            if(correctionSpanSameTargetTabs)
+                check(spanLinkCount==3,"first tab's applied page survives a sibling transition to the same dictionary ID");
             if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck)
                 check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
@@ -1388,7 +1502,8 @@ int main(int argc, char **argv)
             check(savedStderr>=0 && dup2(logFd,STDERR_FILENO)>=0,"capture diagnostic stderr");
             close(logFd);
         }
-        if(correctionSpanSchema2 && !correctionSpanFailure && !insertQ26) {
+        if(correctionSpanSchema2 && !correctionSpanFailure &&
+           (!insertQ26 || mode=="--end-hidden-span-correction-insert-after-navigation")) {
             setenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION","1",1);
         }
         if(spanHomeReturn) {
@@ -1396,6 +1511,10 @@ int main(int argc, char **argv)
             setenv("ATOK_TEST_DETAIL_HOME_SIGNAL",homeSignal.c_str(),1);
             setenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY",spanHomeRootBody.c_str(),1);
             if(q22SpanHomeReturn) setenv("ATOK_TEST_DETAIL_Q22_NAVIGATION","1",1);
+        }
+        if(correctionSpanSameTargetTabs) {
+            setenv("ATOK_TEST_DETAIL_HOME_RETURN","1",1);
+            setenv("ATOK_TEST_DETAIL_SAME_ID_TABS","1",1);
         }
         if(correctionSpanMultiHop) setenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP","1",1);
         if(correctionSpanNoRootAck || correctionSpanCancel) setenv("ATOK_TEST_DETAIL_NO_ROOT_ACK","1",1);
@@ -2246,6 +2365,7 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_HOME_RETURN");
         unsetenv("ATOK_TEST_DETAIL_HOME_SIGNAL");
         unsetenv("ATOK_TEST_DETAIL_HOME_ROOT_BODY");
+        unsetenv("ATOK_TEST_DETAIL_SAME_ID_TABS");
         unsetenv("ATOK_TEST_DETAIL_SUPERSEDE_LINK");
         unsetenv("ATOK_TEST_DETAIL_NONROOT_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD");

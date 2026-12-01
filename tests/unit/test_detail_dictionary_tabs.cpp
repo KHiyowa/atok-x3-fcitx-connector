@@ -485,6 +485,31 @@ int main(int argc,char **argv)
         collisionTabs->tabText(0)==QStringLiteral("First result")&&
         collisionTabs->tabText(1)==QStringLiteral("Second result")&&
         collisionBrowser->toPlainText().contains(QStringLiteral("Second branch")));
+    // A scoped explanation refresh prepends its own tab and rebuilds the
+    // combined list. Duplicate dictionary IDs must not move the selection
+    // from the second detail slot to the first matching ID.
+    const QJsonObject collisionExplainIdentity{{"session",7},{"contextGeneration",3},
+        {"compositionGeneration",34},{"ordinal",0},{"dictionaryId","explain"},
+        {"targetKind","explain"}};
+    const QJsonObject collisionExplain{{"version",1},{"action","display"},{"scope","explain"},
+        {"token","explain-34"},{"identity",collisionExplainIdentity},{"format","explain"},
+        {"kind","Correction explanation"},{"heading","Explanation"},
+        {"dictionaries",QJsonArray{QJsonObject{{"id","explain"},{"name","Explanation"},
+            {"format","explain"},{"body","title\nbody\nexample\nnote"},
+            {"lines",QJsonArray{
+                QJsonObject{{"type",2},{"text","Ti"},{"spans","00"}},
+                QJsonObject{{"type",0},{"text","Explanation body"},{"spans","0000000000000000"}},
+                QJsonObject{{"type",3},{"text","Ex"},{"spans","00"}},
+                QJsonObject{{"type",4},{"text","Nt"},{"spans","00"}}}}}}}};
+    assert(collisionTabs->currentIndex()==1);
+    assert(collisionViewer.message(collisionExplain));
+    assert(collisionTabs->count()==3&&collisionTabs->currentIndex()==2&&
+        collisionBrowser->toPlainText().contains(QStringLiteral("Second branch")));
+    const auto collisionExplainHide=QJsonObject{{"version",1},{"action","hide"},
+        {"scope","explain"},{"identity",collisionExplainIdentity}};
+    assert(collisionViewer.message(collisionExplainHide));
+    assert(collisionTabs->count()==2&&collisionTabs->currentIndex()==1&&
+        collisionBrowser->toPlainText().contains(QStringLiteral("Second branch")));
     collisionTabs->setCurrentIndex(0);
     assert(collisionBrowser->toPlainText().contains(QStringLiteral("First branch")));
     const auto afterCollisionApply=collisionReverse.size();

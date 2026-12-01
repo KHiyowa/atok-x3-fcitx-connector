@@ -1528,12 +1528,14 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
     });
     if(page==pages.end() || applied.token!=page->displayToken) return;
     if(page->epoch!=epoch_) return;
+    const auto sourceIndex=page->sourceIndex;
+    if(sourceIndex>=detailDisplay_.dictionaryIds.size()) return;
     // Replacing the same viewer tab retires its prior page token. A stale
     // token can no longer authorize a click against newly rendered content.
     const auto targetId=applied.dictionaryId;
     for(auto it=pages.begin();it!=pages.end();) {
         if((it->pageToken!=applied.pageToken || it->revision!=applied.revision) &&
-           it->dictionaryId==targetId) it=pages.erase(it);
+           it->sourceIndex==sourceIndex) it=pages.erase(it);
         else ++it;
     }
     page=std::find_if(pages.begin(),pages.end(),[&](const auto &p) {
@@ -1542,6 +1544,7 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
     if(page==pages.end()) return;
     page->dictionaryId=targetId;
     page->applied=true;
+    detailDisplay_.dictionaryIds[sourceIndex]=targetId;
     detailDisplay_.spanLinkNavigated=true;
 }
 void Engine::retainDisplayedDictionaries(const std::vector<DictionaryEntry> &entries,bool includeHomonym) {
@@ -2773,6 +2776,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
             detailDisplay_.generation=generation;
             detailDisplay_.ordinal=0;
             detailDisplay_.dictionary=detailDisplay_.spanRootDictionary;
+            retainDisplayedDictionaries(detailDisplay_.spanRootEntries,false);
             detailDisplay_.spanLinkNavigated=false;
             detailDisplay_.appliedPages.clear();
             detailDisplay_.snapshot=latestSnapshot_;

@@ -1229,6 +1229,8 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_insert_type26 COMMAND test_detail_engine --end-hidden-span-correction-insert-confirm)
     add_test(NAME detail_engine_insert_active_tab_stale
         COMMAND test_detail_engine --end-hidden-span-correction-insert-active-tab-stale)
+    add_test(NAME detail_engine_insert_after_span_navigation
+        COMMAND test_detail_engine --end-hidden-span-correction-insert-after-navigation)
     add_test(NAME detail_engine_insert_no_clear COMMAND test_detail_engine --insert-confirm-no-clear)
     add_test(NAME detail_engine_insert_forward COMMAND test_detail_engine --insert-confirm-forward)
     add_test(NAME detail_engine_insert_commit_output COMMAND test_detail_engine --insert-confirm-commit)
@@ -1254,6 +1256,7 @@ if(BUILD_TESTING)
         detail_engine_insert_stale_request detail_engine_insert_focus_out
         detail_engine_insert_other_context detail_engine_insert_timeout
         detail_engine_insert_type22 detail_engine_insert_type26
+        detail_engine_insert_after_span_navigation
         detail_engine_insert_active_tab_stale
         detail_engine_insert_error_forward_stale_commit
         detail_engine_insert_commit_forward_stale_commit
@@ -1305,6 +1308,9 @@ if(BUILD_TESTING)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_home_return
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-home-return)
     set_tests_properties(detail_engine_end_hidden_span_correction_schema2_home_return PROPERTIES TIMEOUT 20)
+    add_test(NAME detail_engine_end_hidden_span_correction_same_target_tabs
+        COMMAND test_detail_engine --end-hidden-span-correction-same-target-tabs)
+    set_tests_properties(detail_engine_end_hidden_span_correction_same_target_tabs PROPERTIES TIMEOUT 20)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_supersede
         COMMAND test_detail_engine --end-hidden-span-correction-schema2-supersede)
     add_test(NAME detail_engine_end_hidden_span_correction_schema2_link_estate

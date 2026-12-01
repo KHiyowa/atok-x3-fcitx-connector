@@ -1085,9 +1085,12 @@ private:
         // Scoped producers own independent tab groups. Replace just the
         // producer's snapshot, then compose detail before explanation. Keep
         // the legacy single-frame path untouched.
-        const auto selectedId = tabs_->currentIndex() >= 0 &&
-            static_cast<std::size_t>(tabs_->currentIndex()) < ids_.size()
-            ? ids_[static_cast<std::size_t>(tabs_->currentIndex())] : QString();
+        const int previousTabIndex=tabs_->currentIndex();
+        const auto previousExplainCount=explainTabs_.ids.size();
+        const auto previousDetailCount=detailTabs_.ids.size();
+        const auto selectedId = previousTabIndex >= 0 &&
+            static_cast<std::size_t>(previousTabIndex) < ids_.size()
+            ? ids_[static_cast<std::size_t>(previousTabIndex)] : QString();
         if(scoped) {
             ScopedTabs snapshot;
             snapshot.ids=prepared.ids; snapshot.titles=prepared.names;
@@ -1151,9 +1154,38 @@ private:
                 tabPageRevisions_.push_back(ack ? message.pageRevision : 0);
             }
         }
+        // Dictionary IDs may intentionally repeat when multiple presentation
+        // slots resolve to the same provider. Preserve the active slot across
+        // a scoped group rebuild instead of letting ID-based find() select
+        // the first duplicate.
+        int preservedSlot=-1;
+        if(scoped && !message.forceSelectIdentity && previousTabIndex>=0) {
+            if(message.scope=="explain") {
+                if(static_cast<std::size_t>(previousTabIndex)<previousExplainCount) {
+                    const auto slot=static_cast<std::size_t>(previousTabIndex);
+                    if(slot<explainTabs_.ids.size() && explainTabs_.ids[slot]==selectedId)
+                        preservedSlot=static_cast<int>(slot);
+                } else if(static_cast<std::size_t>(previousTabIndex)<
+                          previousExplainCount+previousDetailCount) {
+                    const auto slot=static_cast<std::size_t>(previousTabIndex)-previousExplainCount;
+                    if(slot<detailTabs_.ids.size() && detailTabs_.ids[slot]==selectedId)
+                        preservedSlot=static_cast<int>(explainTabs_.ids.size()+slot);
+                }
+            } else if(static_cast<std::size_t>(previousTabIndex)<previousExplainCount) {
+                const auto slot=static_cast<std::size_t>(previousTabIndex);
+                if(slot<explainTabs_.ids.size() && explainTabs_.ids[slot]==selectedId)
+                    preservedSlot=static_cast<int>(slot);
+            } else if(static_cast<std::size_t>(previousTabIndex)<
+                      previousExplainCount+previousDetailCount) {
+                const auto slot=static_cast<std::size_t>(previousTabIndex)-previousExplainCount;
+                if(slot<detailTabs_.ids.size() && detailTabs_.ids[slot]==selectedId)
+                    preservedSlot=static_cast<int>(explainTabs_.ids.size()+slot);
+            }
+        }
         auto selected=std::find(ids_.begin(),ids_.end(),selectedId);
-        const auto identityIndex=scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
-            static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin());
+        const auto identityIndex=preservedSlot>=0 ? preservedSlot :
+            (scoped && selected!=ids_.end() ? static_cast<int>(selected-ids_.begin()) :
+            static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin()));
         const auto selectedIndex = message.forceSelectIdentity
             ? static_cast<int>(std::find(ids_.begin(),ids_.end(),identity.dictionaryId)-ids_.begin())
             : identityIndex;
