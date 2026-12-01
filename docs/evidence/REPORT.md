@@ -8728,3 +8728,11 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 1-4（外部IIIMF `SunIMSubr.c` caret拡張UAF／二重解放）: 原本は変更せず、ビルド時の一時コピーから早すぎる`free`を除去するoverlay方式を採用。RED/GREENテスト `3169b12`（原本ASanでheap-use-after-freeを検出、overlayでASan/UBSanクリーン、511/512/513 UTF-16単位を動的検証）、workerビルド反映 `8eaadd8`。ログ: `caret-extension-5.log`（原本ASan失敗とoverlay GREEN）、`worker-build-overlay.log`（overlay付きworkerビルド成功）。IIIMF原本のsha256不変もテスト内で検証している。
 - 1-2（`DetailBridge::reapLater`の無制限detachスレッド）: 現行コードはpidfd監視＋イベントループタイマーの`ChildReclaimer`へ置換済み（`57010bb`）。`std::thread`・`detach`・`sleep_for`・`waitpid`は`detail_bridge.cpp`に残存していないことを確認した。追加修正は不要。
 - 以上はDocker内の試験結果であり、実GUI・native Wayland・XWaylandでの入力確認は未実施。
+
+### 追加修正と検証上の訂正（2026-12-01）
+
+- 設定のライブリロード失敗時に通常セッションを再作成する変更（`1e5f229`）と、`span_link_wire`内の検索語検証の共通化（`98540c0`）をコミットした。親がDocker内でread-only FOPスイートを再実行し、終了コード0を確認した。ログ: `/tmp/opencode/atok-review-20261201/evidence/fop-poison-dedup-3.log`。これは全体回帰や実GUIでの成功を意味しない。再作成時のフォーカスと設定状態の整合性は追加確認中である。
+- ユーザー辞書の設定文字列に共通の変換上限を適用した（`605e3b4`）。担当のFOPスイートに加え、親がDocker内で関連テストの通常版とASan/UBSan版を実行し、成功した。ログ: `/tmp/opencode/atok-review-20261201/evidence/userdic-parent-check.log`。
+- ワーカー障害後の復旧は未コミットの変更がある。ソース契約テストとビルドに加え、実際のEngineとソケットを使う連続障害テストを追加した（`8a3079a`）。初回復旧後に古い設定読み戻しの待機状態が残り、入力が妨げられる問題を検出した。修正と再検証が必要であり、完了扱いしない。ログ: `/tmp/opencode/atok-review-20261201/evidence/worker-retry-dynamic-red-3.log`。
+- タイマーの自己破棄がイベントループを停止させるとした先の説明は、試験側で終了用タイマーの所有権を保持しなかったことによる誤判定だった。終了条件を修正した試験では、ASan/UBSanを有効にして自己破棄と後続タイマーの完了を確認した。自己破棄によるハングの根拠として旧試験を扱わない。
+- 実環境への導入、ユーザー設定の変更、旧ブランチの削除は行っていない。
