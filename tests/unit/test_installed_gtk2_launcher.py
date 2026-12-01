@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,24 +44,49 @@ class InstalledGtk2Launcher(unittest.TestCase):
             environment.pop('LD_PRELOAD')
             with socket.socket(socket.AF_UNIX) as listener:
                 listener.bind(str(endpoint)); endpoint.chmod(0o600); listener.listen(4)
-                command = [sys.executable, str(script), '--socket', str(endpoint),
-                           '--owner-pid', str(os.getpid()), '--dry-run']
-                result = subprocess.run(command, env=environment, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                plan = json.loads(result.stdout)
-                self.assertEqual(plan['argv'][0], str(bridge / 'propertyaux-launcher'))
-                self.assertIn(str(executable), plan['argv'])
-                self.assertEqual(plan['env']['ATOK_AUX_SOCKET'], str(endpoint))
-                self.assertEqual(plan['env']['LD_PRELOAD'], str(bridge / 'libiiimcf.so.3'))
-                self.assertEqual(plan['env']['ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE'], '1')
-                readonly = subprocess.run(command + ['--read-only'], env=environment,
-                                           text=True, capture_output=True)
-                self.assertEqual(readonly.returncode, 0, readonly.stdout + readonly.stderr)
-                self.assertNotEqual(json.loads(readonly.stdout)['env'].get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE'), '1')
-                # Public socket permissions must be rejected without running a GUI.
-                endpoint.chmod(0o666)
-                refused = subprocess.run(command, env=environment, text=True, capture_output=True)
-                self.assertNotEqual(refused.returncode, 0)
+                listener.settimeout(0.05)
+                stop = threading.Event()
+                failures = []
+                def serve_probes():
+                    try:
+                        while not stop.is_set():
+                            try:
+                                peer, _ = listener.accept()
+                            except socket.timeout:
+                                continue
+                            with peer:
+                                peer.settimeout(0.5)
+                                while peer.recv(1024):
+                                    pass
+                                peer.shutdown(socket.SHUT_WR)
+                    except BaseException as exc:
+                        failures.append(exc)
+                service = threading.Thread(target=serve_probes)
+                service.start()
+                try:
+                    command = [sys.executable, str(script), '--socket', str(endpoint),
+                               '--owner-pid', str(os.getpid()), '--dry-run']
+                    result = subprocess.run(command, env=environment, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    plan = json.loads(result.stdout)
+                    self.assertEqual(plan['argv'][0], str(bridge / 'propertyaux-launcher'))
+                    self.assertIn(str(executable), plan['argv'])
+                    self.assertEqual(plan['env']['ATOK_AUX_SOCKET'], str(endpoint))
+                    self.assertEqual(plan['env']['LD_PRELOAD'], str(bridge / 'libiiimcf.so.3'))
+                    self.assertEqual(plan['env']['ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE'], '1')
+                    readonly = subprocess.run(command + ['--read-only'], env=environment,
+                                               text=True, capture_output=True)
+                    self.assertEqual(readonly.returncode, 0, readonly.stdout + readonly.stderr)
+                    self.assertNotEqual(json.loads(readonly.stdout)['env'].get('ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE'), '1')
+                    endpoint.chmod(0o666)
+                    refused = subprocess.run(command, env=environment, text=True, capture_output=True)
+                    self.assertNotEqual(refused.returncode, 0)
+                finally:
+                    stop.set()
+                    service.join(timeout=2)
+                    self.assertFalse(service.is_alive(), "probe fixture thread did not stop")
+                if failures:
+                    raise failures[0]
 
 
 if __name__ == '__main__':

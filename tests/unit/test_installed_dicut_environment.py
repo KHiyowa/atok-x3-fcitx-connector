@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,9 +51,36 @@ class InstalledDicUTEnvironment(unittest.TestCase):
             listener.bind(str(endpoint))
             endpoint.chmod(0o600)
             listener.listen(4)
-            command = [sys.executable, str(self.script), '--socket', str(endpoint),
-                       '--owner-pid', str(os.getpid()), '--dry-run', *extra]
-            result = subprocess.run(command, env=self.environment, text=True, capture_output=True)
+            listener.settimeout(0.05)
+            stop = threading.Event()
+            failures = []
+            def serve():
+                while not stop.is_set():
+                    try:
+                        peer, _ = listener.accept()
+                    except socket.timeout:
+                        continue
+                    try:
+                        with peer:
+                            peer.settimeout(0.5)
+                            while peer.recv(1024):
+                                pass
+                            peer.shutdown(socket.SHUT_WR)
+                    except BaseException as exc:
+                        failures.append(exc)
+                        return
+            service = threading.Thread(target=serve)
+            service.start()
+            try:
+                command = [sys.executable, str(self.script), '--socket', str(endpoint),
+                           '--owner-pid', str(os.getpid()), '--dry-run', *extra]
+                result = subprocess.run(command, env=self.environment, text=True, capture_output=True)
+            finally:
+                stop.set()
+                service.join(timeout=2)
+                self.assertFalse(service.is_alive(), "probe fixture thread did not stop")
+            if failures:
+                raise failures[0]
         return result
 
     def test_dicut_read_only_is_refused(self):

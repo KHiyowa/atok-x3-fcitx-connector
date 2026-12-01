@@ -15,6 +15,7 @@ with its own XIM/tool opt-in and never inherits the settings save capability.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -201,14 +202,20 @@ def validate_endpoint(path: pathlib.Path, owner_pid):
         probe.connect(str(path))
         credential = probe.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         pid, uid, _gid = struct.unpack("3i", credential)
+        if uid != os.getuid():
+            raise LauncherError("AUX endpoint peer is not the same UID")
+        if owner_pid is not None and pid != owner_pid:
+            raise LauncherError(f"AUX endpoint peer pid {pid} != --owner-pid {owner_pid}")
+        probe.shutdown(socket.SHUT_WR)
+        while True:
+            data = probe.recv(1)
+            if not data:
+                break
+            raise LauncherError("AUX endpoint sent unexpected probe data")
     except OSError as exc:
         raise LauncherError(f"AUX endpoint did not accept a probe: {exc}") from exc
     finally:
         probe.close()
-    if uid != os.getuid():
-        raise LauncherError("AUX endpoint peer is not the same UID")
-    if owner_pid is not None and pid != owner_pid:
-        raise LauncherError(f"AUX endpoint peer pid {pid} != --owner-pid {owner_pid}")
 
 
 def default_endpoint() -> pathlib.Path:
@@ -610,7 +617,8 @@ def prepare_private_home(home: pathlib.Path) -> None:
 
 
 def spawn(bridge: pathlib.Path, product: pathlib.Path, argv: list, environment: dict,
-          owner_pid: int, owner_identity, tool: str = DEFAULT_TOOL) -> int:
+          owner_pid: int, owner_identity, tool: str = DEFAULT_TOOL,
+          lock_held: bool = False) -> int:
     lock_directory = require_private_directory(pathlib.Path(
         environment["ATOK_AUX_SOCKET"]).parent, "socket parent")
     stopping = {"value": False}
@@ -621,7 +629,7 @@ def spawn(bridge: pathlib.Path, product: pathlib.Path, argv: list, environment: 
     identity = {"pid": os.getpid(), "tool": TOOLS.get(tool, tool),
                 "owner_pid": owner_pid,
                 "started": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())}
-    with LaunchLock(lock_directory, identity):
+    with (contextlib.nullcontext() if lock_held else LaunchLock(lock_directory, identity)):
         prepare_private_home(pathlib.Path(environment["HOME"]))
         signal.signal(signal.SIGTERM, forward)
         signal.signal(signal.SIGINT, forward)
@@ -687,16 +695,23 @@ def main() -> int:
         endpoint = arguments.socket or default_endpoint()
         owner_pid = arguments.owner_pid if arguments.owner_pid is not None else os.getppid()
         owner_identity = validate_owner(owner_pid)
-        validate_endpoint(endpoint, owner_pid)
         environment = build_environment(bridge, product, endpoint, arguments.read_only, tool)
         argv = build_argv(bridge, product, tool)
         if arguments.dry_run:
+            validate_endpoint(endpoint, owner_pid)
             print(json.dumps({"argv": argv, "env": environment}, sort_keys=True))
             return 0
         missing = missing_dependencies(bridge, product, tool)
         if missing:
             return run_check(bridge, product, tool)
-        return spawn(bridge, product, argv, environment, owner_pid, owner_identity, tool)
+        lock_directory = require_private_directory(endpoint.parent, "socket parent")
+        identity = {"pid": os.getpid(), "tool": TOOLS[tool],
+                    "owner_pid": owner_pid,
+                    "started": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())}
+        with LaunchLock(lock_directory, identity):
+            validate_endpoint(endpoint, owner_pid)
+            return spawn(bridge, product, argv, environment, owner_pid,
+                         owner_identity, tool, lock_held=True)
     except LauncherError as error:
         print(f"atokx3-tool.py: {error}", file=sys.stderr)
         return 1
