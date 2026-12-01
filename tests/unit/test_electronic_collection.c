@@ -10,6 +10,11 @@ static int rich_markup;
 #define main electronic_collection_worker_main
 #include "../../src/worker/main.c"
 #undef main
+
+/* The settings-refresh fallback can recreate ordinary sessions; these fixtures
+ * never dispatch that path, but the linker still needs the host symbols. */
+int host_create(uint32_t id){(void)id;return -1;}
+int host_destroy(uint32_t id){(void)id;return 0;}
 #undef atok_electronic_title_read
 #undef rawdic_decode_reply
 #include <assert.h>

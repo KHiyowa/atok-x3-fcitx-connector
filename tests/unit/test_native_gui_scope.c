@@ -192,8 +192,10 @@ int main(void)
     assert(!refresh_poison);
     assert(fixture_destroy_calls==1 && fixture_create_calls==1);
     assert(!native_save_pending && !native_property_pending);
-    assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
-           sent_types[2]==W_DONE && sent_codes[2]==0);
+    /* The dispatch tail snapshots every live session, so the ordinary
+     * session's snapshot appears alongside the owner's reply. */
+    assert(sent_count==4 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
+           sent_types[2]==W_SNAPSHOT && sent_types[3]==W_DONE && sent_codes[3]==0);
     /* The rebuilt ordinary session keeps taking input. */
     unsigned char ordinary_key[12]={0,0,0,65,0,0,0,97,0,0,0,0};
     wire_message ok={W_KEY,3,2,12,ordinary_key};

@@ -1947,6 +1947,30 @@ static int refresh_ordinary_sessions(uint32_t owner)
     }
     return 0;
 }
+/* A failed live reload leaves ordinary sessions on stale settings. Rebuild
+ * the idle ones so the fresh session reloads the saved settings; a busy
+ * session keeps its stale settings until its next recreation. Only a
+ * session the LE refuses to recreate may poison further input. */
+static int rebuild_ordinary_sessions(uint32_t owner)
+{
+    int failed=0;
+    for (int i=0;i<HOST_SESSIONS;++i) {
+        host_session *item=host_slot(i);
+        if (!item||item->id==owner||gui_role[i]!=ROLE_NORMAL) continue;
+        if (item->ui.preedit.length||item->ui.visible) continue;
+        atok_adapter_clear_prediction(&item->ui);
+        dictionary_identity_clear(i);
+        worker_span_link_lease_release_session(item,i);
+        host_span_link_invalidate(item);
+        uint32_t id=item->id;
+        if (host_destroy(id)!=0||host_create(id)!=0) { failed=1; continue; }
+        for (int k=0;k<HOST_SESSIONS;++k) {
+            host_session *slot=host_slot(k);
+            if (slot&&slot->id==id) gui_role[k]=ROLE_NORMAL;
+        }
+    }
+    return failed?-1:0;
+}
 /* Fixed-reason AUX_GET engine-failure diagnostics. Exactly one
  * `ATOK detail component=aux_failure event=failed reason=<fixed>` line goes to
  * stderr for an AUX_GET whose result maps to E_ENGINE (result -2), even with
@@ -2163,15 +2187,17 @@ static int aux_get(const wire_message *m, int saving)
         /* The authorized installed-native-GUI Main Finish was just verified
          * with the exact canonical 6-integer ACK above. Replay it to the
          * pre-existing ordinary input sessions before the external ACK is
-         * returned, so already-open contexts adopt the saved settings without
-         * recreation. The request/owner gate (native_save_pending) is
-         * consumed by clearing it either way; a partial failure is not
-         * retried and poisons further input instead of pretending success. */
+         * returned. If live reload fails, rebuild idle sessions to reload the
+         * saved settings; busy sessions retain stale settings until recreated.
+         * Consume the request/owner gate either way, and poison input only if
+         * rebuilding a session fails. */
         if (refresh_ordinary_sessions(m->session)<0) {
             native_save_pending=0; native_property_pending=0; native_save_owner=0;
-            refresh_poison=1;
-            fprintf(stderr,"IPC settings refresh failed; input blocked\n");
-            result=-2; failure_reason="reply_shape"; goto done;
+            if (rebuild_ordinary_sessions(m->session)<0) {
+                refresh_poison=1;
+                fprintf(stderr,"IPC settings refresh failed; input blocked\n");
+                result=-2; failure_reason="reply_shape"; goto done;
+            }
         }
     }
     if (saving==1 && integers[2]==0x0420000a) {

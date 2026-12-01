@@ -3,6 +3,11 @@
 #define main electronic_order_worker_main
 #include "../../src/worker/main.c"
 #undef main
+
+/* The settings-refresh fallback can recreate ordinary sessions; these fixtures
+ * never dispatch that path, but the linker still needs the host symbols. */
+int host_create(uint32_t id){(void)id;return -1;}
+int host_destroy(uint32_t id){(void)id;return 0;}
 #include <assert.h>
 
 static char profile_path[PATH_MAX];

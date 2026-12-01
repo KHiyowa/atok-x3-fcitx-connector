@@ -6,6 +6,11 @@
 #define main bitmask_bulk_worker_entry
 #include "../../src/worker/main.c"
 #undef main
+
+/* The settings-refresh fallback can recreate ordinary sessions; these fixtures
+ * never dispatch that path, but the linker still needs the host symbols. */
+int host_create(uint32_t id){(void)id;return -1;}
+int host_destroy(uint32_t id){(void)id;return 0;}
 #include <assert.h>
 
 #define MAX_KEYS 128
