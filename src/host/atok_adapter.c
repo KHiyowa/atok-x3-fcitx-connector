@@ -595,7 +595,7 @@ void atok_adapter_destroy(atok_adapter *a)
 void atok_adapter_focus(atok_adapter *a, int focused)
 {
     a->focused = !!focused;
-    if (!focused) { a->electronic_key_granted=0; a->electronic_key_active=0; a->visible = 0; atok_adapter_clear_prediction(a); atok_adapter_clear_explain(a); clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
+    if (!focused) { a->electronic_key_granted=0; a->electronic_key_active=0; a->visible = 0; remember_hidden_page_reverse(a); atok_adapter_clear_prediction(a); atok_adapter_clear_explain(a); clear_homonyms(a); clear_availability(a); clear_electronic(a); } /* Preserve composition; focus is not reset. */
 }
 static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
 {

@@ -22,6 +22,66 @@ static IMText text(UTFCHAR *data, unsigned length)
 int main(void)
 {
     {
+        /* Focus loss is equivalent to Hide for the retained reverse map when
+         * the LE omits its Hide notification. */
+        atok_adapter focus_loss;
+        atok_adapter_init(&focus_loss, NULL, NULL);
+        atok_adapter_focus(&focus_loss, 1);
+        UTFCHAR candidate[] = {'x'}, phrase[] = {'a', 'b'};
+        IMText page_strings[19] = {{0}};
+        page_strings[0] = text(candidate, 1);
+        int page_values[43] = {43, 19, (int)0x81101003u, 0, 2, 2, 1, 1};
+        IMAuxDrawCallbackStruct page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, page_values, 19, page_strings};
+        int show_values[] = {4, 0, (int)0x81101001u, 0};
+        IMAuxDrawCallbackStruct show = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, show_values, 0, NULL};
+        int hide_values[] = {4, 0, (int)0x81101002u, 0};
+        IMAuxDrawCallbackStruct hide = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, hide_values, 0, NULL};
+        IMFeedback initial_reverse = {IM_DECORATION_FEEDBACK, IMReverse};
+        IMFeedbackList initial_feedback[] = {{1, &initial_reverse}, {0, NULL}};
+        IMText initial_text = text(phrase, 2);
+        initial_text.feedback = initial_feedback;
+        IMPreeditDrawCallbackStruct initial_draw = {.caret = 2, .text = &initial_text};
+        IMFeedback moved_reverse = {IM_DECORATION_FEEDBACK, IMReverse};
+        IMFeedbackList moved_feedback[] = {{0, NULL}, {1, &moved_reverse}};
+        IMText moved_text = text(phrase, 2);
+        moved_text.feedback = moved_feedback;
+        IMPreeditDrawCallbackStruct moved_draw = {
+            .chg_first = 0, .chg_length = 2, .caret = 2, .text = &moved_text};
+        IMPreeditDrawCallbackStruct unchanged_draw = {
+            .chg_first = 0, .chg_length = 2, .caret = 2, .text = &initial_text};
+
+        assert(atok_adapter_instruction(&focus_loss, IMM_PREEDIT_DRAW, &initial_draw) == 1);
+        assert(atok_adapter_instruction(&focus_loss, IMM_AUX_DRAW_2, &page) == 1);
+        assert(atok_adapter_instruction(&focus_loss, IMM_AUX_DRAW_2, &show) == 1);
+        assert(focus_loss.visible && focus_loss.page_count == 1);
+        atok_adapter_focus(&focus_loss, 0); /* no LE Hide */
+        assert(!focus_loss.visible && focus_loss.page_count == 1);
+        atok_adapter_focus(&focus_loss, 1);
+        assert(atok_adapter_instruction(&focus_loss, IMM_PREEDIT_DRAW, &unchanged_draw) == 1);
+        assert(focus_loss.page_count == 1);
+        assert(atok_adapter_instruction(&focus_loss, IMM_PREEDIT_DRAW, &moved_draw) == 1);
+        assert(!focus_loss.page_count);
+        atok_adapter_destroy(&focus_loss);
+
+        /* An explicit Hide already records the same map; unchanged decorations
+         * preserve the page and a moved reverse range invalidates it. */
+        atok_adapter hidden;
+        atok_adapter_init(&hidden, NULL, NULL);
+        atok_adapter_focus(&hidden, 1);
+        assert(atok_adapter_instruction(&hidden, IMM_PREEDIT_DRAW, &initial_draw) == 1);
+        assert(atok_adapter_instruction(&hidden, IMM_AUX_DRAW_2, &page) == 1);
+        assert(atok_adapter_instruction(&hidden, IMM_AUX_DRAW_2, &show) == 1);
+        assert(atok_adapter_instruction(&hidden, IMM_AUX_DRAW_2, &hide) == 1);
+        assert(atok_adapter_instruction(&hidden, IMM_PREEDIT_DRAW, &unchanged_draw) == 1);
+        assert(hidden.page_count == 1);
+        assert(atok_adapter_instruction(&hidden, IMM_PREEDIT_DRAW, &moved_draw) == 1);
+        assert(!hidden.page_count);
+        atok_adapter_destroy(&hidden);
+    }
+    {
         atok_adapter moved;
         atok_adapter_init(&moved, NULL, NULL);
         atok_adapter_focus(&moved, 1);
