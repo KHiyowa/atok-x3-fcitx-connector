@@ -33,6 +33,15 @@
 namespace atok {
 struct EngineQuarantineTestAccess {
     static uint32_t session(const Engine &engine) { return engine.session_; }
+    static void primeCandidateKeysForDestroyTest(Engine &engine) {
+        engine.active_=true;
+        engine.created_=true;
+        engine.candidateKeys_.alphabet=true;
+        engine.candidateKeys_.pending=false;
+    }
+    static bool candidateKeyPending(const Engine &engine) { return engine.candidateKeys_.pending; }
+    static bool candidateKeyAlphabet(const Engine &engine) { return engine.candidateKeys_.alphabet; }
+    static uint64_t candidateKeyGeneration(const Engine &engine) { return engine.candidateKeys_.generation; }
     static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
     static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
     static void sync(Engine &engine) { engine.syncInputQuarantineStatus(); }

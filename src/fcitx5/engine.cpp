@@ -2392,6 +2392,13 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     ++detailSettings_.generation; if (!detailSettings_.generation) ++detailSettings_.generation;
     detailSettings_.mode=DetailMode::Unknown; detailSettings_.pending=false; detailSettings_.attempted=false;
     detailSettings_.probeSeen=false; detailSettings_.replySeen=false; detailSettings_.replyBytes.clear();
+    // The label readback belongs to the dying session: retire it here so a late
+    // reply can never be attributed to the context that replaces this one.
+    // Mark the engine inactive before refreshing: refreshCandidateKeyPolicy()
+    // also issues a readback when the current session is eligible.
+    active_=false;
+    candidateKeys_.alphabet=false;
+    refreshCandidateKeyPolicy();
     syncDetailFeature();
     // The LE session ends with this context, and so does every value it
     // verified.  A later context receives a new session and must read

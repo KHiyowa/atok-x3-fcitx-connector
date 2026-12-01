@@ -934,6 +934,17 @@ if(BUILD_TESTING)
             ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
             ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
     add_test(NAME fcitx_ipc COMMAND test_fcitx_ipc)
+    atok_add_engine_test(test_destroy_composition
+        EXTRA_SOURCES tests/fcitx5/test_destroy_composition_red.cpp
+        DEFINITIONS
+            ${ATOK_ENGINE_TEST_DEFINITIONS}
+            ATOK_DEFAULT_DETAIL_VIEWER="${CMAKE_INSTALL_FULL_LIBDIR}/atokx3/atok-detail-viewer"
+            ATOK_DEFAULT_HELP_OPENER="/tmp/opencode/atokx3-help-opener")
+    add_test(NAME destroy_composition COMMAND test_destroy_composition)
+    add_test(NAME destroy_composition_active_candidate_policy
+        COMMAND test_destroy_composition --active-destroy)
+    set_tests_properties(destroy_composition destroy_composition_active_candidate_policy
+        PROPERTIES TIMEOUT 15)
     foreach(character_type IN ITEMS hiragana wide-kana half-kana wide-alpha half-alpha)
         foreach(character_mode IN ITEMS kana roman)
             add_test(NAME fcitx_character_type_${character_type}_${character_mode}
