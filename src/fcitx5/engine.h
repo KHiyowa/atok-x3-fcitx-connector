@@ -205,6 +205,7 @@ private:
     bool restartWorker(fcitx::InputContext *ic);
     bool startSession(fcitx::InputContext *ic);
     void finishActivate(fcitx::InputContext *ic);
+    void restartAuxAfterRecovery();
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
     bool workerStarting_=false;

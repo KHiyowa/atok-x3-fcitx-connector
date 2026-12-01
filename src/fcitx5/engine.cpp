@@ -790,6 +790,18 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
     auxServiceInstalled_=installed;
     return true;
 }
+void Engine::restartAuxAfterRecovery() {
+    if (!auxServiceNeedsRestart_ || auxServicePath_.empty()) return;
+    auxService_.reset();
+    if (!startAuxService(auxServicePath_,auxServiceKanaSave_,auxServiceNativeSave_,
+                         auxServiceDicut_,auxServiceInstalled_)) {
+        // Keep the pending flag: a later activation or successful CREATE is a
+        // safe opportunity to retry, without weakening endpoint ownership checks.
+        FCITX_WARN() << "ATOK AUX endpoint could not be restarted after worker recovery";
+        return;
+    }
+    auxServiceNeedsRestart_=false;
+}
 void Engine::openPropertyAux() {
     if (!propertyAuxAction_ || failed_ || !created_ || !session_ || !client_.alive() ||
         client_.busy() || resetChecking_ || compositionActive_) {
@@ -2432,13 +2444,7 @@ bool Engine::startSession(fcitx::InputContext *ic) {
 }
 void Engine::finishActivate(fcitx::InputContext *ic) {
     active_=true;
-    if (auxServiceNeedsRestart_ && !auxServicePath_.empty()) {
-        auxService_.reset();
-        if (!startAuxService(auxServicePath_,auxServiceKanaSave_,auxServiceNativeSave_,
-                             auxServiceDicut_,auxServiceInstalled_))
-            FCITX_WARN() << "ATOK AUX endpoint could not be restarted after worker recovery";
-        auxServiceNeedsRestart_=false;
-    }
+    restartAuxAfterRecovery();
     lastCursorSample_.clear(); cursorSamples_=0;
     traceCursor("activate",ic);
     handoffReady_=false;

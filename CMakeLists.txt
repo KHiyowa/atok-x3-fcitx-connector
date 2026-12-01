@@ -243,6 +243,8 @@ if(BUILD_TESTING)
     add_test(NAME native_worker_reclaim
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_native_worker_reclaim_red.py)
     set_tests_properties(native_worker_reclaim PROPERTIES TIMEOUT 60)
+    add_test(NAME native_aux_recovery_wiring
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_native_aux_recovery_red.py)
     atok_add_detail_test(test_detail_model
         SOURCES tests/unit/test_detail_model.cpp
         INCLUDES src/detail
@@ -1085,6 +1087,11 @@ if(BUILD_TESTING)
     add_test(NAME fcitx_native_failure_unresponsive
         COMMAND test_native_failure_cleanup --unresponsive)
     set_tests_properties(fcitx_native_failure_unresponsive PROPERTIES TIMEOUT 30)
+    atok_add_engine_test(test_native_aux_recovery
+        EXTRA_SOURCES tests/fcitx5/test_native_aux_recovery.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
+    add_test(NAME fcitx_native_aux_recovery COMMAND test_native_aux_recovery)
+    set_tests_properties(fcitx_native_aux_recovery PROPERTIES TIMEOUT 15)
     atok_add_engine_test(test_installed_scope
         EXTRA_SOURCES tests/fcitx5/test_installed_scope.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_INSTALLED_DEFINITIONS})

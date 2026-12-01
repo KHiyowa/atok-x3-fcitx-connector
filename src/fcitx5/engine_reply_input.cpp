@@ -468,6 +468,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
         }
         if (q.type==Create) {
             created_=true;
+            restartAuxAfterRecovery();
             if (active_) refreshCandidateKeyPolicy();
             drainDeferredKeysIfReady();
         }
