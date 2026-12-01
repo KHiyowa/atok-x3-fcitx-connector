@@ -8701,3 +8701,16 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 
 - `ATOK_EXTERNAL_DIR="/home/khiyowa/ATOK for Linux X3/investigation" sh tools/docker/check-fcitx5.sh` を実行し、Docker Debug **472/472 PASS**（586.00秒）、ASan/UBSan **472/472 PASS**（602.36秒）。両構成で全CTestが完了。
 - CTest完了後、runner末尾の`audit_repository.py --working-tree`だけはコンテナからworktree Git metadata `/home/khiyowa/ATOK for Linux X3/atok-x3-main-docs/.git`の実体である`/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector/.git/worktrees/atok-x3-main-docs`を解決できず失敗し、runner全体はexit 1。CTest成功とaudit失敗を区別する。全出力はOpenCode shell log `/home/khiyowa/.local/share/opencode/shell/10a057de9afc9ba6d4a7456bec2ccabcbad39d9c/sh_2218c3370001NshJX9T2hWlUFF.out`。
+
+## 2026-12-01 旧分岐全体照合で見つかった5件の修正と検証範囲
+
+- 基点は`main`の`ed6d125`、修正ブランチのHEADは`3d46fe0`、照合した旧ブランチは`26a3abc`。2026-12-01に旧分岐全体を照合し、見つかった5件をテスト先行で修正した。各RED/GREENコミットは次のとおり。
+  - 設定保存handoff: RED `c83d946`、GREEN `4410061`。
+  - GUI probe競合: RED `3c3f146`、GREEN `70a86b2`。
+  - 辞書resourceのUTF-16検証: RED `458c9b1`、GREEN `80cab94`。
+  - dicsetのUTF-8境界: RED `876a9c0`、GREEN `0ac4379`。
+  - 候補readback破棄中の送信: RED `379952c`、GREEN `3d46fe0`。
+- Docker Debugの全CTestは**532/532 PASS**。ログは`/tmp/opencode/atok-review-20261201/evidence/regress-3d46fe0.log`。統合対象は**16/16**。追加Python試験はDicUT **51件**、GTK2 **25件**、UTF共有 **1件**がPASS。
+- dicset個別試験は独立コピーでplainおよびASanが成功した。一方、広い`test_readonly_fop.sh`はlegacy store root未設定で停止したため、同スイートは未検証であり、成功とは扱わない。
+- 実GUI、native Wayland、XWaylandは未確認。旧ブランチの削除も実施していない。これらの未確認事項を実環境での成功や完了と解釈しない。
+- その他のレビュー残件は未解決である。具体的にはM-3（文節移動時の隠しページ）、3-1（自動復旧）、1-4（caret/free_cache）、256件キュー、M-4/M-5（重複整理）。本記録はこれらの解消を示すものではない。
