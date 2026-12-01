@@ -8714,3 +8714,9 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - dicset個別試験は独立コピーでplainおよびASanが成功した。一方、広い`test_readonly_fop.sh`はlegacy store root未設定で停止したため、同スイートは未検証であり、成功とは扱わない。
 - 実GUI、native Wayland、XWaylandは未確認。旧ブランチの削除も実施していない。これらの未確認事項を実環境での成功や完了と解釈しない。
 - その他のレビュー残件は未解決である。具体的にはM-3（文節移動時の隠しページ）、3-1（自動復旧）、1-4（caret/free_cache）、256件キュー、M-4/M-5（重複整理）。本記録はこれらの解消を示すものではない。
+
+### 追試: read-only FOP suite（2026-12-01）
+
+- スナップショット`3d46fe0`に対し、以前「legacy store root未設定で停止」と記録した`tests/unit/test_readonly_fop.sh`を追試した。Dockerは`--network=none`、`--cap-drop=ALL`とし、ソースおよびIIIMFは読み取り専用で使用した。コンテナ内の`/var/lib/iiim/le/atokx3`は、UID/GIDを実行ユーザーに一致させた`mode=0700`のtmpfsとして用意し、fresh storeで実行した。
+- スイートは終了コード0で完了した。ログ: `/tmp/opencode/atok-review-20261201/evidence/fop-3d46fe0-retry.log`。
+- 実GUIおよび本番データは使用していない。この追試はDocker内の試験結果であり、実環境での動作確認を示すものではない。
