@@ -23,13 +23,16 @@ static uint32_t quarantine_snapshot_length;
 static int simulate_cache_key;
 static int quarantine_test_recover, quarantine_test_recover_fail, quarantine_test_recover_emit, quarantine_test_recover_other_emit, quarantine_host_key_calls;
 static int quarantine_host_lookup_calls;
-static int quarantine_test_destroy;
+static int quarantine_test_destroy, quarantine_test_create;
+static unsigned quarantine_host_destroy_calls, quarantine_host_create_calls;
+static unsigned quarantine_host_focus_calls;
+static int quarantine_host_focus_value;
 host_session *host_find(uint32_t id) { return id==7 ? &session : id==8&&quarantine_test_two_sessions ? &other_session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &session : index==1&&quarantine_test_two_sessions ? &other_session : NULL; }
 int host_open(const char *m,atok_output_fn o) { (void)m;(void)o;return 0; }
-int host_create(uint32_t id) { (void)id;return -1; }
-int host_destroy(uint32_t id) { (void)id;return quarantine_test_destroy?0:-1; }
-int host_focus(uint32_t id,int f) { (void)id;(void)f;return -1; }
+int host_create(uint32_t id) { (void)id;++quarantine_host_create_calls;return quarantine_test_create?0:-1; }
+int host_destroy(uint32_t id) { (void)id;++quarantine_host_destroy_calls;return quarantine_test_destroy?0:-1; }
+int host_focus(uint32_t id,int f) { (void)id;++quarantine_host_focus_calls;quarantine_host_focus_value=f;return -1; }
 int host_key(uint32_t id,int c,int ch,int m)
 {
     ++quarantine_host_key_calls;
@@ -300,6 +303,43 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     worker_test_set_input_quarantine(7,0,0);
     set_notice_capability(7,0);
     quarantine_test_destroy=0;
+    reset();
+    /* Strict Escape recovery can fail when the LE has nothing left to cancel
+     * and forwards the key.  One Escape must still restore input: the worker
+     * discards the unproven session and rebuilds the same id. */
+    quarantine_host_destroy_calls=0;quarantine_host_create_calls=0;
+    quarantine_host_focus_calls=0;quarantine_host_focus_value=-1;
+    worker_test_set_input_quarantine(7,1,1);
+    quarantine_test_recover=1;quarantine_test_recover_emit=1;
+    quarantine_test_destroy=1;quarantine_test_create=1;
+    request_id=escape.request=48;
+    assert(dispatch(&escape)==0);
+    assert(!input_is_quarantined(7));
+    assert(quarantine_host_destroy_calls==1&&quarantine_host_create_calls==1);
+    /* The rebuilt LE session must be usable again: the worker restores the
+     * focus the discarded session held and keeps the slot's ordinary role. */
+    assert(quarantine_host_focus_calls==1&&quarantine_host_focus_value==1);
+    assert(ordinary_session(7));
+    assert(count==3&&types[0]==W_INPUT_QUARANTINED&&types[1]==W_SNAPSHOT&&types[2]==W_DONE);
+    assert(sessions[0]==7&&requests[0]==escape.request);
+    assert(last_payload_type==W_INPUT_QUARANTINED);
+    assert(last_payload_length==8&&wire_u32(last_payload)==1&&wire_u32(last_payload+4)==2);
+    quarantine_test_recover=0;quarantine_test_recover_emit=0;
+    quarantine_test_destroy=0;quarantine_test_create=0;
+    reset();
+    /* A rebuild the host refuses must keep the session protected. */
+    quarantine_host_destroy_calls=0;quarantine_host_create_calls=0;
+    quarantine_host_focus_calls=0;quarantine_host_focus_value=-1;
+    worker_test_set_input_quarantine(7,1,1);
+    quarantine_test_recover=1;quarantine_test_recover_emit=1;
+    quarantine_test_destroy=1;
+    request_id=escape.request=49;
+    assert(dispatch(&escape)==0);
+    assert(input_is_quarantined(7));
+    assert(!quarantine_host_create_calls||!quarantine_host_focus_calls);
+    for(unsigned i=0;i<count;i++)assert(types[i]!=W_INPUT_QUARANTINED);
+    quarantine_test_recover=0;quarantine_test_recover_emit=0;quarantine_test_destroy=0;
+    worker_test_set_input_quarantine(7,0,0);
     reset();
     /* Test-only synthetic IDs exercise the fixed table's capacity boundary;
      * production insertion is reached through correction_span_reply. */

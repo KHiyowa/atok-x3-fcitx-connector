@@ -2503,13 +2503,34 @@ static int dispatch(const wire_message *m)
                     !s->ui.preedit.length&&!s->ui.electronic_heading.length&&
                     !s->ui.electronic_body.length&&!s->ui.electronic_lookup_prefix.length;
                 quarantine_recovery=0;
+                atok_adapter_key_transaction_finish(&s->ui,0);
                 if(ok) {
                     recovered_notice_capable=quarantine_notice_capable(m->session);
                     worker_test_set_input_quarantine(m->session,0,0);
                     recovered_now=1;
                 }
+                else {
+                    /* Discard unverified state and recreate a clean session. */
+                    atok_adapter_clear_prediction(&s->ui);
+                    dictionary_identity_clear(dictionary_identity_slot(s));
+                    worker_span_link_lease_release_session(s,dictionary_identity_slot(s));
+                    host_span_link_invalidate(s);
+                    int was_focused=s->ui.focused;
+                    if(host_destroy(m->session)==0&&host_create(m->session)==0) {
+                        host_session *fresh=host_find(m->session);
+                        dictionary_identity_clear(dictionary_identity_slot(fresh));
+                        for(int i=0;i<HOST_SESSIONS;++i) {
+                            host_session *slot=host_slot(i);
+                            if(slot&&slot->id==m->session)gui_role[i]=ROLE_NORMAL;
+                        }
+                        if(was_focused)host_focus(m->session,1);
+                        recovered_notice_capable=quarantine_notice_capable(m->session);
+                        worker_test_set_input_quarantine(m->session,0,0);
+                        recovered_now=1;
+                    }
+                }
             }
-            atok_adapter_key_transaction_finish(&s->ui,0);
+            else atok_adapter_key_transaction_finish(&s->ui,0);
         }
         else {
             atok_adapter_key_transaction_begin(&s->ui);
