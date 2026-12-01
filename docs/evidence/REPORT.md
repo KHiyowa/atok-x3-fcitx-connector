@@ -8720,3 +8720,11 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - スナップショット`3d46fe0`に対し、以前「legacy store root未設定で停止」と記録した`tests/unit/test_readonly_fop.sh`を追試した。Dockerは`--network=none`、`--cap-drop=ALL`とし、ソースおよびIIIMFは読み取り専用で使用した。コンテナ内の`/var/lib/iiim/le/atokx3`は、UID/GIDを実行ユーザーに一致させた`mode=0700`のtmpfsとして用意し、fresh storeで実行した。
 - スイートは終了コード0で完了した。ログ: `/tmp/opencode/atok-review-20261201/evidence/fop-3d46fe0-retry.log`。
 - 実GUIおよび本番データは使用していない。この追試はDocker内の試験結果であり、実環境での動作確認を示すものではない。
+
+### 1-4とM-3の解消、1-2の解消確認（2026-12-01）
+
+- M-3（文節移動時の隠しページ）: RED `19b0b1c`/`c77ee39`、GREEN `af9afff`/`e674f18`。候補ページ差し替え後のreverseマップ再取得を含む。adapterテスト（32bit・ASan/UBSan）は終了コード0。ログ: `/tmp/opencode/atok-review-20261201/evidence/span3-nav-green.log`。
+- 1-4（host所有IIIMFキャッシュ未解放）: RED `390e7fe`、GREEN `a0cb452`。`host_destroy`で`free_cache`による解放を追加。`test_readonly_fop.sh`全体は隔離ストアtmpfs付きで終了コード0。ログ: `cache-lifecycle-green.log`。
+- 1-4（外部IIIMF `SunIMSubr.c` caret拡張UAF／二重解放）: 原本は変更せず、ビルド時の一時コピーから早すぎる`free`を除去するoverlay方式を採用。RED/GREENテスト `3169b12`（原本ASanでheap-use-after-freeを検出、overlayでASan/UBSanクリーン、511/512/513 UTF-16単位を動的検証）、workerビルド反映 `8eaadd8`。ログ: `caret-extension-5.log`（原本ASan失敗とoverlay GREEN）、`worker-build-overlay.log`（overlay付きworkerビルド成功）。IIIMF原本のsha256不変もテスト内で検証している。
+- 1-2（`DetailBridge::reapLater`の無制限detachスレッド）: 現行コードはpidfd監視＋イベントループタイマーの`ChildReclaimer`へ置換済み（`57010bb`）。`std::thread`・`detach`・`sleep_for`・`waitpid`は`detail_bridge.cpp`に残存していないことを確認した。追加修正は不要。
+- 以上はDocker内の試験結果であり、実GUI・native Wayland・XWaylandでの入力確認は未実施。
