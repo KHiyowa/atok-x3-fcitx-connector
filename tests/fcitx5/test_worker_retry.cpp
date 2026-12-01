@@ -25,8 +25,12 @@ int main()
                     int fd=accept(listener,nullptr,nullptr); check(fd>=0,"retry accept");
                     for (;;) {
                         unsigned char byte;
-                        if (recv(fd,&byte,1,MSG_PEEK)==0) break;
-                        auto q=readFrame(fd);
+                        // The Engine destructor may close while its last frames
+                        // sit unread, so a reset is a normal end of connection.
+                        if (recv(fd,&byte,1,MSG_PEEK)<=0) break;
+                        Bytes q;
+                        try { q=readFrame(fd); }
+                        catch (const std::exception &) { break; }
                         auto type=u32(q.data()+8);
                         if (type==AuxGet || type==QueryPrediction || type==QueryExplain) {
                             writeBytes(fd,response(q,Error,integers({1})));

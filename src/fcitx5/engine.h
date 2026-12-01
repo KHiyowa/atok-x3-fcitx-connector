@@ -195,11 +195,23 @@ private:
     // readback remains authoritative and may still disable the feature.
     bool detailEnvExplicit_=false;
     std::string detailHelperPath_;
+    std::unique_ptr<fcitx::EventSourceTime> workerRetryTimer_;
+    uint64_t workerRetryDelay_=1000000;
+    bool workerRetryInCallback_=false;
+    bool workerRetryEligible_=false;
+    void armWorkerRetry();
+    bool restartWorker(fcitx::InputContext *ic);
+    bool startSession(fcitx::InputContext *ic);
+    void finishActivate(fcitx::InputContext *ic);
     std::unique_ptr<fcitx::EventSourceTime> workerReadyTimer_;
     uint64_t workerReadyDeadline_=0;
     bool workerStarting_=false;
     std::deque<DeferredKey> startupKeys_;
     std::unique_ptr<AuxService> auxService_;
+    std::string auxServicePath_;
+    bool auxServiceKanaSave_=false, auxServiceNativeSave_=false;
+    bool auxServiceDicut_=false, auxServiceInstalled_=false;
+    bool auxServiceNeedsRestart_=false;
     std::unique_ptr<fcitx::SimpleAction> propertyAuxAction_;
     std::unique_ptr<fcitx::SimpleAction> dicutAction_;
     std::unique_ptr<fcitx::SimpleAction> helpAction_;
