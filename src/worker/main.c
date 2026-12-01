@@ -2565,6 +2565,11 @@ static int dispatch(const wire_message *m)
             host_span_link_invalidate(s);
             if (host_destroy(m->session)<0) err=E_ENGINE;
             else {
+                if (native_save_pending && native_save_owner==m->session) {
+                    native_save_pending=0;
+                    native_property_pending=0;
+                    native_save_owner=0;
+                }
                 worker_test_set_input_quarantine(m->session,0,0);
                 set_notice_capability(m->session,0);
             }

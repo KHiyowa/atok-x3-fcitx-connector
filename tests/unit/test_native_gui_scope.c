@@ -12,6 +12,7 @@
 #include "iml/iml_fop.h"
 
 static host_session native_session;
+static host_session other_session;
 static IMAuxDrawCallbackStruct reply;
 static uint32_t reply_ints[8];
 static uint32_t sent_types[8];
@@ -19,11 +20,11 @@ static uint32_t sent_codes[8];
 static unsigned sent_count;
 static int aux_int_reply_count;
 
-host_session *host_find(uint32_t id) { return id==1 ? &native_session : NULL; }
-host_session *host_slot(int index) { return index==0 ? &native_session : NULL; }
+host_session *host_find(uint32_t id) { return id==1 ? &native_session : id==2 && other_session.id==2 ? &other_session : NULL; }
+host_session *host_slot(int index) { return index==0 ? &native_session : index==1 && other_session.id==2 ? &other_session : NULL; }
 int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
 int host_create(uint32_t id) { (void)id; return -1; }
-int host_destroy(uint32_t id) { (void)id; return -1; }
+int host_destroy(uint32_t id) { (void)id; return 0; }
 int host_focus(uint32_t id,int focused) { (void)id; (void)focused; return -1; }
 int host_key(uint32_t id,int code,int character,int modifiers)
 { (void)id; (void)code; (void)character; (void)modifiers; return -1; }
@@ -172,6 +173,22 @@ int main(void)
     sent_count=0; assert(dispatch(&ns)==0); /* Main Finish 0x0420000a */
     assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
            sent_types[2]==W_DONE && sent_codes[2]==0);
+
+    /* A pending native-save transaction belongs to its session. Destroying a
+     * different session must preserve it; destroying its owner must release it. */
+    aux_int_reply_count=6;
+    sent_count=0; assert(dispatch(&np)==0);
+    assert(native_save_pending && native_save_owner==1 && native_property_pending);
+    unsigned char destroy_payload[1]={0};
+    other_session.id=2;
+    wire_message destroy_other={W_DESTROY,2,2,0,destroy_payload};
+    sent_count=0; assert(dispatch(&destroy_other)==0);
+    assert(native_save_pending && native_save_owner==1 && native_property_pending);
+    wire_message destroy_owner={W_DESTROY,1,1,0,destroy_payload};
+    sent_count=0; assert(dispatch(&destroy_owner)==0);
+    assert(!native_save_pending && !native_property_pending && !native_save_owner);
+    assert(sent_count>=2 && sent_types[sent_count-1]==W_DONE);
+    other_session.id=0;
     allow_native_save=0; aux_int_reply_count=0;
 
     /* A read-only PropertyAux Get on index 4 is forwarded and completes. */
