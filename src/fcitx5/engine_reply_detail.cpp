@@ -28,8 +28,7 @@ void Engine::refreshCandidateKeyPolicy() {
 void Engine::handleCandidateKeyReply(const Request &q,const Reply &r) {
     if (!candidateKeyRequestCurrent(candidateKeys_.pending,q.candidateKeyGeneration,
         candidateKeys_.generation,q.session,session_,q.epoch,epoch_,
-        q.candidateKeyInputGeneration,dictionaryAvailability_.inputGeneration,active_,resetChecking_,
-        auxService_ && auxService_->savePending())) return;
+        active_,resetChecking_,auxService_ && auxService_->savePending())) return;
     if (r.type==AuxReply) {
         if (r.session!=q.session || !r.request || candidateKeys_.replySeen) {
             candidateKeys_.error=true;
@@ -53,16 +52,17 @@ void Engine::handleCandidateKeyReply(const Request &q,const Reply &r) {
     CandidateKeyPolicy policy=CandidateKeyPolicy::Numeric;
     const bool valid=!candidateKeys_.error && !r.code && candidateKeys_.replySeen &&
         decodeCandidateKeyPolicy(candidateKeys_.replyBytes,candidateKeys_.token,policy);
-    const bool alphabet=valid && policy==CandidateKeyPolicy::Alphabet;
-    const bool changed=candidateKeys_.alphabet!=alphabet;
+    const bool alphabet=policy==CandidateKeyPolicy::Alphabet;
+    const bool changed=valid && candidateKeys_.alphabet!=alphabet;
     const auto snapshot=candidateKeys_.snapshot;
     const bool snapshotSeen=candidateKeys_.snapshotSeen;
     candidateKeys_.pending=false;
     candidateKeys_.replySeen=false;
     candidateKeys_.replyBytes.clear();
     candidateKeys_.error=false;
-    candidateKeys_.alphabet=alphabet;
-    if (candidateKeySnapshotMayRefresh(valid,changed,snapshotSeen,snapshot.focused,
+    if (valid) candidateKeys_.alphabet=alphabet;
+    if (candidateKeySnapshotMayRefresh(valid,changed,snapshotSeen,
+        q.candidateKeyInputGeneration==dictionaryAvailability_.inputGeneration,snapshot.focused,
         snapshot.visible,!snapshot.candidates.empty(),context_.get()&&context_.get()->hasFocus())) {
         showCandidates(snapshot);
         context_.get()->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);

@@ -11,17 +11,16 @@ enum class CandidateKeyPolicy { Numeric, Alphabet };
 inline bool candidateKeyRequestCurrent(bool pending, uint64_t requestGeneration,
                                        uint64_t currentGeneration, uint32_t requestSession,
                                        uint32_t currentSession, uint64_t requestEpoch,
-                                       uint64_t currentEpoch, uint64_t requestInputGeneration,
-                                       uint64_t currentInputGeneration, bool active,
+                                       uint64_t currentEpoch, bool active,
                                        bool resetting, bool savePending) {
     return pending && requestGeneration==currentGeneration && requestSession==currentSession &&
-        requestEpoch==currentEpoch && requestInputGeneration==currentInputGeneration &&
-        active && !resetting && !savePending;
+        requestEpoch==currentEpoch && active && !resetting && !savePending;
 }
 inline bool candidateKeySnapshotMayRefresh(bool replyValid, bool policyChanged,
-                                           bool requestSnapshotSeen, bool focused,
+                                           bool requestSnapshotSeen, bool inputGenerationCurrent,
+                                           bool focused,
                                            bool visible, bool hasCandidates, bool contextFocused) {
-    return replyValid && policyChanged && requestSnapshotSeen && focused && visible &&
+    return replyValid && policyChanged && requestSnapshotSeen && inputGenerationCurrent && focused && visible &&
         hasCandidates && contextFocused;
 }
 inline std::string candidateKeyLabel(std::size_t index, CandidateKeyPolicy policy) {

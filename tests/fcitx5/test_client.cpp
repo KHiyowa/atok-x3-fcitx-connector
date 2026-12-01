@@ -161,6 +161,26 @@ struct EngineQuarantineTestAccess {
     static bool candidateKeyPending(const Engine &engine) { return engine.candidateKeys_.pending; }
     static bool candidateKeyAlphabet(const Engine &engine) { return engine.candidateKeys_.alphabet; }
     static uint64_t candidateKeyGeneration(const Engine &engine) { return engine.candidateKeys_.generation; }
+    static void prepareCandidateKeyReply(Engine &engine,fcitx::InputContext &ic,
+                                         uint32_t session,uint64_t epoch,
+                                         uint64_t inputGeneration) {
+        engine.active_=true; engine.created_=true; engine.session_=session; engine.epoch_=epoch;
+        engine.context_=ic.watch();
+        engine.dictionaryAvailability_.inputGeneration=inputGeneration;
+        engine.candidateKeys_.pending=true; engine.candidateKeys_.generation=4;
+        engine.candidateKeys_.inputGeneration=inputGeneration;
+        engine.candidateKeys_.token=30; engine.candidateKeys_.alphabet=false;
+        engine.candidateKeys_.replySeen=false; engine.candidateKeys_.error=false;
+        engine.candidateKeys_.snapshotSeen=false;
+    }
+    static void candidateKeyReply(Engine &engine,const Request &request,const Reply &reply) {
+        engine.handleCandidateKeyReply(request,reply);
+    }
+    static bool candidateKeyIsPending(const Engine &engine) { return engine.candidateKeys_.pending; }
+    static void setCandidateKeyAlphabet(Engine &engine,bool value) { engine.candidateKeys_.alphabet=value; }
+    static void setCandidateInputGeneration(Engine &engine,uint64_t value) {
+        engine.dictionaryAvailability_.inputGeneration=value;
+    }
     static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
     static uint64_t focusGeneration(const Engine &engine) { return engine.focusGeneration_; }
     static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
@@ -2995,6 +3015,84 @@ void candidateTest() {
     mock.wait();
     std::cout << "PASS candidate list / click LE commit / paging / hidden cache / stale, busy, wrong-context and lifetime guards\n";
 }
+Bytes candidatePolicyReply(uint32_t token,bool alphabet) {
+    Bytes aux=integers({4,7,3,7,3,0x04300003,token,1,0,1});
+    for (const Bytes &field : {text({0x5165,0x529b,0x30fb,0x5909,0x63db}),
+                               text({0x5019,0x88dc,0x9078,0x629e,0x30ad,0x30fc}),
+                               alphabet?text({0x82f1,0x5b57}):text({0x6570,0x5b57})})
+        aux.insert(aux.end(),field.begin(),field.end());
+    return aux;
+}
+void candidateKeyGenerationEngineTest() {
+    char arg0[]="atok-candidate-key-generation",arg1[]="--disable=all";
+    char *args[]={arg0,arg1}; optind=0;
+    fcitx::Instance instance(2,args); instance.initialize();
+    TestContext ic(instance.inputContextManager()); ic.focusIn();
+    Engine engine(&instance);
+    constexpr uint32_t session=42;
+    constexpr uint64_t epoch=7;
+    Request request{AuxGet,session,{},epoch};
+    request.candidateKeyQuery=true;
+    request.candidateKeyGeneration=4;
+    request.candidateKeyInputGeneration=1;
+    EngineQuarantineTestAccess::prepareCandidateKeyReply(engine,ic,session,epoch,1);
+    Reply aux; aux.type=AuxReply; aux.session=session; aux.request=11;
+    aux.opaqueBytes=candidatePolicyReply(30,true);
+    EngineQuarantineTestAccess::candidateKeyReply(engine,request,aux);
+
+    // Model an ordinary key arriving while the AUX readback is outstanding.
+    EngineQuarantineTestAccess::setCandidateInputGeneration(engine,2);
+    Reply stale; stale.type=Snapshot; stale.session=session; stale.request=11;
+    stale.state=decode(response(encode({AuxGet,session,{}},11),Snapshot,candidateState())).state;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,request,stale);
+    Reply done; done.type=Done; done.session=session; done.request=11;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,request,done);
+    check(EngineQuarantineTestAccess::candidateKeyAlphabet(engine),
+          "valid candidate-key setting must apply after an intervening ordinary key");
+    check(!ic.inputPanel().candidateList(),
+          "pre-key AUX snapshot must not redraw candidates after input generation changes");
+
+    // A fresh snapshot may now be redrawn with the just-applied setting.
+    EngineQuarantineTestAccess::prepareCandidateKeyReply(engine,ic,session,epoch,2);
+    Request currentRequest=request; currentRequest.candidateKeyInputGeneration=2;
+    Reply currentAux=aux; currentAux.request=14;
+    Reply currentSnapshot=stale; currentSnapshot.request=14;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,currentRequest,currentAux);
+    EngineQuarantineTestAccess::candidateKeyReply(engine,currentRequest,currentSnapshot);
+    Reply currentDone=done; currentDone.request=14;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,currentRequest,currentDone);
+    auto rendered=ic.inputPanel().candidateList();
+    check(rendered && rendered->size()==9 && rendered->label(0).toString()=="A",
+          "current snapshot must render using the newly applied candidate-key setting");
+
+    // A transient failure must not erase the last successfully read setting.
+    EngineQuarantineTestAccess::prepareCandidateKeyReply(engine,ic,session,epoch,2);
+    EngineQuarantineTestAccess::setCandidateKeyAlphabet(engine,true);
+    Request failedRequest{AuxGet,session,{},epoch};
+    failedRequest.candidateKeyQuery=true; failedRequest.candidateKeyGeneration=4;
+    failedRequest.candidateKeyInputGeneration=2;
+    Reply failed; failed.type=Done; failed.session=session; failed.request=12; failed.code=1;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,failedRequest,failed);
+    check(EngineQuarantineTestAccess::candidateKeyAlphabet(engine),
+          "failed temporary readback must preserve the known candidate-key setting");
+
+    // Old session/epoch replies remain rejected even though input generation
+    // is intentionally no longer part of setting-value applicability.
+    EngineQuarantineTestAccess::prepareCandidateKeyReply(engine,ic,session,epoch,2);
+    Request oldSession=failedRequest; oldSession.session=session+1;
+    Reply oldValue=aux; oldValue.session=session+1; oldValue.request=13;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,oldSession,oldValue);
+    check(EngineQuarantineTestAccess::candidateKeyIsPending(engine) &&
+          !EngineQuarantineTestAccess::candidateKeyAlphabet(engine),
+          "old-session AUX reply must be ignored");
+    Request oldEpoch=failedRequest; oldEpoch.epoch=epoch-1;
+    oldValue.session=session;
+    EngineQuarantineTestAccess::candidateKeyReply(engine,oldEpoch,oldValue);
+    check(EngineQuarantineTestAccess::candidateKeyIsPending(engine) &&
+          !EngineQuarantineTestAccess::candidateKeyAlphabet(engine),
+          "old-epoch AUX reply must be ignored");
+    std::cout<<"PASS candidate-key setting generation, stale snapshot, failure retention, session/epoch guards\n";
+}
 void auxEngineCoexistenceTest() {
     Mock mock([](int fd) {
         auto done=[&](const Bytes &q,uint32_t code=0) { writeBytes(fd,response(q,Done,integers({code}))); };
@@ -4889,7 +4987,7 @@ int main(int argc, char **argv) {
         resetQueueLimitTest();
         ordinaryQueuePressureTest();
         resetQueueDrain256Test();
-        destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); auxEngineCoexistenceTest(); securityTest();
+        destroyingContextMustNotUpdateUITest(); ximPresentationAndFocusReturnTest(true); ximPresentationAndFocusReturnTest(false); serialContextHandoffTest(); engineTest(); lateReplyTest(); lateReplyTest(true); candidateTest(); candidateKeyGenerationEngineTest(); auxEngineCoexistenceTest(); securityTest();
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }
