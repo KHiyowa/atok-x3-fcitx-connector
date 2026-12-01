@@ -1930,6 +1930,7 @@ void Engine::failExplainClosed(const char *reason) {
     explainQueryPending_=false;
     explainReplySeen_=explainSnapshotSeen_=false;
     explainFault_=false;
+    explainTransientFailureCode_=0;
     pendingExplain_=ExplainData{};
     // Malformed optional data or an old worker must not tear down the existing
     // dictionary viewer or affect the input connection.
@@ -1946,6 +1947,7 @@ void Engine::maybeQueryExplain(const Request &q) {
     explainExpectedEpoch_=epoch_;
     explainInputGeneration_=dictionaryAvailability_.inputGeneration;
     explainReplySeen_=explainSnapshotSeen_=explainFault_=false;
+    explainTransientFailureCode_=0;
     explainRequestId_=0;
     pendingExplain_=ExplainData{};
     explainQueryPending_=true;
@@ -1968,6 +1970,32 @@ void Engine::explainReply(const Request &q,const Reply &r) {
     }
     if (r.type==Snapshot && r.session!=q.session) return;
     if (r.session!=q.session) { failExplainClosed("session"); return; }
+    if (explainTransientFailureCode_ && r.type!=Done && r.type!=Snapshot) {
+        failExplainClosed("unexpected_transient_error_followup");
+        return;
+    }
+    if (r.type==Done && explainTransientFailureCode_) {
+        if (r.code!=explainTransientFailureCode_) {
+            failExplainClosed("transient_error_mismatch");
+            return;
+        }
+        explainQueryPending_=false;
+        explainTransientFailureCode_=0;
+        explainReplySeen_=explainSnapshotSeen_=false;
+        pendingExplain_=ExplainData{};
+        return;
+    }
+    if (r.type==Error && (r.code==3 || r.code==5)) {
+        // A worker-local state/engine failure is temporary for this
+        // read-only cache query. Close only this pane; a later KEY may make
+        // one fresh attempt. Do not retry from this reply or its DONE.
+        explainTransientFailureCode_=r.code;
+        explainReplySeen_=explainSnapshotSeen_=false;
+        pendingExplain_=ExplainData{};
+        closeExplainPane("temporary_query_error");
+        explainAppliedRevision_=0;
+        return;
+    }
     if (r.type==Error || (r.type==Done && r.code) || r.type==Commit || r.type==Forward) {
         if (r.type==Done || r.type==Error) failExplainClosed("worker_error");
         else failExplainClosed("side_effect");

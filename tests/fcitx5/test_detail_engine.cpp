@@ -538,9 +538,17 @@ int main(int argc, char **argv)
     const std::string mode=argc>1?argv[1]:"";
     windowActionSequence=0;
     const bool homeExplainFixture=mode=="--end-hidden-span-q22-home-explain";
+    const bool explainTransient=mode=="--explain-transient" || mode=="--explain-transient-engine" ||
+        mode=="--explain-transient-handoff" || mode=="--explain-transient-mismatch";
+    const bool explainTransientMismatch=mode=="--explain-transient-mismatch";
+    const bool explainTransientHandoff=mode=="--explain-transient-handoff";
+    const uint32_t explainTransientCode=mode=="--explain-transient-engine"?5u:3u;
     const bool explainFixture=mode=="--explain" || mode=="--explain-stale" || mode=="--explain-dictionaries" ||
-        homeExplainFixture;
+        homeExplainFixture || explainTransient;
     const bool explainUnsupported=mode=="--explain-unsupported";
+    const bool explainUnknownError=mode=="--explain-unknown-error";
+    const bool explainSideEffect=mode=="--explain-side-effect";
+    const bool explainPermanentNegative=explainUnsupported || explainUnknownError || explainSideEffect || explainTransientMismatch;
     const bool explainStale=mode=="--explain-stale";
     const bool cursorDiagnostics=mode=="--cursor-diagnostics" || mode=="--cursor-diagnostics-off";
     const bool cursorDiagnosticsEnabled=mode=="--cursor-diagnostics";
@@ -684,18 +692,19 @@ int main(int argc, char **argv)
             check(pipe2(insertPipe,O_CLOEXEC|O_NONBLOCK)==0,"insert escape notification pipe");
             check(pipe2(insertGate,O_CLOEXEC)==0,"insert escape gate pipe");
         }
-        if(stale||navigationStale||correctionSpanStale||correctionSpanFocus||correctionSpanLinkStale) {
+        if(stale||navigationStale||correctionSpanStale||correctionSpanFocus||correctionSpanLinkStale||
+           explainTransient||explainPermanentNegative) {
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainStale,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,homeExplainFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainUnknownError,explainSideEffect,explainPermanentNegative,explainStale,explainTransient,explainTransientCode,explainTransientMismatch,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,homeExplainFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
                     correctionSpanSideEffect=correctionSpanSideEffect,correctionSpanMismatch=correctionSpanMismatch,
                     correctionSpanOtherSession=correctionSpanOtherSession,correctionSpanHide=correctionSpanHide,
                     correctionSpanStale=correctionSpanStale,
-                    correctionSpanFocus=correctionSpanFocus,
+                    correctionSpanFocus=correctionSpanFocus,explainTransientHandoff,
                     correctionSpanSchema2=correctionSpanSchema2,correctionSpanNonroot=correctionSpanNonroot,
                     correctionSpanMultiHop=correctionSpanMultiHop,
                     correctionSpanSupersede=correctionSpanSupersede,
@@ -714,6 +723,7 @@ int main(int argc, char **argv)
             bool dictionariesLoaded=false;
             unsigned inputCount=0;
             unsigned ensureCount=0,detailCount=0,dictionaryCount=0;
+            unsigned explainQueries=0;
             unsigned navigationSearchCount=0;
             unsigned spanLinkCount=0;
             unsigned insertEscapeCount=0;
@@ -1063,10 +1073,12 @@ int main(int argc, char **argv)
                     } else if(insertMode && code==10) {
                         if(insertFollowup) ++insertFollowupKeyCount;
                         Bytes commit;asciiText(commit,"after");writeBytes(fd,response(q,Commit,commit));shown=false;
+                    } else if (code==0xff1b) {
+                        shown=false;
                     } else if (code == 10) {
                         Bytes commit; asciiText(commit, "a");
                         writeBytes(fd, response(q, Commit, commit)); shown = false;
-                    } else shown = true;
+                    } else shown = !explainTransientHandoff;
                 }
                 if (type == GetDetail) {
                     if(endImmediate) check(++detailCount==1,"repeated opening End must not duplicate detail reads");
@@ -1217,11 +1229,30 @@ int main(int argc, char **argv)
                     writeBytes(fd,response(q,109,b),true);
                 }
                 if(type==QueryExplain) {
+                    ++explainQueries;
                     check(q.size()==24 && u32(q.data()+20)==1,
                           "explanation query is fixed schema 1 only");
-                    if(explainUnsupported) {
-                        writeBytes(fd,response(q,Error,integers({1})));
-                        writeBytes(fd,response(q,Done,integers({1})));
+                    if(explainTransient && explainQueries==1) {
+                        writeBytes(fd,response(q,Error,integers({explainTransientCode})));
+                        writeBytes(fd,response(q,Done,integers({explainTransientMismatch?1u:explainTransientCode})));
+                        const char marker='r';
+                        check(write(readyWrite,&marker,1)==1,"explanation rejection marker");
+                        continue;
+                    }
+                    if(explainUnsupported || explainUnknownError) {
+                        writeBytes(fd,response(q,Error,integers({explainUnknownError?9u:1u})));
+                        writeBytes(fd,response(q,Done,integers({explainUnknownError?9u:1u})));
+                        const char marker='r';
+                        check(write(readyWrite,&marker,1)==1,"permanent explanation rejection marker");
+                        continue;
+                    }
+                    if(explainSideEffect) {
+                        Bytes committed;asciiText(committed,"x");
+                        writeBytes(fd,response(q,Commit,committed));
+                        writeBytes(fd,response(q,Snapshot,selectedDetailState(false)));
+                        writeBytes(fd,response(q,Done,integers({0})));
+                        const char marker='r';
+                        check(write(readyWrite,&marker,1)==1,"explanation side-effect marker");
                         continue;
                     }
                     auto explanation=integers({1,0,explainFixture?7u:0u,explainFixture?1u:0u,
@@ -1246,6 +1277,10 @@ int main(int argc, char **argv)
                         const char signal='S';
                         check(write(insertReady,&signal,1)==1,"signal pre-DONE focus race barrier");
                         char release;
+            if(explainTransient && !explainTransientMismatch)
+                check(explainQueries==2,"transient explanation rejection must allow the next query");
+            if(explainPermanentNegative)
+                check(explainQueries==1,"permanent or malformed explanation reply must not be retried");
                         check(read(insertGateRead,&release,1)==1,"release pre-DONE focus race barrier");
                     }
                     if(type==Key && windowActionKind)
@@ -1380,7 +1415,9 @@ int main(int argc, char **argv)
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
             fcitx::Instance instance(2,args); instance.initialize();
-            TestContext ic(instance.inputContextManager()); ic.focusIn();
+            TestContext ic(instance.inputContextManager());
+            TestContext other(instance.inputContextManager());
+            ic.focusIn();
             std::unique_ptr<TestContext> otherInsertContext;
             if(cursorDiagnostics) {
                 ic.setCapabilityFlags(fcitx::CapabilityFlag::RelativeRect);
@@ -1411,6 +1448,7 @@ int main(int argc, char **argv)
             unsigned insertObservedEscapeCount=0;
             bool insertCapabilityChecked=false;
             bool correctionSpanGateReleased=false;
+            bool explainHandoffKeyPending=false;
             bool outsideEndSent=false;
             bool disabledEndSent=false;
             bool disabledEndObserved=false;
@@ -1609,6 +1647,12 @@ int main(int argc, char **argv)
                         correctionSpanGateReleased=true;
                         check(write(gatePipe[1],&signal,1)==1,"release invalidated correction fetch");
                     }
+                    if(explainHandoffKeyPending && !engine.busy()) {
+                        fcitx::KeyEvent next(&other,fcitx::Key(FcitxKey_b));
+                        engine.keyEvent(entry,next);
+                        check(next.accepted(),"handoff input after explanation rejection is accepted");
+                        explainHandoffKeyPending=false;
+                    }
                     if(correctionSpanFocus && correctionSpanGateReleased &&
                        !correctionSpanFocusReturned && !engine.busy()) {
                         ic.focusIn();
@@ -1769,6 +1813,53 @@ int main(int argc, char **argv)
                               event->setTime(now+10000);event->setOneShot();return true;
                           } else if (stage==1) {
                               const auto &bytes=readCapture();
+                               if(explainTransient || explainPermanentNegative) {
+                                  if(!injected && !engine.busy()) {
+                                      char marker=0;
+                                      if(read(readyPipe[0],&marker,1)==1) {
+                                          check(bytes.find("\"format\":\"explain\"")==std::string::npos,
+                                                "rejected explanation must not reach the helper");
+                                          if(explainTransientHandoff) {
+                                              ic.focusOut();
+                                              fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                                              engine.deactivate(entry,out);
+                                              other.focusIn();
+                                              fcitx::InputContextEvent in(&other,fcitx::EventType::InputContextFocusIn);
+                                              engine.activate(entry,in);
+                                              explainHandoffKeyPending=true;
+                                              injected=true;ready=now;
+                                          } else if(explainTransientMismatch) {
+                                              // Mismatched ERROR/DONE invalidates the optional
+                                              // client transaction; its permanent failure is
+                                              // asserted without pretending input remains active.
+                                              injected=true;ready=now;
+                                          } else {
+                                              fcitx::KeyEvent next(&ic,fcitx::Key(FcitxKey_b));
+                                              engine.keyEvent(entry,next);
+                                              check(next.accepted(),"next input after explanation rejection is accepted");
+                                              injected=true;ready=now;
+                                          }
+                                      }
+                                  } else if(injected && bytes.find("\"format\":\"explain\"")!=std::string::npos) {
+                                      check(explainTransient && !explainPermanentNegative,
+                                            "permanent or malformed explanation failure must stay closed");
+                                      check(ic.commits.empty() && ic.forwards.empty() &&
+                                            other.commits.empty() && other.forwards.empty(),
+                                            "explanation retry has no input side effects");
+                                      stage=2;
+                                      instance.eventLoop().exit();return true;
+                                  }
+                                  if(injected && explainPermanentNegative && !engine.busy() && now-ready>300000u) {
+                                      check(bytes.find("\"format\":\"explain\"")==std::string::npos,
+                                            "permanent or malformed explanation failure must not reopen");
+                                      check(ic.commits.empty() && ic.forwards.empty() &&
+                                            other.commits.empty() && other.forwards.empty(),
+                                            "rejected explanation response has no input side effects");
+                                      stage=2;instance.eventLoop().exit();return true;
+                                  }
+                                  check(now-ready<2500000u,"explanation must recover on the next input");
+                                  event->setTime(now+10000);event->setOneShot();return true;
+                              }
                               if(hiddenSpanFailure && injected && now-ready>2200000u) {
                                   check(openingEndRepeated,"repeat exercised while rejected span pending");
                                   check(bytes.find("\"action\":\"display\"")==std::string::npos,
@@ -2285,7 +2376,8 @@ int main(int argc, char **argv)
             else
                 check(frames.find("\"action\":\"display\"")==std::string::npos,
                       "invalid correction span reply never reaches the viewer");
-        } else if(mode=="--explain" || mode=="--explain-dictionaries") {
+        } else if(mode=="--explain" || mode=="--explain-dictionaries" ||
+                  (explainTransient && !explainTransientMismatch)) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             check(frames.find("\"targetKind\":\"explain\"")!=std::string::npos &&
@@ -2300,14 +2392,14 @@ int main(int argc, char **argv)
                 const std::string count((std::istreambuf_iterator<char>(starts)),{});
                 check(count=="S","detail and explanation must start exactly one helper process");
             }
-        } else if(explainUnsupported || explainStale) {
+        } else if(explainUnsupported || explainUnknownError || explainSideEffect || explainTransientMismatch || explainStale) {
             std::ifstream stream(capture,std::ios::binary);
             const std::string frames((std::istreambuf_iterator<char>(stream)),{});
             check(frames.find("\"format\":\"explain\"")==std::string::npos,
                   "unsupported or stale explanation reply must not open the pane");
         }
         unlink(capture.c_str());
-        if(stale||navigationStale||correctionSpanLinkStale)
+        if(stale||navigationStale||correctionSpanLinkStale||explainTransient||explainPermanentNegative)
             for(int fd:{readyPipe[0],readyPipe[1],gatePipe[0],gatePipe[1]}) close(fd);
         if(navigationPipe[0]>=0) close(navigationPipe[0]);
         if(homeWorkerPipe[0]>=0) close(homeWorkerPipe[0]);

@@ -440,6 +440,7 @@ private:
     // any time (the client is strictly serialized); a stale or malformed reply
     // never changes the last displayed pane.
     bool explainDisabled_=false, explainQueryPending_=false;
+    uint32_t explainTransientFailureCode_=0;
     bool explainReplySeen_=false, explainSnapshotSeen_=false, explainFault_=false;
     bool explainDisplayed_=false;
     uint64_t explainInputGeneration_=0, explainExpectedEpoch_=0;
