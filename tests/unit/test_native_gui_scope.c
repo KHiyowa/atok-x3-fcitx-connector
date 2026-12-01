@@ -21,16 +21,31 @@ static unsigned sent_count;
 static int aux_int_reply_count;
 static unsigned fixture_create_calls, fixture_destroy_calls;
 static int fixture_create_ok=1;
+static unsigned fixture_focus_calls;
 static int aux_refresh_bad;
 
 host_session *host_find(uint32_t id) { return id==1 ? &native_session : id==2 && other_session.id==2 ? &other_session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &native_session : index==1 && other_session.id==2 ? &other_session : NULL; }
 int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
-int host_create(uint32_t id) { (void)id; ++fixture_create_calls; return fixture_create_ok?0:-1; }
-int host_destroy(uint32_t id) { (void)id; ++fixture_destroy_calls; return 0; }
-int host_focus(uint32_t id,int focused) { (void)id; (void)focused; return -1; }
+int host_create(uint32_t id) {
+    ++fixture_create_calls;
+    if (!fixture_create_ok) return -1;
+    if (id==2) other_session.ui.focused=0;
+    return 0;
+}
+int host_destroy(uint32_t id) {
+    ++fixture_destroy_calls;
+    if (id==2) other_session.ui.focused=0;
+    return 0;
+}
+int host_focus(uint32_t id,int focused) {
+    if (id!=2) return -1;
+    ++fixture_focus_calls;
+    other_session.ui.focused=focused;
+    return 0;
+}
 int host_key(uint32_t id,int code,int character,int modifiers)
-{ (void)code; (void)character; (void)modifiers; return id==2?0:-1; }
+{ (void)code; (void)character; (void)modifiers; return id==2 && other_session.ui.focused?0:-1; }
 int host_lookup(uint32_t id,int action,int ordinal)
 { (void)id; (void)action; (void)ordinal; return -1; }
 /* The fixture's dispatch is role-gated and never reaches the prediction
@@ -181,8 +196,9 @@ int main(void)
 
     /* A failed live settings reload must rebuild the idle ordinary session so
      * it reloads the saved settings, instead of poisoning all input forever. */
-    other_session=(host_session){0}; other_session.id=2;
+    other_session=(host_session){0}; other_session.id=2; other_session.ui.focused=1;
     fixture_create_calls=fixture_destroy_calls=0;
+    fixture_focus_calls=0;
     aux_int_reply_count=6;
     sent_count=0; assert(dispatch(&np)==0); /* property Save arms the transaction */
     assert(native_save_pending && native_save_owner==1 && native_property_pending);
@@ -191,6 +207,7 @@ int main(void)
     aux_refresh_bad=0;
     assert(!refresh_poison);
     assert(fixture_destroy_calls==1 && fixture_create_calls==1);
+    assert(fixture_focus_calls==1 && other_session.ui.focused);
     assert(!native_save_pending && !native_property_pending);
     /* The dispatch tail snapshots every live session, so the ordinary
      * session's snapshot appears alongside the owner's reply. */

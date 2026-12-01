@@ -46,6 +46,8 @@ extern host_span_link_result host_span_link_restore_root(host_session *,
     host_correction_capture *,uint32_t,int) __attribute__((weak));
 extern host_span_link_result host_span_link_restore_root_ordered(host_session *,
     host_correction_capture *,uint32_t,int) __attribute__((weak));
+extern int worker_host_focus(uint32_t,int) __asm__("host_focus")
+    __attribute__((weak));
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1963,11 +1965,20 @@ static int rebuild_ordinary_sessions(uint32_t owner)
         worker_span_link_lease_release_session(item,i);
         host_span_link_invalidate(item);
         uint32_t id=item->id;
+        int was_focused=item->ui.focused;
         if (host_destroy(id)!=0||host_create(id)!=0) { failed=1; continue; }
+        host_session *fresh=NULL;
+        for (int k=0;k<HOST_SESSIONS;++k) {
+            host_session *slot=host_slot(k);
+            if (slot&&slot->id==id) { fresh=slot; break; }
+        }
+        if (!fresh) { failed=1; continue; }
+        dictionary_identity_clear(dictionary_identity_slot(fresh));
         for (int k=0;k<HOST_SESSIONS;++k) {
             host_session *slot=host_slot(k);
             if (slot&&slot->id==id) gui_role[k]=ROLE_NORMAL;
         }
+        if (was_focused && (!worker_host_focus || worker_host_focus(id,1)!=0)) failed=1;
     }
     return failed?-1:0;
 }
