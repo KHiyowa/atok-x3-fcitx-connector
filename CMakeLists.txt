@@ -1342,9 +1342,15 @@ if(BUILD_TESTING)
     add_test(NAME detail_lifetime_close_pending COMMAND test_detail_lifetime_engine --close-pending)
     add_test(NAME detail_lifetime_auto_delay COMMAND test_detail_lifetime_engine --auto-delay)
     add_test(NAME detail_lifetime_auto_heartbeat COMMAND test_detail_lifetime_engine --auto-heartbeat)
+    add_test(NAME detail_lifetime_viewer_restart COMMAND test_detail_lifetime_engine --viewer-restart)
+    add_test(NAME detail_lifetime_viewer_restart_page COMMAND test_detail_lifetime_engine --viewer-restart-page)
+    add_test(NAME detail_lifetime_viewer_restart_cooldown COMMAND test_detail_lifetime_engine --viewer-restart-cooldown)
+    add_test(NAME detail_lifetime_viewer_restart_explain COMMAND test_detail_lifetime_engine --viewer-restart-explain)
     set_tests_properties(detail_lifetime_key_navigation detail_lifetime_close detail_lifetime_focus
         detail_lifetime_race detail_lifetime_empty detail_lifetime_close_pending
-        detail_lifetime_auto_delay detail_lifetime_auto_heartbeat PROPERTIES TIMEOUT 15)
+        detail_lifetime_auto_delay detail_lifetime_auto_heartbeat
+        detail_lifetime_viewer_restart detail_lifetime_viewer_restart_page
+        detail_lifetime_viewer_restart_cooldown detail_lifetime_viewer_restart_explain PROPERTIES TIMEOUT 15)
     add_executable(test_dicut_relay tests/fcitx5/test_dicut_relay.cpp)
     target_link_libraries(test_dicut_relay PRIVATE atok_ipc)
     target_compile_options(test_dicut_relay PRIVATE -Wall -Wextra -Werror)

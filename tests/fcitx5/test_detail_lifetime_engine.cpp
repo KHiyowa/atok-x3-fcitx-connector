@@ -19,16 +19,23 @@ static void utf16Text(Bytes &out,const std::u16string &s)
     put(out,s.size());
     for(auto c:s) { out.push_back(c>>8);out.push_back(c); }
 }
-static Bytes selectedDetailState(bool shown)
+static Bytes selectedDetailState(bool shown,uint32_t actionSequence=0,uint32_t actionKind=1,
+                                 bool includeActionMetadata=false,const std::string &preeditOverride={})
 {
     auto b = integers({1, shown ? 1u : 0u, shown ? 1u : 0u,
                        shown ? 1u : 0u, shown ? 1u : 0u,
                        shown ? 1u : 0u, 0, shown ? 1u : 0u});
-    asciiText(b, shown ? "a" : "");
+    asciiText(b, preeditOverride.empty() ? (shown ? "a" : "") : preeditOverride);
     if (shown) asciiText(b, "a");
     put(b, shown ? 1 : 0);
     if (shown) put(b, 0);
     if (shown) asciiText(b, "ordinary-short-comment");
+    if(actionSequence||includeActionMetadata) {
+        put(b,3);put(b,1);put(b,1);put(b,actionSequence?1u:0u);
+        if(actionSequence) {
+            put(b,0);put(b,actionSequence);put(b,1);put(b,actionKind);put(b,1);asciiText(b,"");
+        }
+    }
     return b;
 }
 static Bytes emptyVisibleState()
@@ -42,23 +49,92 @@ static Bytes emptyVisibleState()
 }
 static int helperCapture()
 {
+    size_t helperInstance=0;
+    if(const char *starts=getenv("ATOK_LIFETIME_RESTART_STARTS")) {
+        int out=open(starts,O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC,0600);
+        if(out<0)return 4;
+        if(write(out,"S",1)!=1){close(out);return 5;}
+        const auto count=lseek(out,0,SEEK_END);
+        if(count<0){close(out);return 6;}
+        helperInstance=static_cast<size_t>(count);
+        close(out);
+    }
     if (std::getenv("ATOK_TEST_DETAIL_CRASH")) return 0;
     int fd = open(std::getenv("ATOK_TEST_DETAIL_CAPTURE"), O_WRONLY|O_APPEND|O_CLOEXEC);
     if (fd < 0) return 2;
+    int instanceFd=-1;
+    if(const char *prefix=getenv("ATOK_LIFETIME_RESTART_INSTANCE_CAPTURE")) {
+        const auto path=std::string(prefix)+"-"+std::to_string(helperInstance);
+        instanceFd=open(path.c_str(),O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+        if(instanceFd<0){close(fd);return 7;}
+    }
     char data[4096];
+    std::string pending;
+    bool sawDetail=false,sawExplain=false;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
-        if (write(fd, data, n) != n) { close(fd); return 3; }
+        if (write(fd, data, n) != n ||
+            (instanceFd>=0 && write(instanceFd,data,n)!=n)) {
+            close(fd);if(instanceFd>=0)close(instanceFd);return 3;
+        }
+        if(getenv("ATOK_LIFETIME_RESTART_ONCE") ||
+           getenv("ATOK_LIFETIME_RESTART_CRASH_TWICE")) {
+            pending.append(data,static_cast<size_t>(n));
+            while(pending.size()>=4) {
+                const auto length=u32(reinterpret_cast<const uint8_t *>(pending.data()));
+                if(pending.size()<length+4u)break;
+                const auto json=pending.substr(4,length);
+                pending.erase(0,length+4u);
+                if(json.find("\"action\":\"display\"")!=std::string::npos) {
+                    sawDetail|=json.find("\"scope\":\"detail\"")!=std::string::npos;
+                    sawExplain|=json.find("\"scope\":\"explain\"")!=std::string::npos;
+                    const bool requireExplain=getenv("ATOK_LIFETIME_RESTART_REQUIRE_EXPLAIN")!=nullptr;
+                    if(const char *twice=getenv("ATOK_LIFETIME_RESTART_CRASH_TWICE")) {
+                        if(helperInstance<=2 && helperInstance &&
+                           (!requireExplain || (sawDetail&&sawExplain))) {
+                            const auto mark=std::string(twice)+"-"+std::to_string(helperInstance);
+                            int marker=open(mark.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+                            if(marker>=0){close(marker);close(fd);if(instanceFd>=0)close(instanceFd);return 0;}
+                        }
+                    }
+                    if(!requireExplain || (sawDetail&&sawExplain)) {
+                        if(const char *once=getenv("ATOK_LIFETIME_RESTART_ONCE")) {
+                            int marker=open(once,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+                            if(marker>=0){close(marker);close(fd);if(instanceFd>=0)close(instanceFd);return 0;}
+                        }
+                    }
+                }
+            }
+        }
     }
-    close(fd);
+    close(fd);if(instanceFd>=0)close(instanceFd);
     return 0;
 }
 static std::string readCapture(const std::string &path)
 {
     std::ifstream input(path,std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(input)),{});
+}
+static size_t countDisplayFrames(const std::string &framed,const std::string &scope)
+{
+    size_t count=0,offset=0;
+    while(framed.size()-offset>=4) {
+        const auto length=u32(reinterpret_cast<const uint8_t *>(framed.data()+offset));
+        if(!length || length>262144 || framed.size()-offset<size_t(length)+4) break;
+        const auto json=framed.substr(offset+4,length);
+        offset+=size_t(length)+4;
+        if(json.find("\"action\":\"display\"")==std::string::npos ||
+           json.find("\"scope\":\""+scope+"\"")==std::string::npos) continue;
+        if(scope=="explain") {
+            if(json.find("\"format\":\"explain\"")==std::string::npos) continue;
+            const auto body=json.find(",\"body\":\"");
+            if(body==std::string::npos || body+9>=json.size() || json[body+9]=='"') continue;
+        }
+        ++count;
+    }
+    return count;
 }
 // The native 1.5-second quiet reservation means wall-clock heuristics can no longer
 // prove an in-flight GetDetail.  The mock process therefore marks each
@@ -93,7 +169,12 @@ int main(int argc, char **argv)
     const bool closePendingMode = mode == "--close-pending";
     const bool heartbeatMode = mode == "--auto-heartbeat";
     const bool autoMode = mode == "--auto-delay" || heartbeatMode;
-    check(navigationMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode,
+    const bool restartMode=mode=="--viewer-restart";
+    const bool restartPageMode=mode=="--viewer-restart-page";
+    const bool restartCooldownMode=mode=="--viewer-restart-cooldown";
+    const bool restartExplainMode=mode=="--viewer-restart-explain";
+    const bool restartTest=restartMode||restartPageMode||restartCooldownMode||restartExplainMode;
+    check(navigationMode || closeMode || focusMode || raceMode || emptyMode || closePendingMode || autoMode || restartTest,
         "unknown lifetime mode");
     try {
         // The marker directory must exist before the mock process is forked
@@ -103,11 +184,14 @@ int main(int argc, char **argv)
         check(marks,"lifetime mock marker directory");
         const std::string marksPath=marks;
         check(setenv("ATOK_LIFETIME_MOCK_MARKS",marksPath.c_str(),1)==0,"marker env");
-        Mock mock([navigationMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode](int fd) {
+        Mock mock([navigationMode,closeMode,focusMode,raceMode,emptyMode,closePendingMode,autoMode,
+                   restartMode,restartPageMode,restartCooldownMode,restartExplainMode,restartTest](int fd) {
             bool shown = false;
             unsigned keyCount = 0;
             bool navigationKeySeen = false;
             uint32_t prevType = 0;
+            uint32_t actionSequence=0;
+            unsigned restartExplainQueryCount=0;
             for (;;) {
                 unsigned char first[4];
                 auto n = recv(fd, first, 4, MSG_PEEK);
@@ -152,11 +236,22 @@ int main(int argc, char **argv)
                     // window later in the flow.
                     if (focusMode && prevType == Focus) shown = false;
                 }
+                if(type==QueryExplain && restartExplainMode) {
+                    ++restartExplainQueryCount;
+                    if(!mockMarkSeen("restart-explain-query")) writeMockMark("restart-explain-query");
+                    auto explanation=integers({1,0,7,1,2});
+                    asciiText(explanation,"a");
+                    put(explanation,2);utf16Text(explanation,u"校正題");asciiText(explanation,"000");
+                    put(explanation,0);utf16Text(explanation,u"拝読");asciiText(explanation,"01");
+                    writeBytes(fd,response(q,ExplainReply,explanation));
+                }
                 if (type == GetDetail) {
                     if(closePendingMode) writeMockMark("close-pending-first-getdetail");
                     uint32_t kind = 1;
                     std::string body;
-                    if (navigationMode) {
+                    if(restartMode||restartPageMode||restartCooldownMode||restartExplainMode)
+                        body=keyCount<=1?"detail-old":"detail-new";
+                    else if (navigationMode) {
                         if (keyCount == 2 && navigationKeySeen) kind = 0;
                         else body = keyCount == 1 ? "detail-old" : "detail-new";
                     } else if (closeMode || focusMode || closePendingMode) {
@@ -191,7 +286,11 @@ int main(int argc, char **argv)
                     writeBytes(fd, response(q, DetailReply, b), true);
                     writeBytes(fd, responseSession(q, Snapshot, 99, selectedDetailState(false)));
                 }
-                if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown)));
+                if (type != Destroy) writeBytes(fd, response(q, Snapshot, selectedDetailState(shown,
+                    restartTest && type==Key && shown ? ++actionSequence:0,
+                    restartPageMode && keyCount==2 ? 2u : 1u,
+                    restartExplainMode && type==QueryExplain,
+                    restartExplainMode && type==QueryExplain && restartExplainQueryCount==2 ? "b" : "")));
                 writeBytes(fd, response(q, Done, integers({0})));
                 if (type == GetDetail && navigationMode && keyCount == 2 && navigationKeySeen)
                     // Mark the full kind=0 navigation transaction (detail reply,
@@ -216,6 +315,15 @@ int main(int argc, char **argv)
         std::filesystem::create_directory(configHome);
         setenv("FCITX_CONFIG_HOME",configHome.c_str(),1);
         setenv("ATOK_TEST_DETAIL_CAPTURE", capture.c_str(), 1);
+        const auto starts=marksPath+"/starts",exited=marksPath+"/exited";
+        const auto instanceCaptures=marksPath+"/helper";
+        if(restartTest) {
+            setenv("ATOK_LIFETIME_RESTART_STARTS",starts.c_str(),1);
+            setenv("ATOK_LIFETIME_RESTART_INSTANCE_CAPTURE",instanceCaptures.c_str(),1);
+            if(restartCooldownMode) setenv("ATOK_LIFETIME_RESTART_CRASH_TWICE",exited.c_str(),1);
+            else setenv("ATOK_LIFETIME_RESTART_ONCE",exited.c_str(),1);
+            if(restartExplainMode) setenv("ATOK_LIFETIME_RESTART_REQUIRE_EXPLAIN","1",1);
+        }
         {
             char arg0[]="atok-detail-lifetime", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
@@ -225,14 +333,113 @@ int main(int argc, char **argv)
             fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
             fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
             engine.activate(entry,activation);
-            int stage=0; uint64_t ready=0;
+            int stage=0; uint64_t ready=0,restartDeadline=0;
             bool repeatedDuringAutoWait=false;
             std::string newCompositionBaseline;
             std::string displayedFrames, framesAfterHide;
             auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
-                fcitx::now(CLOCK_MONOTONIC)+10000,0,
+                    fcitx::now(CLOCK_MONOTONIC)+10000,restartTest?1000:0,
                 [&](fcitx::EventSourceTime *event,uint64_t now) {
                     const std::string bytes=readCapture(capture);
+                    if(restartTest) {
+                        if(restartDeadline) check(now<restartDeadline,"viewer restart test exceeded global deadline");
+                        if(stage==0 && !engine.busy()) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a));
+                            engine.keyEvent(entry,key);check(key.accepted(),"initial restart key");
+                            stage=1;ready=now;restartDeadline=now+10000000u;
+                        } else if(stage==1) {
+                            struct stat st{};
+                            const auto firstExit=restartCooldownMode?exited+"-1":exited;
+                            if(bytes.find("detail-old")!=std::string::npos && stat(firstExit.c_str(),&st)==0) {
+                                check(readCapture(starts)=="S","only initial helper has started");
+                                if(restartExplainMode) {
+                                    const auto firstHelper=readCapture(instanceCaptures+"-1");
+                                    check(countDisplayFrames(firstHelper,"detail")==1 &&
+                                          countDisplayFrames(firstHelper,"explain")==1,
+                                          "initial shared helper must display detail and explanation");
+                                }
+                                stage=2;ready=now;
+                            } else if(now-ready>=3500000u && restartExplainMode) {
+                                check(mockMarkSeen("restart-explain-query"),"same-input explanation query must reach the mock");
+                                check(false,"initial shared helper must display both scopes before crashing");
+                            } else check(now-ready<3500000u,"initial helper must display before exiting");
+                        } else if(stage==2 && now-ready>200000u && !engine.busy()) {
+                            fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_b));
+                            engine.keyEvent(entry,key);check(key.accepted(),restartPageMode?"PAGE after helper exit":"new SHOW after helper exit");
+                            stage=3;ready=now;
+                        } else if(stage==3 && restartCooldownMode) {
+                            struct stat st{};
+                            if(stat((exited+"-2").c_str(),&st)==0) {
+                                fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_c));
+                                engine.keyEvent(entry,key);check(key.accepted(),"SHOW inside helper restart cooldown");
+                                stage=4;ready=now;
+                            } else check(now-ready<3500000u,"second crashed helper must exit");
+                        } else if(stage==4 && restartCooldownMode) {
+                            if(now-ready>200000u) {
+                                check(readCapture(starts)=="SS","SHOW within one second must not restart helper");
+                                stage=5;ready=now;
+                            }
+                        } else if(stage==5 && restartCooldownMode) {
+                            if(now-ready>1050000u) {
+                                fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_d));
+                                engine.keyEvent(entry,key);check(key.accepted(),"SHOW after helper restart cooldown");
+                                stage=6;ready=now;
+                            }
+                        } else if(stage==6 && restartCooldownMode) {
+                            const auto thirdHelper=readCapture(instanceCaptures+"-3");
+                            if(readCapture(starts)=="SSS" && countDisplayFrames(thirdHelper,"detail")==1) {
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);check(enter.accepted(),"commit after cooldown recovery");
+                                stage=7;ready=now;
+                            } else check(now-ready<3500000u,"SHOW after cooldown must recover crashed helper");
+                        } else if(stage==3 && restartExplainMode) {
+                            const auto secondHelper=readCapture(instanceCaptures+"-2");
+                            if(readCapture(starts)=="SS" && countDisplayFrames(secondHelper,"detail")>=1) {
+                                check(countDisplayFrames(secondHelper,"explain")==0,"explanation must await the next input");
+                                fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_c));
+                                engine.keyEvent(entry,key);check(key.accepted(),"next input re-queries same explanation revision");
+                                stage=5;ready=now;
+                            } else check(now-ready<3500000u,"new SHOW must recover detail without stale explanation");
+                        } else if(stage==5 && restartExplainMode) {
+                            const auto secondHelper=readCapture(instanceCaptures+"-2");
+                            if(countDisplayFrames(secondHelper,"detail")>=1 &&
+                               countDisplayFrames(secondHelper,"explain")==1) {
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);check(enter.accepted(),"commit after explanation re-display");
+                                stage=4;ready=now;
+                            } else check(now-ready<3500000u,"same explanation revision must re-display in new helper");
+                        } else if(stage==3 && restartPageMode) {
+                            if(now-ready>250000u) {
+                                check(readCapture(starts)=="S","PAGE alone must not restart helper");
+                                check(bytes.find("detail-new")==std::string::npos,"PAGE must not display new detail");
+                                fcitx::KeyEvent show(&ic,fcitx::Key(FcitxKey_c));
+                                engine.keyEvent(entry,show);check(show.accepted(),"SHOW after PAGE-only recovery gate");
+                                stage=5;ready=now;
+                            } else {
+                                check(readCapture(starts)=="S","PAGE must not fork a replacement helper");
+                                check(bytes.find("detail-new")==std::string::npos,"PAGE must not display new detail");
+                            }
+                        } else if(stage==3) {
+                            if(countDisplayFrames(readCapture(instanceCaptures+"-2"),"detail")>0) {
+                                check(readCapture(starts)=="SS","new SHOW restarts helper exactly once");
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);check(enter.accepted(),"commit after helper recovery");
+                                stage=4;ready=now;
+                            } else check(now-ready<3500000u,"new SHOW must recover a crashed helper");
+                        } else if(stage==5) {
+                            if(countDisplayFrames(readCapture(instanceCaptures+"-2"),"detail")>0) {
+                                check(readCapture(starts)=="SS","SHOW after PAGE-only failure restarts once");
+                                fcitx::KeyEvent enter(&ic,fcitx::Key(FcitxKey_Return));
+                                engine.keyEvent(entry,enter);check(enter.accepted(),"commit after PAGE-only recovery");
+                                stage=4;ready=now;
+                            } else check(now-ready<3500000u,"SHOW after PAGE must recover crashed helper");
+                        } else if((stage==4 || stage==7) && !engine.busy() && ic.commits==std::vector<std::string>{"a"}) {
+                            check(readCapture(starts)==(restartCooldownMode?"SSS":"SS"),
+                                  "ordinary completion must not restart helper");
+                            instance.eventLoop().exit();return true;
+                        }
+                        event->setTime(now+10000);event->setOneShot();return true;
+                    }
                     if(autoMode && stage==1 && !repeatedDuringAutoWait && now-ready>=600000) {
                         // Even an accepted operation that leaves the same
                         // candidate selected must restart the quiet interval.
@@ -457,6 +664,9 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_CAPTURE"); unsetenv("ATOK_TEST_DETAIL_CRASH");
         unsetenv("ATOK_FCITX_DETAIL_HELPER"); unsetenv("ATOK_FCITX_SOCKET");
         unsetenv("ATOK_FCITX_ALLOW_ISOLATED"); unsetenv("FCITX_CONFIG_HOME");
+        unsetenv("ATOK_LIFETIME_RESTART_STARTS");unsetenv("ATOK_LIFETIME_RESTART_ONCE");
+        unsetenv("ATOK_LIFETIME_RESTART_CRASH_TWICE");unsetenv("ATOK_LIFETIME_RESTART_REQUIRE_EXPLAIN");
+        unsetenv("ATOK_LIFETIME_RESTART_INSTANCE_CAPTURE");
         unsetenv("ATOK_LIFETIME_MOCK_MARKS"); std::filesystem::remove_all(marksPath);
         mock.wait(); unlink(capture.c_str());
         std::cout << "PASS detail lifetime " << mode << '\n';
