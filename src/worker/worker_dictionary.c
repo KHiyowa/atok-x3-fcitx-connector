@@ -2130,6 +2130,21 @@ static uint32_t q26_tx_blob_u32(const unsigned char *p)
            ((uint32_t)p[2]<<8)|p[3];
 }
 
+static int q26_tx_blob_utf16be_valid(const unsigned char *p,size_t units)
+{
+    if(units>32768)return 0;
+    for(size_t i=0;i<units;i++) {
+        uint16_t u=(uint16_t)(((uint16_t)p[2*i]<<8)|p[2*i+1]);
+        if(!u)return 0;
+        if(u>=0xd800&&u<=0xdbff) {
+            if(++i>=units)return 0;
+            uint16_t lo=(uint16_t)(((uint16_t)p[2*i]<<8)|p[2*i+1]);
+            if(lo<0xdc00||lo>0xdfff)return 0;
+        } else if(u>=0xdc00&&u<=0xdfff)return 0;
+    }
+    return 1;
+}
+
 static int q26_tx_resources_valid(const worker_q26_tx_entry *e,
                                   uint32_t *state,uint32_t *omitted,
                                   size_t *length)
@@ -2153,6 +2168,7 @@ static int q26_tx_resources_valid(const worker_q26_tx_entry *e,
         uint32_t format=q26_tx_blob_u32(b+p+8),units=q26_tx_blob_u32(b+p+12);
         p+=16;
         if(units>(n-p)/2)return -1;
+        if(!q26_tx_blob_utf16be_valid(b+p,units))return -1;
         p+=2*(size_t)units;
         if(n-p<4)return -1;
         uint32_t bytes=q26_tx_blob_u32(b+p);p+=4;

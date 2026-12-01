@@ -819,6 +819,7 @@ if(BUILD_TESTING)
                 dispatch-schema2-resource-output dispatch-schema2-image-format-zero
                 dispatch-schema2-image-empty dispatch-schema2-image-audio-format
                 dispatch-schema2-image-sound-collision renderer-regressions
+                renderer-utf16be
                 render-over-8m send-audio-declaration-mismatch send-audio-over-8m
                 h-order h-duplicate-path h-rotate-during-select
                 h-rotate-prefix-republish h-select-bad-body h-input-mutate

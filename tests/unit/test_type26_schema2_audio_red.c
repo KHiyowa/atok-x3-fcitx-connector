@@ -1593,6 +1593,58 @@ static int schema2_renderer_regressions(void)
     return 0;
 }
 
+static int schema2_utf16be_regressions(void)
+{
+    const size_t cap=1024u*1024u;
+    unsigned char *payload=malloc(cap);
+    if(!payload)return 1;
+    const uint16_t samples[][2]={{0,0},{0xd800,0},{0xdc00,0},
+        {0xd800,0x0041},{0x00d8,0}};
+    const size_t lengths[]={1,1,1,2,1};
+    for(size_t k=0;k<5;k++) {
+        size_t item_n=16+2*lengths[k]+4;
+        unsigned char *items=calloc(1,item_n);
+        worker_q26_tx_result r={0};
+        if(!items){free(payload);return 1;}
+        wire_put(items,4);wire_put(items+4,0);wire_put(items+8,0);
+        wire_put(items+12,(uint32_t)lengths[k]);
+        for(size_t i=0;i<lengths[k];i++) {
+            items[16+2*i]=(unsigned char)(samples[k][i]>>8);
+            items[17+2*i]=(unsigned char)samples[k][i];
+        }
+        wire_put(items+16+2*lengths[k],0);
+        test_resource_result(&r,1,0,items,item_n,1);
+        size_t out=123;
+        int rc=worker_dictionary_correction_render_schema2(&r,payload,cap,&out);
+        int expected_ok=k==4;
+        if((rc==0)!=expected_ok||(!expected_ok&&out!=123)) {
+            fprintf(stderr,"RED renderer-utf16be-case-%zu rc=%d out=%zu\n",k,rc,out);
+            worker_dictionary_correction_result_free(&r);free(items);free(payload);return 1;
+        }
+        worker_dictionary_correction_result_free(&r);free(items);
+    }
+    for(size_t units=32768;units<=32769;units++) {
+        size_t item_n=16+2*units+4;
+        unsigned char *items=calloc(1,item_n);
+        worker_q26_tx_result r={0};
+        if(!items){free(payload);return 1;}
+        wire_put(items,4);wire_put(items+4,0);wire_put(items+8,0);
+        wire_put(items+12,(uint32_t)units);
+        for(size_t i=0;i<units;i++)items[17+2*i]='A';
+        wire_put(items+16+2*units,0);
+        test_resource_result(&r,1,0,items,item_n,1);
+        size_t out=123;
+        int rc=worker_dictionary_correction_render_schema2(&r,payload,cap,&out);
+        if((units==32768)!=(rc==0)||(units==32769&&out!=123)) {
+            fprintf(stderr,"RED renderer-utf16be-limit-%zu rc=%d out=%zu\n",units,rc,out);
+            worker_dictionary_correction_result_free(&r);free(items);free(payload);return 1;
+        }
+        worker_dictionary_correction_result_free(&r);free(items);
+    }
+    free(payload);
+    return 0;
+}
+
 static int send_audio_declaration_mismatch(void)
 {
     int ord[4]={0,1,2,3};setup(1,ord,0);
@@ -3123,6 +3175,7 @@ int main(int argc, char **argv)
     if (!strcmp(mode,"dispatch-schema2-image-audio-format")) return dispatch_schema2_invalid_image(IMAGE_AUDIO,mode);
     if (!strcmp(mode,"dispatch-schema2-image-sound-collision")) return dispatch_schema2_image_sound_key_collision();
     if (!strcmp(mode,"renderer-regressions")) return schema2_renderer_regressions();
+    if (!strcmp(mode,"renderer-utf16be")) return schema2_utf16be_regressions();
     if (!strcmp(mode,"render-over-8m")) return render_over_8m();
     if (!strcmp(mode,"send-audio-declaration-mismatch")) return send_audio_declaration_mismatch();
     if (!strcmp(mode,"send-audio-over-8m")) return send_audio_over_8m();
