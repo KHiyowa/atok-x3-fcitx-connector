@@ -184,6 +184,7 @@ private:
     fcitx::Instance *instance_;
     AsyncClient client_;
     std::unique_ptr<NativeWorker> nativeWorker_;
+    std::unique_ptr<DetailChildReaper> detailChildReaper_;
     std::unique_ptr<DetailBridge> detailBridge_;
     uint64_t lastDetailHelperRestartNs_=0;
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT

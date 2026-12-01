@@ -350,6 +350,30 @@ if(BUILD_TESTING)
     target_compile_options(test_detail_audio_bridge PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME detail_audio_bridge COMMAND test_detail_audio_bridge)
     set_tests_properties(detail_audio_bridge PROPERTIES TIMEOUT 15)
+    add_executable(test_detail_pidfd_unavailable tests/fcitx5/test_detail_pidfd_unavailable_red.cpp)
+    target_link_libraries(test_detail_pidfd_unavailable PRIVATE Fcitx5::Core)
+    target_compile_options(test_detail_pidfd_unavailable PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME detail_pidfd_unavailable COMMAND test_detail_pidfd_unavailable)
+    add_executable(test_detail_pidfd_probe tests/fcitx5/test_detail_pidfd_probe_red.cpp)
+    target_link_libraries(test_detail_pidfd_probe PRIVATE Fcitx5::Core)
+    target_compile_options(test_detail_pidfd_probe PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME detail_pidfd_probe COMMAND test_detail_pidfd_probe)
+    add_executable(test_detail_reap_red tests/fcitx5/test_detail_reap_red.cpp)
+    target_link_libraries(test_detail_reap_red PRIVATE Fcitx5::Core)
+    target_compile_options(test_detail_reap_red PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    foreach(detail_reap_mode normal term ignore abandon multiple)
+        add_test(NAME detail_reap_${detail_reap_mode}
+            COMMAND test_detail_reap_red ${detail_reap_mode})
+    endforeach()
+    add_executable(test_detail_reap_no_pidfd tests/fcitx5/test_detail_reap_red.cpp)
+    target_link_libraries(test_detail_reap_no_pidfd PRIVATE Fcitx5::Core)
+    target_compile_definitions(test_detail_reap_no_pidfd PRIVATE
+        ATOK_DETAIL_TEST_PIDFD_PROBE_FAILURE)
+    target_compile_options(test_detail_reap_no_pidfd PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME detail_reap_no_pidfd COMMAND test_detail_reap_no_pidfd unavailable)
+    set_tests_properties(detail_reap_normal detail_reap_term detail_reap_ignore
+        detail_reap_abandon detail_reap_multiple detail_reap_no_pidfd
+        PROPERTIES TIMEOUT 10 SKIP_RETURN_CODE 77)
     # Compile the same policy test in both build modes: ordinary and the
     # diagnostic bundle's default-on detail/lifecycle traces.
     add_executable(test_trace_flags_normal tests/unit/test_trace_flags.cpp)

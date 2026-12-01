@@ -9,6 +9,18 @@
 #include "protocol.h"
 
 namespace atok {
+class DetailChildReaper {
+public:
+    explicit DetailChildReaper(fcitx::EventLoop &loop);
+    ~DetailChildReaper();
+    DetailChildReaper(const DetailChildReaper &) = delete;
+    DetailChildReaper &operator=(const DetailChildReaper &) = delete;
+    void shutdown();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    friend class DetailBridge;
+};
 // A user click on an internal electronic-dictionary A anchor, parsed from the
 // viewer's framed JSON request on the same duplex socket that carries display
 // frames. The word is the href target verbatim; a trailing U+3000 is data and
@@ -68,7 +80,7 @@ public:
     using NavigationHandler = std::function<void(const DetailNavigationAction &)>;
     using NavigationAppliedHandler = std::function<void(const DetailNavigationApplied &)>;
     using InsertHandler = std::function<void(const DetailInsertAction &)>;
-    explicit DetailBridge(fcitx::EventLoop &loop);
+    explicit DetailBridge(fcitx::EventLoop &loop, DetailChildReaper *reaper=nullptr);
     ~DetailBridge();
     DetailBridge(const DetailBridge &) = delete;
     DetailBridge &operator=(const DetailBridge &) = delete;

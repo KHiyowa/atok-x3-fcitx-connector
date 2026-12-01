@@ -11,14 +11,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <limits>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <thread>
-#include <chrono>
 #include <unistd.h>
 #include <utility>
 
@@ -40,22 +39,159 @@ void traceBridge(const char *event, const char *reason, int error=0, int flags=0
         event,reason,error,flags);
     std::fflush(stderr);
 }
-void reapLater(pid_t pid) {
-    if (pid<=0) return;
-    // The waiter is detached from Fcitx's event thread. It polls with WNOHANG
-    // and never blocks input, and its lifetime is independent of the bridge.
-    try {
-        std::thread([pid] {
-            int status=0;
-            for (;;) {
-                auto result=waitpid(pid,&status,WNOHANG);
-                if (result==pid || (result<0 && errno==ECHILD)) return;
-                if (result<0 && errno!=EINTR) return;
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            }
-        }).detach();
-    } catch (...) { /* Never turn an optional helper reap failure into input failure. */ }
 }
+using PidfdSpawn = int (*)(int *, const char *,
+    const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
+    char *const [], char *const []);
+PidfdSpawn resolvePidfdSpawn() {
+#if defined(ATOK_DETAIL_TEST_NO_PIDFD_SPAWN)
+    return nullptr;
+#else
+    return reinterpret_cast<PidfdSpawn>(dlsym(RTLD_DEFAULT,"pidfd_spawn"));
+#endif
+}
+bool pidfdOperationsAvailable() {
+#if defined(ATOK_DETAIL_TEST_PIDFD_PROBE_FAILURE)
+    return false;
+#elif defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    const int selfPidfd=static_cast<int>(syscall(SYS_pidfd_open,getpid(),0));
+    if (selfPidfd<0) return false;
+    bool available=false;
+    long sent;
+    do { sent=syscall(SYS_pidfd_send_signal,selfPidfd,0,nullptr,0); }
+    while (sent<0 && errno==EINTR);
+    if (sent==0) {
+        siginfo_t info{};
+        int result;
+        do {
+            result=waitid(P_PIDFD,static_cast<id_t>(selfPidfd),&info,
+                          WEXITED|WNOHANG|WNOWAIT);
+        } while (result<0 && errno==EINTR);
+        // This process is not its own child; ECHILD is the expected result
+        // when the kernel accepts P_PIDFD and the operation is permitted.
+        available=result<0 && errno==ECHILD;
+    }
+    close(selfPidfd);
+    return available;
+#else
+    return false;
+#endif
+}
+void signalPidfd(int pidfd,int signal) {
+#if defined(SYS_pidfd_send_signal)
+    if (pidfd<0) return;
+    long sent;
+    do { sent=syscall(SYS_pidfd_send_signal,pidfd,signal,nullptr,0); }
+    while (sent<0 && errno==EINTR);
+#else
+    (void)pidfd;
+    (void)signal;
+#endif
+}
+class ChildReclaimer {
+public:
+    ChildReclaimer(fcitx::EventLoop &loop, int pidfd):loop_(loop),pidfd_(pidfd) {
+        if (pidfd_<0) { done_=true; return; }
+        timer_=loop_.addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+25000,1,
+            [this](fcitx::EventSourceTime *timer,uint64_t) {
+                ++attempts_;
+                if (pollExit()) {
+                    done_=true;
+                    closePidfd();
+                    return false;
+                }
+                if (attempts_==12) signalChild(SIGTERM);
+                if (attempts_==24) signalChild(SIGKILL);
+                timer->setNextInterval(attempts_<1200 ? 25000 : 1000000);
+                timer->setOneShot();
+                return true;
+            });
+    }
+    ~ChildReclaimer() {
+        if (!done_) {
+            timer_.reset();
+            signalChild(SIGKILL);
+        }
+        closePidfd();
+    }
+    ChildReclaimer(const ChildReclaimer &)=delete;
+    ChildReclaimer &operator=(const ChildReclaimer &)=delete;
+    bool done() const { return done_; }
+private:
+    bool pollExit() {
+        siginfo_t info{};
+        int result;
+        do { result=waitid(P_PIDFD,static_cast<id_t>(pidfd_),&info,WEXITED|WNOHANG); }
+        while (result<0 && errno==EINTR);
+        return (result==0 && info.si_pid!=0) || (result<0 && errno==ECHILD);
+    }
+    void signalChild(int signal) {
+        signalPidfd(pidfd_,signal);
+    }
+    void closePidfd() {
+        if (pidfd_>=0) { close(pidfd_); pidfd_=-1; }
+    }
+    fcitx::EventLoop &loop_;
+    int pidfd_=-1;
+    uint64_t attempts_=0;
+    bool done_=false;
+    std::unique_ptr<fcitx::EventSourceTime> timer_;
+};
+std::unique_ptr<ChildReclaimer> reapLaterFd(fcitx::EventLoop &loop,int pidfd) {
+    try {
+        return std::make_unique<ChildReclaimer>(loop,pidfd);
+    } catch (...) {
+        if (pidfd>=0) {
+            signalPidfd(pidfd,SIGKILL);
+            close(pidfd);
+        }
+        return nullptr;
+    }
+}
+class ChildReclaimerSet {
+public:
+    void add(fcitx::EventLoop &loop,int pidfd) {
+        reclaimers_.erase(std::remove_if(reclaimers_.begin(),reclaimers_.end(),
+            [](const auto &reclaimer) { return !reclaimer || reclaimer->done(); }),
+            reclaimers_.end());
+        auto reclaimer=reapLaterFd(loop,pidfd);
+        if (reclaimer) {
+            try { reclaimers_.push_back(std::move(reclaimer)); }
+            catch (...) { reclaimer.reset(); }
+        }
+    }
+    void shutdown() { reclaimers_.clear(); }
+    size_t size() const { return reclaimers_.size(); }
+private:
+    std::vector<std::unique_ptr<ChildReclaimer>> reclaimers_;
+};
+struct DetailChildReaper::Impl {
+    explicit Impl(fcitx::EventLoop &eventLoop):loop(eventLoop){}
+    fcitx::EventLoop &loop;
+    ChildReclaimerSet reclaimers;
+    bool stopped=false;
+    void add(int pidfd) {
+        if (stopped) {
+            signalPidfd(pidfd,SIGKILL);
+            close(pidfd);
+            return;
+        }
+        reclaimers.add(loop,pidfd);
+    }
+    void shutdown() {
+        if (stopped) return;
+        stopped=true;
+        // Engine/event-loop teardown is a hard boundary: cancel timers and
+        // target only the retained child identities, without waiting.
+        reclaimers.shutdown();
+    }
+};
+DetailChildReaper::DetailChildReaper(fcitx::EventLoop &loop)
+    :impl_(std::make_unique<Impl>(loop)){}
+DetailChildReaper::~DetailChildReaper() { shutdown(); }
+void DetailChildReaper::shutdown() { if (impl_) impl_->shutdown(); }
+namespace {
 bool safeExecutable(const std::string &path) {
     if (path.empty() || path.front()!='/') return false;
     struct stat st{};
@@ -569,7 +705,10 @@ bool validInsertText(const std::string &text,std::size_t *units,std::size_t *byt
     return true;
 }
 struct DetailBridge::Impl {
-    fcitx::EventLoop &loop; int fd=-1; pid_t pid=-1; size_t sent=0; std::string pending;
+    fcitx::EventLoop &loop; int fd=-1; int pidfd=-1; size_t sent=0; std::string pending;
+    DetailChildReaper *ownerReaper=nullptr;
+    ChildReclaimerSet reclaimers;
+    bool destroying=false;
     bool recoverableFailure=false;
     struct QueuedFrame {
         std::string bytes; size_t sent=0; bool audio=false; size_t rawBytes=0;
@@ -586,18 +725,36 @@ struct DetailBridge::Impl {
     InsertHandler insertHandler;
     bool insertCandidateCapability=false,insertSpanCapability=false;
     std::unique_ptr<fcitx::EventSourceIO> io;
-    explicit Impl(fcitx::EventLoop &l):loop(l){}
+    explicit Impl(fcitx::EventLoop &l,DetailChildReaper *reaper):loop(l),ownerReaper(reaper){}
     bool start(const std::string &path,const std::string &pane={}) {
         recoverableFailure=false;
         if (!safeExecutable(path)) { traceBridge("launch","unsafe"); return false; }
+        auto spawnPidfd=resolvePidfdSpawn();
+        if (!spawnPidfd) { traceBridge("launch","pidfd_spawn_unavailable"); return false; }
+        if (!pidfdOperationsAvailable()) {
+            traceBridge("launch","pidfd_operations_unavailable",errno);
+            return false;
+        }
         int pair[2]; if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) {
             traceBridge("launch","socket_failed",errno); return false;
         }
-        posix_spawn_file_actions_t actions; posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions,pair[1],STDIN_FILENO);
-        posix_spawn_file_actions_addclose(&actions,pair[0]);
-        posix_spawn_file_actions_addclose(&actions,pair[1]);
-        posix_spawn_file_actions_addclosefrom_np(&actions,3);
+        posix_spawn_file_actions_t actions;
+        int rc=posix_spawn_file_actions_init(&actions);
+        if (rc) {
+            close(pair[0]); close(pair[1]);
+            traceBridge("launch","spawn_actions_failed",rc);
+            return false;
+        }
+        rc=posix_spawn_file_actions_adddup2(&actions,pair[1],STDIN_FILENO);
+        if (!rc) rc=posix_spawn_file_actions_addclose(&actions,pair[0]);
+        if (!rc) rc=posix_spawn_file_actions_addclose(&actions,pair[1]);
+        if (!rc) rc=posix_spawn_file_actions_addclosefrom_np(&actions,3);
+        if (rc) {
+            posix_spawn_file_actions_destroy(&actions);
+            close(pair[0]); close(pair[1]);
+            traceBridge("launch","spawn_actions_failed",rc);
+            return false;
+        }
         // A pane name selects a separate viewer instance of the same binary
         // (independent process, window and identity space). The default keeps
         // the historical single-argument spawn.
@@ -607,18 +764,19 @@ struct DetailBridge::Impl {
         argv.reserve(arguments.size()+1);
         for (auto &argument:arguments) argv.push_back(argument.data());
         argv.push_back(nullptr);
-        pid_t child=-1;
-        int rc=posix_spawn(&child,path.c_str(),&actions,nullptr,argv.data(),environ);
+        int childPidfd=-1;
+        rc=spawnPidfd(&childPidfd,path.c_str(),&actions,nullptr,argv.data(),environ);
         posix_spawn_file_actions_destroy(&actions); close(pair[1]);
-        if (rc || child<=0) {
+        if (rc || childPidfd<0) {
             traceBridge("launch","spawn_failed",rc);
+            if (childPidfd>=0) close(childPidfd);
             close(pair[0]); return false;
         }
         int flags=fcntl(pair[0],F_GETFL); if (flags<0 || fcntl(pair[0],F_SETFL,flags|O_NONBLOCK)<0) {
             traceBridge("launch","nonblock_failed",errno);
-            close(pair[0]); pid=child; disable("nonblock_failed",errno); return false;
+            close(pair[0]); pidfd=childPidfd; disable("nonblock_failed",errno); return false;
         }
-        fd=pair[0]; pid=child; readPending.clear();
+        fd=pair[0]; pidfd=childPidfd; readPending.clear();
         io=loop.addIOEvent(fd,{fcitx::IOEventFlag::In,fcitx::IOEventFlag::Out,fcitx::IOEventFlag::Hup,fcitx::IOEventFlag::Err},
             [this](fcitx::EventSourceIO *,int,fcitx::IOEventFlags flags) {
                 const bool in=flags.testAny(fcitx::IOEventFlags{fcitx::IOEventFlag::In});
@@ -1057,13 +1215,27 @@ struct DetailBridge::Impl {
         if (fd>=0) close(fd);
         fd=-1; pending.clear(); sent=0; readPending.clear(); frames.clear(); ordinaryQueued=audioQueuedRaw=0;
         activeAudioDisplay.reset();
-        if (pid>0) { auto child=pid; pid=-1; reapLater(child); }
+        if (pidfd>=0) {
+            auto childPidfd=pidfd; pidfd=-1;
+            if (ownerReaper) {
+                ownerReaper->impl_->add(childPidfd);
+            } else if (destroying) {
+                signalPidfd(childPidfd,SIGKILL);
+                close(childPidfd);
+            } else {
+                reclaimers.add(loop,childPidfd);
+            }
+        }
     }
     ~Impl() {
-        if (fd>=0 || pid>0) disable("destructor");
+        destroying=true;
+        if (fd>=0 || pidfd>=0) disable("destructor");
+        // Engine teardown destroys the reclaimer owners below. They cancel
+        // timers, send a pidfd-targeted SIGKILL, and abandon waiting; a later
+        // child exit is not guaranteed to be reaped after this point.
     }
 };
-DetailBridge::DetailBridge(fcitx::EventLoop &loop):impl_(std::make_unique<Impl>(loop)){}
+DetailBridge::DetailBridge(fcitx::EventLoop &loop,DetailChildReaper *reaper):impl_(std::make_unique<Impl>(loop,reaper)){}
 DetailBridge::~DetailBridge()=default;
 bool DetailBridge::start(const std::string &path,const std::string &pane) { return impl_->start(path,pane); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
