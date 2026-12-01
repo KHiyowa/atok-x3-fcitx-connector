@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <unordered_set>
+#include <vector>
 
 namespace atok {
 // All methods and callbacks run on the Fcitx event-loop thread.
@@ -26,6 +27,9 @@ public:
     // One bounded emergency slot preserves the recovery readback barrier even
     // when ordinary work has filled the 256-request queue.
     bool enqueueAheadRecovery(Request request);
+    // Lifecycle controls have a small independent reservation budget. They
+    // remain FIFO behind all work already accepted by the ordinary queue.
+    bool enqueueLifecycleBatch(std::vector<Request> requests);
     size_t rewriteQueuedRecoveryKeys(uint32_t session,
                                      const std::function<void(Request &,std::function<void()> &)> &rewrite);
     bool cancelQueuedAux(uint64_t tag);
@@ -56,6 +60,7 @@ private:
         std::function<void()> local;
         std::function<std::optional<Request>()> decision;
         bool recoveryPriority=false;
+        bool lifecycle=false;
     };
     void pump();
     void interest();
@@ -82,6 +87,7 @@ private:
     std::deque<Work> decisionFollowups_;
     bool decisionActive_=false;
     bool recoveryPriorityQueued_=false;
+    size_t lifecycleQueued_=0;
     std::optional<Request> current_;
     Bytes outgoing_, incoming_;
     size_t sent_=0;

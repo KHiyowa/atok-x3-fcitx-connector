@@ -63,6 +63,14 @@ struct EngineQuarantineTestAccess {
             if (!engine.client_.enqueue({State,engine.session_,{},engine.epoch_})) return false;
         return !engine.client_.hasQueueCapacity();
     }
+    static bool fillClientQueueToLimitForTest(Engine &engine) {
+        while (engine.client_.hasQueueCapacity())
+            if (!engine.client_.enqueue({State,engine.session_,{},engine.epoch_})) return false;
+        return engine.client_.alive() && !engine.client_.hasQueueCapacity();
+    }
+    static bool clientBusyForLifecycleTest(const Engine &engine) { return engine.client_.busy(); }
+    static bool clientAliveForLifecycleTest(const Engine &engine) { return engine.client_.alive(); }
+    static bool resetCheckingForLifecycleTest(const Engine &engine) { return engine.resetChecking_; }
     static size_t barriersForTest(const Engine &engine) { return engine.conversionBarrierPending_; }
     static void enableExplainForQueueTest(Engine &engine) {
         engine.detailSettings_.available=true;
@@ -1322,27 +1330,79 @@ void queueTest() {
     check(!client.alive() && failures==1,"queue must be bounded"); mock.wait();
     std::cout << "PASS bounded queue\n";
 }
-void cancelQueuedAuxTest() {
+void lifecycleQueueReservationTest() {
     Mock mock([](int fd) {
-        auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input request remains first in shared queue");
-        usleep(30000); writeBytes(fd,response(q,Done,integers({0})));
-        q=readFrame(fd); check(u32(q.data()+8)==State,"ordinary input state survives AUX cancellation");
-        writeBytes(fd,response(q,Done,integers({0})));
-        uint8_t probe; check(recv(fd,&probe,1,0)==0,"cancelled AUX request must not reach worker");
+        for (unsigned i=0;i<259;++i) {
+            auto q=readFrame(fd);
+            const auto type=u32(q.data()+8);
+            if (i<257) check(type==State,"lifecycle controls must remain behind accepted ordinary FIFO work");
+            if (i==257) check(type==Focus,"reserved lifecycle batch first item");
+            if (i==258) check(type==State,"reserved lifecycle batch second item");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"unexpected request after lifecycle reservation drain");
     });
-    fcitx::EventLoop loop; unsigned completed=0; bool failed=false;
-    AsyncClient client(loop,[&](const Request &,const Reply &r) { if (r.type==Done && ++completed==2) loop.exit(); },
-        [&](const std::string &) { failed=true; loop.exit(); });
-    check(client.connect(mock.path),"connect queue cancellation mock");
-    check(client.enqueue({Key,1,integers({65,97,0})}),"enqueue input key");
-    Request aux{AuxGet,2,integers({0xff200006})}; aux.auxTag=991;
-    check(client.enqueue(aux),"enqueue tagged AUX request");
-    check(client.enqueue({State,1,{}}),"enqueue following input STATE");
-    check(client.cancelQueuedAux(991),"queued AUX request cancellation");
-    check(!client.cancelQueuedAux(991),"AUX cancellation is idempotent");
+    fcitx::EventLoop loop; unsigned done=0; bool failed=false;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) {
+        if (r.type==Done && ++done==259) loop.exit();
+    },[&](const std::string &) { failed=true; loop.exit(); });
+    check(client.connect(mock.path),"lifecycle queue connect");
+    for (unsigned i=0;i<257;++i)
+        check(client.enqueue({State,1,{}}),"ordinary queue remains within its own limit");
+    check(!client.hasQueueCapacity(),"ordinary queue reached its 256 pending-work limit");
+    check(client.enqueueLifecycleBatch({{Focus,1,integers({1})},{State,1,{}}}),
+          "lifecycle batch reserves atomically beyond ordinary queue capacity");
     run(loop); client.close(); mock.wait();
-    check(!failed&&completed==2,"AUX queue cancellation preserves input transaction sequence");
-    std::cout << "PASS queued AUX cancellation leaves input work ordered and intact\n";
+    check(!failed && done==259,"reserved lifecycle batch drains in FIFO order");
+    std::cout << "PASS bounded FIFO lifecycle reservation beyond full ordinary queue\n";
+}
+void lifecycleQueueReservationOverflowTest() {
+    Mock mock([](int fd) {
+        uint8_t byte;
+        while (recv(fd,&byte,1,0)>0) {}
+    });
+    fcitx::EventLoop loop; unsigned failures=0;
+    AsyncClient client(loop,[](const Request &,const Reply &) {},
+        [&](const std::string &) { ++failures; loop.exit(); });
+    check(client.connect(mock.path),"lifecycle overflow connect");
+    check(client.enqueue({State,1,{}}),"ordinary in-flight request is accepted");
+    for (unsigned i=0;i<8;++i)
+        check(client.enqueueLifecycleBatch({{Focus,1,integers({1})}}),
+              "eight queued lifecycle controls fit the reservation budget");
+    check(!client.enqueueLifecycleBatch({{Destroy,1,{}}}),
+          "ninth lifecycle control must fail closed instead of silently waiting");
+    check(!client.alive() && !client.busy() && failures==1,
+          "reservation overflow closes and clears all queued work");
+    mock.wait();
+    std::cout << "PASS lifecycle reservation overflow fails closed and clears accounting\n";
+}
+void lifecycleDecisionReentryOrderTest() {
+    Mock mock([](int fd) {
+        const std::vector<uint32_t> expected={State,State,Key,Focus,State};
+        for (auto type:expected) {
+            auto q=readFrame(fd);
+            check(u32(q.data()+8)==type,
+                  "re-entrant decision followups stay immediately after decision and before lifecycle tail");
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+        uint8_t extra;check(recv(fd,&extra,1,0)==0,"unexpected request after re-entrant lifecycle batch");
+    });
+    fcitx::EventLoop loop;unsigned done=0;bool failed=false;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) {
+        if (r.type==Done && ++done==5) loop.exit();
+    },[&](const std::string &) { failed=true;loop.exit(); });
+    check(client.connect(mock.path),"decision re-entry connect");
+    check(client.enqueue({State,1,{}}),"initial request accepted");
+    check(client.enqueueDecision([&]() -> std::optional<Request> {
+        check(client.enqueueLifecycleBatch({{Focus,1,integers({1})},{State,1,{}}}),
+              "decision can append a lifecycle batch");
+        check(client.enqueue({Key,1,integers({65,97,0})}),
+              "ordinary re-entrant followup is accepted");
+        return Request{State,1,{}};
+    }),"ordered decision accepted");
+    run(loop);client.close();mock.wait();
+    check(!failed&&done==5,"decision re-entry sequence completed");
+    std::cout << "PASS decision re-entry ordering around lifecycle FIFO tail\n";
 }
 class TestContext : public fcitx::InputContext {
 public:
@@ -1371,6 +1431,125 @@ public:
     }
     void updatePreeditImpl() override { if (destroying && destroyUpdates) ++*destroyUpdates; }
 };
+void engineLifecycleQueuePressureTest(const std::string &mode) {
+    Mock mock([mode](int fd) {
+        // Hold CREATE open while the frontend fills its ordinary queue and
+        // requests the lifecycle transition.
+        auto first=readFrame(fd);
+        check(u32(first.data()+8)==Create,"pressure fixture starts with CREATE");
+        usleep(100000);
+        writeBytes(fd,response(first,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+        writeBytes(fd,response(first,Done,integers({0})));
+        std::vector<uint32_t> types{Create};
+        for (;;) {
+            uint8_t probe=0;
+            auto peek=recv(fd,&probe,1,MSG_PEEK);
+            if (peek==0) break;
+            check(peek>0,"lifecycle pressure fixture peek");
+            Bytes q;
+            try {
+                q=readFrame(fd);
+            } catch (const std::exception &) {
+                const bool seen=mode=="reset"
+                    ? types.size()>=259 && types[257]==Focus && types[258]==State
+                    : types.size()>=258 &&
+                        types[257]==(mode=="deactivate" ? Focus : Destroy);
+                if (seen) break;
+                throw;
+            }
+            const auto type=u32(q.data()+8);
+            types.push_back(type);
+            if (type==Destroy) {
+                writeBytes(fd,response(q,Done,integers({0})));
+                break;
+            }
+            if (type==Create || type==Focus || type==State) {
+                writeBytes(fd,response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0})));
+                writeBytes(fd,response(q,Done,integers({0})));
+            } else {
+                // Optional settings/candidate-key reads must not prevent the
+                // ordinary input/lifecycle FIFO from draining.
+                writeBytes(fd,response(q,Error,integers({1})));
+                writeBytes(fd,response(q,Done,integers({1})));
+            }
+        }
+        check(types.size()>=(mode=="reset" ? 259u : 258u),
+              "lifecycle pressure request observed");
+        if (mode=="reset") {
+            check(types[257]==Focus && types[258]==State,
+                  "reset Focus+State batch must be atomic and FIFO tail");
+        } else if (mode=="deactivate") {
+            check(types[257]==Focus,"deactivate Focus=0 must be FIFO tail");
+        } else {
+            check(types[257]==Destroy,"destroy must be FIFO tail");
+        }
+        uint8_t extra;
+        while (recv(fd,&extra,1,0)>0) {}
+    },20);
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    {
+        char arg0[]="atok-lifecycle-pressure",arg1[]="--disable=all";
+        char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,in);
+        check(EngineQuarantineTestAccess::fillClientQueueToLimitForTest(engine),
+              "engine queue is filled to its ordinary 256-work limit");
+        if (mode=="reset") {
+            fcitx::InputContextEvent reset(&ic,fcitx::EventType::InputContextReset);
+            engine.reset(entry,reset);
+        } else if (mode=="deactivate") {
+            ic.focusOut();
+            fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+            engine.deactivate(entry,out);
+        } else {
+            ic.destroyForTest();
+        }
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+5000,0,
+            [&](fcitx::EventSourceTime *source,uint64_t) {
+                if (!EngineQuarantineTestAccess::clientAliveForLifecycleTest(engine)) {
+                    instance.eventLoop().exit(); return true;
+                }
+                if (!EngineQuarantineTestAccess::clientBusyForLifecycleTest(engine) &&
+                    (mode!="reset" ||
+                     !EngineQuarantineTestAccess::resetCheckingForLifecycleTest(engine))) {
+                    instance.eventLoop().exit(); return true;
+                }
+                source->setNextInterval(5000); source->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),10000000);
+        check(EngineQuarantineTestAccess::clientAliveForLifecycleTest(engine),
+              "lifecycle pressure transport remains alive through queue drain");
+    }
+    mock.wait();
+    std::cout << "PASS Engine " << mode << " lifecycle request at full ordinary queue\n";
+}
+void cancelQueuedAuxTest() {
+    Mock mock([](int fd) {
+        auto q=readFrame(fd); check(u32(q.data()+8)==Key,"input request remains first in shared queue");
+        usleep(30000); writeBytes(fd,response(q,Done,integers({0})));
+        q=readFrame(fd); check(u32(q.data()+8)==State,"ordinary input state survives AUX cancellation");
+        writeBytes(fd,response(q,Done,integers({0})));
+        uint8_t probe; check(recv(fd,&probe,1,0)==0,"cancelled AUX request must not reach worker");
+    });
+    fcitx::EventLoop loop; unsigned completed=0; bool failed=false;
+    AsyncClient client(loop,[&](const Request &,const Reply &r) { if (r.type==Done && ++completed==2) loop.exit(); },
+        [&](const std::string &) { failed=true; loop.exit(); });
+    check(client.connect(mock.path),"connect queue cancellation mock");
+    check(client.enqueue({Key,1,integers({65,97,0})}),"enqueue input key");
+    Request aux{AuxGet,2,integers({0xff200006})}; aux.auxTag=991;
+    check(client.enqueue(aux),"enqueue tagged AUX request");
+    check(client.enqueue({State,1,{}}),"enqueue following input STATE");
+    check(client.cancelQueuedAux(991),"queued AUX request cancellation");
+    check(!client.cancelQueuedAux(991),"AUX cancellation is idempotent");
+    run(loop); client.close(); mock.wait();
+    check(!failed&&completed==2,"AUX queue cancellation preserves input transaction sequence");
+    std::cout << "PASS queued AUX cancellation leaves input work ordered and intact\n";
+}
 void coreLifecycleTest() {
     char arg0[]="atok-lifecycle-test", arg1[]="--disable=all"; char *args[]={arg0,arg1};
     optind=0;
@@ -5173,6 +5352,21 @@ int main(int argc, char **argv) {
         if (argc==2 && std::string(argv[1])=="--ordinary-queue-pressure") {
             ordinaryQueuePressureTest(); return 0;
         }
+        if (argc==2 && std::string(argv[1])=="--lifecycle-queue-reservation") {
+            lifecycleQueueReservationTest(); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--lifecycle-queue-overflow") {
+            lifecycleQueueReservationOverflowTest(); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--lifecycle-decision-reentry") {
+            lifecycleDecisionReentryOrderTest(); return 0;
+        }
+        if (argc==3 && std::string(argv[1])=="--engine-lifecycle-pressure") {
+            const std::string mode=argv[2];
+            check(mode=="reset" || mode=="deactivate" || mode=="destroy",
+                  "unknown lifecycle pressure mode");
+            engineLifecycleQueuePressureTest(mode); return 0;
+        }
         if (argc==2 && std::string(argv[1])=="--character-type-save") { propertyAuxCharacterTypeSaveTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--reset-queue-drain-256") {
             resetQueueDrain256Test(); return 0;
@@ -5336,7 +5530,9 @@ int main(int argc, char **argv) {
         kanaStartupTest(false,true); kanaStartupTest(true,true); kanaStartupTest(true,false,true);
         kanaStartupTest(true,true,true);
         for (auto mode : {"id","session","error","oversize","partial","commit-eof","timeout"}) failureTest(mode);
-        queueTest(); cancelQueuedAuxTest(); coreLifecycleTest();
+        queueTest(); lifecycleQueueReservationTest(); lifecycleQueueReservationOverflowTest();
+        lifecycleDecisionReentryOrderTest();
+        cancelQueuedAuxTest(); coreLifecycleTest();
         for (int mode=0;mode<=8;++mode) emptyResetTest(mode);
         for (int mode=0;mode<=8;++mode) resetRaceTest(mode);
         resetQueueLimitTest();

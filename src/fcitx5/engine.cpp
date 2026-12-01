@@ -1937,8 +1937,8 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
     detailInsert_.currentSpan=detailDisplay_.currentSpan;
     resetEscapeAttempts_=0;
     resetChecking_=true; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
-    if (!client_.enqueue({Focus,session_,integers({1}),0,true}) ||
-        !client_.enqueue({State,session_,{},0,true})) {
+    if (!client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),0,true},
+                                       {State,session_,{},0,true}})) {
         cancelDetailInsert("queue_failed");
         return;
     }
@@ -1962,7 +1962,7 @@ void Engine::cancelDetailInsert(const char *why,uint32_t request) {
     resetChecking_=false; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
     resetEscapeAttempts_=0;
     if (client_.alive() && session_ && active_ && context_.get() && context_.get()->hasFocus())
-        client_.enqueue({Focus,session_,integers({1}),epoch_});
+        client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),epoch_}});
     drainDeferredKeysIfReady();
 }
 
@@ -2511,7 +2511,7 @@ bool Engine::startSession(fcitx::InputContext *ic) {
                                 client_.abort("native worker connection failed");
                             else {
                                 const bool focused=active_;
-                                client_.enqueue({Focus,session_,integers({focused ? 1u : 0u}),epoch_});
+                                client_.enqueueLifecycleBatch({{Focus,session_,integers({focused ? 1u : 0u}),epoch_}});
                                 if (focused && modeReadbackEnabled() && !modeKnown_) {
                                     Request query{AuxGet,session_,modeQueryPayload(),epoch_}; query.inputModeQuery=true;
                                     modeQueryPending_=client_.enqueue(std::move(query)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
@@ -2566,7 +2566,7 @@ void Engine::finishActivate(fcitx::InputContext *ic, bool handoff) {
     traceCursor("activate",ic);
     handoffReady_=false;
     if (!resetChecking_) {
-        client_.enqueue({Focus, session_, integers({1}), epoch_});
+        client_.enqueueLifecycleBatch({{Focus, session_, integers({1}), epoch_}});
         if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             const bool recoveryReadback=recoveryModeReadbackPending_;
@@ -2640,8 +2640,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                 handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
                 resetCancel_=false; resetSawState_=false;
                 resetEscapeAttempts_=0;
-                client_.enqueue({Focus,session_,integers({1}),0,true});
-                client_.enqueue({State,session_,{},0,true});
+                client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),0,true},
+                                                {State,session_,{},0,true}});
             }
             FCITX_INFO() << "ATOK context handoff deferred until previous frontend is safely idle"
                          << " handoffReady=" << gateHandoffReady
@@ -2707,9 +2707,9 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
             handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
             resetCancel_=false; resetSawState_=false;
             resetEscapeAttempts_=0;
-            client_.enqueue({Focus,session_,integers({1}),0,true});
-            client_.enqueue({State,session_,{},0,true});
-        } else client_.enqueue({Focus, session_, integers({0}), epoch_});
+            client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),0,true},
+                                           {State,session_,{},0,true}});
+        } else client_.enqueueLifecycleBatch({{Focus, session_, integers({0}), epoch_}});
     }
 }
 void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
@@ -2733,8 +2733,8 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     resetEscapeAttempts_=0;
     // Drain all accepted work first. Restore LE focus if a prior FOCUS=0 was queued.
     // Internal tags distinguish this barrier from an already pending heartbeat STATE.
-    client_.enqueue({Focus,session_,integers({1}),0,true});
-    client_.enqueue({State,session_,{},0,true});
+    client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),0,true},
+                                   {State,session_,{},0,true}});
 }
 void Engine::destroyContext(fcitx::InputContext *ic) {
     traceLifecycle("destroy",ic,fcitx::EventType::InputContextDestroyed);
@@ -2786,7 +2786,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     resetChecking_=false; resetCancel_=false; resetEscapeAttempts_=0;
     discardDeferredKeys(); conversionPressActions_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
-    if (client_.alive()) client_.enqueue({Destroy, old, {}});
+    if (client_.alive()) client_.enqueueLifecycleBatch({{Destroy, old, {}}});
 }
 void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     const auto incoming=event.rawKey();

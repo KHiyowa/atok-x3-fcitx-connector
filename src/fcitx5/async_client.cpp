@@ -39,7 +39,7 @@ void AsyncClient::close() {
     if (timer_) timer_->setEnabled(false);
     if (fd_>=0) ::close(fd_);
     fd_=-1; connecting_=false; queue_.clear(); decisionFollowups_.clear(); current_.reset();
-    recoveryPriorityQueued_=false;
+    recoveryPriorityQueued_=false; lifecycleQueued_=0; decisionActive_=false;
     incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
     quarantineCapableSessions_.clear();
 }
@@ -115,6 +115,30 @@ bool AsyncClient::enqueueAheadRecovery(Request r) {
     if (decisionActive_) return true;
     pump(); return alive();
 }
+bool AsyncClient::enqueueLifecycleBatch(std::vector<Request> requests) {
+    constexpr size_t limit=8;
+    if (fd_<0 || requests.empty()) return false;
+    if (requests.size()>limit-lifecycleQueued_) {
+        abort("IPC lifecycle reservation limit exceeded");
+        return false;
+    }
+    // Build a replacement first: an allocation failure must not leave only
+    // part of an atomic Focus+State barrier in the live FIFO.
+    std::deque<Work> replacement;
+    try {
+        replacement=queue_;
+        for (auto &request : requests)
+            replacement.push_back({std::move(request),{},{},false,true});
+    } catch (const std::exception &) {
+        abort("could not reserve IPC lifecycle batch");
+        return false;
+    }
+    queue_.swap(replacement);
+    lifecycleQueued_+=requests.size();
+    if (diag()) std::fprintf(stderr,"ATOK_IPC_DIAG component=client event=lifecycle_reserved count=%zu queued=%zu\n",requests.size(),lifecycleQueued_);
+    if (!decisionActive_) pump();
+    return alive();
+}
 size_t AsyncClient::rewriteQueuedRecoveryKeys(
     uint32_t session,
     const std::function<void(Request &,std::function<void()> &)> &rewrite) {
@@ -184,11 +208,13 @@ void AsyncClient::pump() {
     if (!alive() || connecting_ || current_) return;
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
+        if (work.lifecycle) --lifecycleQueued_;
         if (work.recoveryPriority) recoveryPriorityQueued_=false;
         if (work.decision) {
             decisionActive_=true;
             work.request=work.decision();
             decisionActive_=false;
+            if (!alive()) return;
             while (!decisionFollowups_.empty()) {
                 queue_.push_front(std::move(decisionFollowups_.back()));
                 decisionFollowups_.pop_back();

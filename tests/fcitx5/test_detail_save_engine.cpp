@@ -341,8 +341,11 @@ int main(int argc,char **argv) {
                         check(ic.inputPanel().candidateList()!=nullptr,"saved mode keeps candidate list");
                         if(candidateAlphabet)check(ic.inputPanel().candidateList()->label(0).toString()=="A",
                             "Finish readback refreshes the visible ordinary candidate label");
-                        if(candidateInvalid||candidateError||candidateMalformed)check(ic.inputPanel().candidateList()->label(0).toString()=="1",
-                            "invalid or failed optional setting keeps numeric labels and input alive");
+                        if(candidateInvalid||candidateError||candidateMalformed) {
+                            const auto expected=(candidateInvalid||candidateError) ? "A" : "1";
+                            check(ic.inputPanel().candidateList()->label(0).toString()==expected,
+                                  "failed readback preserves the known policy; malformed initial readback keeps numeric default");
+                        }
                         check(ic.inputPanel().candidateList()->candidate(0).comment().toString()==
                             (disabledStaleDictionary&&cycle==1 ? "ordinary-short-comment" :
                              dictionaryToggle&&cycle==1 ? "ordinary-short-comment ▶" :

@@ -249,7 +249,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                 resetCancel_=true; resetSawState_=false;
                 if (detailInsert_.pending) detailInsert_.escapeIssued=true;
                 ++resetEscapeAttempts_;
-                if (!client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true})) {
+                if (!client_.enqueueLifecycleBatch({{Key,session_,integers({27,0xff1b,0}),0,true}})) {
                     if (detailInsert_.pending) cancelDetailInsert("escape_queue_failed");
                     else client_.abort("internal Escape queue failed");
                 }
@@ -262,11 +262,11 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             if (handoffCancel_) {
                 if (active_) {
                     handoffCancel_=false;
-                    client_.enqueue({Focus,session_,integers({1}),epoch_});
-                } else client_.enqueue({Focus,session_,integers({0}),epoch_});
+                    client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),epoch_}});
+                } else client_.enqueueLifecycleBatch({{Focus,session_,integers({0}),epoch_}});
                 return;
             }
-            client_.enqueue({Focus,session_,integers({active_ ? 1u : 0u}),epoch_});
+            client_.enqueueLifecycleBatch({{Focus,session_,integers({active_ ? 1u : 0u}),epoch_}});
             if (modeReadbackEnabled() && active_ && !modeKnown_ && !modeQueryPending_ &&
                 !(auxService_ && auxService_->savePending())) {
                 Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
@@ -463,8 +463,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
             resetCancel_=false; resetSawState_=false;
             resetEscapeAttempts_=0;
-            client_.enqueue({Focus,session_,integers({1}),0,true});
-            client_.enqueue({State,session_,{},0,true});
+            client_.enqueueLifecycleBatch({{Focus,session_,integers({1}),0,true},
+                                           {State,session_,{},0,true}});
             return;
         }
         if (q.type==Focus && r.type==Done && !r.code && r.session==q.session &&
