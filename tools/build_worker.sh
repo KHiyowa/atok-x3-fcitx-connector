@@ -14,11 +14,17 @@ if [ "${ATOK_ELECTRONIC_DIAG_DEFAULT:-0}" = 1 ]; then
     worker_diag_flag='-DATOK_ELECTRONIC_DIAG_DEFAULT=1'
 fi
 mkdir -p "$WORKER_BUILD"
+overlay_dir=$(mktemp -d "$WORKER_BUILD/iiimf-overlay.XXXXXX")
+trap 'rm -rf "$overlay_dir"' EXIT HUP INT TERM
+python3 tools/prepare_iiimf_sunimsubr_overlay.py \
+    "$IIIMF_SOURCE_DIR/iiimsf/lib/iml/SunIMSubr.c" "$overlay_dir/SunIMSubr.c"
 for name in SunIMSubr SunIMSubr2 IMUtil; do
+    source="$IIIMF_SOURCE_DIR/iiimsf/lib/iml/$name.c"
+    if [ "$name" = SunIMSubr ]; then source="$overlay_dir/SunIMSubr.c"; fi
     gcc -m32 -std=gnu11 -g -ffunction-sections -fdata-sections \
         -DCARD32BIT=uint32_t -include stdint.h \
         -I "$IIIMF_SOURCE_DIR/include" -I "$IIIMF_SOURCE_DIR/include/iml" \
-        -c "$IIIMF_SOURCE_DIR/iiimsf/lib/iml/$name.c" -o "$WORKER_BUILD/$name.o"
+        -c "$source" -o "$WORKER_BUILD/$name.o"
 done
 gcc -m32 -std=c11 -Wall -Wextra -Werror -g -rdynamic -Wl,--gc-sections \
     -I "$IIIMF_SOURCE_DIR/include" -Isrc/worker src/host/atok_adapter.c src/host/electronic_title.c \
