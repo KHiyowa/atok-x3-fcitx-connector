@@ -165,12 +165,7 @@ static void fake_event(iml_session le,IMInputEvent *e)
 static void *fake_delete(iml_session le){assert(le==&S->le);++deletes;return NULL;}
 static void *fake_delete2(iml_session le)
 {
-    IMText *caches[2]={le->status_cache.text,le->PreEditTextInfo.text};
-    int sizes[2]={DEFAULTStatusCacheSize,DEFAULTPreEditTextBufferSize};
-    for(int k=0;k<2;k++)if(caches[k]) {
-        for(int i=0;i<sizes[k];i++)free(caches[k]->feedback[i].feedbacks);
-        free(caches[k]->feedback);free(caches[k]->text.utf_chars);free(caches[k]);
-    }
+    (void)le;
     return NULL;
 }
 static Bool fake_create(iml_session le,IMArgList args,int count)

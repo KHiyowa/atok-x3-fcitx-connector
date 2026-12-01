@@ -554,3 +554,22 @@ ${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
     -o build/unit/test_type26_schema2_audio_missing_ordered_restore_asan
 ASAN_OPTIONS=detect_leaks=1 build/unit/test_type26_schema2_audio_missing_ordered_restore_asan \
     dispatch-missing-ordered-restore
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_host_cache_lifecycle_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_host_cache_lifecycle
+build/unit/test_host_cache_lifecycle
+${CC:-gcc} -m32 -std=c11 -Wall -Wextra -Werror -UNDEBUG \
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -g -fno-pie -no-pie -Wl,--gc-sections \
+    -I "$IIIMF_SOURCE_DIR/include" -Isrc/host -Isrc/ipc -Isrc/worker \
+    tests/unit/test_host_cache_lifecycle_red.c src/host/atok_adapter.c \
+    src/host/electronic_title.c src/ipc/aux_wire.c src/ipc/wire.c \
+    src/ipc/kana_save_policy.c src/ipc/native_save_policy.c \
+    src/ipc/kana_baseline.c src/worker/span_link_anchor.c -ldl \
+    -o build/unit/test_host_cache_lifecycle_asan
+ASAN_OPTIONS=detect_leaks=1 build/unit/test_host_cache_lifecycle_asan

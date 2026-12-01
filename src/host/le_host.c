@@ -1700,6 +1700,16 @@ static IMText *new_cache(int length)
     }
     return text;
 }
+static void free_cache(IMText *text, int length)
+{
+    if (!text) return;
+    if (text->feedback) {
+        for (int i=0;i<length;++i) free(text->feedback[i].feedbacks);
+        free(text->feedback);
+    }
+    free(text->text.utf_chars);
+    free(text);
+}
 host_session *host_find(uint32_t id)
 {
     if (!id) return NULL;
@@ -2043,6 +2053,8 @@ int host_destroy(uint32_t id)
     callbacks.iml_delete(&s->le);
     if (!methods->if_DestroySC(&s->le)) fatal("DestroySC failed");
     callbacks.iml_delete(&s->le); callbacks.iml_delete2(&s->le);
+    free_cache(s->le.status_cache.text,DEFAULTStatusCacheSize);
+    free_cache(s->le.PreEditTextInfo.text,s->le.PreEditTextBufferSize);
     atok_adapter_destroy(&s->ui); *s=(host_session){0}; link_sessions();
     return 0;
 }
