@@ -24,7 +24,9 @@ static int safe_word(const uint16_t *s, size_t n)
         if (s[i] < 0x20 || s[i] == 0x7f ||
             (s[i] == ':' && !(i == 2 && n > 3 &&
                               s[0] == 0x5206 && s[1] == 0x985e)) ||
-            s[i] == '/' || s[i] == '\\') return 0;
+            s[i] == '/' || s[i] == '\\' || s[i] == '*' || s[i] == '?' ||
+            s[i] == '"' || s[i] == '<' || s[i] == '>' || s[i] == '|')
+            return 0;
     return 1;
 }
 

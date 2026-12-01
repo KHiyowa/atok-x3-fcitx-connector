@@ -588,7 +588,10 @@ RenderResult renderMarkup(const std::string &s, const std::vector<MarkupResource
                          target.compare(0,colon+1,"分類:")==0 &&
                          colon+1<target.size() &&
                          target.find(':',colon+1)==std::string::npos);
-                    good=good&&classification&&target.find('/')==std::string::npos;
+                    const bool wireSafe=std::none_of(target.begin(),target.end(),[](unsigned char c) {
+                        return c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|';
+                    });
+                    good=good&&classification&&target.find('/')==std::string::npos&&wireSafe;
                 }
                 if(good) {
                     r.links.push_back({name=="url"?LinkKind::External:LinkKind::Dictionary,target});

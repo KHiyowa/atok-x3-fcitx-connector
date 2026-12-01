@@ -114,7 +114,7 @@ int main(void)
         assert(span_link_anchor_contains(slash_single_quote, sizeof(slash_single_quote)/2, word, 4) == 0);
         assert(span_link_anchor_contains(tab, sizeof(tab)/2, word, 4) == 1);
         assert(span_link_anchor_contains(newline, sizeof(newline)/2, word, 4) == 1);
-        assert(span_link_anchor_contains(quoted_gt_target, sizeof(quoted_gt_target)/2, gt_word, 3) == 1);
+        assert(span_link_anchor_contains(quoted_gt_target, sizeof(quoted_gt_target)/2, gt_word, 3) == 0);
         long_link[0] = '<'; long_link[1] = 'a'; long_link[2] = ' ';
         long_link[3] = 'h'; long_link[4] = 'r'; long_link[5] = 'e';
         long_link[6] = 'f'; long_link[7] = '='; long_link[8] = '"';
