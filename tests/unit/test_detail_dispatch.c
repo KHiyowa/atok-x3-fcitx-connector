@@ -371,6 +371,19 @@ int ATOK_DETAIL_DISPATCH_MAIN(void)
     assert(!session.ui.electronic_key_active);
     refresh_poison=0;
     reset();
+    quarantine_test_create=1;
+    wire_message create={W_CREATE,900,51,0,NULL};
+    refresh_poison=1;
+    assert(dispatch(&create)==0);
+    assert(!refresh_poison);
+    int create_done=0;
+    for(unsigned i=0;i<count;i++) if(types[i]==W_DONE) {
+        assert(sessions[i]==51&&codes[i]==0);
+        create_done=1;
+    }
+    assert(create_done);
+    quarantine_test_create=0;
+    reset();
     assert(dispatch(&rejected_key)==0);
     assert(types[0]==W_ERROR&&codes[0]==E_STATE);
     assert(!session.ui.electronic_key_active);
