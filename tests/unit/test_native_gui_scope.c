@@ -19,15 +19,18 @@ static uint32_t sent_types[8];
 static uint32_t sent_codes[8];
 static unsigned sent_count;
 static int aux_int_reply_count;
+static unsigned fixture_create_calls, fixture_destroy_calls;
+static int fixture_create_ok=1;
+static int aux_refresh_bad;
 
 host_session *host_find(uint32_t id) { return id==1 ? &native_session : id==2 && other_session.id==2 ? &other_session : NULL; }
 host_session *host_slot(int index) { return index==0 ? &native_session : index==1 && other_session.id==2 ? &other_session : NULL; }
 int host_open(const char *module,atok_output_fn output) { (void)module; (void)output; return 0; }
-int host_create(uint32_t id) { (void)id; return -1; }
-int host_destroy(uint32_t id) { (void)id; return 0; }
+int host_create(uint32_t id) { (void)id; ++fixture_create_calls; return fixture_create_ok?0:-1; }
+int host_destroy(uint32_t id) { (void)id; ++fixture_destroy_calls; return 0; }
 int host_focus(uint32_t id,int focused) { (void)id; (void)focused; return -1; }
 int host_key(uint32_t id,int code,int character,int modifiers)
-{ (void)id; (void)code; (void)character; (void)modifiers; return -1; }
+{ (void)code; (void)character; (void)modifiers; return id==2?0:-1; }
 int host_lookup(uint32_t id,int action,int ordinal)
 { (void)id; (void)action; (void)ordinal; return -1; }
 /* The fixture's dispatch is role-gated and never reaches the prediction
@@ -48,14 +51,16 @@ int host_basic_dictionary_search(uint32_t id,uint32_t ordinal,uint32_t sequence,
 int host_aux_get(uint32_t id,int index,int integer_count,const int *integers,
                  int string_count,IMText *strings,IMAuxDrawCallbackStruct **out)
 {
-    (void)id; (void)index; (void)integer_count; (void)string_count; (void)strings;
+    (void)index; (void)integer_count; (void)string_count; (void)strings;
     reply.count_string_values=0; reply.string_values=NULL;
-    if (aux_int_reply_count) {
+    int count=aux_int_reply_count;
+    if (aux_refresh_bad && id==2) count=5;
+    if (count) {
         uint32_t command=(uint32_t)integers[2];
-        reply_ints[0]=(uint32_t)aux_int_reply_count; reply_ints[1]=0;
+        reply_ints[0]=(uint32_t)count; reply_ints[1]=0;
         reply_ints[2]=command+0x00100000u; reply_ints[3]=(uint32_t)integers[3];
         reply_ints[4]=1; reply_ints[5]=0;
-        reply.count_integer_values=aux_int_reply_count; reply.integer_values=(int *)reply_ints;
+        reply.count_integer_values=count; reply.integer_values=(int *)reply_ints;
     } else {
         reply.count_integer_values=0; reply.integer_values=NULL;
     }
@@ -173,6 +178,28 @@ int main(void)
     sent_count=0; assert(dispatch(&ns)==0); /* Main Finish 0x0420000a */
     assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
            sent_types[2]==W_DONE && sent_codes[2]==0);
+
+    /* A failed live settings reload must rebuild the idle ordinary session so
+     * it reloads the saved settings, instead of poisoning all input forever. */
+    other_session=(host_session){0}; other_session.id=2;
+    fixture_create_calls=fixture_destroy_calls=0;
+    aux_int_reply_count=6;
+    sent_count=0; assert(dispatch(&np)==0); /* property Save arms the transaction */
+    assert(native_save_pending && native_save_owner==1 && native_property_pending);
+    aux_refresh_bad=1; /* the ordinary session's live reload reply is malformed */
+    sent_count=0; assert(dispatch(&ns)==0); /* Main Finish 0x0420000a */
+    aux_refresh_bad=0;
+    assert(!refresh_poison);
+    assert(fixture_destroy_calls==1 && fixture_create_calls==1);
+    assert(!native_save_pending && !native_property_pending);
+    assert(sent_count==3 && sent_types[0]==W_AUX_REPLY && sent_types[1]==W_SNAPSHOT &&
+           sent_types[2]==W_DONE && sent_codes[2]==0);
+    /* The rebuilt ordinary session keeps taking input. */
+    unsigned char ordinary_key[12]={0,0,0,65,0,0,0,97,0,0,0,0};
+    wire_message ok={W_KEY,3,2,12,ordinary_key};
+    sent_count=0; assert(dispatch(&ok)==0);
+    assert(!(sent_types[0]==W_ERROR && sent_codes[0]==E_STATE));
+    other_session.id=0;
 
     /* A pending native-save transaction belongs to its session. Destroying a
      * different session must preserve it; destroying its owner must release it. */
