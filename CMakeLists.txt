@@ -1019,6 +1019,15 @@ if(BUILD_TESTING)
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
     add_test(NAME prediction_recovery_red COMMAND test_prediction_recovery_red)
     set_tests_properties(prediction_recovery_red PROPERTIES TIMEOUT 15)
+    atok_add_engine_test(test_input_rejection_red
+        EXTRA_SOURCES tests/fcitx5/test_input_rejection_red.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
+    foreach(input_rejection_mode key key-5 lookup-3 lookup-5 lookup-unexpected
+            select-1 select-3 select-5 select-unexpected)
+        add_test(NAME input_rejection_${input_rejection_mode}
+            COMMAND test_input_rejection_red ${input_rejection_mode})
+        set_tests_properties(input_rejection_${input_rejection_mode} PROPERTIES TIMEOUT 15)
+    endforeach()
     atok_add_engine_test(test_kana_keysym_recovery_red
         EXTRA_SOURCES tests/fcitx5/test_kana_keysym_recovery_red.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})

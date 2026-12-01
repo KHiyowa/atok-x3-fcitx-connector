@@ -84,9 +84,38 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
     }
     if (r.type==AuxReply) { client_.abort("unexpected AUX reply outside a routed GUI request"); return; }
     if (r.type==Done && r.code) {
+        if (detailInsert_.pending && q.internal) { cancelDetailInsert("internal_request_error"); return; }
+        bool expectedOptionalRejection=false;
+        if (!q.internal && q.session==session_ && r.session==q.session) {
+            if (q.type==Key && r.code==3 && q.payload.size()==12 && !keys_.empty() &&
+                keys_.front().wire==std::array<uint32_t,3>{
+                    u32(q.payload.data()),u32(q.payload.data()+4),u32(q.payload.data()+8)}) {
+                // E_STATE rejects this press; never replay it into the application.
+                keys_.pop_front();
+                expectedOptionalRejection=true;
+            } else if (q.type==Lookup && (r.code==3 || r.code==5) &&
+                       q.payload.size()==8 && (u32(q.payload.data())==1 ||
+                         u32(q.payload.data())==2 || (u32(q.payload.data())>=4 && u32(q.payload.data())<=7))) {
+                expectedOptionalRejection=true;
+            } else if (q.type==SelectPrediction && (r.code==1 || r.code==3 || r.code==5) &&
+                       q.payload.size()==16 && u32(q.payload.data())==2 &&
+                       (u32(q.payload.data()+4) || u32(q.payload.data()+8))) {
+                expectedOptionalRejection=true;
+            }
+        }
+        if (expectedOptionalRejection) {
+            keyActionSnapshotPending_=false;
+            keyActionSnapshot_.windowActions.clear();
+            keyActionPreviousSnapshotValid_=false;
+            keyActionHideQuerySnapshotValid_=false;
+            explainQueryPending_=false;
+            if (explainDisplayed_) closeExplainPane("worker_rejected_request");
+            clearPrediction();
+            hideDetail(DetailReason::WorkerFailure);
+            return;
+        }
         if (q.type==Key) { keyActionSnapshotPending_=false; keyActionSnapshot_.windowActions.clear(); keyActionHideQuerySnapshotValid_=false; }
-        if (detailInsert_.pending && q.internal) cancelDetailInsert("internal_request_error");
-        else client_.abort("worker rejected request");
+        client_.abort("worker rejected request");
         return;
     }
     if (!session_ || r.session!=session_) return; // A destroyed context must never receive late output.
