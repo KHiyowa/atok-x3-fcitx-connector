@@ -8742,3 +8742,56 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - コード先端`32c9bea`。親側DockerでDebug CTest **535/535件成功**を確認。
 - R1～R5の5件が残っている。詳細は`docs/review-20261201-final.md`を参照。
 - 実GUIは未確認。報告後、追加修正・試験を行わず停止した。
+
+### 2026-12-01 R1〜R5修正後の再レビュー（421f2a0）
+
+- 親が `f3de456..421f2a0` の修正差分と関連箇所を再レビューした。結論は要修正。前回のDebug CTest 537/537成功とreadonly FOP成功を否定するものではないが、既存試験で確認していない3件を一時テストで検出した。今回のレビューでは製品コードとリポジトリ内のテストを変更していない。
+- **High / R1** — `src/fcitx5/engine.cpp:1209-1227,2631-2635`。容量不足で保留キーが残っていても、新規打鍵はその列に追加されず直接配送される。reset中に256件を受理し、バリア解除後の配送中にzを追加すると、旧キー列のindex 255で期待v（118）より先にz（122）が届いた。新規キーも既存保留列の末尾に直列化する必要がある。ログ: `/tmp/opencode/fresh-input.log`。モックは順序不一致を検出して終了するため、その後の接続断は別個の製品障害として数えない。容量超過によるabortの可能性も静的には残るが、今回動的に確認したのは順序逆転である。
+- **Medium / R3** — `src/worker/main.c:2604-2620`。再生成後のフォーカス復元に失敗すると、新しいセッションは非フォーカスのまま残る。2回目のEscapeでは `was_focused==0` を根拠にフォーカス復元を省略し、隔離状態を解除する。host_createが本番実装と同様にfocusを0にするフィクスチャとhost_focus失敗を使い、2回目のEscapeで隔離維持のアサーションが失敗することを確認した。元のフォーカス復元要求を再試行間で保持する必要がある。ログ: `/tmp/opencode/repeat-focus.log`。
+- **Medium / R5** — `src/worker/main.c:1995,2021-2026`。フォーカス復元失敗で保護対象となったセッションを再度rebuildすると、直前失敗後の `ui.focused==0` を根拠にフォーカス復元を省略して保護を解除する。フィクスチャで再試行後のfocusedアサーション失敗を確認した。元のフォーカス要求を保持する必要がある。ログ: `/tmp/opencode/refresh-repeat-focus.log`。
+- R3/R5はモックへの故障注入による復旧仕様の検証であり、実LEでフォーカス失敗を再現したものではない。現行host_focusはif_SetSCFocusの戻り値を確認しないため、本番で同じ条件が観測されるかは未確認である。
+- R2のCREATE成功後AUX再開、R4のuint16_t配列への値コピーには、今回の差分から追加指摘はない。ただしAUX動的試験は再接続までであり、GUI要求の応答往復までは確認していない。無関係な機能追加は認められなかったが、R1では新しい保留状態と入力受付の整合性が不足している。全変更が最小差分であることや、マージ可能とは判定しない。
+- 再現用スクリプト: `/tmp/opencode/review-421f2a0-probes.py`。Docker `atok-x3-fcitx5-m32:resolute`、network無効、製品資産不使用、リポジトリ・既存build・外部IIIMFは読み取り専用で実行した。初回のリンクはlink.dへの書込みが読み取り専用mountで拒否されたため、一時テストのリンク依存ファイル出力だけを除いて再実行した。3件とも期待するアサーションまたは順序検査で失敗した。作成した実行ファイルと一時オブジェクトは削除済みで、スクリプト・テストソース・ログは保持している。
+- 実GUI・native Wayland・XWaylandは未確認。依頼は再レビューのため追加修正には着手せず、報告で停止する。
+
+### 2026-12-01 再レビュー3件の修正
+- 保留入力中の新規打鍵・変換キー・frontend再配送を保留列に加えてFIFOを維持（34555e1）。既存上限は維持し、通常キー・変換キー押下／解放・frontend再配送の動的回帰を追加した。
+- session再生成失敗後のフォーカス復元意図をID単位で保持し、連続失敗時の隔離・設定refresh保護を維持する（aa96795）。2度失敗後に成功するEscapeと、非フォーカス状態からのrefresh再試行をフィクスチャで検証。旧動作はRED。
+- 親側Docker atok-x3-fcitx5-m32:resoluteでフルビルド・Debug CTest 537/537成功（153.76秒、ログ /tmp/opencode/atok-review-20261201/evidence/review2-full-regression.log）、readonly FOP全体成功（ログ /tmp/opencode/atok-review-20261201/evidence/review2-focus-parent.log）。関連fcitx_ipc等3/3成功。実GUI・実LE失敗系は未確認。修正後の独立した再レビューは未実施。
+
+### 2026-12-01 aa96795の再レビュー
+
+- 対象: `421f2a0..aa96795` の2コミットと関連箇所。親自身による再レビューとDockerの追加試験で、High 1件・Medium 1件を確認した。結論は要修正。前回のDebug CTest 537/537成功とreadonly FOP成功はそのまま有効だが、今回の境界条件を確認するものではない。今回、全体試験は再実行していない。
+- **High / 再配送キーの順序逆転** — `src/fcitx5/engine.cpp:655-665,675-700,2647-2651`。frontendReplayを入力パイプラインへ戻した際、Engine::keyEventが排出中のガードまたは残りの保留入力を見て、同じキーを保留列の末尾へ追加する。再配送x→通常yの保留列から、workerにy（121）がx（120）より先に届くことを確認した。再配送済みのキーと新規入力を区別する必要がある。既存fixtureは `--disable=all` のため通常キーがEngineに戻らずforwardKeyへ流れ、この問題を検出しない。追加fixtureではイベント監視からEngine::keyEventへ渡して入力メソッドの処理段階を模擬した。実GUI試験ではない。ログ: `/tmp/opencode/frontend-replay-fifo.log`。順序不一致の後にモックが終了して起きる接続断は、別個の製品障害として数えない。
+- **Medium / フォーカス解除後も古い復元要求が残る** — `src/worker/main.c:2019-2020,2046-2052,2587-2600`。フォーカス復元失敗後に明示的なW_FOCUS=0が成功してもrefresh_focus_idsを消さないため、次の再生成で古い要求に基づき再フォーカスする。失敗→FOCUS=0→再生成のfixtureで、非フォーカスを維持するアサーションが失敗した。別セッションがactiveの場合、本番host_focusは他セッションをunfocusするため意図しないフォーカス移動につながる。明示的なフォーカス変更で復元要求も更新する必要がある。ログ: `/tmp/opencode/explicit-unfocus.log`。モックへの故障注入による確認であり、実LEのフォーカス失敗を再現したものではない。
+- 再現スクリプト: `/tmp/opencode/review-aa96795-probes.py`。一時テストのソースとログを保持し、作成した実行ファイル・オブジェクトは削除済み。Docker `atok-x3-fcitx5-m32:resolute`、network無効、repo・既存build・外部IIIMFは読み取り専用、製品資産不使用。初回は試験用/tmp/opencodeがなくmkdtempに失敗したため、コンテナ内の試験用ディレクトリを用意して再実行し、両条件の失敗を確認した。
+- 前回3件に対する修正は入っているが、上記の境界条件に不備が残る。無関係な機能追加は認められなかった。復元要求の寿命と再配送のガード条件の整理が必要であり、マージ可能とは判定しない。コード修正は行っていない。実GUI・native Wayland・XWaylandは未確認。
+
+### 2026-12-01 aa96795再レビュー2件の修正
+
+- frontend再配送を新規入力と識別し、保留FIFOの先頭の順序を維持（`8db90cd`）。再配送中にreset・readback待ちが生じた場合は先頭へ戻して排出を中止する。実Engineのイベント処理を模擬するFIFO回帰試験を追加し、旧動作のREDと修正後GREENを確認した。担当側の関連16試験はDebugおよびASan/UBSanで各成功（IIIMF依存試験は未登録）。
+- 明示的なフォーカス変更が成功した場合、古い復元意図を更新する（`41015e8`）。focus-out失敗時の意図保持、成功時の解除、別セッションへのfocus移動後に古いセッションが奪い返さないこととpoison維持をフィクスチャで確認した。
+- 親側Docker `atok-x3-fcitx5-m32:resolute`でフルビルドとDebug CTest **538/538成功**（154.13秒、`/tmp/opencode/atok-review-20261201/evidence/review3-full-regression.log`）。readonly FOP全体成功（`/tmp/opencode/atok-review-20261201/evidence/review3-focus-parent.log`）。実GUI・実LEフォーカス失敗は未確認。修正後の独立した再レビューは未実施。
+
+### 2026-12-01 機能単位squashと再レビュー
+- HEAD 41015e8をバックアップ `backup/review-20261201-before-functional-squash` に保持し、別worktreeで f3de456以降の同一機能をsquash。ファイルツリーが完全一致することをgit diffで確認した。コード先端 e4daea7。もとの未コミット証跡は保持。
+- High: `src/fcitx5/engine.cpp:501-510,655-664,2584-2592`。reset中に変換キー等を保留するとconversionBarrierPending_が増えるが、続くresetはdeferredKeys_だけclearし、破棄された保留キー分のバリアを解放しない。deactivateやdestroyにも同様のclear箇所がある。バリアが残ると以降の通常キーが不要なfrontend再配送経路へ入る。一時テストでreset→変換キー保留→重複resetの直後、バリア件数が0であるべきアサーションの失敗を確認。ログ `/tmp/opencode/reset-barrier-review.log`、再現スクリプト `/tmp/opencode/review-squash-barrier-probe.py`。実GUI未確認。コード修正は行わず、マージ可能とは判定しない。
+- 前回Debug CTest 538/538とreadonly FOP成功はsquash前の同一ツリーでの結果。今回全体試験を再実行していない。実GUI・実LE失敗系未確認。
+
+## 2026-12-01 保留変換バリア破棄の修正
+
+- reset・deactivate・context破棄で未配送の保留キーを捨てる際、変換キー／frontend再配送に対応する予約だけを解放する（`4cc0c72`）。AsyncClientに配送済みのdecision予約は保持する。
+- 重複reset時の両種予約解放、deactivate・destroyでの保留予約解放と配送済みdecision予約維持、frontend replay順序を動的テストで確認した。親側Docker `atok-x3-fcitx5-m32:resolute`でフルビルド、追加のライフサイクル試験およびDebug CTest **538/538成功**（153.73秒）。ログ: `/tmp/opencode/atok-review-20261201/evidence/barrier-full-regression.log`。
+- 今回のsanitizer全体、startup中の予約破棄、実GUI・実LEは未確認。修正後の独立した再レビューは未実施。
+
+### 2026-12-01 4cc0c72再レビュー
+
+- reset・deactivate・通常のcontext破棄で、未配送予約だけを解放し配送済みdecision予約を保持する差分を親が再レビューした。今回の変更自体に追加指摘はないが、前回未確認のnative起動中の破棄で予約解放漏れが残る。
+- **Medium** — `src/fcitx5/engine.cpp:2644-2646`。起動中に変換キーを受理するとstartupKeys_とconversionBarrierPending_が増える。destroyContextのworkerStarting_分岐はstartupKeys_だけを消し、予約を解放せずreturnするため、後続の通常キーが不要なfrontend再配送経路へ入る。mock native workerを使い、activate→Henkanのイベント入力→起動完了前のcontext破棄を実行し、予約が0になるべきアサーションの失敗を確認した。ログ: `/tmp/opencode/startup-destroy-review.log`、再現: `/tmp/opencode/review-4cc0c72-startup.py`。
+- 前回のDebug CTest538/538成功とは別の境界条件であり、今回は全体試験を再実行していない。Docker networkなし・repo/build読み取り専用・mock workerのみで検証した。実LE・実GUIは未使用。コード修正は行わず、全残件解消とは判定しない。
+
+### 2026-12-01 起動中context破棄時の予約解放
+
+- native worker起動中のcontext破棄でstartupKeys_とconversionBarrierPending_を共に破棄する（`004af70`）。起動中のHenkanと後続frontend再配送を保留して破棄し、置換contextの通常入力がworkerへ届くこと、起動中deactivateでも予約が消えることをmock native workerで確認した。修正前のREDは `/tmp/opencode/startup-destroy-review.log`。
+- 親側Docker `atok-x3-fcitx5-m32:resolute`でフルビルド・Debug CTest **540/540成功**（154.69秒）。ログ `/tmp/opencode/atok-review-20261201/evidence/startup-fix-regression.log`。実GUI、実LE、全体sanitizerは未確認。
+- 親が今回のコード差分、破棄・deactivate・failureの予約クリア経路を再レビューし、今回の変更に新たな指摘はなかった。追加したnative mock試験は実GUIを証明しない。
