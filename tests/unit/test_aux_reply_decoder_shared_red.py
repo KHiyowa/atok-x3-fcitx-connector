@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-HELPERS = (ROOT / 'src' / 'fcitx5' / 'engine_internal_helpers.h').read_text()
+HELPERS = (ROOT / 'src' / 'fcitx5' / 'aux_reply_envelope.h').read_text()
 ENGINE = (ROOT / 'src' / 'fcitx5' / 'engine.cpp').read_text()
 LABELS = (ROOT / 'src' / 'fcitx5' / 'candidate_key_labels.h').read_text()
 AUX = (ROOT / 'src' / 'fcitx5' / 'aux_service.cpp').read_text()

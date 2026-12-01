@@ -1,5 +1,6 @@
 #define _GNU_SOURCE 1
 #include "aux_service.h"
+#include "aux_reply_envelope.h"
 #include "kana_save_policy.h"
 #include "native_save_policy.h"
 #include <algorithm>
@@ -25,25 +26,13 @@ void log(const char *event,uint32_t id=0,uint32_t sid=0,uint32_t type=0,uint64_t
 }
 Bytes word(uint32_t value) { return integers({value}); }
 bool validAuxPayload(const Bytes &p, uint32_t &command) {
-    if (p.size()<12 || u32(p.data())!=4) return false;
-    const uint32_t ni=u32(p.data()+4), ns=u32(p.data()+8);
-    if (ni>4096 || ns>4096 || uint64_t(12)+uint64_t(ni)*4>p.size() || ni<3) return false;
-    command=u32(p.data()+12+8);
-    size_t off=12+size_t(ni)*4;
-    for (uint32_t i=0;i<ns;++i) {
-        if (off+4>p.size()) return false;
-        uint32_t n=u32(p.data()+off); off+=4;
-        if (n>4096 || uint64_t(n)*2>p.size()-off) return false;
-        bool high=false;
-        for (uint32_t j=0;j<n;++j) {
-            uint32_t c=uint32_t(p[off])<<8|p[off+1]; off+=2;
-            if (!c || (high && (c<0xdc00 || c>0xdfff)) || (!high && c>=0xdc00 && c<=0xdfff)) return false;
-            high=c>=0xd800 && c<=0xdbff;
-        }
-        if (high) return false;
-    }
-    if (off!=p.size()) return false;
-    const uint32_t first=u32(p.data()+12), second=u32(p.data()+16);
+    detail_internal::AuxReplyEnvelope envelope(p.data(),p.size(),4);
+    uint32_t ni=0,ns=0,first=0,second=0;
+    if (!envelope.header(ni,ns) || ni<3 || !envelope.integer(0,first) ||
+        !envelope.integer(1,second) || !envelope.integer(2,command)) return false;
+    std::u16string text;
+    for (uint32_t i=0;i<ns;++i) if (!envelope.nextText(text,4096)) return false;
+    if (!envelope.atEnd()) return false;
     if (command==0x04200005 || command==0x04200006)
         return ni==4 && ns==1 && first==4 && second==1;
     if (command==0x04200004)
@@ -68,48 +57,32 @@ bool validNativeReply(const Bytes &p,uint32_t command,uint32_t echo) {
         u32(p.data()+24)==echo && u32(p.data()+28)==1 && u32(p.data()+32)==0;
 }
 bool validNativeSavePayload(const Bytes &p, uint32_t &command) {
-    if (p.size()<12 || u32(p.data())!=4) return false;
-    const uint32_t ni=u32(p.data()+4), ns=u32(p.data()+8);
-    if (!ni || ni>4096 || ns>4096 || uint64_t(12)+uint64_t(ni)*4>p.size()) return false;
+    detail_internal::AuxReplyEnvelope envelope(p.data(),p.size(),4);
+    uint32_t ni=0,ns=0;
+    if (!envelope.header(ni,ns) || !ni) return false;
     std::vector<uint32_t> ints(ni);
-    for (uint32_t i=0;i<ni;++i) ints[i]=u32(p.data()+12+4*i);
+    for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
     command=ni>=3?ints[2]:0;
-    size_t off=12+size_t(ni)*4;
+    std::vector<std::u16string> storage(ns);
     std::vector<aux_value> values(ns);
     for (uint32_t i=0;i<ns;++i) {
-        if (off+4>p.size()) return false;
-        uint32_t n=u32(p.data()+off); off+=4;
-        if (n>32768 || uint64_t(n)*2>p.size()-off) return false;
-        values[i].length=n;
-        values[i].units=static_cast<uint16_t *>(std::malloc(size_t(n)*sizeof(uint16_t)));
-        if (n && !values[i].units) { for (uint32_t j=0;j<i;++j) std::free(values[j].units); return false; }
-        for (uint32_t j=0;j<n;++j) { values[i].units[j]=uint16_t(p[off])<<8|p[off+1]; off+=2; }
+        if (!envelope.nextText(storage[i],32768)) return false;
+        values[i]={static_cast<uint32_t>(storage[i].size()),
+            const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
     }
-    bool valid=off==p.size() && native_save_payload_allowed(4,ints.data(),ni,values.data(),ns);
-    for (auto &v:values) std::free(v.units);
-    return valid;
+    return envelope.atEnd() &&
+        native_save_payload_allowed(4,ints.data(),ni,values.data(),ns);
 }
 bool validDicutPayload(const Bytes &p) {
-    if (p.size()<24 || u32(p.data())!=5) return false;
-    const uint32_t ni=u32(p.data()+4), ns=u32(p.data()+8);
-    if (ni<3 || ni>4096 || ns>4096 || uint64_t(12)+uint64_t(ni)*4>p.size()) return false;
-    if (u32(p.data()+12)!=ni || u32(p.data()+16)!=ns) return false;
-    const uint32_t command=u32(p.data()+20);
+    detail_internal::AuxReplyEnvelope envelope(p.data(),p.size(),5);
+    uint32_t ni=0,ns=0,first=0,second=0,command=0;
+    if (!envelope.header(ni,ns) || ni<3 || !envelope.integer(0,first) ||
+        !envelope.integer(1,second) || !envelope.integer(2,command)) return false;
+    if (first!=ni || second!=ns) return false;
     if ((command&0xff000000u)!=0xff000000u && (command&0xffff0000u)!=0x05200000u) return false;
-    size_t off=12+size_t(ni)*4;
-    for (uint32_t i=0;i<ns;++i) {
-        if (off+4>p.size()) return false;
-        const uint32_t n=u32(p.data()+off); off+=4;
-        if (n>32768 || uint64_t(n)*2>p.size()-off) return false;
-        bool high=false;
-        for (uint32_t j=0;j<n;++j) {
-            const uint32_t c=uint32_t(p[off])<<8|p[off+1]; off+=2;
-            if (!c || (high && (c<0xdc00 || c>0xdfff)) || (!high && c>=0xdc00 && c<=0xdfff)) return false;
-            high=c>=0xd800 && c<=0xdbff;
-        }
-        if (high) return false;
-    }
-    return off==p.size();
+    std::u16string text;
+    for (uint32_t i=0;i<ns;++i) if (!envelope.nextText(text,32768)) return false;
+    return envelope.atEnd();
 }
 }
 AuxService::AuxService(fcitx::EventLoop &loop, Enqueue enqueue, BindingGetter binding, Allocate allocate, CancelQueued cancel, bool allowKanaSave, SaveCallback saveCallback, bool allowNativeSave, bool allowDicutInitialView, bool installed)
@@ -279,23 +252,23 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
     if (type==AuxSave && !dicutRole_ && allowKanaSave_ && (sid==1 || sid==2) && guiWorkerSession_ && !guiCreatePending_) {
         uint32_t command=0;
         if (!validAuxPayload(payload,command) || (command!=0x04200004 && command!=0x0420000a)) return false;
-        const auto ni=u32(payload.data()+4), ns=u32(payload.data()+8);
-        if (payload.size()<12+size_t(ni)*4) return false;
-        std::vector<uint32_t> ints; ints.reserve(ni);
-        for (uint32_t i=0;i<ni;++i) ints.push_back(u32(payload.data()+12+4*i));
-        std::vector<aux_value> strings(ns); size_t off=12+size_t(ni)*4;
+        detail_internal::AuxReplyEnvelope envelope(payload.data(),payload.size(),4);
+        uint32_t ni=0,ns=0;
+        if (!envelope.header(ni,ns)) return false;
+        std::vector<uint32_t> ints(ni);
+        for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
+        std::vector<std::u16string> storage(ns);
+        std::vector<aux_value> strings(ns);
         for (uint32_t i=0;i<ns;++i) {
-            auto n=u32(payload.data()+off); off+=4; strings[i].length=n;
-            auto *units=static_cast<uint16_t *>(std::malloc(size_t(n)*sizeof(uint16_t)));
-            if (n && !units) { for (uint32_t j=0;j<i;++j) std::free(strings[j].units); return false; }
-            strings[i].units=units;
-            for (uint32_t j=0;j<n;++j) { units[j]=uint16_t(payload[off])<<8|payload[off+1]; off+=2; }
+            if (!envelope.nextText(storage[i],4096)) return false;
+            strings[i]={static_cast<uint32_t>(storage[i].size()),
+                const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
         }
+        if (!envelope.atEnd()) return false;
         bool finish=command==0x0420000a;
         bool noop=!finish && ns==1;
         bool valid=finish ? kana_finish_allowed(ints.data(),ni,ns,1,savePending_) :
             (noop ? kana_noop_save_allowed(ints.data(),ni,strings.data(),ns,1) : (!savePending_ && kana_save_allowed(ints.data(),ni,strings.data(),ns,1)));
-        for (auto &v:strings) std::free(v.units);
         if (!valid) return false;
         uint64_t tag=0; if (!allocateTag(tag)) return false;
         routes_[tag]={generation_,id,sid,guiWorkerSession_,type,0,true,finish,false,noop,u32(payload.data()+24)};

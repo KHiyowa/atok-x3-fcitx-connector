@@ -1,5 +1,6 @@
 #ifndef ATOK_FCITX_CANDIDATE_KEY_LABELS_H
 #define ATOK_FCITX_CANDIDATE_KEY_LABELS_H
+#include "aux_reply_envelope.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -30,30 +31,20 @@ inline std::string candidateKeyLabel(std::size_t index, CandidateKeyPolicy polic
 }
 inline bool decodeCandidateKeyPolicy(const std::vector<uint8_t> &b, uint32_t token,
                                      CandidateKeyPolicy &policy) {
-    auto word=[&](size_t off)->uint32_t {
-        return uint32_t(b[off])<<24|uint32_t(b[off+1])<<16|uint32_t(b[off+2])<<8|b[off+3];
-    };
-    if (b.size()<40 || word(0)!=4 || word(4)!=7 || word(8)!=3) return false;
+    AuxReplyEnvelope envelope(b.data(),b.size(),4);
+    uint32_t ni=0,ns=0;
+    if (!envelope.header(ni,ns) || ni!=7 || ns!=3) return false;
     const uint32_t expected[]={7,3,0x04300003,token,1,0,1};
-    for (size_t i=0;i<7;++i) if (word(12+4*i)!=expected[i]) return false;
-    size_t off=40;
-    std::vector<std::vector<uint16_t>> strings;
-    for (unsigned i=0;i<3;++i) {
-        if (off+4>b.size()) return false;
-        const uint32_t n=word(off); off+=4;
-        if (n>32768 || uint64_t(n)*2>b.size()-off) return false;
-        strings.emplace_back(); strings.back().reserve(n);
-        for (uint32_t j=0;j<n;++j) {
-            strings.back().push_back(uint16_t(b[off])<<8|b[off+1]);
-            off+=2;
-        }
+    for (size_t i=0;i<ni;++i) {
+        uint32_t value=0;
+        if (!envelope.integer(i,value) || value!=expected[i]) return false;
     }
-    const std::vector<uint16_t> section={0x5165,0x529b,0x30fb,0x5909,0x63db};
-    const std::vector<uint16_t> key={0x5019,0x88dc,0x9078,0x629e,0x30ad,0x30fc};
-    if (off!=b.size() || strings[0]!=section || strings[1]!=key) return false;
-    const std::vector<uint16_t> numeric={0x6570,0x5b57}, alphabet={0x82f1,0x5b57};
-    if (strings[2]==numeric) { policy=CandidateKeyPolicy::Numeric; return true; }
-    if (strings[2]==alphabet) { policy=CandidateKeyPolicy::Alphabet; return true; }
+    std::u16string section,key,value;
+    if (!envelope.nextText(section,32768) || !envelope.nextText(key,32768) ||
+        !envelope.nextText(value,32768) || !envelope.atEnd() ||
+        section!=u"入力・変換" || key!=u"候補選択キー") return false;
+    if (value==u"数字") { policy=CandidateKeyPolicy::Numeric; return true; }
+    if (value==u"英字") { policy=CandidateKeyPolicy::Alphabet; return true; }
     return false;
 }
 } }

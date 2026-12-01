@@ -172,36 +172,21 @@ bool parseDetailSettingsReply(const Bytes &b,int &mode) {
     // Return false for every acquisition/shape/label failure. The getter
     // returns requested keys in its envelope; an absent stored value is an
     // empty label and uses the schema default "する".
-    if (b.size()<12 || u32(b.data())!=4) return false;
-    const uint32_t ni=u32(b.data()+4), ns=u32(b.data()+8);
-    if (ni!=7 || ns!=5 || uint64_t(ni)*4>b.size()-12) return false;
+    detail_internal::AuxReplyEnvelope envelope(b.data(),b.size(),4);
+    uint32_t ni=0,ns=0;
+    if (!envelope.header(ni,ns) || ni!=7 || ns!=5) return false;
     const uint32_t rows=2;
     uint32_t ints[7]{};
-    size_t off=12;
-    for(uint32_t i=0;i<ni;++i) { ints[i]=u32(b.data()+off); off+=4; }
+    for(uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
     if(ints[0]!=ni || ints[1]!=ns || ints[2]!=0x04300003 || ints[3]!=1 ||
        ints[4]!=1 || ints[5]!=0 || ints[6]!=rows) return false;
-    auto readText=[&](std::u16string &out)->bool {
-        if(off+4>b.size()) return false;
-        uint32_t n=u32(b.data()+off); off+=4;
-        if(n>32768 || uint64_t(n)*2>b.size()-off) return false;
-        bool high=false;
-        out.clear(); out.reserve(n);
-        for(uint32_t i=0;i<n;++i) {
-            uint16_t c=uint16_t(b[off])<<8|b[off+1]; off+=2;
-            if(!c || (c>=0xdc00 && c<=0xdfff && !high) || (high && (c<0xdc00 || c>0xdfff))) return false;
-            high=c>=0xd800 && c<=0xdbff;
-            out.push_back(char16_t(c));
-        }
-        return !high;
-    };
     std::u16string section;
-    if(!readText(section) || section!=u"入力・変換") return false;
+    if(!envelope.nextText(section,32768) || section!=u"入力・変換") return false;
     bool displaySeen=false,delaySeen=false;
     std::u16string display,delay;
     for(uint32_t i=0;i<rows;++i) {
         std::u16string key,value;
-        if(!readText(key) || !readText(value)) return false;
+        if(!envelope.nextText(key,32768) || !envelope.nextText(value,32768)) return false;
         if(key==u"同音語用例の表示") {
             if(displaySeen) return false;
             displaySeen=true; display=std::move(value);
@@ -210,7 +195,7 @@ bool parseDetailSettingsReply(const Bytes &b,int &mode) {
             delaySeen=true; delay=std::move(value);
         } else return false;
     }
-    if(off!=b.size()) return false;
+    if(!envelope.atEnd()) return false;
     auto enabled=[](const std::u16string &value,bool present,bool &result)->bool {
         if(!present || value.empty()) { result=true; return true; }
         if(value==u"する") { result=true; return true; }

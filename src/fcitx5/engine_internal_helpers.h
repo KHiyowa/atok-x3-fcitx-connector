@@ -4,15 +4,19 @@
 // They are header-inline so the .cpp split does not introduce a second copy
 // of the candidate/detail identity rules.
 #include "protocol.h"
-#include "kana_save_policy.h"
+#include "aux_reply_envelope.h"
 #include "candidate_key_labels.h"
+#include "kana_save_policy.h"
 #include <fcitx/candidatelist.h>
 #include <fcitx-utils/utf8.h>
 #include <functional>
 #include <memory>
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace atok {
@@ -107,20 +111,19 @@ inline bool sameSnapshotIdentity(const SnapshotData &a,const SnapshotData &b) {
 // builders and decoders, shared by the engine entry points and the reply
 // handlers without depending on Engine instance state.
 inline bool decodeInputMode(const Bytes &b, int &mode) {
-    if (b.size()<12) return false;
-    const auto ni=u32(b.data()+4), ns=u32(b.data()+8);
-    if (ni!=7 || ns!=3 || b.size()<12+size_t(ni)*4) return false;
-    uint32_t ints[7]; for (uint32_t i=0;i<7;++i) ints[i]=u32(b.data()+12+4*i);
-    std::vector<std::vector<uint16_t>> storage; std::vector<aux_value> values; size_t off=12+size_t(ni)*4;
+    AuxReplyEnvelope envelope(b.data(),b.size(),4);
+    uint32_t ni=0,ns=0;
+    if (!envelope.header(ni,ns) || ni!=7 || ns!=3) return false;
+    uint32_t ints[7];
+    for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
+    std::vector<std::u16string> storage(ns);
+    std::vector<aux_value> values(ns);
     for (uint32_t i=0;i<ns;++i) {
-        if (off+4>b.size()) return false;
-        auto n=u32(b.data()+off); off+=4;
-        if (n>32768 || uint64_t(n)*2>b.size()-off) return false;
-        storage.emplace_back(); storage.back().reserve(n);
-        for (uint32_t j=0;j<n;++j) { storage.back().push_back(uint16_t(b[off])<<8|b[off+1]); off+=2; }
-        values.push_back({n,storage.back().data()});
+        if (!envelope.nextText(storage[i],32768)) return false;
+        values[i]={static_cast<uint32_t>(storage[i].size()),
+            const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
     }
-    return off==b.size() && kana_mode_from_reply(ints,ni,values.data(),ns,1,&mode)==0;
+    return envelope.atEnd() && kana_mode_from_reply(ints,ni,values.data(),ns,1,&mode)==0;
 }
 inline Bytes modeQueryPayload() {
     Bytes b=integers({4,5,2,5,2,0x04200003,1,1});
@@ -135,26 +138,22 @@ inline Bytes characterTypeQueryPayload() {
     return b;
 }
 inline bool decodeCharacterType(const Bytes &b,uint32_t token,bool &alphabet) {
-    if (b.size()<40 || u32(b.data())!=4 || u32(b.data()+4)!=7 || u32(b.data()+8)!=3) return false;
+    AuxReplyEnvelope envelope(b.data(),b.size(),4);
+    uint32_t ni=0,ns=0;
+    if (!envelope.header(ni,ns) || ni!=7 || ns!=3) return false;
     const uint32_t expected[]={7,3,0x04300003,token,1,0,1};
-    for (size_t i=0;i<7;++i) if (u32(b.data()+12+i*4)!=expected[i]) return false;
-    size_t off=40;
-    std::vector<std::vector<uint16_t>> strings;
-    for (int i=0;i<3;++i) {
-        if (off+4>b.size()) return false;
-        uint32_t n=u32(b.data()+off); off+=4;
-        if (n>32768 || uint64_t(n)*2>b.size()-off) return false;
-        strings.emplace_back(); strings.back().reserve(n);
-        for (uint32_t j=0;j<n;++j) { strings.back().push_back(uint16_t(b[off])<<8|b[off+1]); off+=2; }
+    for (size_t i=0;i<ni;++i) {
+        uint32_t value=0;
+        if (!envelope.integer(i,value) || value!=expected[i]) return false;
     }
-    const std::vector<uint16_t> section={0x5165,0x529b,0x30fb,0x5909,0x63db};
-    const std::vector<uint16_t> key={0x5165,0x529b,0x6587,0x5b57,0x7a2e};
-    if (off!=b.size() || strings[0]!=section || strings[1]!=key) return false;
-    const auto &v=strings[2];
-    const std::vector<uint16_t> wa={0x5168,0x89d2,0x82f1,0x6570}, ha={0x534a,0x89d2,0x82f1,0x6570};
-    const std::vector<uint16_t> hi={0x3072,0x3089,0x304c,0x306a}, wk={0x5168,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca}, hk={0x534a,0x89d2,0x30ab,0x30bf,0x30ab,0x30ca};
-    if (v==wa || v==ha) { alphabet=true; return true; }
-    if (v==hi || v==wk || v==hk) { alphabet=false; return true; }
+    std::u16string section,key,value;
+    if (!envelope.nextText(section,32768) || !envelope.nextText(key,32768) ||
+        !envelope.nextText(value,32768) || !envelope.atEnd() ||
+        section!=u"入力・変換" || key!=u"入力文字種") return false;
+    const std::u16string wa=u"全角英数", ha=u"半角英数";
+    const std::u16string hi=u"ひらがな", wk=u"全角カタカナ", hk=u"半角カタカナ";
+    if (value==wa || value==ha) { alphabet=true; return true; }
+    if (value==hi || value==wk || value==hk) { alphabet=false; return true; }
     return false;
 }
 inline void appendAuxText(Bytes &b,std::initializer_list<uint16_t> text) {
