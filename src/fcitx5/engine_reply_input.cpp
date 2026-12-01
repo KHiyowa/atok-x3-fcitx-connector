@@ -2,6 +2,7 @@
 #include "engine_internal_helpers.h"
 #include <fcitx/inputpanel.h>
 #include <algorithm>
+#include <chrono>
 
 namespace atok {
 using namespace detail_internal;
@@ -360,6 +361,27 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                     }
                     if(action.kind==1) {
                         keyActionHideQuerySnapshotValid_=false;
+                        if(detailBridge_ && !detailBridge_->enabled() &&
+                           detailBridge_->recoverableFailure()) {
+                            const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+                            constexpr uint64_t restartCooldownNs=1000000000ULL;
+                            if(lastDetailHelperRestartNs_==0 ||
+                               (now>=static_cast<int64_t>(lastDetailHelperRestartNs_) &&
+                                uint64_t(now)-lastDetailHelperRestartNs_>=restartCooldownNs)) {
+                                lastDetailHelperRestartNs_=static_cast<uint64_t>(now);
+                                hideDetail(DetailReason::HelperUnavailable);
+                                explainQueryPending_=false;
+                                explainDisplayed_=false;
+                                explainAppliedRevision_=0;
+                                explainAppliedSession_=0;
+                                pendingExplain_=ExplainData{};
+                                if(ensureDetailBridge()) {
+                                    latestSnapshot_=keyActionSnapshot_;
+                                    latestSnapshotValid_=true;
+                                }
+                            }
+                        }
                         // A live snapshot already shown by this producer: the
                         // SHOW notification selects its tab instead of being
                         // discarded or re-fetched.

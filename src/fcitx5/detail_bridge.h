@@ -74,6 +74,7 @@ public:
     DetailBridge &operator=(const DetailBridge &) = delete;
     bool start(const std::string &executable, const std::string &pane={});
     bool enabled() const;
+    bool recoverableFailure() const;
     // Install the handler that receives validated viewer navigation actions.
     // It runs on the Fcitx event-loop thread and must not block.
     void setNavigationHandler(NavigationHandler handler);

@@ -570,6 +570,7 @@ bool validInsertText(const std::string &text,std::size_t *units,std::size_t *byt
 }
 struct DetailBridge::Impl {
     fcitx::EventLoop &loop; int fd=-1; pid_t pid=-1; size_t sent=0; std::string pending;
+    bool recoverableFailure=false;
     struct QueuedFrame {
         std::string bytes; size_t sent=0; bool audio=false; size_t rawBytes=0;
         uint32_t session=0, ordinal=0; uint64_t context=0, generation=0;
@@ -587,6 +588,7 @@ struct DetailBridge::Impl {
     std::unique_ptr<fcitx::EventSourceIO> io;
     explicit Impl(fcitx::EventLoop &l):loop(l){}
     bool start(const std::string &path,const std::string &pane={}) {
+        recoverableFailure=false;
         if (!safeExecutable(path)) { traceBridge("launch","unsafe"); return false; }
         int pair[2]; if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)<0) {
             traceBridge("launch","socket_failed",errno); return false;
@@ -1048,6 +1050,9 @@ struct DetailBridge::Impl {
     }
     void disable(const char *reason, int error=0, int flags=0) {
         traceBridge("stop",reason,error,flags);
+        recoverableFailure=std::strcmp(reason,"hup")==0 || std::strcmp(reason,"err")==0 ||
+            std::strcmp(reason,"read_eof")==0 || std::strcmp(reason,"read_failed")==0 ||
+            std::strcmp(reason,"send_failed")==0;
         if (io) io->setEnabled(false);
         if (fd>=0) close(fd);
         fd=-1; pending.clear(); sent=0; readPending.clear(); frames.clear(); ordinaryQueued=audioQueuedRaw=0;
@@ -1062,6 +1067,7 @@ DetailBridge::DetailBridge(fcitx::EventLoop &loop):impl_(std::make_unique<Impl>(
 DetailBridge::~DetailBridge()=default;
 bool DetailBridge::start(const std::string &path,const std::string &pane) { return impl_->start(path,pane); }
 bool DetailBridge::enabled() const { return impl_->fd>=0; }
+bool DetailBridge::recoverableFailure() const { return impl_->recoverableFailure; }
 void DetailBridge::setNavigationHandler(NavigationHandler handler) { impl_->navigationHandler=std::move(handler); }
 void DetailBridge::setNavigationAppliedHandler(NavigationAppliedHandler handler) { impl_->navigationAppliedHandler=std::move(handler); }
 void DetailBridge::setInsertHandler(InsertHandler handler) { impl_->insertHandler=std::move(handler); }
