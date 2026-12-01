@@ -2290,24 +2290,9 @@ void Engine::tryResumePendingHandoff() {
     ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
     detachInputQuarantineStatus();
     context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
-    handoffReady_=false; keys_.clear(); nativeForwardedCodes_.clear(); compositionActive_=false;
-    active_=true;
-    client_.enqueue({Focus,session_,integers({1}),epoch_});
-    if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
-        Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-        modeQueryPending_=client_.enqueue(std::move(q));
-        modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
-        if (!modeQueryPending_) { client_.abort("could not queue handoff input mode query"); return; }
-    } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ &&
-               !characterTypeQueryPending_ && !characterTypeFailed_) {
-        Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
-        characterTypeQueryPending_=client_.enqueueAhead(std::move(q));
-        characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0;
-        characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
-        if (!characterTypeQueryPending_) { client_.abort("could not queue handoff character type query"); return; }
-    }
-    refreshDetailSettings();
-    refreshCandidateKeyPolicy();
+    if (++focusGeneration_==0) ++focusGeneration_;
+    keys_.clear(); nativeForwardedCodes_.clear(); compositionActive_=false;
+    finishActivate(target,true);
 }
 void Engine::armWorkerRetry() {
     // A stopped fcitx5 time source cannot be re-armed. Replace the old source
@@ -2442,7 +2427,7 @@ bool Engine::startSession(fcitx::InputContext *ic) {
         if (!client_.enqueue({Create, session_, {}})) return false;
         return true;
 }
-void Engine::finishActivate(fcitx::InputContext *ic) {
+void Engine::finishActivate(fcitx::InputContext *ic, bool handoff) {
     active_=true;
     restartAuxAfterRecovery();
     lastCursorSample_.clear(); cursorSamples_=0;
@@ -2453,9 +2438,11 @@ void Engine::finishActivate(fcitx::InputContext *ic) {
         if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
             Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
             modeQueryPending_=client_.enqueue(std::move(q)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+            if (handoff && !modeQueryPending_) { client_.abort("could not queue handoff input mode query"); return; }
         } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ && !characterTypeQueryPending_ && !characterTypeFailed_) {
             Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
             characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+            if (handoff && !characterTypeQueryPending_) { client_.abort("could not queue handoff character type query"); return; }
         }
         refreshDetailSettings();
         refreshCandidateKeyPolicy();
@@ -2536,6 +2523,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
         detachInputQuarantineStatus();
         context_.unwatch(); context_=ic->watch(); handoffReady_=false;
+        if (++focusGeneration_==0) ++focusGeneration_;
         keys_.clear(); nativeForwardedCodes_.clear();
     }
     if (!session_ && !startSession(ic)) return;

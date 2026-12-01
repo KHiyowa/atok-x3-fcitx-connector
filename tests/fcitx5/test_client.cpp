@@ -95,6 +95,7 @@ struct EngineQuarantineTestAccess {
     static bool candidateKeyAlphabet(const Engine &engine) { return engine.candidateKeys_.alphabet; }
     static uint64_t candidateKeyGeneration(const Engine &engine) { return engine.candidateKeys_.generation; }
     static uint64_t epoch(const Engine &engine) { return engine.epoch_; }
+    static uint64_t focusGeneration(const Engine &engine) { return engine.focusGeneration_; }
     static void detach(Engine &engine) { engine.detachInputQuarantineStatus(); }
     static void sync(Engine &engine) { engine.syncInputQuarantineStatus(); }
     static void arm(Engine &engine) {
@@ -102,8 +103,17 @@ struct EngineQuarantineTestAccess {
         engine.inputQuarantineSession_=engine.session_;
         engine.syncInputQuarantineStatus();
     }
+    static void clear(Engine &engine) { engine.clearInputQuarantineStatus(); }
     static fcitx::SimpleAction *action(const Engine &engine) {
         return engine.quarantineAction_.get();
+    }
+    static bool statusActionsAttached(const Engine &engine,fcitx::InputContext &ic) {
+        const auto actions=ic.statusArea().actions(fcitx::StatusGroup::InputMethod);
+        for (auto *action : {engine.propertyAuxAction_.get(),engine.dicutAction_.get(),
+                             engine.helpAction_.get(),engine.quarantineAction_.get()})
+            if (action && std::find(actions.begin(),actions.end(),action)==actions.end())
+                return false;
+        return true;
     }
     static void deliver(Engine &engine,uint32_t sourceSession,uint32_t reason,uint64_t epoch) {
         Request request{QuerySpanLink,engine.session_,{},epoch};
@@ -1835,15 +1845,27 @@ void serialContextHandoffTest() {
         a.focusIn(); fcitx::InputContextEvent first(&a,fcitx::EventType::InputContextFocusIn);
         engine.activate(entry,first);
         unsigned stage=0;
+        uint64_t handoffFocusGeneration=0;
         auto monitor=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,fcitx::now(CLOCK_MONOTONIC)+5000,0,
             [&](fcitx::EventSourceTime *timer,uint64_t) {
                 if (!engine.busy()) {
                     if (stage==0) {
+                        atok::EngineQuarantineTestAccess::arm(engine);
+                        handoffFocusGeneration=atok::EngineQuarantineTestAccess::focusGeneration(engine);
+                        b.focusIn(); fcitx::InputContextEvent in(&b,fcitx::EventType::InputContextFocusIn);
+                        engine.activate(entry,in); // pending while A still owns the live session
                         a.focusOut(); fcitx::InputContextEvent out(&a,fcitx::EventType::InputContextFocusOut);
                         engine.deactivate(entry,out); stage=1;
                     } else if (stage==1) {
-                        b.focusIn(); fcitx::InputContextEvent in(&b,fcitx::EventType::InputContextFocusIn);
-                        engine.activate(entry,in);
+                        auto actions=b.statusArea().actions(fcitx::StatusGroup::InputMethod);
+                        check(std::find(actions.begin(),actions.end(),
+                              atok::EngineQuarantineTestAccess::action(engine))!=actions.end(),
+                              "delayed handoff must reattach the quarantine recovery action");
+                        check(atok::EngineQuarantineTestAccess::statusActionsAttached(engine,b),
+                              "delayed handoff must restore configured status-area menu actions");
+                        check(atok::EngineQuarantineTestAccess::focusGeneration(engine)>handoffFocusGeneration,
+                              "delayed handoff must advance the focus generation");
+                        atok::EngineQuarantineTestAccess::clear(engine);
                         fcitx::KeyEvent key(&b,fcitx::Key(FcitxKey_b)); engine.keyEvent(entry,key);
                         check(key.accepted(),"idle deactivated context must hand off to a new frontend"); stage=2;
                     } else if (stage==2) {
