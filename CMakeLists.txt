@@ -236,6 +236,13 @@ endfunction()
 
 include(CTest)
 if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME native_worker_exit
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_native_worker_exit_red.py)
+    set_tests_properties(native_worker_exit PROPERTIES TIMEOUT 30)
+    add_test(NAME native_worker_reclaim
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_native_worker_reclaim_red.py)
+    set_tests_properties(native_worker_reclaim PROPERTIES TIMEOUT 60)
     atok_add_detail_test(test_detail_model
         SOURCES tests/unit/test_detail_model.cpp
         INCLUDES src/detail
@@ -1027,6 +1034,14 @@ if(BUILD_TESTING)
     target_compile_definitions(test_installed_gui PRIVATE ${ATOK_INSTALLED_DEFINITIONS})
     add_test(NAME fcitx_installed_gui COMMAND test_installed_gui)
     set_tests_properties(fcitx_installed_gui PROPERTIES TIMEOUT 20)
+    atok_add_engine_test(test_native_failure_cleanup
+        EXTRA_SOURCES tests/fcitx5/test_native_failure_cleanup_red.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS})
+    add_test(NAME fcitx_native_failure_cleanup COMMAND test_native_failure_cleanup)
+    set_tests_properties(fcitx_native_failure_cleanup PROPERTIES TIMEOUT 15)
+    add_test(NAME fcitx_native_failure_unresponsive
+        COMMAND test_native_failure_cleanup --unresponsive)
+    set_tests_properties(fcitx_native_failure_unresponsive PROPERTIES TIMEOUT 30)
     atok_add_engine_test(test_installed_scope
         EXTRA_SOURCES tests/fcitx5/test_installed_scope.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_INSTALLED_DEFINITIONS})

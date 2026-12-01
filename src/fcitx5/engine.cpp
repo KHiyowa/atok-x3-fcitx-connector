@@ -269,6 +269,7 @@ Engine::Engine(fcitx::Instance *instance)
     : instance_(instance), client_(instance->eventLoop(),
         [this](const Request &q, const Reply &r) { reply(q, r); },
         [this](const std::string &reason) { failure(reason); }) {
+    detailChildReaper_=std::make_unique<DetailChildReaper>(instance->eventLoop());
     const char *trace = std::getenv("ATOK_FCITX_TRACE_LIFECYCLE");
     // Detail diagnostics are the broader bundle: whenever they are enabled by
     // the explicit environment opt-in or by the compiled default-on bundle,
@@ -792,7 +793,14 @@ Engine::~Engine() {
 #ifdef ATOK_DETAIL_KWIN_PLACEMENT
     waylandDetailAnchor_.reset();
 #endif
-    clearDetailFetch(); detailBridge_.reset(); workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
+    clearDetailFetch();
+    // Mark the event-loop owner terminal before releasing the bridge. Any
+    // remaining pidfd is then killed directly, without registering a timer
+    // against an event loop that may already be shutting down.
+    if (detailChildReaper_) detailChildReaper_->shutdown();
+    detailBridge_.reset();
+    detailChildReaper_.reset();
+    workerExitTimer_.reset(); workerReadyTimer_.reset(); if (auxService_) auxService_->close(); candidateLifetime_.reset(); client_.close(); if (nativeWorker_) nativeWorker_->stop();
 }
 void Engine::setConfig(const fcitx::RawConfig &raw) {
     if (client_.busy() || resetChecking_ || compositionActive_) {
@@ -1086,9 +1094,8 @@ void Engine::syncDetailFeature() {
     if (detailSettings_.mode!=DetailMode::Automatic && detailSettings_.mode!=DetailMode::Manual) {
         clearDetailInsert();
         if (detailBridge_) {
-            // Send the last hide before closing the helper's stdin.  The
-            // bridge performs a non-blocking fd close and a bounded detached
-            // reap, so disabling the option never blocks the Fcitx loop.
+            // Send the last hide before closing stdin. The Engine-owned
+            // reaper keeps the child identity alive across this bridge reset.
             hideDetail(DetailReason::FeatureOff);
             if (!explainDisplayed_ && !explainQueryPending_) detailBridge_.reset();
         }
@@ -1099,7 +1106,7 @@ void Engine::syncDetailFeature() {
 bool Engine::ensureDetailBridge() {
     if (detailBridge_ && detailBridge_->enabled()) return true;
     detailBridge_.reset();
-    auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop());
+    auto bridge=std::make_unique<DetailBridge>(instance_->eventLoop(),detailChildReaper_.get());
     const auto &path=detailEnvExplicit_ ? detailHelperPath_ : std::string(ATOK_DEFAULT_DETAIL_VIEWER);
     bridge->setInsertCapability(detailInsertEnabled_,detailInsertSpanEnabled_);
     if (!bridge->start(path)) {
@@ -2104,7 +2111,7 @@ void Engine::lookup(uint64_t generation, uint32_t action, uint32_t ordinal) {
     client_.enqueue({Lookup, session_, integers({action, ordinal}), epoch_});
 }
 void Engine::observeNativeWorkerExit(const char *context) {
-    if (!ipcDiagnostic() || !nativeWorker_ || workerExitTimer_) return;
+    if (!nativeWorker_ || workerExitTimer_) return;
     workerExitContext_=context;
     workerExitPid_=nativeWorker_->pid();
     workerExitAttempts_=0;
@@ -2112,23 +2119,33 @@ void Engine::observeNativeWorkerExit(const char *context) {
         logNativeWorkerExit(context,workerExitPid_,true,nativeWorker_->exitStatus());
         return;
     }
-    // Socket EOF can arrive a few milliseconds before the child is reapable.
-    // Poll waitpid from the event loop (not by sleeping) for at most 500ms.
+    // Socket EOF can precede process exit.  Give the child the same grace the
+    // synchronous stop gave it, but observe only through short event-loop
+    // polls: the Fcitx event thread never waits, and a child that exits on its
+    // own is reaped with its real status before any signal could change it.
     workerExitTimer_=instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC,
         fcitx::now(CLOCK_MONOTONIC)+10000,0,[this](fcitx::EventSourceTime *timer,uint64_t) {
             ++workerExitAttempts_;
             const bool observed=nativeWorker_ && nativeWorker_->exited();
-            if (observed || workerExitAttempts_>=50) {
+            if (observed) {
                 const int status=nativeWorker_ ? nativeWorker_->exitStatus() : -1;
-                logNativeWorkerExit(workerExitContext_.c_str(),workerExitPid_,observed,status);
+                logNativeWorkerExit(workerExitContext_.c_str(),workerExitPid_,true,status);
                 return false; // Leave the source allocated until the next start/destruction.
+            }
+            // 500ms: ask the child to stop.  750ms: force it.  Both only send a
+            // signal; the reap still happens on a later poll.
+            if (workerExitAttempts_==50 && nativeWorker_) nativeWorker_->terminate();
+            if (workerExitAttempts_==75 && nativeWorker_) nativeWorker_->escalate();
+            if (workerExitAttempts_>=3000) {
+                logNativeWorkerExit(workerExitContext_.c_str(),workerExitPid_,false,
+                                    nativeWorker_ ? nativeWorker_->exitStatus() : -1);
+                return false;
             }
             timer->setNextInterval(10000); timer->setOneShot(); return true;
         });
 }
 void Engine::failure(const std::string &reason) {
-    // This runs on real socket EOF/deadline failures, so waitpid records the
-    // supervised worker's exit code or terminating signal here.
+    // Recovery is asynchronous: never block the Fcitx event thread on waitpid.
     traceSettings("client_failure", "worker_failed", 0);
     clearInputQuarantineStatus();
     clearDetailInsert();
@@ -2278,6 +2295,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
                             session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
                             if (nativeWorker_) {
                                 const pid_t timedOutPid=nativeWorker_->pid();
+                                // Startup timeout is the sole synchronous failure
+                                // path: its exit status is logged immediately.
                                 nativeWorker_->stop();
                                 const int status=nativeWorker_->exitStatus();
                                 logNativeWorkerExit("startup_timeout",timedOutPid,status>=0,status);

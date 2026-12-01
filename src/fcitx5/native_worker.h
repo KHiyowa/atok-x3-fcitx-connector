@@ -17,6 +17,9 @@ public:
     bool exited();
     int exitStatus() const { return exitStatus_; }
     pid_t pid() const { return pid_; }
+    void terminate();
+    void escalate();
+    bool terminating() const { return terminating_; }
     void stop();
     const std::string &socketPath() const { return socketPath_; }
     // Append --native-gui and authorize the installed GUI-local save role.
@@ -66,6 +69,7 @@ private:
     bool installedGui_ = false;
     bool installedDicut_ = false;
     pid_t pid_ = -1;
+    bool terminating_ = false;
     mutable int exitStatus_ = -1;
     // First socket identity observed while the child was starting. Immutable
     // for the generation: ready() never re-pins and stop() never captures a

@@ -84,7 +84,9 @@ try:
         elif kind == KEY:
             code, char, modifiers = struct.unpack("!3I", payload)
             assert modifiers == 0
-            with path.with_suffix(".keys").open("a") as stream:
+            keys_path = pathlib.Path(os.environ.get(
+                "ATOK_TEST_MOCK_KEYS_PATH", str(path.with_suffix(".keys"))))
+            with keys_path.open("a") as stream:
                 stream.write(chr(char))
             send(COMMIT, text(chr(char)))
         elif kind not in (CREATE, FOCUS, STATE):
@@ -103,7 +105,14 @@ try:
             if action == "signal":
                 os.kill(os.getpid(), signal.SIGTERM)
                 time.sleep(1)
-            sys.exit(int(action))
+            elif action == "hang":
+                # Reclamation fixture: the peer connection is gone, but the
+                # process survives SIGTERM, so a supervisor that stops the
+                # worker synchronously blocks until it escalates to SIGKILL.
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                time.sleep(30)
+            else:
+                sys.exit(int(action))
 finally:
     peer.close()
     listener.close()

@@ -157,11 +157,14 @@ bool NativeWorker::installedGuiSocketPath(std::string &path, std::string &error)
 }
 
 bool NativeWorker::start(std::string &error) {
+    if (terminating_) {
+        error = "previous native ATOK worker is still awaiting reaping";
+        return false;
+    }
     if (pid_ > 0) return true;
-    // A previous generation only ever released its anchors through stop(); if
-    // the child was reaped by exited() without one, do not leak the descriptors
-    // into this spawn.
-    closeGenerationDescriptors();
+    // A previous generation may have been reaped by exited() without stop().
+    // Release only its pinned socket/directory before creating the next one.
+    cleanupGeneration();
     std::string directory;
     if (!privateRuntime(directory, error)) return false;
     // Every spawn gets a fresh, unpredictable 0700 generation directory below
@@ -357,27 +360,42 @@ void NativeWorker::cleanupGeneration() {
 }
 
 bool NativeWorker::exited() {
-    if (pid_ <= 0) return true;
+    if (pid_ <= 0) { terminating_ = false; return true; }
     int status = 0;
     pid_t result = waitpid(pid_, &status, WNOHANG);
     if (result == pid_) {
         exitStatus_=status;
         pid_=-1;
+        cleanupGeneration();
+        terminating_ = false;
         return true;
     }
     if (result < 0 && errno == ECHILD) {
         pid_=-1;
         exitStatus_=-1; /* Reaped elsewhere: do not present a stale status. */
+        cleanupGeneration();
+        terminating_ = false;
         return true;
     }
     return false;
+}
+
+void NativeWorker::terminate() {
+    if (pid_ > 0 && !terminating_) {
+        kill(pid_, SIGTERM);
+        terminating_ = true;
+    }
+}
+
+void NativeWorker::escalate() {
+    if (pid_ > 0 && terminating_) kill(pid_, SIGKILL);
 }
 
 void NativeWorker::stop() {
     // The child may already have been reaped by exited(); the private
     // generation directory and (when an inode was pinned) our own socket are
     // still cleaned up in that case, while unknown paths are preserved.
-    if (pid_ <= 0) { cleanupGeneration(); return; }
+    if (pid_ <= 0) { cleanupGeneration(); terminating_ = false; return; }
     // No socket inode is captured here. The only trustworthy observation is the
     // one ready() made while the child was starting, so a path that was never
     // observed -- or was replaced after ready() pinned it -- is preserved
@@ -418,5 +436,6 @@ void NativeWorker::stop() {
     }
     pid_ = -1;
     cleanupGeneration();
+    terminating_ = false;
 }
 } // namespace atok
