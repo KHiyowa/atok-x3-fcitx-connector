@@ -84,6 +84,53 @@ static void clear_availability(atok_adapter *a)
     memset(a->homonym_available,0,sizeof(a->homonym_available));
     memset(a->candidate_homonym_ids,0,sizeof(a->candidate_homonym_ids));
 }
+static void clear_hidden_page_reverse(atok_adapter *a)
+{
+    free(a->hidden_page_reverse);
+    free(a->hidden_page_preedit);
+    a->hidden_page_reverse=NULL;
+    a->hidden_page_preedit=NULL;
+    a->hidden_page_reverse_length=0;
+    a->hidden_page_reverse_valid=0;
+}
+static void remember_hidden_page_reverse(atok_adapter *a)
+{
+    clear_hidden_page_reverse(a);
+    if (!a->page_count) return;
+    uint8_t *map=NULL;
+    UTFCHAR *text=NULL;
+    if (a->preedit.length) {
+        map=calloc(a->preedit.length,sizeof(*map));
+        text=calloc(a->preedit.length,sizeof(*text));
+        if (!map || !text || !a->preedit.data || !a->preedit_feedback) {
+            free(map);
+            free(text);
+            return;
+        }
+        for (size_t i=0;i<a->preedit.length;++i)
+            map[i]=(a->preedit_feedback && (a->preedit_feedback[i]&IMReverse)) != 0;
+        memcpy(text,a->preedit.data,a->preedit.length*sizeof(*text));
+    }
+    a->hidden_page_reverse=map;
+    a->hidden_page_preedit=text;
+    a->hidden_page_reverse_length=a->preedit.length;
+    a->hidden_page_reverse_valid=1;
+}
+static int hidden_page_reverse_changed(const atok_adapter *a)
+{
+    if (!a->hidden_page_reverse_valid) return 0;
+    size_t n=a->hidden_page_reverse_length>a->preedit.length ?
+        a->hidden_page_reverse_length : a->preedit.length;
+    for (size_t i=0;i<n;++i) {
+        int before=i<a->hidden_page_reverse_length && a->hidden_page_reverse[i];
+        int after=i<a->preedit.length && a->preedit_feedback &&
+            (a->preedit_feedback[i]&IMReverse);
+        if (before!=after) return 1;
+        if (before && (!a->hidden_page_preedit || !a->preedit.data ||
+                       a->hidden_page_preedit[i]!=a->preedit.data[i])) return 1;
+    }
+    return 0;
+}
 static int preedit_all_underline(const atok_adapter *a)
 {
     /* Every existing UTF16 unit is underlined: the LE presents an unconverted
@@ -104,6 +151,7 @@ static int preedit_all_underline(const atok_adapter *a)
    lifetime of a page replacement. */
 static void invalidate_hidden_page(atok_adapter *a)
 {
+    clear_hidden_page_reverse(a);
     for (int i = 0; i < 9; ++i) { clear(&a->candidates[i]); clear(&a->comments[i]); }
     a->total = 0; a->ordinal = 0; a->page_ordinal = 0;
     a->page_count = 0; a->page_start = 0;
@@ -534,6 +582,7 @@ void atok_adapter_destroy(atok_adapter *a)
 {
     clear(&a->preedit);
     free(a->preedit_feedback);
+    clear_hidden_page_reverse(a);
     atok_adapter_clear_prediction(a);
     atok_adapter_clear_explain(a);
     clear_homonyms(a);
@@ -586,14 +635,12 @@ static int preedit(atok_adapter *a, const IMPreeditDrawCallbackStruct *d)
     /* Every preedit change invalidates the pending prediction, even an
      * unchanged redraw: the LE may not resend the byway payload. */
     atok_adapter_clear_prediction(a);
-    /* A focused, hidden session that now holds a fully underlined nonempty
-       preedit is drawing a new raw reading (the state a byway/predicate page
-       query is answered from). Any hidden conversion page still cached from
-       the previous composition is stale: a reverse (converted) or partially
-       converted preedit keeps its page, and a visible page is never touched.
-       Without this the old page's total/ordinal/page_count and candidates
-       survive in the snapshot and block the next raw prediction. */
-    if (a->focused && !a->visible && a->page_count && preedit_all_underline(a))
+    /* Preserve the legacy raw-reading invalidation. Also revoke a retained
+       hidden page when its reverse-decoration map, captured at HIDE, changes:
+       this marks movement to a different converted preedit region even when
+       the new region is not fully underlined. Visible pages are untouched. */
+    if (a->focused && !a->visible && a->page_count &&
+        (preedit_all_underline(a) || hidden_page_reverse_changed(a)))
         invalidate_hidden_page(a);
     return 1;
 }
@@ -749,14 +796,19 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
         if (v[0] != 4 || v[1] != 0) return -1;
         a->visible = command == 0x81101001u && a->focused;
         if (!a->visible) {
+            remember_hidden_page_reverse(a);
             a->electronic_key_granted=0;
             if(a->electronic_key_active)a->electronic_key_invalidated=1;
             clear_homonyms(a); clear_availability(a); clear_electronic(a);
-        }
+        } else clear_hidden_page_reverse(a);
         return 1;
     }
     if (command == 0x81101004u) {
-        if (v[0] != 6 || v[1] != 0 || v[4] < 1 || v[4] > a->total ||
+        if (v[0] != 6 || v[1] != 0) return -1;
+        /* A delayed ordinal-only update can follow page invalidation. There is
+         * then no page state to mutate; ignore the stale payload nonfatally. */
+        if (!a->page_count) return 1;
+        if (v[4] < 1 || v[4] > a->total ||
             v[5] < 1 || v[5] > a->page_count || v[4] - v[5] != a->page_start) return -1;
         a->ordinal = v[4]; a->page_ordinal = v[5];
         return 1;
@@ -798,6 +850,7 @@ static int aux_draw(atok_adapter *a, const IMAuxDrawCallbackStruct *d)
     a->total = v[4]; a->ordinal = v[5]; a->page_count = v[6];
     a->page_ordinal = v[7]; a->page_start = v[5] - v[7];
     ++a->page_revision;
+    remember_hidden_page_reverse(a);
     if(changed) clear_electronic(a);
     /* Page replacement is not a composition boundary. ATOK may not resend
      * the homonym payload when a previous page is revisited. Keep this owned

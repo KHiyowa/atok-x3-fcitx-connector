@@ -22,6 +22,180 @@ static IMText text(UTFCHAR *data, unsigned length)
 int main(void)
 {
     {
+        atok_adapter moved;
+        atok_adapter_init(&moved, NULL, NULL);
+        atok_adapter_focus(&moved, 1);
+
+        UTFCHAR candidate[] = {'x'};
+        IMText page_strings[19] = {{0}};
+        page_strings[0] = text(candidate, 1);
+        int page_values[43] = {43, 19, (int)0x81101003u, 0, 2, 2, 1, 1};
+        IMAuxDrawCallbackStruct page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, page_values, 19, page_strings};
+        int hide_values[] = {4, 0, (int)0x81101002u, 0};
+        IMAuxDrawCallbackStruct hide = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, hide_values, 0, NULL};
+        int show_values[] = {4, 0, (int)0x81101001u, 0};
+        IMAuxDrawCallbackStruct show = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, show_values, 0, NULL};
+
+        UTFCHAR phrase[] = {'a', 'b', 'c'};
+        IMFeedback initial_decorations[] = {
+            {IM_DECORATION_FEEDBACK, IMReverse},
+            {IM_DECORATION_FEEDBACK, IMUnderline},
+            {IM_DECORATION_FEEDBACK, IMUnderline}};
+        IMFeedbackList initial_feedback[] = {{1, &initial_decorations[0]},
+                                             {1, &initial_decorations[1]},
+                                             {1, &initial_decorations[2]}};
+        IMText initial_text = text(phrase, 3);
+        initial_text.feedback = initial_feedback;
+        IMPreeditDrawCallbackStruct initial_draw = {
+            .caret = 3, .text = &initial_text};
+
+        IMFeedback moved_decorations[] = {
+            {IM_DECORATION_FEEDBACK, IMUnderline},
+            {IM_DECORATION_FEEDBACK, IMReverse}};
+        IMFeedbackList moved_feedback[] = {{1, &moved_decorations[0]},
+                                           {1, &moved_decorations[1]}};
+        IMText moved_text = text(phrase, 2);
+        moved_text.feedback = moved_feedback;
+        IMPreeditDrawCallbackStruct moved_draw = {
+            .chg_first = 0, .chg_length = 2, .caret = 3, .text = &moved_text};
+        IMPreeditDrawCallbackStruct same_draw = {
+            .chg_first = 0, .chg_length = 3, .caret = 3, .text = &initial_text};
+
+        assert(atok_adapter_instruction(&moved, IMM_AUX_DRAW_2, &page) == 1);
+        assert(atok_adapter_instruction(&moved, IMM_AUX_DRAW_2, &show) == 1);
+        assert(atok_adapter_instruction(&moved, IMM_PREEDIT_DRAW, &initial_draw) == 1);
+        assert(moved.visible && moved.total == 2 && moved.page_count == 1);
+        assert(atok_adapter_instruction(&moved, IMM_AUX_DRAW_2, &hide) == 1);
+        assert(!moved.visible && moved.total == 2 && moved.page_count == 1);
+        /* HIDE alone retains the page for deferred hidden-detail/refocus use. */
+        assert(atok_adapter_instruction(&moved, IMM_PREEDIT_DRAW, &same_draw) == 1);
+        assert(!moved.visible && moved.total == 2 && moved.page_count == 1);
+        assert(atok_adapter_instruction(&moved, IMM_PREEDIT_DRAW, &moved_draw) == 1);
+        assert(!moved.visible && !moved.page_count && !moved.total);
+        int ordinal_values[] = {6, 0, (int)0x81101004u, 0, 2, 1};
+        IMAuxDrawCallbackStruct ordinal = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 6, ordinal_values, 0, NULL};
+        assert(atok_adapter_instruction(&moved, IMM_AUX_DRAW_2, &ordinal) == 1);
+        assert(!moved.page_count && !moved.total && !moved.ordinal &&
+               !moved.page_ordinal && !moved.page_start);
+        atok_adapter_destroy(&moved);
+    }
+    {
+        atok_adapter replaced;
+        atok_adapter_init(&replaced, NULL, NULL);
+        atok_adapter_focus(&replaced, 1);
+
+        UTFCHAR candidate[] = {'x'};
+        IMText page_strings[19] = {{0}};
+        page_strings[0] = text(candidate, 1);
+        int page_values[43] = {43, 19, (int)0x81101003u, 0, 2, 2, 1, 1};
+        IMAuxDrawCallbackStruct page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, page_values, 19, page_strings};
+        int show_values[] = {4, 0, (int)0x81101001u, 0};
+        IMAuxDrawCallbackStruct show = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, show_values, 0, NULL};
+        int hide_values[] = {4, 0, (int)0x81101002u, 0};
+        IMAuxDrawCallbackStruct hide = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, hide_values, 0, NULL};
+
+        UTFCHAR phrase[] = {'a', 'b'};
+        IMFeedback initial_decorations[] = {
+            {IM_DECORATION_FEEDBACK, IMReverse},
+            {IM_DECORATION_FEEDBACK, IMUnderline}};
+        IMFeedbackList initial_feedback[] = {{1, &initial_decorations[0]},
+                                             {1, &initial_decorations[1]}};
+        IMText initial_text = text(phrase, 2);
+        initial_text.feedback = initial_feedback;
+        IMPreeditDrawCallbackStruct initial_draw = {
+            .caret = 2, .text = &initial_text};
+
+        UTFCHAR replacement[] = {'d'};
+        IMFeedback replacement_decoration = {IM_DECORATION_FEEDBACK, IMReverse};
+        IMFeedbackList replacement_feedback = {1, &replacement_decoration};
+        IMText replacement_text = text(replacement, 1);
+        replacement_text.feedback = &replacement_feedback;
+        IMPreeditDrawCallbackStruct replacement_draw = {
+            .chg_first = 0, .chg_length = 1, .caret = 2, .text = &replacement_text};
+
+        assert(atok_adapter_instruction(&replaced, IMM_AUX_DRAW_2, &page) == 1);
+        assert(atok_adapter_instruction(&replaced, IMM_AUX_DRAW_2, &show) == 1);
+        assert(atok_adapter_instruction(&replaced, IMM_PREEDIT_DRAW, &initial_draw) == 1);
+        assert(atok_adapter_instruction(&replaced, IMM_AUX_DRAW_2, &hide) == 1);
+        assert(replaced.page_count == 1 && replaced.total == 2);
+        assert(atok_adapter_instruction(&replaced, IMM_PREEDIT_DRAW, &replacement_draw) == 1);
+        assert(!replaced.page_count && !replaced.total);
+        atok_adapter_destroy(&replaced);
+    }
+    {
+        /* A page replacement while hidden refreshes the retained page for the
+           current converted span; span revocation must keep working after it. */
+        atok_adapter navigated;
+        atok_adapter_init(&navigated, NULL, NULL);
+        atok_adapter_focus(&navigated, 1);
+
+        UTFCHAR candidate[] = {'x'};
+        IMText page_strings[19] = {{0}};
+        page_strings[0] = text(candidate, 1);
+        int first_values[43] = {43, 19, (int)0x81101003u, 0, 2, 2, 1, 1};
+        IMAuxDrawCallbackStruct first_page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, first_values, 19, page_strings};
+        int next_values[43] = {43, 19, (int)0x81101003u, 0, 3, 3, 1, 1};
+        IMAuxDrawCallbackStruct next_page = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 43, next_values, 19, page_strings};
+        int show_values[] = {4, 0, (int)0x81101001u, 0};
+        IMAuxDrawCallbackStruct show = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, show_values, 0, NULL};
+        int hide_values[] = {4, 0, (int)0x81101002u, 0};
+        IMAuxDrawCallbackStruct hide = {
+            "jp.co.justsystem.atokx3.BasicAux", 1, 4, hide_values, 0, NULL};
+
+        UTFCHAR phrase[] = {'a', 'b', 'c'};
+        IMFeedback initial_decorations[] = {
+            {IM_DECORATION_FEEDBACK, IMReverse},
+            {IM_DECORATION_FEEDBACK, IMUnderline},
+            {IM_DECORATION_FEEDBACK, IMUnderline}};
+        IMFeedbackList initial_feedback[] = {{1, &initial_decorations[0]},
+                                             {1, &initial_decorations[1]},
+                                             {1, &initial_decorations[2]}};
+        IMText initial_text = text(phrase, 3);
+        initial_text.feedback = initial_feedback;
+        IMPreeditDrawCallbackStruct initial_draw = {
+            .caret = 3, .text = &initial_text};
+        IMPreeditDrawCallbackStruct same_draw = {
+            .chg_first = 0, .chg_length = 3, .caret = 3, .text = &initial_text};
+
+        IMFeedback moved_decorations[] = {
+            {IM_DECORATION_FEEDBACK, IMUnderline},
+            {IM_DECORATION_FEEDBACK, IMReverse},
+            {IM_DECORATION_FEEDBACK, IMUnderline}};
+        IMFeedbackList moved_feedback[] = {{1, &moved_decorations[0]},
+                                           {1, &moved_decorations[1]},
+                                           {1, &moved_decorations[2]}};
+        IMText moved_text = text(phrase, 3);
+        moved_text.feedback = moved_feedback;
+        IMPreeditDrawCallbackStruct moved_draw = {
+            .chg_first = 0, .chg_length = 3, .caret = 3, .text = &moved_text};
+
+        assert(atok_adapter_instruction(&navigated, IMM_AUX_DRAW_2, &first_page) == 1);
+        assert(atok_adapter_instruction(&navigated, IMM_AUX_DRAW_2, &show) == 1);
+        assert(atok_adapter_instruction(&navigated, IMM_PREEDIT_DRAW, &initial_draw) == 1);
+        assert(atok_adapter_instruction(&navigated, IMM_AUX_DRAW_2, &hide) == 1);
+        assert(navigated.page_count == 1 && navigated.total == 2);
+        /* The LE refreshes the hidden page (page navigation while hidden). */
+        assert(atok_adapter_instruction(&navigated, IMM_AUX_DRAW_2, &next_page) == 1);
+        assert(navigated.page_count == 1 && navigated.total == 3);
+        /* The same converted span keeps the refreshed page. */
+        assert(atok_adapter_instruction(&navigated, IMM_PREEDIT_DRAW, &same_draw) == 1);
+        assert(navigated.page_count == 1 && navigated.total == 3);
+        /* Moving to a different converted span revokes it. */
+        assert(atok_adapter_instruction(&navigated, IMM_PREEDIT_DRAW, &moved_draw) == 1);
+        assert(!navigated.page_count && !navigated.total);
+        atok_adapter_destroy(&navigated);
+    }
+    {
         atok_adapter ending;
         sink s = {0};
         atok_adapter_init(&ending, output, &s);

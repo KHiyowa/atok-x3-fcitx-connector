@@ -28,6 +28,12 @@ typedef void (*atok_output_fn)(void *user, atok_output_kind kind, const void *da
 typedef struct {
     int focused, visible, total, ordinal, page_ordinal, page_count, page_start;
     uint64_t page_revision;
+    /* Reverse-decoration map and corresponding preedit text captured when a
+     * candidate page is hidden, for detecting a changed converted region. */
+    uint8_t *hidden_page_reverse;
+    UTFCHAR *hidden_page_preedit;
+    size_t hidden_page_reverse_length;
+    int hidden_page_reverse_valid;
     atok_text candidates[9];
     atok_text comments[9];
     /* Per-candidate BasicAux HomonymID availability for the current page.
