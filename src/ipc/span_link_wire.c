@@ -2,6 +2,9 @@
 #include "wire.h"
 #include <string.h>
 
+#define SPAN_LINK_CATEGORY_FIRST 0x5206
+#define SPAN_LINK_CATEGORY_SECOND 0x985e
+
 static void put16(unsigned char *p, uint16_t v)
 {
     p[0] = (unsigned char)(v >> 8);
@@ -13,21 +16,42 @@ static uint16_t get16(const unsigned char *p)
     return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
-int span_link_word_valid(const uint16_t *s, uint32_t n)
+static int category_prefix(const void *base, int big_endian)
+{
+    return big_endian
+        ? get16((const unsigned char *)base) == SPAN_LINK_CATEGORY_FIRST &&
+          get16((const unsigned char *)base + 2u) == SPAN_LINK_CATEGORY_SECOND
+        : ((const uint16_t *)base)[0] == SPAN_LINK_CATEGORY_FIRST &&
+          ((const uint16_t *)base)[1] == SPAN_LINK_CATEGORY_SECOND;
+}
+
+static int word_units_valid(const void *base, uint32_t n, int big_endian)
 {
     uint32_t i;
-    if (!s || n < 1 || n > 256) return 0;
+    if (!base || n < 1 || n > 256) return 0;
     for (i = 0; i < n; ++i) {
-        uint16_t c = s[i];
+        uint16_t c = big_endian
+            ? get16((const unsigned char *)base + (size_t)i * 2u)
+            : ((const uint16_t *)base)[i];
         if (!c || c < 0x20 || c == 0x7f || c == '/' || c == '\\' ||
-            (c == ':' && !(i == 2 && n > 3 && s[0] == 0x5206 && s[1] == 0x985e)) ||
+            (c == ':' && !(i == 2 && n > 3 && category_prefix(base, big_endian))) ||
             c == '*' || c == '?' || c == '"' || c == '<' ||
             c == '>' || c == '|') return 0;
         if (c >= 0xd800 && c <= 0xdbff) {
-            if (++i >= n || s[i] < 0xdc00 || s[i] > 0xdfff) return 0;
+            uint16_t lo;
+            if (++i >= n) return 0;
+            lo = big_endian
+                ? get16((const unsigned char *)base + (size_t)i * 2u)
+                : ((const uint16_t *)base)[i];
+            if (lo < 0xdc00 || lo > 0xdfff) return 0;
         } else if (c >= 0xdc00 && c <= 0xdfff) return 0;
     }
     return 1;
+}
+
+int span_link_word_valid(const uint16_t *s, uint32_t n)
+{
+    return word_units_valid(s, n, 0);
 }
 
 int span_link_query_encode(uint32_t origin, uint32_t source, const uint16_t *word, uint32_t n,
@@ -114,24 +138,9 @@ int span_link_query_decode(const unsigned char *data, size_t len,
         n = q->chain_units[0];
     } else return 0;
     /* Validate every word directly, without alignment or allocation. */
-    for (uint32_t chain = 0; chain < q->chain_count; ++chain) {
-        uint32_t units = q->chain_units[chain], unit;
-        const unsigned char *word = q->chain_utf16be[chain];
-        for (unit = 0; unit < units; ++unit) {
-            uint16_t c = get16(word + (size_t)unit * 2u);
-            if (!c || c < 0x20 || c == 0x7f || c == '/' || c == '\\' ||
-                (c == ':' && !(unit == 2 && units > 3 &&
-                    get16(word) == 0x5206 && get16(word + 2) == 0x985e)) ||
-                c == '*' || c == '?' || c == '"' || c == '<' ||
-                c == '>' || c == '|') return 0;
-            if (c >= 0xd800 && c <= 0xdbff) {
-                uint16_t lo;
-                if (++unit >= units) return 0;
-                lo = get16(word + (size_t)unit * 2u);
-                if (lo < 0xdc00 || lo > 0xdfff) return 0;
-            } else if (c >= 0xdc00 && c <= 0xdfff) return 0;
-        }
-    }
+    for (uint32_t chain = 0; chain < q->chain_count; ++chain)
+        if (!word_units_valid(q->chain_utf16be[chain], q->chain_units[chain], 1))
+            return 0;
     q->origin_request = origin;
     q->source_index = source;
     q->word_utf16be = q->chain_utf16be[0];
