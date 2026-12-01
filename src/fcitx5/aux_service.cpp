@@ -64,11 +64,14 @@ bool validNativeSavePayload(const Bytes &p, uint32_t &command) {
     for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
     command=ni>=3?ints[2]:0;
     std::vector<std::u16string> storage(ns);
+    std::vector<std::vector<uint16_t>> units(ns);
     std::vector<aux_value> values(ns);
     for (uint32_t i=0;i<ns;++i) {
         if (!envelope.nextText(storage[i],32768)) return false;
+        units[i].reserve(storage[i].size());
+        for (char16_t unit : storage[i]) units[i].push_back(static_cast<uint16_t>(unit));
         values[i]={static_cast<uint32_t>(storage[i].size()),
-            const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
+            units[i].data()};
     }
     return envelope.atEnd() &&
         native_save_payload_allowed(4,ints.data(),ni,values.data(),ns);
@@ -258,11 +261,14 @@ bool AuxService::dispatch(uint32_t type,uint32_t id,uint32_t sid,const Bytes &pa
         std::vector<uint32_t> ints(ni);
         for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
         std::vector<std::u16string> storage(ns);
+        std::vector<std::vector<uint16_t>> units(ns);
         std::vector<aux_value> strings(ns);
         for (uint32_t i=0;i<ns;++i) {
             if (!envelope.nextText(storage[i],4096)) return false;
+            units[i].reserve(storage[i].size());
+            for (char16_t unit : storage[i]) units[i].push_back(static_cast<uint16_t>(unit));
             strings[i]={static_cast<uint32_t>(storage[i].size()),
-                const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
+                units[i].data()};
         }
         if (!envelope.atEnd()) return false;
         bool finish=command==0x0420000a;

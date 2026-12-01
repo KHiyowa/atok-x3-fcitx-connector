@@ -117,11 +117,14 @@ inline bool decodeInputMode(const Bytes &b, int &mode) {
     uint32_t ints[7];
     for (uint32_t i=0;i<ni;++i) if (!envelope.integer(i,ints[i])) return false;
     std::vector<std::u16string> storage(ns);
+    std::vector<std::vector<uint16_t>> units(ns);
     std::vector<aux_value> values(ns);
     for (uint32_t i=0;i<ns;++i) {
         if (!envelope.nextText(storage[i],32768)) return false;
+        units[i].reserve(storage[i].size());
+        for (char16_t unit : storage[i]) units[i].push_back(static_cast<uint16_t>(unit));
         values[i]={static_cast<uint32_t>(storage[i].size()),
-            const_cast<uint16_t *>(reinterpret_cast<const uint16_t *>(storage[i].data()))};
+            units[i].data()};
     }
     return envelope.atEnd() && kana_mode_from_reply(ints,ni,values.data(),ns,1,&mode)==0;
 }
