@@ -225,8 +225,8 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                 }
             }
             if (resetCancel_ && !resetEmpty_) {
-                if (detailInsert_.pending) cancelDetailInsert("escape_did_not_clear",r.type==Done?0:r.request);
-                else client_.abort("internal Escape did not clear LE composition");
+                if (detailInsert_.pending)
+                    cancelDetailInsert("escape_did_not_clear",r.type==Done?0:r.request);
                 return;
             }
             return;
@@ -242,13 +242,21 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
                     cancelDetailInsert("second_escape_blocked",r.type==Done?0:r.request);
                     return;
                 }
+                if (resetEscapeAttempts_>=3) {
+                    client_.abort("internal Escape did not clear LE composition");
+                    return;
+                }
                 resetCancel_=true; resetSawState_=false;
                 if (detailInsert_.pending) detailInsert_.escapeIssued=true;
-                if (!client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true}) &&
-                    detailInsert_.pending) cancelDetailInsert("escape_queue_failed");
+                ++resetEscapeAttempts_;
+                if (!client_.enqueue({Key,session_,integers({27,0xff1b,0}),0,true})) {
+                    if (detailInsert_.pending) cancelDetailInsert("escape_queue_failed");
+                    else client_.abort("internal Escape queue failed");
+                }
                 return;
             }
             resetChecking_=false;
+            resetEscapeAttempts_=0;
             clearPanel();
             if (detailInsert_.pending) commitDetailInsert();
             if (handoffCancel_) {
@@ -450,6 +458,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             !(auxService_ && auxService_->savePending())) {
             handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
             resetCancel_=false; resetSawState_=false;
+            resetEscapeAttempts_=0;
             client_.enqueue({Focus,session_,integers({1}),0,true});
             client_.enqueue({State,session_,{},0,true});
             return;

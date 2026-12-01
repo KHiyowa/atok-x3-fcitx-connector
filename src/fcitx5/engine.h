@@ -418,6 +418,7 @@ private:
     bool traceDetail_=false;
     bool resetChecking_=false, resetEmpty_=false;
     bool resetCancel_=false, resetSawState_=false;
+    unsigned resetEscapeAttempts_=0;
     uint64_t epoch_=1;
     uint64_t focusGeneration_=1;
     uint64_t conversionOffFromEpoch_=0, conversionOffToEpoch_=0;

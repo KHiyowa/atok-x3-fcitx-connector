@@ -1198,6 +1198,17 @@ void emptyResetTest(int mode) {
                     integers({1,0,0,0,0,0,0,0,0,0}) : state()));
                 writeBytes(fd,response(q,Done,integers({0})));
             }
+        } else if (mode==5) {
+            // A non-clearing Escape is retried, bounded at three attempts,
+            // and only then does the reset give up.
+            for (unsigned attempt=0;attempt<3;++attempt) {
+                auto q=readFrame(fd);
+                check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
+                      u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
+                      "a non-clearing Escape must be retried up to three times");
+                writeBytes(fd,response(q,Snapshot,state()));
+                writeBytes(fd,response(q,Done,integers({0})));
+            }
         } else if (mode!=0 && mode!=2) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
@@ -1208,7 +1219,7 @@ void emptyResetTest(int mode) {
                 replies=response(q,InputQuarantined,integers({1,2}));
             if (mode==3) replies=response(q,Forward,integers({27,0xff1b,0}));
             else if (mode==4) replies=response(q,Commit,text({0x3042}));
-            auto snapshot=response(q,Snapshot,mode==5 ? state() : integers({1,0,0,0,0,0,0,0,0,0}));
+            auto snapshot=response(q,Snapshot,integers({1,0,0,0,0,0,0,0,0,0}));
             if (mode==7) snapshot=response(q,Snapshot,integers({0,0,0,0,0,0,0,0,0,0}));
             if (mode!=6) replies.insert(replies.end(),snapshot.begin(),snapshot.end());
             auto done=response(q,Done,integers({0})); replies.insert(replies.end(),done.begin(),done.end());

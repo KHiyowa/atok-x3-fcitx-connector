@@ -1739,6 +1739,7 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
     detailInsert_.ordinal=action.ordinal;
     detailInsert_.dictionaryId=action.dictionaryId;
     detailInsert_.currentSpan=detailDisplay_.currentSpan;
+    resetEscapeAttempts_=0;
     resetChecking_=true; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
     if (!client_.enqueue({Focus,session_,integers({1}),0,true}) ||
         !client_.enqueue({State,session_,{},0,true})) {
@@ -1763,6 +1764,7 @@ void Engine::cancelDetailInsert(const char *why,uint32_t request) {
     clearDetailInsert();
     insertBlockedDisplay_=blocked;
     resetChecking_=false; resetEmpty_=false; resetCancel_=false; resetSawState_=false;
+    resetEscapeAttempts_=0;
     if (client_.alive() && session_ && active_ && context_.get() && context_.get()->hasFocus())
         client_.enqueue({Focus,session_,integers({1}),epoch_});
     drainDeferredKeysIfReady();
@@ -2160,7 +2162,7 @@ void Engine::failure(const std::string &reason) {
     clearPrediction(); prediction_.disabled=false; explainQueryPending_=false; if(explainDisplayed_) closeExplainPane("worker_failure"); hideDetail(DetailReason::WorkerFailure);
     resetChecking_=false; resetEmpty_=false; handoffCancel_=false;
     pendingHandoffTarget_.unwatch();
-    resetCancel_=false; resetSawState_=false;
+    resetCancel_=false; resetSawState_=false; resetEscapeAttempts_=0;
     deferredKeys_.clear(); conversionBarrierPending_=0; ++epoch_;
     spanHomeRelease_.reset();
     workerRetryEligible_=active_ && context_.get() && context_.get()->hasFocus();
@@ -2428,6 +2430,7 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
             if (compositionActive_ && !resetChecking_ && client_.alive()) {
                 handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
                 resetCancel_=false; resetSawState_=false;
+                resetEscapeAttempts_=0;
                 client_.enqueue({Focus,session_,integers({1}),0,true});
                 client_.enqueue({State,session_,{},0,true});
             }
@@ -2459,6 +2462,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     traceLifecycle("deactivate",event.inputContext(),event.type());
     if (context_.get()!=event.inputContext()) return;
     workerRetryEligible_=false;
+    resetEscapeAttempts_=0;
     if (!session_) return;
     spanHomeRelease_.reset();
     clearDetailInsert();
@@ -2491,6 +2495,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
         if (needsCancel) {
             handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
             resetCancel_=false; resetSawState_=false;
+            resetEscapeAttempts_=0;
             client_.enqueue({Focus,session_,integers({1}),0,true});
             client_.enqueue({State,session_,{},0,true});
         } else client_.enqueue({Focus, session_, integers({0}), epoch_});
@@ -2514,6 +2519,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
     resetChecking_=true; resetEmpty_=false;
     resetCancel_=false; resetSawState_=false;
+    resetEscapeAttempts_=0;
     // Drain all accepted work first. Restore LE focus if a prior FOCUS=0 was queued.
     // Internal tags distinguish this barrier from an already pending heartbeat STATE.
     client_.enqueue({Focus,session_,integers({1}),0,true});
@@ -2563,7 +2569,8 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // down its UI. Invalidate callbacks/state, but never schedule UI work on it.
     ++candidateGeneration_; candidatesVisible_=false;
     if (auxService_) auxService_->invalidateBinding();
-    resetChecking_=false; resetCancel_=false; deferredKeys_.clear(); conversionPressActions_.clear(); ++epoch_;
+    resetChecking_=false; resetCancel_=false; resetEscapeAttempts_=0;
+    deferredKeys_.clear(); conversionPressActions_.clear(); ++epoch_;
     auto old=session_; session_=0; context_.unwatch(); keys_.clear(); nativeForwardedCodes_.clear();
     if (client_.alive()) client_.enqueue({Destroy, old, {}});
 }
