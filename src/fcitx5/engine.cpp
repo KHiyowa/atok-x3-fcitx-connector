@@ -296,7 +296,7 @@ Engine::Engine(fcitx::Instance *instance)
             clearDictionarySearch();
         }
     });
-    client_.setLocalDrainHook([this] { retryPredictionLookup(); });
+    client_.setLocalDrainHook([this] { retryPredictionLookup(); tryResumePendingHandoff(); });
     if (const char *helper=std::getenv("ATOK_FCITX_DETAIL_HELPER"); helper && *helper) {
         // This selects the executable only. The ATOK property readback below
         // remains authoritative and can disable the detail feature.
@@ -731,6 +731,7 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
                 if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
             }
             clearPrediction(); refreshDetailSettings(); refreshCandidateKeyPolicy();
+            tryResumePendingHandoff();
         }, allowNativeSave, allowDicut, installed);
     if (!service->start(path)) return false;
     auxService_=std::move(service);
@@ -2159,6 +2160,39 @@ void Engine::failure(const std::string &reason) {
     spanHomeRelease_.reset();
     failed_=true; active_=false; created_=false; keys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     FCITX_ERROR() << "ATOK isolated prototype disabled: " << reason;
+}
+void Engine::tryResumePendingHandoff() {
+    auto *target=pendingHandoffTarget_.get();
+    if (!target) return;
+    if (!target->hasFocus()) { pendingHandoffTarget_.unwatch(); return; }
+    if (active_ || !handoffReady_ || !created_ || !client_.alive() || client_.busy() ||
+        resetChecking_ || compositionActive_ || !deferredKeys_.empty() || modeQueryPending_ ||
+        detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
+    if (explainDisplayed_) closeExplainPane("context_change");
+    clearDetailInsert();
+    explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
+    hideDetail(DetailReason::ContextChange);
+    ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
+    detachInputQuarantineStatus();
+    context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
+    handoffReady_=false; keys_.clear(); nativeForwardedCodes_.clear(); compositionActive_=false;
+    active_=true;
+    client_.enqueue({Focus,session_,integers({1}),epoch_});
+    if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
+        Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+        modeQueryPending_=client_.enqueue(std::move(q));
+        modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
+        if (!modeQueryPending_) { client_.abort("could not queue handoff input mode query"); return; }
+    } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ &&
+               !characterTypeQueryPending_ && !characterTypeFailed_) {
+        Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
+        characterTypeQueryPending_=client_.enqueueAhead(std::move(q));
+        characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0;
+        characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
+        if (!characterTypeQueryPending_) { client_.abort("could not queue handoff character type query"); return; }
+    }
+    refreshDetailSettings();
+    refreshCandidateKeyPolicy();
 }
 void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     traceLifecycle("activate",event.inputContext(),event.type());

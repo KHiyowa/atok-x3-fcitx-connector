@@ -162,6 +162,7 @@ private:
     void completeDetailReadback(bool valid, const char *queryDoneReason=nullptr,
                                 uint32_t request=0);
     void drainDeferredKeysIfReady();
+    void tryResumePendingHandoff();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void routeConversionTrigger(fcitx::KeyEvent &, bool barrierReserved=false,
                                 uint64_t capturedFocusGeneration=0);

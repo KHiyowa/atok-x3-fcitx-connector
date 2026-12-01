@@ -1129,6 +1129,10 @@ if(BUILD_TESTING)
         EXTRA_SOURCES tests/fcitx5/test_detail_save_engine.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
         SELF_DETAIL_VIEWER)
+    atok_add_engine_test(test_detail_save_handoff
+        EXTRA_SOURCES tests/fcitx5/test_detail_save_handoff.cpp
+        DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
+        SELF_DETAIL_VIEWER)
     atok_add_engine_test(test_down_routing
         EXTRA_SOURCES tests/fcitx5/test_down_routing.cpp
         DEFINITIONS ${ATOK_ENGINE_TEST_DEFINITIONS}
@@ -1164,13 +1168,15 @@ if(BUILD_TESTING)
         COMMAND test_detail_save_engine --overlapped-native-finish)
     add_test(NAME detail_save_engine_stale_mode_done
         COMMAND test_detail_save_engine --stale-mode-done)
+    add_test(NAME detail_save_engine_handoff_during_save
+        COMMAND test_detail_save_handoff --handoff-during-save)
     set_tests_properties(detail_save_engine detail_save_engine_candidate_key
         detail_save_engine_candidate_key_invalid detail_save_engine_candidate_key_error
         detail_save_engine_candidate_key_malformed
         detail_save_engine_inactive detail_save_engine_early_key
         detail_save_engine_probe_failure detail_save_engine_late_destroy detail_save_engine_dictionary_toggle
         detail_save_engine_disabled_stale_dictionary detail_save_engine_overlapped_native_finish
-        detail_save_engine_stale_mode_done PROPERTIES TIMEOUT 30)
+        detail_save_engine_stale_mode_done detail_save_engine_handoff_during_save PROPERTIES TIMEOUT 30)
     add_test(NAME detail_engine COMMAND test_detail_engine)
     add_test(NAME detail_engine_explain COMMAND test_detail_engine --explain)
     add_test(NAME detail_engine_explain_shared_viewer COMMAND test_detail_engine --explain-dictionaries)

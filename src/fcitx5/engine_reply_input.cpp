@@ -454,23 +454,12 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             client_.enqueue({State,session_,{},0,true});
             return;
         }
-        if (q.type==Focus && !active_ && !compositionActive_ && q.payload.size()==4 &&
-            u32(q.payload.data())==0 && created_ && client_.alive() &&
-            !resetChecking_ && !modeQueryPending_ && !(auxService_ && auxService_->savePending())) {
+        if (q.type==Focus && r.type==Done && !r.code && r.session==q.session &&
+            !active_ && !compositionActive_ && q.payload.size()==4 &&
+            u32(q.payload.data())==0 && created_ && client_.alive() && !resetChecking_) {
             handoffReady_=true;
             handoffCancel_=false;
-            if (auto *target=pendingHandoffTarget_.get(); target && target->hasFocus()) {
-                if(explainDisplayed_) closeExplainPane("context_change");
-                explainQueryPending_=false; explainAppliedRevision_=0; explainAppliedSession_=0;
-                hideDetail(DetailReason::ContextChange);
-                ++epoch_; ++candidateGeneration_; candidatesVisible_=false;
-                context_.unwatch(); context_=target->watch(); pendingHandoffTarget_.unwatch();
-                handoffReady_=false; keys_.clear(); nativeForwardedCodes_.clear(); compositionActive_=false;
-                active_=true;
-                client_.enqueue({Focus,session_,integers({1}),epoch_});
-                refreshDetailSettings();
-                refreshCandidateKeyPolicy();
-            } else pendingHandoffTarget_.unwatch();
+            tryResumePendingHandoff();
         }
         if (q.type==Create) {
             created_=true;
