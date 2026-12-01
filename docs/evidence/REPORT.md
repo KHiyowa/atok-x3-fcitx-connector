@@ -8795,3 +8795,16 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - native worker起動中のcontext破棄でstartupKeys_とconversionBarrierPending_を共に破棄する（`004af70`）。起動中のHenkanと後続frontend再配送を保留して破棄し、置換contextの通常入力がworkerへ届くこと、起動中deactivateでも予約が消えることをmock native workerで確認した。修正前のREDは `/tmp/opencode/startup-destroy-review.log`。
 - 親側Docker `atok-x3-fcitx5-m32:resolute`でフルビルド・Debug CTest **540/540成功**（154.69秒）。ログ `/tmp/opencode/atok-review-20261201/evidence/startup-fix-regression.log`。実GUI、実LE、全体sanitizerは未確認。
 - 親が今回のコード差分、破棄・deactivate・failureの予約クリア経路を再レビューし、今回の変更に新たな指摘はなかった。追加したnative mock試験は実GUIを証明しない。
+
+## 2026-12-02 2c5eb86以降の修正とfocus世代レビュー
+
+- 開始時点の基点は`2c5eb86`。以降のコミットは、`f5ffbdf`（input context handoff後のactivation状態復元）、`b0b6073`（span link遷移時のtab identity保持）、`5b85534`（transport queue圧迫時の安全な入力保留）、`9659efd`（途中入力を挟んだ候補キー設定維持）、`76775c9`（quarantine復旧後の入力mode再検証）、`8194bc5`（focus loss時のhidden candidate状態追跡）、`8239884`（描画辞典リンクとwire制約の整合）、`f0e9089`（lifecycle要求向け上限容量の確保）、`143b5b5`（通常入力でのfocus generation維持）の順である。
+- 最後の`143b5b5`前に親レビューで実キー入力時のfocus世代欠落を検出した。focus世代を保持できない旧状態を使ったREDでは回帰fixtureが失敗し、修正後のGREENで通過した。修正前の全CTestは親Dockerで**557/557成功、157.91秒**。この全体結果は`143b5b5`適用前であり、適用後の確認は対象試験**3/3成功**に限る。
+- 担当側のdebug/sanitizer試験は**407/407成功**（IIIMF依存試験は未登録、`143b5b5`適用前）。M2-5のm32 sanitizer試験も成功した。親Dockerの実行条件は外部IIIMFを読み取り専用で参照し、network none。いずれも実GUIまたは実LEでの確認ではない。
+- readonly FOPは、全体ディレクトリの必要条件不足により未完了であり、成功とは扱わない。P4 startup/pidfdは既存設計のまま。本試験範囲では同一IDの全体再表示、およびstartup保留キーの個別試験を確認していない。実GUI・実LEは未確認である。
+- 追試として、`143b5b5`適用後の最終コードを親Dockerで全ビルドし、外部IIIMF読み取り専用・network noneの条件でDebug CTest **558/558成功**（158.27秒）を確認した。ログ: `/tmp/opencode/atok-review-20261201/evidence/review1201-2-focus-final-regression.log`。これは`143b5b5`適用前の557/557とは別の最終コード試験である。
+
+## 2026-12-02 readonly FOP legacy試験の追試
+
+- 以前のreadonly FOP legacy試験は、必要な`/var/lib/iiim/le/atokx3`がないため停止しており、未完了として記録していた。親側でDocker `atok-x3-fcitx5-m32:resolute`を使い、network none、read-only rootfs、cap-drop、UID/GID一致、mode 0700のfresh tmpfs store、repositoryおよびIIIMFの読み取り専用mount、作業領域tmpfsの条件で`tests/unit/test_readonly_fop.sh`全体を実行し、exit 0を確認した。
+- ログ: `/tmp/opencode/fop-parent-20261202-gS7dS5.log`。実LE・GUI・実storeは未使用。ホスト設定変更なし。
