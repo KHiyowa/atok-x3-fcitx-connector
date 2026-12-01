@@ -1187,7 +1187,18 @@ void emptyResetTest(int mode) {
                 writeBytes(fd,response(q,Done,integers({0})));
             }
         }
-        if (mode!=0 && mode!=2) {
+        if (mode==9 || mode==10) {
+            const unsigned attempts=mode==9 ? 2u : 3u;
+            for (unsigned i=0;i<attempts;++i) {
+                auto q=readFrame(fd);
+                check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
+                      u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
+                      "multi-stage reset must issue exact internal Escape");
+                writeBytes(fd,response(q,Snapshot,i+1==attempts ?
+                    integers({1,0,0,0,0,0,0,0,0,0}) : state()));
+                writeBytes(fd,response(q,Done,integers({0})));
+            }
+        } else if (mode!=0 && mode!=2) {
             auto q=readFrame(fd);
             check(u32(q.data()+8)==Key && u32(q.data()+20)==27 &&
                   u32(q.data()+24)==0xff1b && u32(q.data()+28)==0,
@@ -1203,7 +1214,7 @@ void emptyResetTest(int mode) {
             auto done=response(q,Done,integers({0})); replies.insert(replies.end(),done.begin(),done.end());
             writeBytes(fd,replies);
         }
-        if (mode==0 || mode==1 || mode==8) {
+        if (mode==0 || mode==1 || mode==8 || mode==9 || mode==10) {
             auto focus=readFrame(fd); check(u32(focus.data()+8)==Focus,"reset completion focus");
             writeBytes(fd,response(focus,Done,integers({0})));
             auto q=readFrame(fd);
@@ -1233,10 +1244,10 @@ void emptyResetTest(int mode) {
                     if (stage==0) { engine.reset(entry,event); engine.reset(entry,event); stage=1; }
                     else if (stage==1) {
                         fcitx::KeyEvent key(&ic,fcitx::Key(FcitxKey_a)); engine.keyEvent(entry,key);
-                        check(key.accepted()==(mode==0 || mode==1 || mode==8),
+                         check(key.accepted()==(mode==0 || mode==1 || mode==8 || mode==9 || mode==10),
                               "only confirmed empty reset retains connection");
                         stage=2;
-                        if (mode!=0 && mode!=1 && mode!=8) {
+                         if (mode!=0 && mode!=1 && mode!=8 && mode!=9 && mode!=10) {
                             check(ic.commits.empty() && ic.forwards.empty(),"internal output must never reach application");
                             instance.eventLoop().exit();
                         }
@@ -4318,6 +4329,12 @@ int main(int argc, char **argv) {
         }
         if (argc==2 && std::string(argv[1])=="--reset-escape-quarantine") {
             emptyResetTest(8); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--reset-two-escapes") {
+            emptyResetTest(9); return 0;
+        }
+        if (argc==2 && std::string(argv[1])=="--reset-three-escapes") {
+            emptyResetTest(10); return 0;
         }
         if (argc==3 && std::string(argv[1])=="--real") { realTest(argv[2]); return 0; }
         if (argc==3 && std::string(argv[1])=="--real-homonym-cases") { realHomonymCasesTest(argv[2]); return 0; }
