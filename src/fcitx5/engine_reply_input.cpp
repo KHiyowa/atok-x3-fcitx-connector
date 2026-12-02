@@ -268,29 +268,30 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             }
             client_.enqueueLifecycleBatch({{Focus,session_,integers({active_ ? 1u : 0u}),epoch_}});
             if (modeReadbackEnabled() && active_ && !modeKnown_ && !modeQueryPending_ &&
-                !(auxService_ && auxService_->savePending())) {
-                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+                !modeQueryDeferred_ && !(auxService_ && auxService_->savePending())) {
                 const bool recoveryReadback=recoveryModeReadbackPending_;
-                modeQueryPending_=recoveryReadback
-                    ? client_.enqueueAheadRecovery(std::move(q))
-                    : client_.enqueue(std::move(q));
-                modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
-                if (modeQueryPending_ && recoveryReadback) {
+                const auto result=queueModeReadback(recoveryReadback);
+                if (result==ReadbackEnqueue::Queued && recoveryReadback) {
                     recoveryModeReadbackPending_=false;
                     recoveryCharacterReadbackPending_=true;
                 }
-                if (!modeQueryPending_) { client_.abort("could not queue post-reset input mode query"); return; }
+                if (result==ReadbackEnqueue::Failed) {
+                    client_.abort("could not queue post-reset input mode query"); return;
+                }
             } else if (modeReadbackEnabled() && active_ && modeKnown_ && !characterTypeKnown_ &&
-                       !characterTypeQueryPending_ && !characterTypeFailed_ &&
-                       !(auxService_ && auxService_->savePending())) {
-                Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
-                characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
-                if (!characterTypeQueryPending_) { client_.abort("could not queue post-reset character type query"); return; }
+                       !characterTypeQueryPending_ && !characterTypeQueryDeferred_ &&
+                       !characterTypeFailed_ && !(auxService_ && auxService_->savePending())) {
+                const auto result=queueCharacterTypeReadback(false);
+                if (result==ReadbackEnqueue::Failed) {
+                    client_.abort("could not queue post-reset character type query"); return;
+                }
             }
             if (active_) { refreshDetailSettings(); refreshCandidateKeyPolicy(); }
             FCITX_INFO() << "ATOK reset confirmed empty LE state; connection retained; cancelled=" << resetCancel_;
             resetCancel_=false;
-            if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
+            if (modeQueryPending_ || characterTypeQueryPending_ || modeQueryDeferred_ ||
+                characterTypeQueryDeferred_ || characterTypeFailed_ ||
+                detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
             drainDeferredKeysIfReady();
             return;
         }
@@ -459,6 +460,7 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             u32(q.payload.data())==0 && compositionActive_ && ic &&
             !ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit) && created_ &&
             !resetChecking_ && client_.alive() && !modeQueryPending_ &&
+            !modeQueryDeferred_ && !characterTypeQueryDeferred_ &&
             !(auxService_ && auxService_->savePending())) {
             handoffCancel_=true; resetChecking_=true; resetEmpty_=false;
             resetCancel_=false; resetSawState_=false;
@@ -490,16 +492,13 @@ void Engine::handleInputReply(const Request &q,const Reply &r) {
             modeReplyBytes_.clear();
             kanaMode_=queriedMode_==1; modeKnown_=true; modeQueryPending_=false; modeQueryEpoch_=0;
             characterTypeKnown_=false; characterTypeFailed_=false;
-            Request character{AuxGet,session_,characterTypeQueryPayload(),epoch_}; character.characterTypeQuery=true;
             const bool recoveryReadback=recoveryCharacterReadbackPending_;
-            characterTypeQueryPending_=recoveryReadback
-                ? client_.enqueueAheadRecovery(std::move(character))
-                : client_.enqueueAhead(std::move(character));
-            characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0;
-            characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
-            if(characterTypeQueryPending_&&recoveryReadback)
+            const auto result=queueCharacterTypeReadback(recoveryReadback);
+            if (result==ReadbackEnqueue::Queued && recoveryReadback)
                 recoveryCharacterReadbackPending_=false;
-            if (!characterTypeQueryPending_) { client_.abort("could not queue character type readback"); return; }
+            if (result==ReadbackEnqueue::Failed) {
+                client_.abort("could not queue character type readback"); return;
+            }
         }
         if (q.characterTypeQuery) {
             if (q.epoch!=epoch_ || resetChecking_ || !active_ || !ic || !ic->hasFocus() || q.session!=session_) {

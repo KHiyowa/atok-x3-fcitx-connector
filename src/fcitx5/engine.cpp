@@ -283,6 +283,7 @@ Engine::Engine(fcitx::Instance *instance)
     });
     client_.setLocalDrainHook([this] {
         retryRecoveryModeReadback();
+        retryDeferredReadbacks();
         drainDeferredKeysIfReady();
         retryPredictionLookup();
         tryResumePendingHandoff();
@@ -494,23 +495,113 @@ Engine::Engine(fcitx::Instance *instance)
     }, traceDetail_);
 #endif
 }
+Engine::ReadbackEnqueue Engine::queueModeReadback(bool recovery) {
+    Request query{AuxGet,session_,modeQueryPayload(),epoch_};
+    query.inputModeQuery=true;
+    const bool queued=recovery
+        ? client_.enqueueAheadRecovery(std::move(query))
+        : client_.enqueueReadback(std::move(query),false);
+    if (!queued) {
+        modeQueryPending_=false;
+        if (!client_.alive()) return ReadbackEnqueue::Failed;
+        if (!recovery && !client_.hasQueueCapacity()) {
+            // The ordinary queue is saturated and the readback reservation is
+            // already spent. Keep the intent and resume at the next idle drain
+            // boundary instead of aborting the live input session.
+            modeQueryDeferred_=true;
+            modeQueryEpoch_=0;
+            return ReadbackEnqueue::Deferred;
+        }
+        return ReadbackEnqueue::Failed;
+    }
+    modeQueryPending_=true;
+    modeQueryEpoch_=epoch_;
+    modeReplySeen_=false;
+    queriedMode_=-1;
+    modeQueryDeferred_=false;
+    return ReadbackEnqueue::Queued;
+}
+Engine::ReadbackEnqueue Engine::queueCharacterTypeReadback(bool recovery) {
+    Request query{AuxGet,session_,characterTypeQueryPayload(),epoch_};
+    query.characterTypeQuery=true;
+    const bool queued=recovery
+        ? client_.enqueueAheadRecovery(std::move(query))
+        : client_.enqueueReadback(std::move(query),true);
+    if (!queued) {
+        characterTypeQueryPending_=false;
+        if (!client_.alive()) return ReadbackEnqueue::Failed;
+        if (!recovery && !client_.hasQueueCapacity()) {
+            characterTypeQueryDeferred_=true;
+            characterTypeQueryEpoch_=0;
+            return ReadbackEnqueue::Deferred;
+        }
+        return ReadbackEnqueue::Failed;
+    }
+    characterTypeQueryPending_=true;
+    characterTypeQueryEpoch_=epoch_;
+    characterTypeReplySeen_=false;
+    characterTypeReplyBytes_.clear();
+    characterTypeQueryDeferred_=false;
+    return ReadbackEnqueue::Queued;
+}
+bool Engine::retryDeferredReadbacks() {
+    if (!modeQueryDeferred_ && !characterTypeQueryDeferred_) return false;
+    if (!client_.alive() || !active_ || resetChecking_ || !created_ || !session_ ||
+        !context_.get() || !context_.get()->hasFocus() ||
+        (auxService_ && auxService_->savePending())) return false;
+    bool queued=false;
+    if (modeQueryDeferred_) {
+        if (!modeReadbackEnabled() || modeKnown_ || modeQueryPending_) {
+            modeQueryDeferred_=false;
+        } else {
+            const bool recovery=recoveryModeReadbackPending_;
+            const auto result=queueModeReadback(recovery);
+            if (result==ReadbackEnqueue::Queued) {
+                queued=true;
+                if (recovery) {
+                    recoveryModeReadbackPending_=false;
+                    recoveryCharacterReadbackPending_=true;
+                }
+                // The mode reply will issue the following character readback.
+                characterTypeQueryDeferred_=false;
+            } else if (result==ReadbackEnqueue::Failed && !client_.alive()) {
+                modeQueryDeferred_=false;
+            }
+        }
+    }
+    if (characterTypeQueryDeferred_) {
+        if (!modeReadbackEnabled() || characterTypeKnown_ || characterTypeFailed_) {
+            characterTypeQueryDeferred_=false;
+        } else if (modeQueryPending_) {
+            // The in-flight mode reply owns the next character readback.
+            characterTypeQueryDeferred_=false;
+        } else if (!modeKnown_) {
+            // Stay deferred until a mode readback exists.
+        } else {
+            const bool recovery=recoveryCharacterReadbackPending_;
+            const auto result=queueCharacterTypeReadback(recovery);
+            if (result==ReadbackEnqueue::Queued) {
+                queued=true;
+                if (recovery) recoveryCharacterReadbackPending_=false;
+            } else if (result==ReadbackEnqueue::Failed && !client_.alive()) {
+                characterTypeQueryDeferred_=false;
+            }
+        }
+    }
+    return queued;
+}
 void Engine::retryRecoveryModeReadback() {
     if (modeQueryPending_ || characterTypeQueryPending_) {
         recoveryModeReadbackPending_=false;
         return;
     }
+    if (modeQueryDeferred_ || characterTypeQueryDeferred_) return;
     if (!recoveryModeReadbackPending_ || !modeReadbackEnabled() || !active_ ||
         resetChecking_ || !created_ || !client_.alive() ||
         (auxService_ && auxService_->savePending())) return;
     auto *ic=context_.get();
     if (!ic || !ic->hasFocus()) return;
-    Request query{AuxGet,session_,modeQueryPayload(),epoch_};
-    query.inputModeQuery=true;
-    modeQueryPending_=client_.enqueueAheadRecovery(std::move(query));
-    if (modeQueryPending_) {
-        modeQueryEpoch_=epoch_;
-        modeReplySeen_=false;
-        queriedMode_=-1;
+    if (queueModeReadback(true)==ReadbackEnqueue::Queued) {
         recoveryModeReadbackPending_=false;
         recoveryCharacterReadbackPending_=true;
     }
@@ -562,7 +653,8 @@ void Engine::routeConversionTrigger(fcitx::KeyEvent &event,bool barrierReserved,
             return;
         }
     }
-    if (!barrierReserved && !client_.hasQueueCapacity() &&
+    if (!barrierReserved &&
+        (!client_.hasQueueCapacity() || modeQueryDeferred_ || characterTypeQueryDeferred_) &&
         !resetChecking_ && !drainingDeferredKeys_) {
         if (!deferForQueuePressure({event.rawKey(),event.isRelease(),event.time(),epoch_,
                                     true,false,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_})) {
@@ -741,7 +833,8 @@ void Engine::routeQueuedFrontendKey(fcitx::KeyEvent &event,bool barrierReserved,
                                    uint64_t capturedFocusGeneration) {
     auto *ic=event.inputContext();
     if (!ic || ic!=context_.get() || !ic->hasFocus()) return;
-    if (!barrierReserved && !client_.hasQueueCapacity() &&
+    if (!barrierReserved &&
+        (!client_.hasQueueCapacity() || modeQueryDeferred_ || characterTypeQueryDeferred_) &&
         !resetChecking_ && !drainingDeferredKeys_) {
         if (!deferForQueuePressure({event.rawKey(),event.isRelease(),event.time(),epoch_,
                                     false,true,capturedFocusGeneration ? capturedFocusGeneration : focusGeneration_}))
@@ -878,23 +971,8 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
             return nextSession_++;
         },
         [this](uint64_t tag) { return client_.cancelQueuedAux(tag); }, allowKanaSave,
-        [this](bool ok) {
-            traceSettings("save_callback", ok ? "ok" : "save_failed", 0);
-            if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
-            // The previous presentation and all of its scheduled/queued reads
-            // belong to the pre-save settings. The settings refresh below
-            // closes them before its probe/GetProperty transactions can run.
-            modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
-            characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false;
-            if (active_ && !resetChecking_ && !modeQueryPending_) {
-                Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
-                modeQueryPending_=client_.enqueue(std::move(q));
-                modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0;
-                if (!modeQueryPending_) client_.abort("could not queue post-save input mode readback");
-            }
-            clearPrediction(); refreshDetailSettings(); refreshCandidateKeyPolicy();
-            tryResumePendingHandoff();
-        }, allowNativeSave, allowDicut, installed);
+        [this](bool ok) { handlePropertySaveCompletion(ok); },
+        allowNativeSave, allowDicut, installed);
     if (!service->start(path)) return false;
     auxService_=std::move(service);
     auxServicePath_=path;
@@ -903,6 +981,23 @@ bool Engine::startAuxService(const std::string &path, bool allowKanaSave, bool a
     auxServiceDicut_=allowDicut;
     auxServiceInstalled_=installed;
     return true;
+}
+void Engine::handlePropertySaveCompletion(bool ok) {
+    traceSettings("save_callback", ok ? "ok" : "save_failed", 0);
+    if (!ok) { client_.abort("PropertyAux save/finish failed; input mode is unknown"); return; }
+    // The previous presentation and all of its scheduled/queued reads
+    // belong to the pre-save settings. The settings refresh below
+    // closes them before its probe/GetProperty transactions can run.
+    modeKnown_=false; modeReplySeen_=false; queriedMode_=-1;
+    characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false;
+    modeQueryDeferred_=false; characterTypeQueryDeferred_=false;
+    if (active_ && !resetChecking_ && !modeQueryPending_) {
+        const auto result=queueModeReadback(false);
+        if (result==ReadbackEnqueue::Failed)
+            client_.abort("could not queue post-save input mode readback");
+    }
+    clearPrediction(); refreshDetailSettings(); refreshCandidateKeyPolicy();
+    tryResumePendingHandoff();
 }
 void Engine::restartAuxAfterRecovery() {
     if (!auxServiceNeedsRestart_ || auxServicePath_.empty()) return;
@@ -1377,10 +1472,13 @@ void Engine::completeDetailReadback(bool valid, const char *queryDoneReason, uin
     drainDeferredKeysIfReady();
 }
 void Engine::drainDeferredKeysIfReady() {
-    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ || detailSettings_.pending || resetChecking_ ||
-        (auxService_ && auxService_->savePending()) || drainingDeferredKeys_) return;
+    if (modeQueryPending_ || characterTypeQueryPending_ || modeQueryDeferred_ ||
+        characterTypeQueryDeferred_ || characterTypeFailed_ || detailSettings_.pending ||
+        resetChecking_ || (auxService_ && auxService_->savePending()) ||
+        drainingDeferredKeys_) return;
     drainingDeferredKeys_=true;
     while (!resetChecking_ && !modeQueryPending_ && !characterTypeQueryPending_ &&
+           !modeQueryDeferred_ && !characterTypeQueryDeferred_ &&
            !characterTypeFailed_ && !detailSettings_.pending &&
            !(modeReadbackEnabled() && !modeKnown_) &&
            !(auxService_ && auxService_->savePending()) &&
@@ -1901,6 +1999,7 @@ void Engine::detailInsertAction(const DetailInsertAction &action) {
         !context_.get() || !context_.get()->hasFocus() ||
         (inputQuarantined_ && inputQuarantineSession_==session_) ||
         detailSettings_.pending || modeQueryPending_ || characterTypeQueryPending_ ||
+        modeQueryDeferred_ || characterTypeQueryDeferred_ ||
         characterTypeFailed_ || (auxService_ && auxService_->savePending()) ||
         dictionarySearch_.pending || detailFetch_.currentSpanPending ||
         detailFetch_.ensuring || detailFetch_.queryPending) return;
@@ -2385,6 +2484,7 @@ void Engine::failure(const std::string &reason) {
     failed_=true; active_=false; created_=false; keys_.clear(); nativeForwardedCodes_.clear(); clearPanel();
     workerStarting_=false; workerReadyTimer_.reset(); startupKeys_.clear();
     modeQueryPending_=false; modeKnown_=false; modeReplySeen_=false;
+    modeQueryDeferred_=false; characterTypeQueryDeferred_=false;
     modeQueryEpoch_=0; queriedMode_=-1; modeReplyBytes_.clear();
     recoveryModeReadbackPending_=false; recoveryCharacterReadbackPending_=false;
     recoveryKeyRebasePending_=false;
@@ -2423,7 +2523,8 @@ void Engine::tryResumePendingHandoff() {
     if (!target->hasFocus()) { pendingHandoffTarget_.unwatch(); return; }
     if (active_ || !handoffReady_ || !created_ || !client_.alive() || client_.busy() ||
         resetChecking_ || compositionActive_ || drainingDeferredKeys_ ||
-        !deferredKeys_.empty() || modeQueryPending_ ||
+        !deferredKeys_.empty() || modeQueryPending_ || modeQueryDeferred_ ||
+        characterTypeQueryDeferred_ ||
         detailSettings_.pending || (auxService_ && auxService_->savePending())) return;
     if (explainDisplayed_) closeExplainPane("context_change");
     clearDetailInsert();
@@ -2523,9 +2624,11 @@ bool Engine::startSession(fcitx::InputContext *ic) {
                                 const bool focused=active_;
                                 client_.enqueueLifecycleBatch({{Focus,session_,integers({focused ? 1u : 0u}),epoch_}});
                                 if (focused && modeReadbackEnabled() && !modeKnown_) {
-                                    Request query{AuxGet,session_,modeQueryPayload(),epoch_}; query.inputModeQuery=true;
-                                    modeQueryPending_=client_.enqueue(std::move(query)); modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
-                                    if (!modeQueryPending_) { client_.abort("could not queue native input mode query"); return false; }
+                                    const auto result=queueModeReadback(false);
+                                    if (result==ReadbackEnqueue::Failed) {
+                                        client_.abort("could not queue native input mode query");
+                                        return false;
+                                    }
                                 }
                                 auto queued=std::move(startupKeys_); startupKeys_.clear();
                                 for (auto &key:queued) {
@@ -2577,22 +2680,23 @@ void Engine::finishActivate(fcitx::InputContext *ic, bool handoff) {
     handoffReady_=false;
     if (!resetChecking_) {
         client_.enqueueLifecycleBatch({{Focus, session_, integers({1}), epoch_}});
-        if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_) {
-            Request q{AuxGet,session_,modeQueryPayload(),epoch_}; q.inputModeQuery=true;
+        if (modeReadbackEnabled() && !modeKnown_ && !modeQueryPending_ && !modeQueryDeferred_) {
             const bool recoveryReadback=recoveryModeReadbackPending_;
-            modeQueryPending_=recoveryReadback
-                ? client_.enqueueAheadRecovery(std::move(q))
-                : client_.enqueue(std::move(q));
-            modeQueryEpoch_=modeQueryPending_ ? epoch_ : 0; modeReplySeen_=false; queriedMode_=-1;
-            if (modeQueryPending_ && recoveryReadback) {
+            const auto result=queueModeReadback(recoveryReadback);
+            if (result==ReadbackEnqueue::Queued && recoveryReadback) {
                 recoveryModeReadbackPending_=false;
                 recoveryCharacterReadbackPending_=true;
             }
-            if (handoff && !modeQueryPending_) { client_.abort("could not queue handoff input mode query"); return; }
-        } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ && !characterTypeQueryPending_ && !characterTypeFailed_) {
-            Request q{AuxGet,session_,characterTypeQueryPayload(),epoch_}; q.characterTypeQuery=true;
-            characterTypeQueryPending_=client_.enqueueAhead(std::move(q)); characterTypeQueryEpoch_=characterTypeQueryPending_ ? epoch_ : 0; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
-            if (handoff && !characterTypeQueryPending_) { client_.abort("could not queue handoff character type query"); return; }
+            if (handoff && result==ReadbackEnqueue::Failed) {
+                client_.abort("could not queue handoff input mode query"); return;
+            }
+        } else if (modeReadbackEnabled() && modeKnown_ && !characterTypeKnown_ &&
+                   !characterTypeQueryPending_ && !characterTypeQueryDeferred_ &&
+                   !characterTypeFailed_) {
+            const auto result=queueCharacterTypeReadback(false);
+            if (handoff && result==ReadbackEnqueue::Failed) {
+                client_.abort("could not queue handoff character type query"); return;
+            }
         }
         refreshDetailSettings();
         refreshCandidateKeyPolicy();
@@ -2629,7 +2733,8 @@ void Engine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent 
         // idle and its FOCUS=0 barrier has completed. Never multiplex sessions.
         if (active_ || !handoffReady_ || !created_ || client_.busy() || resetChecking_ ||
             compositionActive_ || drainingDeferredKeys_ || !deferredKeys_.empty() ||
-            modeQueryPending_ || detailSettings_.pending ||
+            modeQueryPending_ || modeQueryDeferred_ || characterTypeQueryDeferred_ ||
+            detailSettings_.pending ||
             (auxService_ && auxService_->savePending())) {
             if (ic->hasFocus()) pendingHandoffTarget_=ic->watch();
             // Snapshot every gate before any cancellation is queued, so the
@@ -2709,6 +2814,7 @@ void Engine::deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEven
     syncDetailFeature();
     handoffReady_=false;
     if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; } modeQueryEpoch_=0;
+    modeQueryDeferred_=false; characterTypeQueryDeferred_=false;
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     // Keep LE focused until the internal cancellation transaction completes.
@@ -2735,6 +2841,7 @@ void Engine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &ev
     detailSettings_.probeSeen=false; detailSettings_.replySeen=false; detailSettings_.replyBytes.clear();
     syncDetailFeature();
     if (modeQueryPending_ || characterTypeQueryPending_) { modeQueryPending_=false; modeKnown_=false; } modeQueryEpoch_=0;
+    modeQueryDeferred_=false; characterTypeQueryDeferred_=false;
     characterTypeKnown_=false; characterTypeQueryPending_=false; characterTypeQueryEpoch_=0; characterTypeFailed_=false; characterTypeReplySeen_=false; characterTypeReplyBytes_.clear();
     if (auxService_) auxService_->invalidateBinding();
     if (resetChecking_) return; // Duplicate reset also discards input preceding this reset.
@@ -2776,6 +2883,7 @@ void Engine::destroyContext(fcitx::InputContext *ic) {
     // belongs to the destroyed session and its late replies are dropped by the
     // epoch/session checks, so it must not gate the new context forever.
     modeKnown_=false; modeQueryPending_=false; modeQueryEpoch_=0; modeReplySeen_=false; queriedMode_=-1;
+    modeQueryDeferred_=false; characterTypeQueryDeferred_=false;
     modeReplyBytes_.clear();
     recoveryModeReadbackPending_=false; recoveryCharacterReadbackPending_=false;
     recoveryKeyRebasePending_=false;
@@ -2883,7 +2991,8 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         }
         event.filterAndAccept(); return;
     }
-    if (modeQueryPending_ || characterTypeQueryPending_ || characterTypeFailed_ ||
+    if (modeQueryPending_ || characterTypeQueryPending_ || modeQueryDeferred_ ||
+        characterTypeQueryDeferred_ || characterTypeFailed_ ||
         detailSettings_.pending || (modeReadbackEnabled() && !modeKnown_) ||
         (auxService_ && auxService_->savePending())) {
         if (queuePressureDeferred_ && !resetChecking_) {
@@ -3010,7 +3119,7 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
                    false,false,focusGeneration_})) event.filterAndAccept();
 }
 bool Engine::submitKey(const DeferredKey &event) {
-    if (!client_.hasQueueCapacity()) {
+    if (!client_.hasQueueCapacity() || modeQueryDeferred_ || characterTypeQueryDeferred_) {
         return deferForQueuePressure({event.raw,event.release,event.time,event.epoch,
                                       false,false,event.focusGeneration},drainingDeferredKeys_);
     }
@@ -3094,6 +3203,8 @@ void Engine::reply(const Request &q, const Reply &r) {
                 characterTypeFailed_=false;
                 characterTypeQueryPending_=false;
                 characterTypeQueryEpoch_=0;
+                modeQueryDeferred_=false;
+                characterTypeQueryDeferred_=false;
                 recoveryModeReadbackPending_=true;
                 recoveryKeyRebasePending_=true;
                 retryRecoveryModeReadback();

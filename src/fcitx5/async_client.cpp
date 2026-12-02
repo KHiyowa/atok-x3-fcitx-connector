@@ -39,7 +39,7 @@ void AsyncClient::close() {
     if (timer_) timer_->setEnabled(false);
     if (fd_>=0) ::close(fd_);
     fd_=-1; connecting_=false; queue_.clear(); decisionFollowups_.clear(); current_.reset();
-    recoveryPriorityQueued_=false; lifecycleQueued_=0; decisionActive_=false;
+    recoveryPriorityQueued_=false; lifecycleQueued_=0; readbackQueued_=0; decisionActive_=false;
     incoming_.clear(); outgoing_.clear(); sent_=0; error_=0;
     quarantineCapableSessions_.clear();
 }
@@ -104,6 +104,21 @@ bool AsyncClient::enqueueAhead(Request r) {
     destination.push_front({std::move(r),{}, {}});
     if (decisionActive_) return true;
     pump(); return alive();
+}
+bool AsyncClient::enqueueReadback(Request r, bool ahead) {
+    if (!alive()) return false;
+    const bool ordinaryFull=queue_.size()+decisionFollowups_.size()>=256;
+    if (ordinaryFull && readbackQueued_>=ReadbackReservationLimit) return false;
+    const auto session=r.session, type=static_cast<uint32_t>(r.type);
+    auto &destination=decisionActive_ ? decisionFollowups_ : queue_;
+    Work work{std::move(r),{},{}};
+    work.readback=ordinaryFull;
+    if (ordinaryFull) ++readbackQueued_;
+    if (ahead) destination.push_front(std::move(work));
+    else destination.push_back(std::move(work));
+    log("request_enqueued",0,session,type,0,queue_.size());
+    if (!decisionActive_) pump();
+    return alive();
 }
 bool AsyncClient::enqueueAheadRecovery(Request r) {
     if (fd_<0 || recoveryPriorityQueued_) return false;
@@ -209,6 +224,7 @@ void AsyncClient::pump() {
     while (!queue_.empty()) {
         auto work=std::move(queue_.front()); queue_.pop_front();
         if (work.lifecycle) --lifecycleQueued_;
+        if (work.readback) --readbackQueued_;
         if (work.recoveryPriority) recoveryPriorityQueued_=false;
         if (work.decision) {
             decisionActive_=true;

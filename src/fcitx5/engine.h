@@ -166,6 +166,11 @@ private:
     void retryRecoveryModeReadback();
     void rebaseQueuedKeysAfterRecovery();
     void tryResumePendingHandoff();
+    void handlePropertySaveCompletion(bool ok);
+    enum class ReadbackEnqueue { Queued, Deferred, Failed };
+    ReadbackEnqueue queueModeReadback(bool recovery);
+    ReadbackEnqueue queueCharacterTypeReadback(bool recovery);
+    bool retryDeferredReadbacks();
     void traceLifecycle(const char *, fcitx::InputContext *, fcitx::EventType);
     void routeConversionTrigger(fcitx::KeyEvent &, bool barrierReserved=false,
                                 uint64_t capturedFocusGeneration=0);
@@ -238,6 +243,7 @@ private:
     bool alphabetCharacterType_=false, characterTypeKnown_=false, characterTypeQueryPending_=false, characterTypeReplySeen_=false, characterTypeFailed_=false;
     Bytes characterTypeReplyBytes_;
     bool propertyModeOptIn_=false, propertyNativeSaveOptIn_=false, modeQueryPending_=false, modeKnown_=false;
+    bool modeQueryDeferred_=false, characterTypeQueryDeferred_=false;
     bool recoveryModeReadbackPending_=false, recoveryCharacterReadbackPending_=false;
     bool recoveryKeyRebasePending_=false;
     // Epoch owning each pending readback; stale DONE replies must not clear newer work.

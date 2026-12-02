@@ -237,6 +237,27 @@ struct EngineQuarantineTestAccess {
     static bool kanaMode(const Engine &engine) { return engine.kanaMode_; }
     static bool characterTypeKnown(const Engine &engine) { return engine.characterTypeKnown_; }
     static bool alphabetCharacterType(const Engine &engine) { return engine.alphabetCharacterType_; }
+    static bool modeQueryPending(const Engine &engine) { return engine.modeQueryPending_; }
+    static bool modeQueryDeferred(const Engine &engine) { return engine.modeQueryDeferred_; }
+    static bool characterQueryDeferred(const Engine &engine) { return engine.characterTypeQueryDeferred_; }
+    static size_t readbackReservationCount(const Engine &engine) {
+        return engine.client_.readbackReservationCount();
+    }
+    static void invalidateModeReadbackForTest(Engine &engine) {
+        // Models the settings/recovery boundary that invalidates both cached
+        // values without starting a new transaction. The queue-pressure
+        // fixtures use it to reach the ordinary finishActivate() branches.
+        engine.modeKnown_=false; engine.modeQueryPending_=false; engine.modeQueryEpoch_=0;
+        engine.modeReplySeen_=false; engine.queriedMode_=-1;
+        engine.characterTypeKnown_=false; engine.characterTypeQueryPending_=false;
+        engine.characterTypeQueryEpoch_=0; engine.characterTypeFailed_=false;
+        engine.modeQueryDeferred_=false; engine.characterTypeQueryDeferred_=false;
+        engine.recoveryModeReadbackPending_=false;
+        engine.recoveryCharacterReadbackPending_=false;
+    }
+    static void propertySaveCompletedForTest(Engine &engine,bool ok) {
+        engine.handlePropertySaveCompletion(ok);
+    }
     static bool failed(const Engine &engine) { return engine.failed_; }
     static bool recoveryPriorityReserved(const Engine &engine) {
         return engine.client_.recoveryPriorityQueued();
@@ -1527,6 +1548,253 @@ void engineLifecycleQueuePressureTest(const std::string &mode) {
     }
     mock.wait();
     std::cout << "PASS Engine " << mode << " lifecycle request at full ordinary queue\n";
+}
+void writeReadbackCharacterReply(int fd,const Bytes &q) {
+    const auto section=text({0x5165,0x529b,0x30fb,0x5909,0x63db});
+    const auto key=text({0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+    Bytes aux=integers({4,7,3,7,3,0x04300003,u32(q.data()+44),1,0,1});
+    for(const auto &part:{section,key,text({0x3072,0x3089,0x304c,0x306a})})
+        aux.insert(aux.end(),part.begin(),part.end());
+    writeBytes(fd,response(q,AuxReply,aux));
+}
+bool payloadHasText(const Bytes &payload,std::initializer_list<uint16_t> units) {
+    Bytes needle{uint8_t(units.size()>>8),uint8_t(units.size())};
+    for (uint16_t unit : units) { needle.push_back(uint8_t(unit>>8)); needle.push_back(uint8_t(unit)); }
+    return std::search(payload.begin(),payload.end(),needle.begin(),needle.end())!=payload.end();
+}
+void serveReadbackPressure(int fd,const std::vector<std::string> &expected,
+                           const std::string &signalPath) {
+    std::vector<std::string> events;
+    for (;;) {
+        uint8_t probe=0;
+        auto n=recv(fd,&probe,1,MSG_PEEK);
+        if (n<0) {
+            if (errno==EINTR) continue;
+            check(false,"readback pressure peek");
+        }
+        if (!n) break;
+        auto q=readFrame(fd);
+        const auto type=u32(q.data()+8);
+        if (type==Create) {
+            events.push_back("create");
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else if (type==Focus) {
+            events.push_back("focus");
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else if (type==State) {
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else if (type==Key) {
+            events.push_back("key");
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else if (type==Destroy) {
+            events.push_back("destroy");
+            writeBytes(fd,response(q,Done,integers({0})));
+            // Keep the mock endpoint open until the Engine closes its client;
+            // otherwise the test races a clean teardown against EOF failure.
+            continue;
+        } else if (type==AuxGet) {
+            const bool readProperty=u32(q.data()+40)==0x04200003;
+            const bool mode=readProperty &&
+                payloadHasText(q,{0x6f22,0x5b57,0x5165,0x529b,0x30e2,0x30fc,0x30c9});
+            const bool character=readProperty &&
+                payloadHasText(q,{0x5165,0x529b,0x6587,0x5b57,0x7a2e});
+            if (mode) {
+                events.push_back("mode");
+                if (!signalPath.empty()) {
+                    { std::ofstream marker(signalPath+".mode"); marker.put('1'); }
+                    for (unsigned wait=0;wait<800;++wait) {
+                        if (access((signalPath+".ready").c_str(),F_OK)==0) break;
+                        usleep(5000);
+                    }
+                }
+                writeBytes(fd,inputModeReply(q,false));
+            } else if (character) {
+                events.push_back("character");
+                writeReadbackCharacterReply(fd,q);
+            } else {
+                writeBytes(fd,response(q,Error,integers({1})));
+            }
+            writeBytes(fd,response(q,Done,integers({0})));
+        } else {
+            writeBytes(fd,response(q,Error,integers({1})));
+            writeBytes(fd,response(q,Done,integers({0})));
+        }
+    }
+    if (events!=expected) {
+        std::cerr << "readback pressure events:";
+        for (const auto &event : events) std::cerr << ' ' << event;
+        std::cerr << "\nexpected:";
+        for (const auto &event : expected) std::cerr << ' ' << event;
+        std::cerr << '\n';
+        check(false,"readback pressure request order");
+    }
+}
+void engineReadbackQueuePressureTest(const std::string &mode) {
+    std::vector<std::string> expected;
+    auto add=[&](std::initializer_list<const char *> items) {
+        for (const char *item : items) expected.push_back(item);
+    };
+    const std::string signalPath="/tmp/opencode/readback-pressure-"+std::to_string(getpid());
+    bool syncModeReply=false;
+    if (mode=="reactivate-character") {
+        // The ordinary re-activation keeps the verified mode but drops the
+        // character type; its existing priority slot puts that readback ahead
+        // of the already-accepted FIFO, then both Focus controls follow.
+        add({"create","focus","mode","character","character","focus","focus",
+             "key","destroy"});
+    } else if (mode=="reactivate-mode-cycles") {
+        // Two bounded readback reservations cover the first two full-queue
+        // transitions. The third is deferred, then resumes after the FIFO
+        // drains, ahead of the next input key.
+        add({"create","focus","mode","character",
+             "focus","focus","mode",
+             "focus","focus","mode",
+             "focus","focus","mode","character","key","destroy"});
+    } else if (mode=="mode-reply-character") {
+        syncModeReply=true;
+        add({"create","focus","mode","character","key","destroy"});
+    } else if (mode=="save") {
+        add({"create","focus","mode","character","mode","character","key","destroy"});
+    } else {
+        check(false,("unknown readback pressure mode: "+mode).c_str());
+    }
+    unlink((signalPath+".mode").c_str()); unlink((signalPath+".ready").c_str());
+    Mock mock([expected,signalPath,syncModeReply](int fd) {
+        serveReadbackPressure(fd,expected,syncModeReply ? signalPath : std::string{});
+    },20);
+    for (const char *key : {"ATOK_AUX_SOCKET","ATOK_PROPERTYAUX_ALLOW_NATIVE_SAVE",
+                            "ATOK_PROPERTYAUX_SAVE_INPUT_METHOD_ONLY",
+                            "ATOK_FCITX_ENABLE_NATIVE","ATOKX3_NATIVE_WORKER",
+                            "ATOKX3_LE_MODULE","ATOK_FCITX_DETAIL_HELPER"})
+        unsetenv(key);
+    setenv("ATOK_FCITX_ALLOW_ISOLATED","1",1);
+    setenv("ATOK_FCITX_SOCKET",mock.path.c_str(),1);
+    setenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE","1",1);
+    {
+        char arg0[]="atok-readback-pressure",arg1[]="--disable=all";
+        char *args[]={arg0,arg1}; optind=0;
+        fcitx::Instance instance(2,args); instance.initialize();
+        TestContext ic(instance.inputContextManager()); ic.focusIn();
+        Engine engine(&instance); fcitx::InputMethodEntry entry("atokx3","ATOK","ja","atokx3");
+        fcitx::InputContextEvent activation(&ic,fcitx::EventType::InputContextFocusIn);
+        engine.activate(entry,activation);
+        auto sendKey=[&] {
+            fcitx::KeyEvent event(&ic,fcitx::Key(FcitxKey_a,fcitx::KeyStates(),38));
+            engine.keyEvent(entry,event);
+            check(event.accepted(),"post-readback input key is accepted");
+        };
+        unsigned stage=0;
+        bool pressureApplied=false;
+        auto timer=instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC)+5000,0,[&](fcitx::EventSourceTime *source,uint64_t) {
+                if (stage<3 && !EngineQuarantineTestAccess::clientAliveForTest(engine)) {
+                    check(false,"readback queue pressure must not abort the input session");
+                }
+                if (mode=="reactivate-character" || mode=="reactivate-mode-cycles") {
+                    if (stage==0) {
+                        if (!engine.busy() &&
+                            EngineQuarantineTestAccess::modeKnown(engine) &&
+                            EngineQuarantineTestAccess::characterTypeKnown(engine)) {
+                            if (mode=="reactivate-mode-cycles")
+                                EngineQuarantineTestAccess::invalidateModeReadbackForTest(engine);
+                            check(EngineQuarantineTestAccess::fillClientQueueToLimitForTest(engine),
+                                  "readback fixture fills the ordinary queue");
+                            const unsigned cycles=mode=="reactivate-mode-cycles" ? 3u : 1u;
+                            for (unsigned cycle=0;cycle<cycles;++cycle) {
+                                ic.focusOut();
+                                fcitx::InputContextEvent out(&ic,fcitx::EventType::InputContextFocusOut);
+                                engine.deactivate(entry,out);
+                                ic.focusIn();
+                                fcitx::InputContextEvent in(&ic,fcitx::EventType::InputContextFocusIn);
+                                engine.activate(entry,in);
+                                check(EngineQuarantineTestAccess::clientAliveForTest(engine),
+                                      "re-activation readback must keep the transport");
+                            }
+                            if (mode=="reactivate-mode-cycles") {
+                                check(EngineQuarantineTestAccess::readbackReservationCount(engine)==
+                                      AsyncClient::ReadbackReservationLimit,
+                                      "readback reservations stop at their fixed bound");
+                                check(EngineQuarantineTestAccess::modeQueryDeferred(engine),
+                                      "readback beyond the reservation bound is deferred");
+                            } else {
+                                check(EngineQuarantineTestAccess::readbackReservationCount(engine)==1,
+                                      "character readback uses its bounded reservation");
+                            }
+                            stage=1;
+                        }
+                    } else if (stage==1) {
+                        if (!engine.busy()) {
+                            check(EngineQuarantineTestAccess::modeKnown(engine) &&
+                                  EngineQuarantineTestAccess::characterTypeKnown(engine),
+                                  "deferred readback completes after the FIFO drains");
+                            check(!EngineQuarantineTestAccess::modeQueryDeferred(engine) &&
+                                  !EngineQuarantineTestAccess::characterQueryDeferred(engine),
+                                  "deferred readback state clears when it resumes");
+                            check(EngineQuarantineTestAccess::readbackReservationCount(engine)==0,
+                                  "readback reservations retire when sent");
+                            sendKey(); stage=2;
+                        }
+                    } else if (stage==2 && !engine.busy()) {
+                        ic.destroyForTest(); stage=3;
+                    } else if (stage==3) {
+                        instance.eventLoop().exit(); return false;
+                    }
+                } else if (mode=="mode-reply-character") {
+                    if (stage==0) {
+                        if (!pressureApplied &&
+                            access((signalPath+".mode").c_str(),F_OK)==0) {
+                            check(EngineQuarantineTestAccess::fillClientQueueToLimitForTest(engine),
+                                  "mode-reply fixture keeps the ordinary queue full");
+                            { std::ofstream marker(signalPath+".ready"); marker.put('1'); }
+                            pressureApplied=true;
+                        } else if (pressureApplied && !engine.busy() &&
+                                   EngineQuarantineTestAccess::modeKnown(engine) &&
+                                   EngineQuarantineTestAccess::characterTypeKnown(engine)) {
+                            stage=1;
+                        }
+                    } else if (stage==1 && !engine.busy()) {
+                        sendKey(); stage=2;
+                    } else if (stage==2 && !engine.busy()) {
+                        ic.destroyForTest(); stage=3;
+                    } else if (stage==3) {
+                        instance.eventLoop().exit(); return false;
+                    }
+                } else if (mode=="save") {
+                    if (stage==0) {
+                        if (!engine.busy() &&
+                            EngineQuarantineTestAccess::modeKnown(engine) &&
+                            EngineQuarantineTestAccess::characterTypeKnown(engine) &&
+                            !pressureApplied) {
+                            check(EngineQuarantineTestAccess::fillClientQueueToLimitForTest(engine),
+                                  "save fixture fills the ordinary queue");
+                            EngineQuarantineTestAccess::propertySaveCompletedForTest(engine,true);
+                            check(EngineQuarantineTestAccess::clientAliveForTest(engine),
+                                  "post-save readback must not abort a full queue");
+                            pressureApplied=true;
+                            stage=1;
+                        }
+                    } else if (stage==1) {
+                        if (!engine.busy()) {
+                            check(EngineQuarantineTestAccess::modeKnown(engine) &&
+                                  EngineQuarantineTestAccess::characterTypeKnown(engine),
+                                  "post-save readback resumes after the FIFO drains");
+                            sendKey(); stage=2;
+                        }
+                    } else if (stage==2 && !engine.busy()) {
+                        ic.destroyForTest(); stage=3;
+                    } else if (stage==3) {
+                        instance.eventLoop().exit(); return false;
+                    }
+                }
+                source->setNextInterval(5000); source->setOneShot(); return true;
+            });
+        run(instance.eventLoop(),15000000);
+        check(stage==3,"readback queue pressure fixture completed");
+    }
+    unsetenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
+    unlink((signalPath+".mode").c_str()); unlink((signalPath+".ready").c_str());
+    mock.wait();
+    std::cout << "PASS Engine " << mode << " readback at full ordinary queue\n";
 }
 void cancelQueuedAuxTest() {
     Mock mock([](int fd) {
@@ -5479,6 +5747,13 @@ int main(int argc, char **argv) {
             check(mode=="reset" || mode=="deactivate" || mode=="destroy",
                   "unknown lifecycle pressure mode");
             engineLifecycleQueuePressureTest(mode); return 0;
+        }
+        if (argc==3 && std::string(argv[1])=="--engine-readback-pressure") {
+            const std::string mode=argv[2];
+            check(mode=="reactivate-character" || mode=="reactivate-mode-cycles" ||
+                  mode=="mode-reply-character" || mode=="save",
+                  "unknown readback pressure mode");
+            engineReadbackQueuePressureTest(mode); return 0;
         }
         if (argc==2 && std::string(argv[1])=="--character-type-save") { propertyAuxCharacterTypeSaveTest(); return 0; }
         if (argc==2 && std::string(argv[1])=="--reset-queue-drain-256") {

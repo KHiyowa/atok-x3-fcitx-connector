@@ -24,6 +24,10 @@ public:
     bool connect(const std::string &path);
     bool enqueue(Request request);
     bool enqueueAhead(Request request);
+    // Mode/character readbacks must survive a saturated ordinary queue. They
+    // use a small independent reservation and keep the caller's intended
+    // position (ahead for character type, behind for mode).
+    bool enqueueReadback(Request request, bool ahead);
     // One bounded emergency slot preserves the recovery readback barrier even
     // when ordinary work has filled the 256-request queue.
     bool enqueueAheadRecovery(Request request);
@@ -51,6 +55,10 @@ public:
     bool hasQueueCapacity() const {
         return queue_.size()+decisionFollowups_.size()<256;
     }
+    // Ordinary work is capped at 256. Readback barriers get a separate,
+    // bounded reservation so a full queue cannot abort the input session.
+    static constexpr size_t ReadbackReservationLimit=2;
+    size_t readbackReservationCount() const { return readbackQueued_; }
     // Request currently being sent, if any; 0 while wire-idle.
     uint32_t currentRequestType() const { return current_ ? current_->type : 0; }
     void abort(const std::string &reason);
@@ -61,6 +69,7 @@ private:
         std::function<std::optional<Request>()> decision;
         bool recoveryPriority=false;
         bool lifecycle=false;
+        bool readback=false;
     };
     void pump();
     void interest();
@@ -88,6 +97,7 @@ private:
     bool decisionActive_=false;
     bool recoveryPriorityQueued_=false;
     size_t lifecycleQueued_=0;
+    size_t readbackQueued_=0;
     std::optional<Request> current_;
     Bytes outgoing_, incoming_;
     size_t sent_=0;
