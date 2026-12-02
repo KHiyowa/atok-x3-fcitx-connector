@@ -23,7 +23,6 @@ public:
     ~AsyncClient();
     bool connect(const std::string &path);
     bool enqueue(Request request);
-    bool enqueueAhead(Request request);
     // Mode/character readbacks must survive a saturated ordinary queue. They
     // use a small independent reservation and keep the caller's intended
     // position (ahead for character type, behind for mode).

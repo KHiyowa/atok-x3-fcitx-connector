@@ -8815,3 +8815,9 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - **R1202-2**（`166bfd0`）: 非recoveryのmode/character読戻しを専用2枠とし、満杯時に再試行する修正。旧版REDを4条件で確認。担当側Debug**22/22成功**、対象ASan/UBSanも成功。統合試験では`fcitx_ipc`モックEOFにより一度失敗したが、単独再実行は成功した（原因未特定）。親側対象試験**18/18成功**。
 - 両修正後、親側Dockerでnetworkなし・IIIMF読み取り専用のフルbuildを行い、Debug CTest **563/563成功**（160.79秒）を確認した。ログ: `/tmp/opencode/review1202-regression-wywQRV.log`。`git diff --check`も成功。
 - 実GUI・実LE、両修正後の全体ASan/UBSan、readonly FOPは未確認。これらの成功を示すものではない。
+
+## 2026-12-02 未使用 AsyncClient::enqueueAhead 削除後の全体試験
+
+- 未使用の`AsyncClient::enqueueAhead`を削除した後、親側Dockerでnetwork無効、リポジトリおよび外部IIIMF読み取り専用の条件で全体ビルド・Debug CTestを実行し、**563/563成功**（163.34秒）を確認した。ログ: `/tmp/opencode/remove-enqueue-debug-kDPwWk.log`。
+- ASan/UBSanは初回ビルドが時間上限で中断したため再開。並列CTestでは**562/563成功**となり、`fcitx_installed_help_menu_missing`が失敗した。ヘルプaction自体は存在していたが、失敗原因は未特定。並列実行との干渉は仮説であり、原因として確定していない。ログ: `/tmp/opencode/remove-enqueue-asan-resume-sQ0GkU.log`。その後、全件を直列で再実行し**563/563成功**（679.60秒）を確認した。ログ: `/tmp/opencode/remove-enqueue-asan-serial-LL2bW5.log`。
+- 実GUI・実LEは未確認。
