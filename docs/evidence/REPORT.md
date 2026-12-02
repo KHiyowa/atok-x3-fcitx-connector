@@ -8808,3 +8808,10 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 
 - 以前のreadonly FOP legacy試験は、必要な`/var/lib/iiim/le/atokx3`がないため停止しており、未完了として記録していた。親側でDocker `atok-x3-fcitx5-m32:resolute`を使い、network none、read-only rootfs、cap-drop、UID/GID一致、mode 0700のfresh tmpfs store、repositoryおよびIIIMFの読み取り専用mount、作業領域tmpfsの条件で`tests/unit/test_readonly_fop.sh`全体を実行し、exit 0を確認した。
 - ログ: `/tmp/opencode/fop-parent-20261202-gS7dS5.log`。実LE・GUI・実storeは未使用。ホスト設定変更なし。
+
+## 2026-12-02 R1202修正と親側回帰確認
+
+- **R1202-1**（`7cbcda4`）: 未訪問rootタブの元entryを認証する修正。旧版でREDを確認し、親側対象試験**3/3成功**、担当側`detail_engine`**126/126成功**。
+- **R1202-2**（`166bfd0`）: 非recoveryのmode/character読戻しを専用2枠とし、満杯時に再試行する修正。旧版REDを4条件で確認。担当側Debug**22/22成功**、対象ASan/UBSanも成功。統合試験では`fcitx_ipc`モックEOFにより一度失敗したが、単独再実行は成功した（原因未特定）。親側対象試験**18/18成功**。
+- 両修正後、親側Dockerでnetworkなし・IIIMF読み取り専用のフルbuildを行い、Debug CTest **563/563成功**（160.79秒）を確認した。ログ: `/tmp/opencode/review1202-regression-wywQRV.log`。`git diff --check`も成功。
+- 実GUI・実LE、両修正後の全体ASan/UBSan、readonly FOPは未確認。これらの成功を示すものではない。
