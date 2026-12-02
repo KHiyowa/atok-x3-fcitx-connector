@@ -1617,20 +1617,30 @@ void Engine::navigationApplied(const DetailNavigationApplied &applied) {
         root.expectedDictionaryId=applied.dictionaryId;
         root.revision=applied.revision; root.originRequest=detailDisplay_.spanLinkOriginRequest;
         root.epoch=detailDisplay_.spanLinkEpoch;
+        // Root receipts are indexed by the immutable entry list captured at
+        // first display. dictionaryIds is the mutable per-slot identity and a
+        // sibling traversal may already have rewritten it, so it can neither
+        // locate nor authenticate the first visit of an untouched root tab.
+        if(detailDisplay_.spanRootEntries.empty()) return;
+        const auto rootEntry=std::find_if(detailDisplay_.spanRootEntries.begin(),
+            detailDisplay_.spanRootEntries.end(),[&](const DictionaryEntry &entry) {
+                return entry.id.utf8==applied.dictionaryId;
+            });
+        if(rootEntry==detailDisplay_.spanRootEntries.end()) return;
+        root.sourceIndex=static_cast<uint32_t>(
+            rootEntry-detailDisplay_.spanRootEntries.begin());
+        if(root.sourceIndex>9 ||
+           root.sourceIndex>=detailDisplay_.dictionaryIds.size() ||
+           detailDisplay_.dictionaryIds[root.sourceIndex]!=applied.dictionaryId) return;
         if(detailDisplay_.spanLinkCorrection) {
-            try {
-                root.sourceIndex=static_cast<uint32_t>(std::stoul(applied.dictionaryId.substr(10)));
-            } catch (...) { return; }
-            if(root.sourceIndex>9 || root.sourceIndex>=detailDisplay_.dictionaryIds.size() ||
-               detailDisplay_.dictionaryIds[root.sourceIndex]!=applied.dictionaryId) return;
+            // span-only ids encode the immutable root slot; keep the receipt
+            // pinned to the same position in the original entry list.
+            if(root.sourceIndex!=static_cast<std::uint32_t>(applied.dictionaryId.back()-'0')) return;
         } else {
-            const auto position=std::find(detailDisplay_.dictionaryIds.begin(),
-                                          detailDisplay_.dictionaryIds.end(),applied.dictionaryId);
-            if(position==detailDisplay_.dictionaryIds.end()) return;
-            root.sourceIndex=static_cast<uint32_t>(position-detailDisplay_.dictionaryIds.begin());
-            if(root.sourceIndex>9) return;
-            for(std::uint32_t i=0;i<detailDisplay_.dictionaryIds.size();++i)
-                if(detailDisplay_.dictionaryIds[i]!="electronic:"+std::to_string(i)) return;
+            // The root list stays canonical and contiguous at first display
+            // even after another slot has traversed to a different dictionary.
+            for(std::uint32_t i=0;i<detailDisplay_.spanRootEntries.size();++i)
+                if(detailDisplay_.spanRootEntries[i].id.utf8!="electronic:"+std::to_string(i)) return;
         }
         root.applied=true;
         if(pages.size()>=16) { clearSpanLinkLedger(); return; }

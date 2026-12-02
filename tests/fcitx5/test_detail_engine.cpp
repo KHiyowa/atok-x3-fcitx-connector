@@ -157,6 +157,10 @@ static int helperCapture()
     std::string sameIdFirstResultPage,sameIdFirstResultRevision,sameIdFirstIdentity;
     bool sameIdSecondSent=false,sameIdThirdSent=false;
     std::string homeOldToken,homeOldIdentity,homeOldPage,homeOldRevision;
+    std::string lateRootPending;
+    bool lateRootInitialSent=false,lateRootResultAckSent=false;
+    std::string lateRootToken,lateRootSession,lateRootContext,lateRootGeneration,lateRootOrdinal;
+    std::string lateRootActiveId,lateRootOtherId,lateRootRootBase;
     for (;;) {
         auto n = read(STDIN_FILENO, data, sizeof(data));
         if (n < 0 && errno == EINTR) continue;
@@ -428,6 +432,118 @@ static int helperCapture()
                 navigationSent=true;
             }
         }
+        if(std::getenv("ATOK_TEST_DETAIL_Q22_LATE_ROOT_TAB")) {
+            lateRootPending.append(data,n);
+            while(lateRootPending.size()>=4) {
+                const auto length=u32(reinterpret_cast<const uint8_t *>(lateRootPending.data()));
+                if(!length||length>262144)return 14;
+                if(lateRootPending.size()<std::size_t(length)+4)break;
+                const auto json=lateRootPending.substr(4,length);
+                lateRootPending.erase(0,std::size_t(length)+4);
+                auto str=[&](const std::string &source,const char *name) {
+                    const auto marker=std::string("\"")+name+"\":\"";
+                    const auto begin=source.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=source.find('"',value);
+                    return end==std::string::npos?std::string{}:source.substr(value,end-value);
+                };
+                auto number=[&](const std::string &source,const char *name) {
+                    const auto marker=std::string("\"")+name+"\":";
+                    const auto begin=source.find(marker);
+                    if(begin==std::string::npos)return std::string{};
+                    const auto value=begin+marker.size(),end=source.find_first_not_of("0123456789",value);
+                    return source.substr(value,end==std::string::npos?std::string::npos:end-value);
+                };
+                auto identityOf=[&](const std::string &source) {
+                    const auto begin=source.find("\"identity\":{");
+                    const auto end=begin==std::string::npos?std::string::npos:source.find('}',begin);
+                    return begin==std::string::npos||end==std::string::npos
+                        ? std::string{} : source.substr(begin,end-begin+1);
+                };
+                if(!lateRootInitialSent) {
+                    if(json.find("\"action\":\"display\"")==std::string::npos ||
+                       json.find("\"id\":\"electronic:0\"")==std::string::npos ||
+                       json.find("\"id\":\"electronic:1\"")==std::string::npos) continue;
+                    const auto identity=identityOf(json);
+                    check(!identity.empty(),"late root initial identity");
+                    lateRootToken=str(json,"token");
+                    lateRootSession=number(identity,"session");
+                    lateRootContext=number(identity,"contextGeneration");
+                    lateRootGeneration=number(identity,"compositionGeneration");
+                    lateRootOrdinal=number(identity,"ordinal");
+                    lateRootActiveId=str(identity,"dictionaryId");
+                    check(!lateRootToken.empty()&&!lateRootSession.empty()&&!lateRootContext.empty()&&
+                          !lateRootGeneration.empty()&&!lateRootOrdinal.empty()&&
+                          (lateRootActiveId=="electronic:0"||lateRootActiveId=="electronic:1"),
+                          "late root initial q22 identity fields");
+                    lateRootOtherId=lateRootActiveId=="electronic:0"?"electronic:1":"electronic:0";
+                    lateRootRootBase="span-page-"+lateRootSession+"-"+lateRootContext+"-"+lateRootGeneration;
+                    const auto ack="{\"version\":1,\"action\":\"navigation-applied\",\"token\":\""+lateRootToken+
+                        "\",\"requestToken\":\"root\",\"pageToken\":\""+lateRootRootBase+":"+lateRootActiveId+
+                        "\",\"revision\":"+lateRootGeneration+",\"identity\":{\"session\":"+lateRootSession+
+                        ",\"contextGeneration\":"+lateRootContext+",\"compositionGeneration\":"+lateRootGeneration+
+                        ",\"ordinal\":"+lateRootOrdinal+",\"dictionaryId\":\""+lateRootActiveId+
+                        "\",\"targetKind\":\"span\"},\"word\":\"\"}";
+                    const auto nav="{\"version\":1,\"action\":\"navigate\",\"token\":\""+lateRootToken+
+                        "\",\"requestToken\":\"late-root-first\",\"identity\":{\"session\":"+lateRootSession+
+                        ",\"contextGeneration\":"+lateRootContext+",\"compositionGeneration\":"+lateRootGeneration+
+                        ",\"ordinal\":"+lateRootOrdinal+",\"dictionaryId\":\""+lateRootActiveId+
+                        "\",\"targetKind\":\"span\"},\"pageToken\":\""+lateRootRootBase+":"+lateRootActiveId+
+                        "\",\"revision\":"+lateRootGeneration+",\"word\":\"linked-word\"}";
+                    Bytes framed;put(framed,ack.size());framed.insert(framed.end(),ack.begin(),ack.end());
+                    put(framed,nav.size());framed.insert(framed.end(),nav.begin(),nav.end());
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),"late root active receipt and traversal write");
+                    lateRootInitialSent=true;
+                } else if(!lateRootResultAckSent &&
+                          json.find("\"action\":\"navigation\"")!=std::string::npos &&
+                          json.find("\"body\":\"span-linked-body\"")!=std::string::npos) {
+                    const auto identity=identityOf(json);
+                    check(!identity.empty(),"late root linked identity");
+                    const auto token=str(json,"token"),request=str(json,"requestToken"),
+                        page=str(json,"pageToken"),revision=number(json,"revision"),word=str(json,"word");
+                    check(!token.empty()&&!request.empty()&&!page.empty()&&!revision.empty()&&!word.empty(),
+                          "late root linked receipt fields");
+                    auto appliedFrame=[&](const std::string &requestToken,const std::string &pageToken,
+                                          const std::string &dictionaryId,const std::string &appliedWord,
+                                          const std::string &appliedRevision) {
+                        return "{\"version\":1,\"action\":\"navigation-applied\",\"token\":\""+token+
+                            "\",\"requestToken\":\""+requestToken+"\",\"pageToken\":\""+pageToken+
+                            "\",\"revision\":"+appliedRevision+",\"identity\":{\"session\":"+lateRootSession+
+                            ",\"contextGeneration\":"+lateRootContext+",\"compositionGeneration\":"+lateRootGeneration+
+                            ",\"ordinal\":"+lateRootOrdinal+",\"dictionaryId\":\""+dictionaryId+
+                            "\",\"targetKind\":\"span\"},\"word\":\""+appliedWord+"\"}";
+                    };
+                    auto navFrame=[&](const std::string &requestToken,const std::string &pageToken,
+                                      const std::string &dictionaryId,const std::string &navWord,
+                                      const std::string &navRevision) {
+                        return "{\"version\":1,\"action\":\"navigate\",\"token\":\""+token+
+                            "\",\"requestToken\":\""+requestToken+"\",\"identity\":{\"session\":"+lateRootSession+
+                            ",\"contextGeneration\":"+lateRootContext+",\"compositionGeneration\":"+lateRootGeneration+
+                            ",\"ordinal\":"+lateRootOrdinal+",\"dictionaryId\":\""+dictionaryId+
+                            "\",\"targetKind\":\"span\"},\"pageToken\":\""+pageToken+
+                            "\",\"revision\":"+navRevision+",\"word\":\""+navWord+"\"}";
+                    };
+                    const auto ack=appliedFrame(request,page,lateRootOtherId,word,revision);
+                    const auto otherPage=lateRootRootBase+":"+lateRootOtherId;
+                    const auto activePage=lateRootRootBase+":"+lateRootActiveId;
+                    const auto otherAck=appliedFrame("root",otherPage,lateRootOtherId,{},lateRootGeneration);
+                    const auto staleAck=appliedFrame("root",activePage,lateRootActiveId,{},lateRootGeneration);
+                    const auto staleNav=navFrame("late-root-stale",activePage,lateRootActiveId,
+                                                 "stale-root-word",lateRootGeneration);
+                    const auto otherNav=navFrame("late-root-second",otherPage,lateRootOtherId,
+                                                 "late-root-second-word",lateRootGeneration);
+                    Bytes framed;
+                    for(const auto *frame:{&ack,&otherAck,&staleAck,&staleNav,&otherNav}) {
+                        put(framed,frame->size());framed.insert(framed.end(),frame->begin(),frame->end());
+                    }
+                    check(send(STDIN_FILENO,framed.data(),framed.size(),MSG_NOSIGNAL)==
+                          static_cast<ssize_t>(framed.size()),
+                          "late root apply, stale rejection and first-visit traversal write");
+                    lateRootResultAckSent=true;
+                }
+            }
+        }
         if((std::getenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP") ||
             std::getenv("ATOK_TEST_DETAIL_LEGACY_VIEWER")) && navigationSent &&
            !navigationSecondSent) {
@@ -654,7 +770,8 @@ int main(int argc, char **argv)
         mode=="--end-hidden-span-q22-home-explain";
     const bool q22SpanLinkFixture=mode=="--end-hidden-span-q22-link"||q22SpanHomeReturn;
     const bool q22SpanGapFixture=mode=="--end-hidden-span-q22-gap";
-    const bool q22SpanNavigationFixture=q22SpanLinkFixture||q22SpanGapFixture;
+    const bool q22LateRootTabFixture=mode=="--end-hidden-span-q22-late-root-tab";
+    const bool q22SpanNavigationFixture=q22SpanLinkFixture||q22SpanGapFixture||q22LateRootTabFixture;
     correctionSpanFixture=mode.rfind("--end-hidden-span-correction",0)==0;
     const bool correctionSpanNonroot=mode=="--end-hidden-span-correction-schema2-nonroot";
     const bool correctionSpanBadWord=mode=="--end-hidden-span-correction-schema2-badword";
@@ -796,7 +913,7 @@ int main(int argc, char **argv)
             check(pipe2(readyPipe,O_CLOEXEC|O_NONBLOCK)==0,"stale readiness pipe");
             check(pipe2(gatePipe,O_CLOEXEC)==0,"stale reply gate");
         }
-        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainUnknownError,explainSideEffect,explainPermanentNegative,explainStale,explainTransient,explainTransientCode,explainTransientMismatch,q22SpanNavigationFixture,q22SpanGapFixture,spanHomeReturn,correctionSpanSameTargetTabs,homeExplainFixture,
+        Mock mock([unsupported,stale,expectNoDetail,disabledMode,atokManual,dictionaryOff,settingsInvalid,settingsError,settingsNoReply,settingsMalformed,settingsWrongToken,settingsMissing,settingsReordered,settingsWrongKey,settingsWrongSection,multisessionAfter,multisessionOnly,releaseTest,lifetime,suppressedFixture,dictionaryMode,navigationMode,navigationStale,navigationOutside,navigationChain,navigationClassification,navigationClassificationA,navigationClassificationChi,navigationMiss,resourceBudgetMode,endImmediate,insertMode,insertFollowup,insertFocusRace,insertFocusOut,insertOtherContext,insertStaleActiveTab,insertNoClear,insertForward,insertCommit,insertError,insertCompositeError,insertCompositeCommit,insertQuarantine,insertDrift,insertStaleDisplay,insertStaleRequest,insertTimeout,explainFixture,explainUnsupported,explainUnknownError,explainSideEffect,explainPermanentNegative,explainStale,explainTransient,explainTransientCode,explainTransientMismatch,q22SpanNavigationFixture,q22SpanGapFixture,q22LateRootTabFixture,spanHomeReturn,correctionSpanSameTargetTabs,homeExplainFixture,
                     correctionSpanOldWorkerMode=correctionSpanOldWorker,correctionSpanMalformed=mode=="--end-hidden-span-correction-malformed",
                     correctionSpanMulti=mode=="--end-hidden-span-correction-multi",
                     correctionSpanWireMalformed=correctionSpanWireMalformed,correctionSpanEState=correctionSpanEState,
@@ -930,7 +1047,8 @@ int main(int argc, char **argv)
                 if((correctionSpanSchema2 || q22SpanNavigationFixture) && type==27) {
                     check(!q22SpanGapFixture,"q22 identity gaps must not authorize q27");
                     ++spanLinkCount;
-                    const auto expectedSpanLinks=correctionSpanSameTargetTabs?3u:
+                    const auto expectedSpanLinks=q22LateRootTabFixture?2u:
+                        correctionSpanSameTargetTabs?3u:
                         ((correctionSpanMultiHop || correctionSpanLegacyViewer || spanHomeReturn) &&
                          spanLinkCount>1?2u:1u);
                     check(spanLinkCount<=expectedSpanLinks,
@@ -965,6 +1083,24 @@ int main(int argc, char **argv)
                                q[offset+5+2*i]!=static_cast<uint8_t>(expected[i])) return false;
                         return true;
                     };
+                    if(q22LateRootTabFixture) {
+                        check(q.size()>36,"late root link request has a full source identity");
+                        const bool first=spanLinkCount==1,second=spanLinkCount==2;
+                        check((first && u32(q.data()+20)==1u && u32(q.data()+24)==correctionRequest &&
+                               u32(q.data()+28)==1u && wireWord(32,"linked-word")) ||
+                              (second && u32(q.data()+20)==1u && u32(q.data()+24)==correctionRequest &&
+                               u32(q.data()+28)==0u && wireWord(32,"late-root-second-word")),
+                              "late-root first visit keeps slot-indexed links and rejects stale root receipts");
+                        Bytes payload;put(payload,1);put(payload,correctionRequest);
+                        put(payload,u32(q.data()+28));put(payload,1);
+                        asciiText(payload,first?"linked-word":"late-root-second-word");
+                        asciiText(payload,first?"electronic:0":"electronic:2");
+                        asciiText(payload,"Linked dictionary");
+                        asciiText(payload,first?"span-linked-body":"late-root-second-body");
+                        writeBytes(fd,response(q,116,payload));
+                        writeBytes(fd,response(q,Done,integers({0})));
+                        continue;
+                    }
                     const bool sameTargetRequest=correctionSpanSameTargetTabs &&
                         spanLinkCount<=3 && u32(q.data()+20)==(spanLinkCount==3?2u:1u) &&
                         u32(q.data()+24)==correctionRequest &&
@@ -1420,6 +1556,9 @@ int main(int argc, char **argv)
                 check(spanLinkCount==2,"Home-restored root remains searchable under the same lease");
             if(correctionSpanSameTargetTabs)
                 check(spanLinkCount==3,"first tab's applied page survives a sibling transition to the same dictionary ID");
+            if(q22LateRootTabFixture)
+                check(spanLinkCount==2,
+                      "unvisited root receipt authorizes exactly one further hop and no stale root page");
             if(correctionSpanNoRootAck || correctionSpanBadRootAck || correctionSpanLateRootAck)
                 check(spanLinkCount==0,"unacknowledged or stale pages must not reach worker type 27");
             if(correctionSpanHide)
@@ -1526,10 +1665,12 @@ int main(int argc, char **argv)
         if(correctionSpanBadWord) setenv("ATOK_TEST_DETAIL_BAD_SPAN_WORD","1",1);
         if(hiddenSpanCancel)
             setenv("ATOK_TEST_DETAIL_SCHEMA1_CANCEL","1",1);
-        if(q22SpanNavigationFixture)
+        if(q22SpanNavigationFixture && !q22LateRootTabFixture)
             setenv("ATOK_TEST_DETAIL_Q22_NAVIGATION","1",1);
         if(q22SpanGapFixture)
             setenv("ATOK_TEST_DETAIL_Q22_GAP","1",1);
+        if(q22LateRootTabFixture)
+            setenv("ATOK_TEST_DETAIL_Q22_LATE_ROOT_TAB","1",1);
         {
             char arg0[]="atok-detail-test", arg1[]="--disable=all";
             char *args[]={arg0,arg1}; optind=0;
@@ -2357,6 +2498,7 @@ int main(int argc, char **argv)
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_Q22_NAVIGATION");
         unsetenv("ATOK_TEST_DETAIL_Q22_GAP");
+        unsetenv("ATOK_TEST_DETAIL_Q22_LATE_ROOT_TAB");
         unsetenv("ATOK_TEST_DETAIL_SCHEMA2_MULTIHOP");
         unsetenv("ATOK_TEST_DETAIL_NO_ROOT_ACK");
         unsetenv("ATOK_TEST_DETAIL_BAD_ROOT_ACK");
@@ -2398,6 +2540,19 @@ int main(int argc, char **argv)
                   frames.find("\"requestToken\":\"q22-link\"")!=std::string::npos &&
                   frames.find("span-linked-body")!=std::string::npos,
                   "type-22 reverse-span root acknowledgement authorizes the exact electronic source index");
+            else if(q22LateRootTabFixture) {
+                check(frames.find("\"targetKind\":\"span\"")!=std::string::npos,
+                      "late-root span display keeps its span identity");
+                check(frames.find("span-linked-body")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"late-root-first\"")!=std::string::npos,
+                      "late-root sibling traversal is displayed");
+                check(frames.find("late-root-second-body")!=std::string::npos &&
+                      frames.find("\"requestToken\":\"late-root-second\"")!=std::string::npos,
+                      "unvisited q22 root tab keeps link capability after its first receipt");
+                check(frames.find("\"cancel\":true")!=std::string::npos &&
+                      frames.find("\"word\":\"stale-root-word\"")!=std::string::npos,
+                      "stale root receipt cannot resurrect a retired root page");
+            }
             else
                 check(frames.find("\"cancel\":true")!=std::string::npos &&
                       frames.find("span-linked-body")==std::string::npos,

@@ -1321,9 +1321,11 @@ if(BUILD_TESTING)
         COMMAND test_detail_engine --end-hidden-span-q22-home-explain)
     add_test(NAME detail_engine_end_hidden_span_q22_gap
         COMMAND test_detail_engine --end-hidden-span-q22-gap)
+    add_test(NAME detail_engine_end_hidden_span_q22_late_root_tab
+        COMMAND test_detail_engine --end-hidden-span-q22-late-root-tab)
     set_tests_properties(detail_engine_end_hidden_span_q22_link detail_engine_end_hidden_span_q22_home_return
         detail_engine_end_hidden_span_q22_home_explain
-        detail_engine_end_hidden_span_q22_gap PROPERTIES TIMEOUT 20)
+        detail_engine_end_hidden_span_q22_gap detail_engine_end_hidden_span_q22_late_root_tab PROPERTIES TIMEOUT 20)
     add_test(NAME detail_engine_end_hidden_span_cancel COMMAND test_detail_engine --end-hidden-span-cancel)
     add_test(NAME detail_engine_end_hidden_span_correction COMMAND test_detail_engine --end-hidden-span-correction)
     add_test(NAME detail_engine_end_hidden_span_correction_cancel
