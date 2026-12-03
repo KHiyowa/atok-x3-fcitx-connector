@@ -1,6 +1,6 @@
 # Kubuntu 26.04 向けインストール手順
 
-対象は Kubuntu / Ubuntu 26.04（resolute）amd64 です。32bit の製品 LE と
+対象は Kubuntu / Ubuntu 26.04（resolute）および 26.10 の amd64 です。32bit の製品 LE と
 GTK2 PropertyAux を動かすため、i386 multiarch と、26.04 の通常パッケージから
 削除された旧 `libpangox-1.0.so.0` を別途用意します。
 
@@ -83,7 +83,7 @@ compositor を前提とします。
 
 `--apply` は次の順で進みます。
 
-1. amd64 の Kubuntu / Ubuntu 26.04、外部資産、UID 1000 の build 利用者、
+1. amd64 の Kubuntu / Ubuntu 26.04 または 26.10、外部資産、UID 1000 の build 利用者、
    Docker アクセス、既存 `manifest.json` の不在を確認する。
 2. 未存在の新規 build 出力先を検査する。既存ディレクトリは再利用しない。
 3. 既存の `tools/package/build-installer-bundle.sh` で addon、native worker、

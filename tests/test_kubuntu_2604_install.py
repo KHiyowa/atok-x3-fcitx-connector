@@ -1,5 +1,7 @@
+import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 
@@ -46,6 +48,37 @@ class KubuntuInstallerPlanTest(unittest.TestCase):
         result = subprocess.run(["sh", str(SCRIPT), "--not-an-option"],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
+
+
+class KubuntuInstallerOsTest(unittest.TestCase):
+    def run_require_os(self, os_id, version):
+        with tempfile.TemporaryDirectory() as temporary:
+            os_release = pathlib.Path(temporary) / "os-release"
+            os_release.write_text(
+                'ID=%s\nVERSION_ID="%s"\n' % (os_id, version),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["ATOK_INSTALLER_TEST_LIBRARY"] = "1"
+            return subprocess.run(
+                ["sh", "-c", '. "$1"; OS_RELEASE=$2; require_os',
+                 "sh", str(SCRIPT), str(os_release)],
+                text=True, capture_output=True, env=env,
+            )
+
+    def test_2604_and_2610_are_accepted(self):
+        for version in ("26.04", "26.10"):
+            with self.subTest(version=version):
+                result = self.run_require_os("kubuntu", version)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_other_versions_and_distributions_are_rejected(self):
+        for os_id, version in (("ubuntu", "24.04"),
+                               ("kubuntu", "26.11"),
+                               ("debian", "26.10")):
+            with self.subTest(os_id=os_id, version=version):
+                result = self.run_require_os(os_id, version)
+                self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

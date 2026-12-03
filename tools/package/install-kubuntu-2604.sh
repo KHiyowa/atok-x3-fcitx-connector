@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the ATOK X3 Fcitx5 connector on Kubuntu / Ubuntu 26.04 (amd64).
+# Install the ATOK X3 Fcitx5 connector on Kubuntu / Ubuntu 26.04 or 26.10 (amd64).
 #
 # Default use is read-only: --plan only prints the required packages, the
 # pinned legacy PangoX source, and the exact work sequence.  --apply is the
@@ -15,6 +15,8 @@
 # /etc/ld.so.conf.d/00-legacy-pangox.conf.  Existing matching files are reused;
 # any non-matching or unsafe existing path aborts before the first write.
 set -eu
+
+OS_RELEASE=/etc/os-release
 
 PROGRAM=${0##*/}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -170,7 +172,7 @@ trap cleanup EXIT HUP INT TERM
 
 os_field()
 {
-    sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d '"'
+    sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | head -n 1 | tr -d '"'
 }
 
 host_status()
@@ -232,7 +234,7 @@ print_plan()
     host_status
     cat <<EOF
 
-Kubuntu 26.04 ATOK X3 installer plan (read-only; dry-run; no changes made)
+Kubuntu 26.04/26.10 ATOK X3 installer plan (read-only; dry-run; no changes made)
 
 Required host packages:
 EOF
@@ -277,7 +279,7 @@ Docker build dependency:
   contact Docker.
 
 Work sequence for --apply (root required; two explicit confirmations):
-  1. Validate amd64 Ubuntu/Kubuntu 26.04, the external read-only ATOK assets,
+  1. Validate amd64 Ubuntu/Kubuntu 26.04 or 26.10, the external read-only ATOK assets,
      a UID 1000 build user, Docker access, a new build output directory, and
      conflicting legacy PangoX paths.
   2. Build the addon, native worker, PropertyAux bridge$( [ "$WITH_DETAIL_VIEWER" = 1 ] && printf ', and Qt6 detail viewer' )$( [ "$WITH_LAYER_SHELL" = 1 ] && printf ' (LayerShellQt)' )$( [ "$WITH_KWIN_PLACEMENT" = 1 ] && printf ' (KWin placement)' ) with
@@ -364,13 +366,13 @@ require_root()
 
 require_os()
 {
-    [ -r /etc/os-release ] || fail '/etc/os-release is unreadable; this installer supports Kubuntu/Ubuntu 26.04 amd64 only'
+    [ -r "$OS_RELEASE" ] || fail "$OS_RELEASE is unreadable; this installer supports Kubuntu/Ubuntu 26.04 and 26.10 amd64 only"
     os_id=$(os_field ID)
     os_version=$(os_field VERSION_ID)
-    [ "$os_id" = ubuntu ] || [ "$os_id" = kubuntu ] || fail "unsupported distribution ID '$os_id'; Kubuntu/Ubuntu 26.04 is required"
+    [ "$os_id" = ubuntu ] || [ "$os_id" = kubuntu ] || fail "unsupported distribution ID '$os_id'; Kubuntu/Ubuntu 26.04 or 26.10 is required"
     case "$os_version" in
-        26.04|26.04.*) ;;
-        *) fail "unsupported VERSION_ID '$os_version'; Kubuntu/Ubuntu 26.04 is required";;
+        26.04|26.04.*|26.10|26.10.*) ;;
+        *) fail "unsupported VERSION_ID '$os_version'; Kubuntu/Ubuntu 26.04 or 26.10 is required";;
     esac
     [ "$(uname -m)" = x86_64 ] || fail 'only amd64/x86_64 is supported'
     [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || fail 'dpkg primary architecture must be amd64'
@@ -668,12 +670,14 @@ Fcitx input-method selection and user dictionaries remain per-user and were not 
 EOF
 }
 
-parse_args "$@"
-case "$MODE" in
-    plan)
-        print_plan
-        ;;
-    apply)
-        apply_install
-        ;;
-esac
+if [ "${ATOK_INSTALLER_TEST_LIBRARY:-0}" != 1 ]; then
+    parse_args "$@"
+    case "$MODE" in
+        plan)
+            print_plan
+            ;;
+        apply)
+            apply_install
+            ;;
+    esac
+fi
