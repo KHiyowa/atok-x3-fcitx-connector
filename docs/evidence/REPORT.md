@@ -8821,3 +8821,9 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 未使用の`AsyncClient::enqueueAhead`を削除した後、親側Dockerでnetwork無効、リポジトリおよび外部IIIMF読み取り専用の条件で全体ビルド・Debug CTestを実行し、**563/563成功**（163.34秒）を確認した。ログ: `/tmp/opencode/remove-enqueue-debug-kDPwWk.log`。
 - ASan/UBSanは初回ビルドが時間上限で中断したため再開。並列CTestでは**562/563成功**となり、`fcitx_installed_help_menu_missing`が失敗した。ヘルプaction自体は存在していたが、失敗原因は未特定。並列実行との干渉は仮説であり、原因として確定していない。ログ: `/tmp/opencode/remove-enqueue-asan-resume-sQ0GkU.log`。その後、全件を直列で再実行し**563/563成功**（679.60秒）を確認した。ログ: `/tmp/opencode/remove-enqueue-asan-serial-LL2bW5.log`。
 - 実GUI・実LEは未確認。
+
+## 2026-12-04 Kubuntuインストーラーの未使用i386パッケージ除去
+
+- 現行stageのATOK X3実行で不要と調査で確認した9件（libcrypt1:i386、libpam0g:i386、libwrap0:i386、libxml2-16:i386、libxt6t64:i386、libxaw7:i386、libxmu6:i386、libxpm4:i386、libxtst6:i386）を、`tools/package/install-kubuntu-2604.sh`の`I386_PACKAGES`と`docs/kubuntu-2604-install.md`のi386一覧から除去した。必要8件（libc6、libgtk2.0-0t64、libpango-1.0-0、libpangoxft-1.0-0、libx11-6、libglib2.0-0t64、libstdc++6、libgcc-s1）とPangoX固定取得は維持した。詳細ビューアとテスト用Dockerの依存一覧は変更していない。
+- `tests/test_kubuntu_2604_install.py`へ回帰テストを追加し、plan出力で削除9件が現れないことと必要8件が現れることを確認した。Docker `atok-x3-test:bookworm`（network none、read-only rootfs、cap-drop、UID/GID一致、リポジトリ読み取り専用）で対象**15/15成功**（0.22秒）。
+- 実GUI・実LE、実インストーラー`--apply`によるホストへの導入は未確認であり、本結果はそれら成功を示すものではない。

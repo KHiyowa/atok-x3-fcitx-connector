@@ -133,9 +133,7 @@ i386:
 ```text
 libc6:i386 libgtk2.0-0t64:i386 libpango-1.0-0:i386
 libpangoxft-1.0-0:i386 libx11-6:i386 libglib2.0-0t64:i386
-libxml2-16:i386 libxaw7:i386 libxtst6:i386 libxpm4:i386
-libxt6t64:i386 libxmu6:i386 libnsl2:i386 libcrypt1:i386
-libpam0g:i386 libwrap0:i386 libstdc++6:i386 libgcc-s1:i386
+libstdc++6:i386 libgcc-s1:i386
 ```
 
 Qt6 詳細ビューアは 64bit Qt6 Widgets、X11 / Wayland の QPA plugin、

@@ -18,6 +18,30 @@ class KubuntuInstallerPlanTest(unittest.TestCase):
             self.assertIn(item, result.stdout)
         self.assertIn("dry-run", result.stdout.lower())
 
+    def test_plan_does_not_install_libnsl2_i386(self):
+        result = subprocess.run(["sh", str(SCRIPT), "--plan"], text=True,
+                                capture_output=True, check=True)
+        self.assertNotIn("libnsl2:i386", result.stdout)
+
+    def test_plan_does_not_install_unused_i386_packages(self):
+        result = subprocess.run(["sh", str(SCRIPT), "--plan"], text=True,
+                                capture_output=True, check=True)
+        for package in ("libcrypt1:i386", "libpam0g:i386", "libwrap0:i386",
+                        "libxml2-16:i386", "libxt6t64:i386", "libxaw7:i386",
+                        "libxmu6:i386", "libxpm4:i386", "libxtst6:i386"):
+            with self.subTest(package=package):
+                self.assertNotIn(package, result.stdout)
+
+    def test_plan_keeps_required_i386_packages(self):
+        result = subprocess.run(["sh", str(SCRIPT), "--plan"], text=True,
+                                capture_output=True, check=True)
+        for package in ("libc6:i386", "libgtk2.0-0t64:i386",
+                        "libpango-1.0-0:i386", "libpangoxft-1.0-0:i386",
+                        "libx11-6:i386", "libglib2.0-0t64:i386",
+                        "libstdc++6:i386", "libgcc-s1:i386"):
+            with self.subTest(package=package):
+                self.assertIn(package, result.stdout)
+
     def test_unknown_option_is_rejected(self):
         result = subprocess.run(["sh", str(SCRIPT), "--not-an-option"],
                                 text=True, capture_output=True)

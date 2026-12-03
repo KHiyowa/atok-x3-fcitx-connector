@@ -39,7 +39,7 @@ PANGOX_CONF=/etc/ld.so.conf.d/00-legacy-pangox.conf
 HOST_PACKAGES='fcitx5 fcitx5-config-qt fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-frontend-qt5 fcitx5-frontend-qt6'
 VIEWER_PACKAGES='libqt6core6t64 libqt6gui6 libqt6widgets6 libqt6dbus6 liblayershellqtinterface6 qt6-qpa-plugins qt6-wayland ffmpeg fonts-noto-cjk'
 TOOL_PACKAGES='ca-certificates curl'
-I386_PACKAGES='libc6:i386 libgtk2.0-0t64:i386 libpango-1.0-0:i386 libpangoxft-1.0-0:i386 libx11-6:i386 libglib2.0-0t64:i386 libxml2-16:i386 libxaw7:i386 libxtst6:i386 libxpm4:i386 libxt6t64:i386 libxmu6:i386 libnsl2:i386 libcrypt1:i386 libpam0g:i386 libwrap0:i386 libstdc++6:i386 libgcc-s1:i386'
+I386_PACKAGES='libc6:i386 libgtk2.0-0t64:i386 libpango-1.0-0:i386 libpangoxft-1.0-0:i386 libx11-6:i386 libglib2.0-0t64:i386 libstdc++6:i386 libgcc-s1:i386'
 
 ASSETS_ROOT=${ATOK_ASSETS_ROOT:-$(dirname -- "$REPO_ROOT")}
 # A build directory is an exclusive output: it must not exist yet.  Keeping a
