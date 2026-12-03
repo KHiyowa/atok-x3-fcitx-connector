@@ -2,7 +2,12 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-image=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}
+host_version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | head -n 1 | tr -d '"')
+case "$host_version" in
+    26.10|26.10.*) default_image=atok-x3-test:2610 ;;
+    *) default_image=atok-x3-test:2604 ;;
+esac
+image=${ATOK_TEST_IMAGE:-$default_image}
 
 docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
     --security-opt=no-new-privileges \

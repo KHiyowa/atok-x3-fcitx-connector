@@ -103,12 +103,35 @@ class KubuntuInstallerProfileTest(unittest.TestCase):
         self.assertIn("ATOK_BUILD_DETAIL_KWIN_PLACEMENT=1", result.stdout)
         self.assertIn("liblayershellqtinterface6", result.stdout)
         self.assertIn("atok-x3-fcitx5:detail-layer-qt6", result.stdout)
-        self.assertIn("docker build -f tools/docker/Dockerfile.detail --target passive-development", result.stdout)
+        self.assertIn(
+            "-f tools/docker/Dockerfile.detail --target passive-development",
+            result.stdout,
+        )
 
     def test_layer_shell_implies_the_viewer(self):
         result = run_plan("--with-layer-shell")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=0", result.stdout)
+
+    def test_plan_documents_both_host_matched_image_sets(self):
+        result = run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "--build-arg BASE_IMAGE=ubuntu:26.04 -t atok-x3-test:2604",
+            "--build-arg BASE_IMAGE=ubuntu:26.10 -t atok-x3-test:2610",
+            "--build-arg BASE_IMAGE=ubuntu:26.10 -t atok-x3-fcitx5:2610",
+            "-t atok-x3-fcitx5:detail-qt6-cjk-2610 tools/docker",
+            "-t atok-x3-fcitx5:detail-layer-qt6-2610 tools/docker",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, result.stdout)
+        self.assertNotIn("Defaults are atok-x3-test:bookworm", result.stdout)
+
+    def test_plan_reports_selected_images_for_the_host(self):
+        result = run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Build images (host-matched; explicit ATOK_*_IMAGE wins):", result.stdout)
+        self.assertIn("worker/build controller:", result.stdout)
 
 
 class KubuntuInstallerPangoTest(unittest.TestCase):

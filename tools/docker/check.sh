@@ -4,7 +4,22 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 external=$(CDPATH= cd -- "$ATOK_EXTERNAL_DIR" && pwd)
 runtime=${ATOK_RUNTIME_DIR:-"$external/connector-runtime"}
-image=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}
+# Default the development image to the host Ubuntu release, matching the
+# installer's 32-bit worker/build image selection. ATOK_TEST_BASE_IMAGE keeps
+# the build base overridable separately from the image tag.
+host_version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | head -n 1 | tr -d '"')
+case "$host_version" in
+    26.10|26.10.*)
+        default_image=atok-x3-test:2610
+        default_base_image=ubuntu:26.10
+        ;;
+    *)
+        default_image=atok-x3-test:2604
+        default_base_image=ubuntu:26.04
+        ;;
+esac
+image=${ATOK_TEST_IMAGE:-$default_image}
+base_image=${ATOK_TEST_BASE_IMAGE:-$default_base_image}
 echo "NOTE: this standard check does not run CMake/CTest. Run ATOK_EXTERNAL_DIR=\"$external\" sh tools/docker/check-fcitx5.sh separately for the Debug and ASan/UBSan CTest suites, including IIIMF-dependent adapter/host tests." >&2
 case "$runtime/" in
     "$root/"*|"$external/root/"*|"$external/update/"*)
@@ -19,7 +34,7 @@ esac
 if [ "$(id -u)" != 1000 ]; then
     echo "Existing IPC fixtures require UID 1000" >&2; exit 1
 fi
-docker build -t "$image" "$root/tools/docker"
+docker build --build-arg "BASE_IMAGE=$base_image" -t "$image" "$root/tools/docker"
 # This trusted controller uses the host daemon; it is not a security sandbox.
 # Keep paths identical so child containers can bind-mount them via that daemon.
 docker run --rm --init --network=none --cap-drop=ALL \

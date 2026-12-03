@@ -11,8 +11,20 @@ if [ -n "${ATOK_EXTERNAL_DIR:-}" ]; then
 else
     echo "IIIMF_SOURCE_DIR is unset; IIIMF-dependent adapter/host CTests will be explicitly skipped" >&2
 fi
-image=${ATOK_FCITX_TEST_IMAGE:-atok-x3-fcitx5:resolute}
-docker build -t "$image" "$root/tools/docker/fcitx5"
+host_version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | head -n 1 | tr -d '"')
+case "$host_version" in
+    26.10|26.10.*)
+        default_image=atok-x3-fcitx5:2610
+        default_base_image=ubuntu:26.10
+        ;;
+    *)
+        default_image=atok-x3-fcitx5:resolute
+        default_base_image=ubuntu:26.04
+        ;;
+esac
+image=${ATOK_FCITX_TEST_IMAGE:-$default_image}
+base_image=${ATOK_FCITX_TEST_BASE_IMAGE:-$default_base_image}
+docker build --build-arg "BASE_IMAGE=$base_image" -t "$image" "$root/tools/docker/fcitx5"
 mkdir -p "$root/build/fcitx5"
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
 run_dir="$root/../.fcitx5-run-$run_id"

@@ -1,7 +1,9 @@
 #!/bin/sh
 # Build the host Fcitx addon and native i386 worker in pinned, offline Docker images.
-# ATOK_BUNDLE_BUILD_DIR may point outside the repository to avoid implicit writes
-# to build/. ATOK_BUILD_DETAIL_VIEWER=1 also builds the opt-in Qt6 detail viewer.
+# The default images match the host Ubuntu release (26.04 or 26.10); explicit
+# ATOK_*_IMAGE overrides are used unchanged. ATOK_BUNDLE_BUILD_DIR may point
+# outside the repository to avoid implicit writes to build/.
+# ATOK_BUILD_DETAIL_VIEWER=1 also builds the opt-in Qt6 detail viewer.
 # ATOK_BUILD_DETAIL_LAYER_SHELL=1 (experimental, viewer required) additionally
 # links the viewer to LayerShellQt and uses ATOK_DETAIL_LAYER_IMAGE.
 # ATOK_BUILD_DETAIL_KWIN_PLACEMENT=1 (experimental) requires both of the above
@@ -32,10 +34,30 @@ if [ "$build" = "$root" ] || [ "$build" = "$root/" ]; then
     exit 1
 fi
 
-test_image=${ATOK_TEST_IMAGE:-atok-x3-test:bookworm}
-fcitx_image=${ATOK_FCITX_TEST_IMAGE:-atok-x3-fcitx5:resolute}
-detail_image=${ATOK_DETAIL_VIEWER_IMAGE:-atok-x3-fcitx5:detail-qt6-cjk}
-layer_image=${ATOK_DETAIL_LAYER_IMAGE:-atok-x3-fcitx5:detail-layer-qt6}
+# Match the default build images to the host Ubuntu release.  Building the
+# 32-bit worker and the Qt viewer with 26.04 images on a 26.10 host produces a
+# layer viewer whose Qt native-interface revision is fixed to the wrong Qt, so
+# distinct tags keep 26.10 from silently using a 26.04 image.  The installer
+# passes these explicitly; these are the standalone defaults.
+host_version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | head -n 1 | tr -d '"')
+case "$host_version" in
+    26.10|26.10.*)
+        default_test_image=atok-x3-test:2610
+        default_fcitx_image=atok-x3-fcitx5:2610
+        default_detail_image=atok-x3-fcitx5:detail-qt6-cjk-2610
+        default_layer_image=atok-x3-fcitx5:detail-layer-qt6-2610
+        ;;
+    *)
+        default_test_image=atok-x3-test:2604
+        default_fcitx_image=atok-x3-fcitx5:resolute
+        default_detail_image=atok-x3-fcitx5:detail-qt6-cjk
+        default_layer_image=atok-x3-fcitx5:detail-layer-qt6
+        ;;
+esac
+test_image=${ATOK_TEST_IMAGE:-$default_test_image}
+fcitx_image=${ATOK_FCITX_TEST_IMAGE:-$default_fcitx_image}
+detail_image=${ATOK_DETAIL_VIEWER_IMAGE:-$default_detail_image}
+layer_image=${ATOK_DETAIL_LAYER_IMAGE:-$default_layer_image}
 viewer_enabled=0
 # Pin the option explicitly so a reused build directory cannot silently keep
 # an older -DATOK_BUILD_DETAIL_VIEWER=ON cache when the viewer was not requested.

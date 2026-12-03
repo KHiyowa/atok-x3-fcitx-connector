@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the ATOK X3 Fcitx5 connector on Kubuntu / Ubuntu 26.04 (amd64).
+# Install the ATOK X3 Fcitx5 connector on Kubuntu / Ubuntu 26.04 or 26.10 (amd64).
 #
 # Default use is read-only: --plan only prints the required packages, the
 # pinned legacy PangoX source, and the exact work sequence.  --apply is the
@@ -15,6 +15,8 @@
 # /etc/ld.so.conf.d/00-legacy-pangox.conf.  Existing matching files are reused;
 # any non-matching or unsafe existing path aborts before the first write.
 set -eu
+
+OS_RELEASE=/etc/os-release
 
 PROGRAM=${0##*/}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -170,7 +172,46 @@ trap cleanup EXIT HUP INT TERM
 
 os_field()
 {
-    sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d '"'
+    sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | head -n 1 | tr -d '"'
+}
+
+# Default build images follow the host Ubuntu release.  The 32-bit worker,
+# the Fcitx addon and the Qt viewer/layer images must be built for the same
+# release as the target so a 26.04 image is not silently used on 26.10 (the
+# Qt native-interface revision differs there).  Explicit ATOK_*_IMAGE values
+# remain authoritative.  Unknown hosts fall back to the 26.04 names; --apply
+# still refuses them in require_os().
+select_default_images()
+{
+    case "$(os_field VERSION_ID)" in
+        26.10|26.10.*)
+            default_test_image=atok-x3-test:2610
+            default_base_image=atok-x3-fcitx5:2610
+            default_viewer_image=atok-x3-fcitx5:detail-qt6-cjk-2610
+            default_layer_image=atok-x3-fcitx5:detail-layer-qt6-2610
+            ;;
+        26.04|26.04.*)
+            default_test_image=atok-x3-test:2604
+            default_base_image=atok-x3-fcitx5:resolute
+            default_viewer_image=atok-x3-fcitx5:detail-qt6-cjk
+            default_layer_image=atok-x3-fcitx5:detail-layer-qt6
+            ;;
+        *)
+            default_test_image=atok-x3-test:2604
+            default_base_image=atok-x3-fcitx5:resolute
+            default_viewer_image=atok-x3-fcitx5:detail-qt6-cjk
+            default_layer_image=atok-x3-fcitx5:detail-layer-qt6
+            ;;
+    esac
+}
+
+resolve_images()
+{
+    select_default_images
+    [ -n "$TEST_IMAGE" ] || TEST_IMAGE=$default_test_image
+    [ -n "$FCITX_TEST_IMAGE" ] || FCITX_TEST_IMAGE=$default_base_image
+    [ -n "$DETAIL_VIEWER_IMAGE" ] || DETAIL_VIEWER_IMAGE=$default_viewer_image
+    [ -n "$DETAIL_LAYER_IMAGE" ] || DETAIL_LAYER_IMAGE=$default_layer_image
 }
 
 host_status()
@@ -214,6 +255,12 @@ host_status()
     fi
     printf 'Detail profile: viewer=%s layer-shell=%s kwin-placement=%s\n' \
         "$WITH_DETAIL_VIEWER" "$WITH_LAYER_SHELL" "$WITH_KWIN_PLACEMENT"
+    resolve_images
+    printf 'Build images (host-matched; explicit ATOK_*_IMAGE wins):\n'
+    printf '  worker/build controller: %s\n' "$TEST_IMAGE"
+    printf '  Fcitx addon: %s\n' "$FCITX_TEST_IMAGE"
+    printf '  detail viewer: %s\n' "$DETAIL_VIEWER_IMAGE"
+    printf '  layer/KWin: %s\n' "$DETAIL_LAYER_IMAGE"
     printf 'Build output directory: %s (must not exist yet)\n' "$BUILD_DIR"
 }
 
@@ -232,7 +279,7 @@ print_plan()
     host_status
     cat <<EOF
 
-Kubuntu 26.04 ATOK X3 installer plan (read-only; dry-run; no changes made)
+Kubuntu 26.04/26.10 ATOK X3 installer plan (read-only; dry-run; no changes made)
 
 Required host packages:
 EOF
@@ -262,22 +309,32 @@ Bundle paths:
   KWin placement: $( [ "$WITH_KWIN_PLACEMENT" = 1 ] && printf 'requested (Qt6 DBus runtime)' || printf 'not requested' )
   builder environment: ATOK_BUILD_DETAIL_VIEWER=$WITH_DETAIL_VIEWER ATOK_BUILD_DETAIL_LAYER_SHELL=$WITH_LAYER_SHELL ATOK_BUILD_DETAIL_KWIN_PLACEMENT=$WITH_KWIN_PLACEMENT
 
-Docker build dependency:
-  The existing build-installer-bundle.sh checks the required images itself.
-  Defaults are atok-x3-test:bookworm, atok-x3-fcitx5:resolute,
-  atok-x3-fcitx5:detail-qt6-cjk (viewer), and
-  atok-x3-fcitx5:detail-layer-qt6 (layer/KWin).  Prepare them on a new
-  environment with:
-    docker build -t atok-x3-test:bookworm tools/docker
-    docker build -t atok-x3-fcitx5:resolute tools/docker/fcitx5
-    docker build -f tools/docker/Dockerfile.detail --target development -t atok-x3-fcitx5:detail-qt6-cjk tools/docker
-    docker build -f tools/docker/Dockerfile.detail --target passive-development -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
+Docker build dependency (pre-build; --apply never builds images itself):
+  Selected for this host (VERSION_ID=${os_version:-unknown}):
+    worker/build controller: $TEST_IMAGE
+    Fcitx addon: $FCITX_TEST_IMAGE
+    detail viewer: $DETAIL_VIEWER_IMAGE
+    layer/KWin: $DETAIL_LAYER_IMAGE
+  Defaults follow the host Ubuntu release.  A missing host-matched image is
+  an error; a 26.04 image is never silently used on 26.10.
+  Prepare the 26.04 (resolute) images with:
+    docker build --build-arg BASE_IMAGE=ubuntu:26.04 -t atok-x3-test:2604 tools/docker
+    docker build --build-arg BASE_IMAGE=ubuntu:26.04 -t atok-x3-fcitx5:resolute tools/docker/fcitx5
+    docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute -f tools/docker/Dockerfile.detail --target development -t atok-x3-fcitx5:detail-qt6-cjk tools/docker
+    docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute -f tools/docker/Dockerfile.detail --target passive-development -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
+  Prepare the 26.10 images with:
+    docker build --build-arg BASE_IMAGE=ubuntu:26.10 -t atok-x3-test:2610 tools/docker
+    docker build --build-arg BASE_IMAGE=ubuntu:26.10 -t atok-x3-fcitx5:2610 tools/docker/fcitx5
+    docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 -f tools/docker/Dockerfile.detail --target development -t atok-x3-fcitx5:detail-qt6-cjk-2610 tools/docker
+    docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 -f tools/docker/Dockerfile.detail --target passive-development -t atok-x3-fcitx5:detail-layer-qt6-2610 tools/docker
+  The 32-bit worker and PropertyAux bridge use the host-matched worker image;
+  the 64-bit addon/viewer/layer use the matching Ubuntu 26.04/26.10 images.
   Override names with ATOK_TEST_IMAGE, ATOK_FCITX_TEST_IMAGE,
-  ATOK_DETAIL_VIEWER_IMAGE, and ATOK_DETAIL_LAYER_IMAGE.  --plan does not
-  contact Docker.
+  ATOK_DETAIL_VIEWER_IMAGE, and ATOK_DETAIL_LAYER_IMAGE.  Explicit overrides
+  are used unchanged.  --plan does not contact Docker.
 
 Work sequence for --apply (root required; two explicit confirmations):
-  1. Validate amd64 Ubuntu/Kubuntu 26.04, the external read-only ATOK assets,
+  1. Validate amd64 Ubuntu/Kubuntu 26.04 or 26.10, the external read-only ATOK assets,
      a UID 1000 build user, Docker access, a new build output directory, and
      conflicting legacy PangoX paths.
   2. Build the addon, native worker, PropertyAux bridge$( [ "$WITH_DETAIL_VIEWER" = 1 ] && printf ', and Qt6 detail viewer' )$( [ "$WITH_LAYER_SHELL" = 1 ] && printf ' (LayerShellQt)' )$( [ "$WITH_KWIN_PLACEMENT" = 1 ] && printf ' (KWin placement)' ) with
@@ -364,13 +421,13 @@ require_root()
 
 require_os()
 {
-    [ -r /etc/os-release ] || fail '/etc/os-release is unreadable; this installer supports Kubuntu/Ubuntu 26.04 amd64 only'
+    [ -r "$OS_RELEASE" ] || fail "$OS_RELEASE is unreadable; this installer supports Kubuntu/Ubuntu 26.04 and 26.10 amd64 only"
     os_id=$(os_field ID)
     os_version=$(os_field VERSION_ID)
-    [ "$os_id" = ubuntu ] || [ "$os_id" = kubuntu ] || fail "unsupported distribution ID '$os_id'; Kubuntu/Ubuntu 26.04 is required"
+    [ "$os_id" = ubuntu ] || [ "$os_id" = kubuntu ] || fail "unsupported distribution ID '$os_id'; Kubuntu/Ubuntu 26.04 or 26.10 is required"
     case "$os_version" in
-        26.04|26.04.*) ;;
-        *) fail "unsupported VERSION_ID '$os_version'; Kubuntu/Ubuntu 26.04 is required";;
+        26.04|26.04.*|26.10|26.10.*) ;;
+        *) fail "unsupported VERSION_ID '$os_version'; Kubuntu/Ubuntu 26.04 or 26.10 is required";;
     esac
     [ "$(uname -m)" = x86_64 ] || fail 'only amd64/x86_64 is supported'
     [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || fail 'dpkg primary architecture must be amd64'
@@ -462,21 +519,25 @@ build_bundle()
 {
     [ ! -e "$BUILD_DIR" ] && [ ! -L "$BUILD_DIR" ] ||
         fail "the build output must remain a new directory until the build starts: $BUILD_DIR"
+    # Resolve again so a direct call cannot pass an empty image name.  Explicit
+    # ATOK_*_IMAGE overrides are preserved by resolve_images().
+    resolve_images
     # Atomically claim the new destination as the UID-1000 builder.  This
     # closes the preflight/build race and prevents accidentally adopting a
     # path created by another process after confirmation.
     runuser -u "$BUILD_USER" -- mkdir -- "$BUILD_DIR" ||
         fail "could not exclusively create the new build directory: $BUILD_DIR"
-    printf 'INFO: building the bundle as %s (no host packages or settings changed)\n' "$BUILD_USER"
+    printf 'INFO: building the bundle as %s with worker=%s addon=%s viewer=%s layer=%s\n' \
+        "$BUILD_USER" "$TEST_IMAGE" "$FCITX_TEST_IMAGE" "$DETAIL_VIEWER_IMAGE" "$DETAIL_LAYER_IMAGE"
     set -- \
         "ATOK_BUNDLE_BUILD_DIR=$BUILD_DIR" \
         "ATOK_BUILD_DETAIL_VIEWER=$WITH_DETAIL_VIEWER" \
         "ATOK_BUILD_DETAIL_LAYER_SHELL=$WITH_LAYER_SHELL" \
-        "ATOK_BUILD_DETAIL_KWIN_PLACEMENT=$WITH_KWIN_PLACEMENT"
-    [ -z "$TEST_IMAGE" ] || set -- "$@" "ATOK_TEST_IMAGE=$TEST_IMAGE"
-    [ -z "$FCITX_TEST_IMAGE" ] || set -- "$@" "ATOK_FCITX_TEST_IMAGE=$FCITX_TEST_IMAGE"
-    [ -z "$DETAIL_VIEWER_IMAGE" ] || set -- "$@" "ATOK_DETAIL_VIEWER_IMAGE=$DETAIL_VIEWER_IMAGE"
-    [ -z "$DETAIL_LAYER_IMAGE" ] || set -- "$@" "ATOK_DETAIL_LAYER_IMAGE=$DETAIL_LAYER_IMAGE"
+        "ATOK_BUILD_DETAIL_KWIN_PLACEMENT=$WITH_KWIN_PLACEMENT" \
+        "ATOK_TEST_IMAGE=$TEST_IMAGE" \
+        "ATOK_FCITX_TEST_IMAGE=$FCITX_TEST_IMAGE" \
+        "ATOK_DETAIL_VIEWER_IMAGE=$DETAIL_VIEWER_IMAGE" \
+        "ATOK_DETAIL_LAYER_IMAGE=$DETAIL_LAYER_IMAGE"
     runuser -u "$BUILD_USER" -- env "$@" \
         sh "$BUILD_SCRIPT" "$ASSETS_ROOT/ATOKX3" "$ASSETS_ROOT/atokx3up2"
     [ -f "$BUILD_DIR/fcitx5/atokx3.so" ] || fail "bundle build did not produce $BUILD_DIR/fcitx5/atokx3.so"
@@ -668,12 +729,14 @@ Fcitx input-method selection and user dictionaries remain per-user and were not 
 EOF
 }
 
-parse_args "$@"
-case "$MODE" in
-    plan)
-        print_plan
-        ;;
-    apply)
-        apply_install
-        ;;
-esac
+if [ "${ATOK_INSTALLER_TEST_LIBRARY:-0}" != 1 ]; then
+    parse_args "$@"
+    case "$MODE" in
+        plan)
+            print_plan
+            ;;
+        apply)
+            apply_install
+            ;;
+    esac
+fi

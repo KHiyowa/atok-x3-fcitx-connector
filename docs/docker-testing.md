@@ -10,10 +10,13 @@ export ATOK_EXTERNAL_DIR='/absolute/path/to/investigation'
 sh tools/docker/check.sh
 ```
 
-初回はネットワークを使って `python:3.11-slim-bookworm` と開発パッケージを取得し、
-`atok-x3-test:bookworm` をビルドする。イメージに製品資産は含めない。
+初回はネットワークを使って、ホストと同じ Ubuntu リリース（26.04 または
+26.10）と開発パッケージを取得し、`atok-x3-test:2604` または
+`atok-x3-test:2610` をビルドする。イメージに製品資産は含めない。
 Dockerfileのあるディレクトリだけをbuild contextとして送信する。
-ベースイメージとAPTパッケージのdigest／版は未固定のため、完全な再現性は未保証。
+`tools/docker/Dockerfile` の `BASE_IMAGE` は `ATOK_TEST_BASE_IMAGE` で変更でき、
+`ATOK_TEST_IMAGE` でタグを明示できる。ベースイメージとAPTパッケージの
+digest／版は未固定のため、完全な再現性は未保証。
 
 開発コンテナ内で `make test probe worker check-ipc check-probe` とリポジトリ監査を実行する。
 外部資産は読取専用、外部の `connector-runtime/` のみ準備用に書込み可能とする。
