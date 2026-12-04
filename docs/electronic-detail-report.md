@@ -22,7 +22,7 @@ python3 tools/probe/collect_electronic_detail.py --placement --commit
 
 - `component=cursor`: 固定分類したFcitx frontend、`relative_rect`、`coordinate_space`、scale、数値のカーソル矩形、focus／snapshot／表示状態を採取する。`relative` の原点は未特定であり、`unspecified` は画面絶対座標を意味しない。`rect_valid=1` も数値矩形としての有効性だけで、正しい画面上のカーソル位置を保証しない。
 - `component=viewer event=placement`: 候補窓のlease、固定位置へのfallback理由、画面の作業領域と余白を記録する。`reason=no-lease` は表示中候補窓の座標を使えていないことを表す。
-- `component=anchor event=state`: 非表示End用の透明基準窓の状態。固定分類frontend／UI、`eligible`、同じFocusGroupの `connections`、`mapped`、`panel_empty`、単調時計だけを保存する。`mapped=1` とviewerの `status=adjacent` は別の段階であり、両方を確認する。`ui=kimpanel`／`other`、接続0件や複数、panel非空等では安全のためanchorを作らない。実機の設定を推測で切り替えず、該当metadataとアプリ別目視結果を共有する。
+- `component=anchor event=state`: 非表示End用の透明基準窓の状態。固定分類frontend／UI、`eligible`、同じFocusGroupの `connections`、`mapped`、`panel_empty`、単調時計だけを保存する。`mapped=1` とviewerの `status=adjacent` は別の段階であり、両方を確認する。`ui=other`、接続0件や複数、panel非空等では安全のためanchorを作らない。実機の設定を推測で切り替えず、該当metadataとアプリ別目視結果を共有する。
 - `component=engine event=retain reason=hidden_heartbeat`: 同一の非表示変換について、定期STATEで閉じずに詳細を保持したことを表す。実機で5秒静止した目視結果とは分けて判断する。
 - `time_us` は単調増加時計の数値で、UTCや個人情報ではない。記録された行同士の時間差を調べるための情報です。
 
