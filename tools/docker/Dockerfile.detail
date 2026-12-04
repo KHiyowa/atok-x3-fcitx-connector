@@ -5,6 +5,11 @@
 #   docker build -f tools/docker/Dockerfile.detail --target installed-runtime \
 #     -t atok-installed-detail:resolute tools/docker
 # No product binary, dictionary, configuration, or user data is copied here.
+#
+# The development stages below compile the Qt6 viewer against the same Ubuntu
+# release as the host install target. The default keeps the 26.04 base; build
+# 26.10 with --build-arg BASE_IMAGE=atok-x3-fcitx5:2610.
+ARG BASE_IMAGE=atok-x3-fcitx5:resolute
 FROM atok-installed-gtk2:resolute AS installed-runtime
 USER root
 RUN set -eux; \
@@ -46,7 +51,7 @@ WORKDIR /work
 # Build explicitly:
 #   docker build -f tools/docker/Dockerfile.detail --target passive-development \
 #     -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
-FROM atok-x3-fcitx5:resolute AS passive-development
+FROM ${BASE_IMAGE} AS passive-development
 USER root
 RUN set -eux; \
     apt-get update; \
@@ -65,7 +70,7 @@ WORKDIR /work
 # Development stage and default build target: Qt6 headers/tools for compiling
 # the helper and its tests. Keeping this stage last preserves the existing
 # plain `docker build -f tools/docker/Dockerfile.detail` behaviour.
-FROM atok-x3-fcitx5:resolute AS development
+FROM ${BASE_IMAGE} AS development
 USER root
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qt6-base-dev fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
 WORKDIR /work

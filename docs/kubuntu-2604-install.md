@@ -1,4 +1,4 @@
-# Kubuntu 26.04 向けインストール手順
+# Kubuntu 26.04 / 26.10 向けインストール手順
 
 対象は Kubuntu / Ubuntu 26.04（resolute）および 26.10 の amd64 です。32bit の製品 LE と
 GTK2 PropertyAux を動かすため、i386 multiarch と、26.04 の通常パッケージから
@@ -143,34 +143,74 @@ runtime は 26.04 用の依存一式として導入対象に含めています�
 
 ## Docker イメージの準備
 
-新規環境では、リポジトリのあるディレクトリで次を実行します。build 用
-イメージの作成時だけ network を使い、製品資産は含めません。
+新規環境では、リポジトリのあるディレクトリで、導入先と同じ Ubuntu
+リリースのイメージを作成します。build 用イメージの作成時だけ network を
+使い、製品資産は含めません。`--apply` はイメージを自動 build せず、既存の
+事前 build 済みイメージだけを使います。
+
+32bit worker と PropertyAux bridge の build には、以前の bookworm ではなく
+Ubuntu 26.04 / 26.10 の worker/build イメージを使います。64bit addon、
+viewer、layer/KWin も同じリリースで揃えます。
+
+### Kubuntu / Ubuntu 26.04 の場合
 
 ```sh
-docker build -t atok-x3-test:bookworm tools/docker
-docker build -t atok-x3-fcitx5:resolute tools/docker/fcitx5
+docker build --build-arg BASE_IMAGE=ubuntu:26.04 \
+  -t atok-x3-test:2604 tools/docker
+docker build --build-arg BASE_IMAGE=ubuntu:26.04 \
+  -t atok-x3-fcitx5:resolute tools/docker/fcitx5
 ```
 
 viewer を使う場合:
 
 ```sh
-docker build -f tools/docker/Dockerfile.detail --target development \
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
+  -f tools/docker/Dockerfile.detail --target development \
   -t atok-x3-fcitx5:detail-qt6-cjk tools/docker
 ```
 
 layer-shell / KWin placement を使う場合:
 
 ```sh
-docker build -f tools/docker/Dockerfile.detail --target passive-development \
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
+  -f tools/docker/Dockerfile.detail --target passive-development \
   -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
 ```
 
-`Dockerfile.detail` の `passive-development` は
-`atok-x3-fcitx5:resolute` を親にします。そのため先に base image を用意して
-ください。イメージ名を変えた場合は `ATOK_TEST_IMAGE`,
-`ATOK_FCITX_TEST_IMAGE`, `ATOK_DETAIL_VIEWER_IMAGE`,
-`ATOK_DETAIL_LAYER_IMAGE` で指定します。sudo 経由では `sudo -E` を使うか、
-`sudo env ATOK_...=... sh ...` のように明示してください。
+### Kubuntu / Ubuntu 26.10 の場合
+
+```sh
+docker build --build-arg BASE_IMAGE=ubuntu:26.10 \
+  -t atok-x3-test:2610 tools/docker
+docker build --build-arg BASE_IMAGE=ubuntu:26.10 \
+  -t atok-x3-fcitx5:2610 tools/docker/fcitx5
+```
+
+viewer / layer-shell を使う場合は、26.10 の addon イメージを親にします。
+
+```sh
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 \
+  -f tools/docker/Dockerfile.detail --target development \
+  -t atok-x3-fcitx5:detail-qt6-cjk-2610 tools/docker
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 \
+  -f tools/docker/Dockerfile.detail --target passive-development \
+  -t atok-x3-fcitx5:detail-layer-qt6-2610 tools/docker
+```
+
+`tools/docker/Dockerfile`、`tools/docker/fcitx5/Dockerfile`、
+`tools/docker/Dockerfile.detail` の開発 stage は、どれも `BASE_IMAGE`
+build argument で親イメージを切り替えられます。既定は 26.04 です。
+`--build-arg` を省略して 26.04 イメージを 26.10 用タグへ付け替えると、
+layer viewer の Qt native interface revision 不一致を再発させます。
+
+`--plan` はホストの `VERSION_ID` から上記の既定タグを自動選択し、26.04 と
+26.10 の両方の正確な作成コマンドを表示します。ホストに一致する既定
+イメージが無い場合は、古い 26.04 イメージへ黙って fallback せず、build が
+`docker image inspect` で失敗します。イメージ名を明示する場合は
+`ATOK_TEST_IMAGE`, `ATOK_FCITX_TEST_IMAGE`, `ATOK_DETAIL_VIEWER_IMAGE`,
+`ATOK_DETAIL_LAYER_IMAGE` を指定します。明示 override はそのまま使われます。
+sudo 経由では `sudo -E` を使うか、`sudo env ATOK_...=... sh ...` のように
+明示してください。
 
 ## 旧 PangoX の固定取得元
 
@@ -250,6 +290,9 @@ apt で導入した i386 / Qt6 パッケージを戻す場合は、利用者の�
 
 - リポジトリの Docker 検証では、`--plan` の無副作用、必須依存・取得元・
   SHA256・専用パスの表示、未知オプションの拒否を確認します。
+- 26.04 / 26.10 の各ホストで、32bit worker、addon、viewer、layer/KWin の
+  既定イメージがホストの `VERSION_ID` に一致して選ばれ、`ATOK_*_IMAGE` の
+  明示 override がそのまま優先されることを回帰テストで確認します。
 - コンテナ内の build / CLI 成功を、実 GUI の入力成功とは扱いません。
 - 実機の Fcitx5、native Wayland、XWayland、KWin、各 GUI アプリでの入力は
   利用者が手動で確認する必要があります。
