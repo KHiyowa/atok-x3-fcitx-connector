@@ -7,6 +7,11 @@ GTK2 PropertyAux を動かすため、i386 multiarch と、26.04 の通常パッ
 この文書は `tools/package/install-kubuntu-2604.sh` の専用説明です。リポジトリ
 共通の README とは別に、26.04 固有の依存、確認手順、制限をまとめています。
 
+`--apply` の既定プロファイルは、Qt6 詳細ビューア、LayerShellQt、KWin 隣接配置の
+3 つをすべて有効にします。Kubuntu / Ubuntu の KWin Wayland セッションを想定した
+既定値です。viewer だけ、または layer-shell までに留めたい場合や、KWin 以外の
+compositor を使う場合は、後述の下位プロファイル選択か明示的な opt-out を使います。
+
 ## 前提
 
 - 製品資産 `ATOKX3/` と `atokx3up2/` はリポジトリの外にあります。既定では
@@ -20,8 +25,12 @@ GTK2 PropertyAux を動かすため、i386 multiarch と、26.04 の通常パッ
   `ATOK_BUILD_USER=<UID 1000 の利用者>` を指定してください。`ATOK_ASSETS_ROOT` や
   `ATOK_BUNDLE_BUILD_DIR` を sudo 経由で渡す場合は `sudo -E` を使うか、
   `sudo env ATOK_ASSETS_ROOT=... sh ...` のように明示してください。
-- Docker と、既存の build 用イメージが必要です。新規環境では下記の
-  「Docker イメージの準備」を先に実行してください。`--plan` は Docker を起動しません。
+- Docker と、既存の build 用イメージが必要です。既定プロファイルは worker と
+  layer/KWin イメージを検査します。layer/KWin イメージは addon イメージを親に
+  build し、viewer を含みます。viewer のみの下位プロファイルでは worker と
+  detail viewer イメージを使います。新規環境では下記の
+  「Docker イメージの準備」を先に実行してください。`--plan` は Docker を
+  起動しません。
 - build 出力先は未存在の新しいディレクトリでなければなりません。既存の
   build 出力を再利用・上書きしません。既定は
   `<repository>/build/kubuntu-2604-install` です。別の場所を使う場合は
@@ -46,40 +55,75 @@ sh tools/package/install-kubuntu-2604.sh --plan
 - 導入する 64bit / i386 パッケージ
 - 旧 PangoX の取得元 URL、Debian ファイル名、固定 SHA256
 - `/legacy`、`/etc/ld.so.conf.d/00-legacy-pangox.conf` の扱い
+- 選択中の detail プロファイルと、layer-shell / KWin placement の
+  compositor 前提
 - bundle build と installer dry-run を含む作業順序
 
 不明なオプションは拒否されます。
 
 ## 導入
 
-plan を確認し、利用者の明示的な承認を得てから実行します。
+plan を確認し、利用者の明示的な承認を得てから実行します。既定では Qt6 詳細
+ビューア、LayerShellQt、KWin 隣接配置をすべて build / 導入します。
 
 ```sh
 sudo sh tools/package/install-kubuntu-2604.sh --apply
 ```
 
-Qt6 の詳細ビューアも build / 導入する場合だけ次を使います。
+下位プロファイルを明示する場合は次のオプションを使います。後から指定した
+プロファイルが優先され、依存する下位構成は自動的に有効になります。
 
 ```sh
 sudo sh tools/package/install-kubuntu-2604.sh --apply --with-detail-viewer
-```
-
-実機相当の native Wayland layer-shell 構成、または KWin の隣接配置構成を
-選ぶ場合は次のいずれかを使います。依存する下位構成も自動的に有効になります。
-
-```sh
 sudo sh tools/package/install-kubuntu-2604.sh --apply --with-layer-shell
 sudo sh tools/package/install-kubuntu-2604.sh --apply --with-kwin-placement
 ```
 
-- `--with-layer-shell`: `ATOK_BUILD_DETAIL_LAYER_SHELL=1`
-- `--with-kwin-placement`: 上記に加えて
-  `ATOK_BUILD_DETAIL_KWIN_PLACEMENT=1`
+- `--with-detail-viewer`: viewer のみ（layer-shell と KWin placement は無効）
+- `--with-layer-shell`: viewer + LayerShellQt（KWin placement は無効）
+- `--with-kwin-placement`: viewer + LayerShellQt + KWin placement（既定と同じ）
+
+既定から一部だけ無効にする場合は、明示的な opt-out を使います。
+
+```sh
+sudo sh tools/package/install-kubuntu-2604.sh --apply --without-kwin-placement
+sudo sh tools/package/install-kubuntu-2604.sh --apply --without-layer-shell
+sudo sh tools/package/install-kubuntu-2604.sh --apply --without-detail-viewer
+```
+
+- `--without-kwin-placement`: viewer + layer-shell は残し、KWin placement だけ無効
+- `--without-layer-shell`: viewer は残し、layer-shell と KWin placement を無効
+- `--without-detail-viewer`: viewer と依存機能をすべて無効
+
+環境変数も同じ意味です。3 つとも未設定なら 3 機能すべて有効（既定）です。
+`ATOK_WITH_DETAIL_VIEWER=1` などは対応する `--with-*` と同じプロファイルを
+選ぶため、単独で指定すると下位プロファイルになります。`=0` は対応する段階と
+依存する上位段階を無効にします。環境変数よりコマンドラインの指定が優先されます。
 
 layer-shell の実行時には `liblayershellqtinterface6`、KWin 配置には
 Qt6 DBus runtime を使います。KWin 配置は KWin が公開する
 `org.kde.KWin` DBus interface と、`zwlr_layer_shell_v1` を広告する
 compositor を前提とします。
+
+### 非対応 compositor での注意
+
+既定の layer-shell viewer は、`zwlr_layer_shell_v1` を広告しない compositor や
+`libLayerShellQtInterface.so.6` が解決できない環境では、安全側に倒れて詳細窓を
+表示しません。xdg-toplevel への暗黙の fallback は行いません。また KWin 配置は
+`org.kde.KWin` DBus interface が無いと機能しません。この場合も変換・候補窓など
+ほかの機能を壊さず、詳細窓だけが表示されない状態になります。
+
+KWin 以外の compositor や、layer-shell 非対応のセッションでは、次を使って
+下位プロファイルにしてください。
+
+```sh
+sudo sh tools/package/install-kubuntu-2604.sh --apply --without-kwin-placement
+sudo sh tools/package/install-kubuntu-2604.sh --apply --without-layer-shell
+```
+
+`--without-kwin-placement` は layer-shell 表示を維持し、`--without-layer-shell`
+は通常の viewer 構成に戻します。どちらもビルド済み viewer のその他の機能は
+維持します。
 
 `--apply` は次の順で進みます。
 
@@ -87,8 +131,9 @@ compositor を前提とします。
    Docker アクセス、既存 `manifest.json` の不在を確認する。
 2. 未存在の新規 build 出力先を検査する。既存ディレクトリは再利用しない。
 3. 既存の `tools/package/build-installer-bundle.sh` で addon、native worker、
-   PropertyAux bridge（選択時は Qt6 viewer / layer-shell / KWin placement）を
-   Docker 内で build する。ホストのパッケージや GUI 設定は変更しない。
+   PropertyAux bridge を build する。既定では Qt6 viewer / layer-shell /
+   KWin placement も Docker 内で build する。ホストのパッケージや GUI 設定は
+   変更しない。
 4. i386 foreign architecture を必要なら有効にし、`apt-get update` の後、
    下記のパッケージだけを `--no-install-recommends` で導入する。
 5. 旧 PangoX の Debian package を取得し、固定 SHA256 を照合する。
@@ -96,7 +141,7 @@ compositor を前提とします。
    検査してから、一致するものは再利用し、無いものだけを配置する。
    Debian package の `usr/share/doc` ツリーは配置しない。
 7. `/etc/ld.so.conf.d/00-legacy-pangox.conf` を検査または作成し、`ldconfig`
-   を実行する。layer-shell 選択時は `libLayerShellQtInterface.so.6` の解決も
+   を実行する。layer-shell 有効時は `libLayerShellQtInterface.so.6` の解決も
    確認する。
 8. `install_system.py` を `--apply` なしで実行し、書込み対象の dry-run を表示する。
 9. 表示内容に対する二度目の明示確認の後だけ、`install_system.py --apply` を
@@ -148,6 +193,12 @@ runtime は 26.04 用の依存一式として導入対象に含めています�
 使い、製品資産は含めません。`--apply` はイメージを自動 build せず、既存の
 事前 build 済みイメージだけを使います。
 
+既定プロファイルは viewer + layer-shell + KWin placement なので、build は
+worker と layer/KWin イメージを使います。layer/KWin イメージは addon イメージを
+親に build し、viewer を含みます。viewer のみの下位プロファイルでは、worker と
+addon、detail viewer イメージを使います。`--plan` は 4 イメージの選択結果を
+表示するため、利用するプロファイルに必要なイメージ名を事前に把握できます。
+
 32bit worker と PropertyAux bridge の build には、以前の bookworm ではなく
 Ubuntu 26.04 / 26.10 の worker/build イメージを使います。64bit addon、
 viewer、layer/KWin も同じリリースで揃えます。
@@ -161,7 +212,7 @@ docker build --build-arg BASE_IMAGE=ubuntu:26.04 \
   -t atok-x3-fcitx5:resolute tools/docker/fcitx5
 ```
 
-viewer を使う場合:
+viewer のみ（`--with-detail-viewer`）を使う場合:
 
 ```sh
 docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
@@ -169,7 +220,7 @@ docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
   -t atok-x3-fcitx5:detail-qt6-cjk tools/docker
 ```
 
-layer-shell / KWin placement を使う場合:
+既定プロファイル、または layer-shell / KWin placement を使う場合:
 
 ```sh
 docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
@@ -186,7 +237,8 @@ docker build --build-arg BASE_IMAGE=ubuntu:26.10 \
   -t atok-x3-fcitx5:2610 tools/docker/fcitx5
 ```
 
-viewer / layer-shell を使う場合は、26.10 の addon イメージを親にします。
+既定プロファイル、または viewer / layer-shell を使う場合は、26.10 の addon
+イメージを親にします。
 
 ```sh
 docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 \
@@ -290,10 +342,17 @@ apt で導入した i386 / Qt6 パッケージを戻す場合は、利用者の�
 
 - リポジトリの Docker 検証では、`--plan` の無副作用、必須依存・取得元・
   SHA256・専用パスの表示、未知オプションの拒否を確認します。
+- 既定プロファイルが viewer + layer-shell + KWin placement の 3 機能を有効に
+  すること、`--with-detail-viewer` / `--with-layer-shell` が下位プロファイルを
+  選ぶこと、`--without-*` と `ATOK_WITH_*=0` が依存機能ごと無効にすることを
+  回帰テストで確認します。
 - 26.04 / 26.10 の各ホストで、32bit worker、addon、viewer、layer/KWin の
   既定イメージがホストの `VERSION_ID` に一致して選ばれ、`ATOK_*_IMAGE` の
   明示 override がそのまま優先されることを回帰テストで確認します。
 - コンテナ内の build / CLI 成功を、実 GUI の入力成功とは扱いません。
+  特に layer-shell viewer の表示と KWin placement は、実セッションの
+  compositor が `zwlr_layer_shell_v1` と `org.kde.KWin` を提供するかで
+  結果が変わります。
 - 実機の Fcitx5、native Wayland、XWayland、KWin、各 GUI アプリでの入力は
   利用者が手動で確認する必要があります。
 - 実ホームの設定・辞書・Fcitx profile には接続しません。まず隔離した
