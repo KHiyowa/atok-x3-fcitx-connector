@@ -139,7 +139,11 @@ static int helperCapture()
     if (std::getenv("ATOK_TEST_DETAIL_CRASH")) return 0;
     if (const char *marker=std::getenv("ATOK_TEST_DETAIL_STARTS")) {
         int starts=open(marker,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
-        if(starts>=0) { (void)write(starts,"S",1); close(starts); }
+        if(starts>=0) {
+            const auto written=write(starts,"S",1);
+            (void)written;
+            close(starts);
+        }
     }
     int fd = open(std::getenv("ATOK_TEST_DETAIL_CAPTURE"), O_WRONLY|O_APPEND|O_CLOEXEC);
     if (fd < 0) return 2;
