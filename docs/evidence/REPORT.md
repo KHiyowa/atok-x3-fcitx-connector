@@ -8846,3 +8846,10 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 実GUIとの制約・未確認: 実Kubuntu 26.10（Plasma/KWin）での native Wayland／XWayland 入力、KWin の `zwlr_layer_shell_v1` 広告と `org.kde.KWin` DBus 配置、実Fcitx5プロセス環境（`WAYLAND_DISPLAY` 等有無）、実LE・実store・ATOK設定「同音語用例の表示」 readback（既定はAutomatic）、layer-shell/KWin配置の ON/OFF は未確認。headless sway/weston は KWin の代わりではない。Docker既定seccompの clone3 ENOSYS は実機にはない条件。
 - 実機で切り分けるべき項目（エージェント側では取得できず）: (1) `--with-detail-viewer`／`--with-layer-shell`／`--with-kwin-placement` のどれで導入したか、(2) 導入済み `…/atokx3/atok-detail-viewer` の存在と権限（`safeExecutable` と `access(…, X_OK)`）、(3) fcitx5ログの `ATOK detail component=bridge event=launch reason=…`、`component=engine … helper_started/helper_unavailable`、`component=viewer event=startup backend=…`、`reason=layer_unavailable`、`pidfd_spawn_unavailable`、`pidfd_operations_unavailable`、`unsafe` の有無、(4) Qt の native interface revision mismatch 行の有無。
 - 修正は行っていない。既存証跡を上書きせず本節を末尾へ追記した（新規ログは `/tmp/opencode/atok-pidfd-2610/logs/`）。コード変更・commitは行っていない。
+
+## 2026-12-04 Kubuntu 26.04/26.10 インストーラーの既定 detail プロファイル
+
+- `tools/package/install-kubuntu-2604.sh` の既定を viewer + LayerShellQt + KWin placement の 3 機能有効に変更した。`--with-detail-viewer` は viewer のみ、`--with-layer-shell` は viewer + layer-shell の下位プロファイルを選び、`--without-*` と `ATOK_WITH_*=0` は対応する段階と依存する上位段階を無効にする。`ATOK_WITH_*=1` は従来どおり対応する `--with-*` と同じプロファイルを選ぶ。`docs/kubuntu-2604-install.md` と `--plan` / `--help` の説明、Docker イメージ必須案内、非対応 compositor の fail-closed 注意を更新した。
+- 回帰テストを `tests/test_kubuntu_2604_install_hardening.py` に追加し、既定・下位プロファイル・明示 opt-out・環境変数 override・不正値拒否・compositor 注意表示を確認した。Docker `atok-x3-test:2610`（network none、read-only rootfs、cap-drop、UID/GID一致、リポジトリ読み取り専用、fresh tmpfs）で `tests.test_kubuntu_2604_install_hardening` と `tests.test_kubuntu_2604_install` の **33/33 成功**（2.24秒）。`tools/docker/check-installer-tests.sh` も成功した。
+- 既存の 2026-12-04 の隔離調査にある「非layer（既定の `--with-detail-viewer`）」は変更前の既定を指す。今回の変更後の既定は layer-shell ビルドであり、26.10 ではホスト一致の 26.10 イメージを使う必要がある。
+- 実GUI・実LE、実インストーラー `--apply` によるホスト変更は未確認。ホスト設定は変更せず、commit も行っていない。

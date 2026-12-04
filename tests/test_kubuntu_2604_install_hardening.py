@@ -13,12 +13,22 @@ def run_plan(*arguments, env=None):
     full_env = os.environ.copy()
     if env:
         full_env.update(env)
-    return subprocess.run(
-        ["sh", str(SCRIPT), "--plan", *arguments],
-        text=True,
-        capture_output=True,
-        env=full_env,
-    )
+    # --plan refuses an existing build output, so keep the tests independent of
+    # any build/kubuntu-2604-install left behind by an earlier apply.
+    temporary = None
+    if not env or "ATOK_BUNDLE_BUILD_DIR" not in env:
+        temporary = tempfile.TemporaryDirectory()
+        full_env["ATOK_BUNDLE_BUILD_DIR"] = str(pathlib.Path(temporary.name) / "build")
+    try:
+        return subprocess.run(
+            ["sh", str(SCRIPT), "--plan", *arguments],
+            text=True,
+            capture_output=True,
+            env=full_env,
+        )
+    finally:
+        if temporary is not None:
+            temporary.cleanup()
 
 
 class KubuntuInstallerPathTest(unittest.TestCase):
@@ -94,6 +104,113 @@ class KubuntuInstallerPathTest(unittest.TestCase):
 
 
 class KubuntuInstallerProfileTest(unittest.TestCase):
+    def _plan_with_fresh_build(self, *arguments, env=None):
+        with tempfile.TemporaryDirectory() as temporary:
+            full_env = {"ATOK_BUNDLE_BUILD_DIR": str(pathlib.Path(temporary) / "build")}
+            if env:
+                full_env.update(env)
+            return run_plan(*arguments, env=full_env)
+
+    def test_default_profile_includes_viewer_and_kwin_placement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = run_plan(env={"ATOK_BUNDLE_BUILD_DIR": str(pathlib.Path(temporary) / "build")})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=1", result.stdout)
+            self.assertIn("ATOK_BUILD_DETAIL_KWIN_PLACEMENT=1", result.stdout)
+
+    def test_with_detail_viewer_selects_the_viewer_only_profile(self):
+        result = self._plan_with_fresh_build("--with-detail-viewer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=0 kwin-placement=0", result.stdout)
+        self.assertIn(
+            "ATOK_BUILD_DETAIL_VIEWER=1 ATOK_BUILD_DETAIL_LAYER_SHELL=0 "
+            "ATOK_BUILD_DETAIL_KWIN_PLACEMENT=0",
+            result.stdout,
+        )
+
+    def test_without_kwin_placement_keeps_the_viewer_and_layer_shell(self):
+        result = self._plan_with_fresh_build("--without-kwin-placement")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=0", result.stdout)
+        self.assertIn(
+            "ATOK_BUILD_DETAIL_VIEWER=1 ATOK_BUILD_DETAIL_LAYER_SHELL=1 "
+            "ATOK_BUILD_DETAIL_KWIN_PLACEMENT=0",
+            result.stdout,
+        )
+
+    def test_without_layer_shell_keeps_the_viewer_only(self):
+        result = self._plan_with_fresh_build("--without-layer-shell")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=0 kwin-placement=0", result.stdout)
+
+    def test_without_detail_viewer_disables_every_dependent_feature(self):
+        result = self._plan_with_fresh_build("--without-detail-viewer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=0 layer-shell=0 kwin-placement=0", result.stdout)
+        self.assertIn(
+            "ATOK_BUILD_DETAIL_VIEWER=0 ATOK_BUILD_DETAIL_LAYER_SHELL=0 "
+            "ATOK_BUILD_DETAIL_KWIN_PLACEMENT=0",
+            result.stdout,
+        )
+
+    def test_environment_layer_shell_selects_the_same_profile_as_the_option(self):
+        result = self._plan_with_fresh_build(env={"ATOK_WITH_LAYER_SHELL": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=0", result.stdout)
+
+    def test_environment_detail_viewer_selects_the_viewer_only_profile(self):
+        result = self._plan_with_fresh_build(env={"ATOK_WITH_DETAIL_VIEWER": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=0 kwin-placement=0", result.stdout)
+
+    def test_environment_kwin_opt_out_keeps_the_lower_levels(self):
+        result = self._plan_with_fresh_build(env={"ATOK_WITH_KWIN_PLACEMENT": "0"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=0", result.stdout)
+
+    def test_command_line_profile_overrides_environment_opt_out(self):
+        result = self._plan_with_fresh_build(
+            "--with-layer-shell",
+            env={"ATOK_WITH_DETAIL_VIEWER": "0"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail profile: viewer=1 layer-shell=1 kwin-placement=0", result.stdout)
+
+    def test_invalid_environment_profile_value_is_rejected(self):
+        result = self._plan_with_fresh_build(env={"ATOK_WITH_LAYER_SHELL": "yes"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be 0 or 1", result.stderr)
+
+    def test_plan_documents_default_profile_and_compositor_fallbacks(self):
+        result = self._plan_with_fresh_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Detail window compositor requirements:", result.stdout)
+        self.assertIn("zwlr_layer_shell_v1", result.stdout)
+        self.assertIn("org.kde.KWin", result.stdout)
+        self.assertIn("fails closed", result.stdout)
+        self.assertIn("--without-kwin-placement", result.stdout)
+        self.assertIn("The default viewer + layer-shell + KWin profile inspects", result.stdout)
+        self.assertIn("The separate detail viewer image is used only by the", result.stdout)
+
+    def test_help_documents_the_default_and_explicit_opt_outs(self):
+        result = subprocess.run(
+            ["sh", str(SCRIPT), "--help"],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "--without-detail-viewer",
+            "--without-layer-shell",
+            "--without-kwin-placement",
+            "ATOK_WITH_DETAIL_VIEWER=1|0",
+            "ATOK_WITH_LAYER_SHELL=1|0",
+            "ATOK_WITH_KWIN_PLACEMENT=1|0",
+            "This is the default.",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, result.stdout)
+
     def test_layer_and_kwin_profiles_are_selectable_and_documented(self):
         result = run_plan("--with-kwin-placement")
         self.assertEqual(result.returncode, 0, result.stderr)

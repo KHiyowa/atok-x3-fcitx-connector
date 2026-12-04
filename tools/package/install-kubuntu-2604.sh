@@ -50,9 +50,13 @@ ASSETS_ROOT=${ATOK_ASSETS_ROOT:-$(dirname -- "$REPO_ROOT")}
 BUILD_DIR=${ATOK_BUNDLE_BUILD_DIR:-$REPO_ROOT/build/kubuntu-2604-install}
 PROPERTYAUX_BRIDGE=${ATOK_PROPERTYAUX_BRIDGE:-$BUILD_DIR/installer-propertyaux}
 BUILD_USER=${ATOK_BUILD_USER:-${SUDO_USER:-}}
-WITH_DETAIL_VIEWER=${ATOK_WITH_DETAIL_VIEWER:-0}
-WITH_LAYER_SHELL=${ATOK_WITH_LAYER_SHELL:-0}
-WITH_KWIN_PLACEMENT=${ATOK_WITH_KWIN_PLACEMENT:-0}
+# The reviewed default installs the full detail-window profile: Qt6 viewer,
+# LayerShellQt, and the KWin adjacent-placement receiver.  Explicit --with-*
+# options and ATOK_WITH_*=1 select a lower profile; explicit --without-* and
+# ATOK_WITH_*=0 opt out of that level and its dependents.
+WITH_DETAIL_VIEWER=1
+WITH_LAYER_SHELL=1
+WITH_KWIN_PLACEMENT=1
 DETAIL_LAYER_IMAGE=${ATOK_DETAIL_LAYER_IMAGE:-}
 DETAIL_VIEWER_IMAGE=${ATOK_DETAIL_VIEWER_IMAGE:-}
 TEST_IMAGE=${ATOK_TEST_IMAGE:-}
@@ -65,17 +69,26 @@ usage()
 {
     cat <<EOF
 Usage: sh $PROGRAM --plan
-       sudo sh $PROGRAM --apply [--with-detail-viewer]
+       sudo sh $PROGRAM --apply [--without-kwin-placement]
 
   --plan                 Read-only plan: dependencies, pinned PangoX source,
                          hash, paths, and the work sequence.  No writes.
   --apply                Install OS packages, the legacy PangoX runtime, build
                          the bundle, run the installer dry-run, then apply only
                          after a second explicit confirmation.  Requires root.
-  --with-detail-viewer   Also build and install the optional Qt6 detail viewer.
-  --with-layer-shell     Build the viewer with LayerShellQt (implies the viewer).
-  --with-kwin-placement  Build the viewer with LayerShellQt and the KWin
-                         placement DBus receiver (implies --with-layer-shell).
+  --with-detail-viewer   Select the viewer-only profile (LayerShellQt and KWin
+                         placement off).  The default profile enables all three.
+  --with-layer-shell     Select the viewer + LayerShellQt profile (KWin
+                         placement off; implies the viewer).
+  --with-kwin-placement  Select the viewer + LayerShellQt + KWin placement
+                         profile.  This is the default.
+  --without-detail-viewer
+                         Disable the detail viewer and every dependent feature.
+  --without-layer-shell  Keep the viewer but disable LayerShellQt and KWin
+                         placement.
+  --without-kwin-placement
+                         Keep the viewer and LayerShellQt but disable KWin
+                         placement (for compositors without org.kde.KWin).
   -h, --help             Show this help.
 
 Environment:
@@ -88,11 +101,22 @@ Environment:
                          <ATOK_BUNDLE_BUILD_DIR>/installer-propertyaux).
   ATOK_BUILD_USER        UID 1000 user that runs the Docker bundle build when
                          --apply is started through sudo (default: SUDO_USER).
-  ATOK_WITH_DETAIL_VIEWER=1  Same as --with-detail-viewer.
-  ATOK_WITH_LAYER_SHELL=1    Same as --with-layer-shell.
-  ATOK_WITH_KWIN_PLACEMENT=1 Same as --with-kwin-placement.
+  ATOK_WITH_DETAIL_VIEWER=1|0   Same as --with/--without-detail-viewer.
+  ATOK_WITH_LAYER_SHELL=1|0     Same as --with/--without-layer-shell.
+  ATOK_WITH_KWIN_PLACEMENT=1|0  Same as --with/--without-kwin-placement.
+                         With none of the three set, all features are enabled.
+                         An explicit 1 selects the matching --with-* profile;
+                         for example ATOK_WITH_DETAIL_VIEWER=1 alone selects the
+                         viewer-only profile.  An explicit 0 disables that level
+                         and its dependents.
   ATOK_TEST_IMAGE, ATOK_FCITX_TEST_IMAGE, ATOK_DETAIL_VIEWER_IMAGE,
   ATOK_DETAIL_LAYER_IMAGE   Docker image overrides forwarded to the builder.
+
+The default viewer uses LayerShellQt and KWin placement.  A compositor that
+does not advertise zwlr_layer_shell_v1, or lacks the org.kde.KWin DBus
+interface, makes the layer-shell viewer fail closed (no detail window) rather
+than fall back to an xdg-toplevel.  Choose --without-kwin-placement or
+--without-layer-shell when the target compositor does not provide them.
 
 The installer never changes Fcitx input-method selection, ~/.config/fcitx5,
 ~/.local/share/fcitx5, user dictionaries, or the vendor private store.  Do not
@@ -304,10 +328,19 @@ Bundle paths:
   product directories (normalized): $ASSETS_ROOT/ATOKX3 and $ASSETS_ROOT/atokx3up2
   build output (new directory): $BUILD_DIR
   PropertyAux bridge: $PROPERTYAUX_BRIDGE
-  detail viewer: $( [ "$WITH_DETAIL_VIEWER" = 1 ] && printf 'requested' || printf 'not requested (use --with-detail-viewer)' )
-  layer shell: $( [ "$WITH_LAYER_SHELL" = 1 ] && printf 'requested (runtime liblayershellqtinterface6)' || printf 'not requested' )
-  KWin placement: $( [ "$WITH_KWIN_PLACEMENT" = 1 ] && printf 'requested (Qt6 DBus runtime)' || printf 'not requested' )
+  detail viewer: $( [ "$WITH_DETAIL_VIEWER" = 1 ] && printf 'requested' || printf 'disabled (--without-detail-viewer / ATOK_WITH_DETAIL_VIEWER=0)' )
+  layer shell: $( [ "$WITH_LAYER_SHELL" = 1 ] && printf 'requested (runtime liblayershellqtinterface6)' || printf 'disabled (--without-layer-shell / ATOK_WITH_LAYER_SHELL=0)' )
+  KWin placement: $( [ "$WITH_KWIN_PLACEMENT" = 1 ] && printf 'requested (Qt6 DBus runtime)' || printf 'disabled (--without-kwin-placement / ATOK_WITH_KWIN_PLACEMENT=0)' )
   builder environment: ATOK_BUILD_DETAIL_VIEWER=$WITH_DETAIL_VIEWER ATOK_BUILD_DETAIL_LAYER_SHELL=$WITH_LAYER_SHELL ATOK_BUILD_DETAIL_KWIN_PLACEMENT=$WITH_KWIN_PLACEMENT
+
+Detail window compositor requirements:
+  The default profile builds the viewer with LayerShellQt and KWin placement.
+  The layer-shell viewer requires a compositor that advertises
+  zwlr_layer_shell_v1 and the runtime libLayerShellQtInterface.so.6.  If the
+  protocol is unavailable it fails closed and shows no detail window instead
+  of falling back to an xdg-toplevel.  KWin placement additionally requires
+  the org.kde.KWin DBus interface.  Use --without-kwin-placement or
+  --without-layer-shell for a compositor that does not provide them.
 
 Docker build dependency (pre-build; --apply never builds images itself):
   Selected for this host (VERSION_ID=${os_version:-unknown}):
@@ -317,6 +350,11 @@ Docker build dependency (pre-build; --apply never builds images itself):
     layer/KWin: $DETAIL_LAYER_IMAGE
   Defaults follow the host Ubuntu release.  A missing host-matched image is
   an error; a 26.04 image is never silently used on 26.10.
+  The default viewer + layer-shell + KWin profile inspects the worker and
+  layer/KWin images; the layer/KWin image includes the viewer and is built
+  from the addon image.  The separate detail viewer image is used only by the
+  viewer-only profile.  Prepare the host-matched images for the profile you
+  select.
   Prepare the 26.04 (resolute) images with:
     docker build --build-arg BASE_IMAGE=ubuntu:26.04 -t atok-x3-test:2604 tools/docker
     docker build --build-arg BASE_IMAGE=ubuntu:26.04 -t atok-x3-fcitx5:resolute tools/docker/fcitx5
@@ -362,8 +400,72 @@ Review notes:
 EOF
 }
 
+# Select a consistent detail-window profile.  Every profile keeps the
+# dependency order viewer -> layer-shell -> KWin placement.
+select_detail_profile()
+{
+    case "$1" in
+        none)
+            WITH_DETAIL_VIEWER=0
+            WITH_LAYER_SHELL=0
+            WITH_KWIN_PLACEMENT=0
+            ;;
+        viewer)
+            WITH_DETAIL_VIEWER=1
+            WITH_LAYER_SHELL=0
+            WITH_KWIN_PLACEMENT=0
+            ;;
+        layer)
+            WITH_DETAIL_VIEWER=1
+            WITH_LAYER_SHELL=1
+            WITH_KWIN_PLACEMENT=0
+            ;;
+        all)
+            WITH_DETAIL_VIEWER=1
+            WITH_LAYER_SHELL=1
+            WITH_KWIN_PLACEMENT=1
+            ;;
+        *)
+            fail "internal error: unknown detail profile '$1'"
+            ;;
+    esac
+}
+
+# ATOK_WITH_*=1 behaves exactly like the matching --with-* option: it selects
+# that profile rather than merely adding one feature to the default.  An
+# explicit 0 disables that level and every dependent level.  The command-line
+# flags parsed afterwards take precedence over the environment.
+apply_env_detail_profile()
+{
+    detail_env=${ATOK_WITH_DETAIL_VIEWER-}
+    layer_env=${ATOK_WITH_LAYER_SHELL-}
+    kwin_env=${ATOK_WITH_KWIN_PLACEMENT-}
+    for flag_value in "$detail_env" "$layer_env" "$kwin_env"; do
+        case "$flag_value" in
+            ''|0|1) ;;
+            *) fail "detail profile environment switches must be 0 or 1 (received: $flag_value)";;
+        esac
+    done
+    if [ "$kwin_env" = 1 ]; then
+        select_detail_profile all
+    elif [ "$layer_env" = 1 ]; then
+        select_detail_profile layer
+    elif [ "$detail_env" = 1 ]; then
+        select_detail_profile viewer
+    fi
+    # Explicit opt-outs win over explicit enables within the environment.
+    if [ "$detail_env" = 0 ]; then
+        select_detail_profile none
+    elif [ "$layer_env" = 0 ]; then
+        select_detail_profile viewer
+    elif [ "$kwin_env" = 0 ]; then
+        select_detail_profile layer
+    fi
+}
+
 parse_args()
 {
+    apply_env_detail_profile
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --plan)
@@ -375,16 +477,22 @@ parse_args()
                 MODE=apply
                 ;;
             --with-detail-viewer)
-                WITH_DETAIL_VIEWER=1
+                select_detail_profile viewer
                 ;;
             --with-layer-shell)
-                WITH_DETAIL_VIEWER=1
-                WITH_LAYER_SHELL=1
+                select_detail_profile layer
                 ;;
             --with-kwin-placement)
-                WITH_DETAIL_VIEWER=1
-                WITH_LAYER_SHELL=1
-                WITH_KWIN_PLACEMENT=1
+                select_detail_profile all
+                ;;
+            --without-detail-viewer)
+                select_detail_profile none
+                ;;
+            --without-layer-shell)
+                select_detail_profile viewer
+                ;;
+            --without-kwin-placement)
+                select_detail_profile layer
                 ;;
             -h|--help)
                 usage
@@ -405,7 +513,8 @@ parse_args()
             *) fail "detail profile environment switches must be 0 or 1 (received: $flag_value)";;
         esac
     done
-    # Environment options may select a dependent profile as well.
+    # Profiles are already consistent; keep the implication explicit so a
+    # future profile cannot accidentally enable a dependent level alone.
     if [ "$WITH_LAYER_SHELL" = 1 ] || [ "$WITH_KWIN_PLACEMENT" = 1 ]; then
         WITH_DETAIL_VIEWER=1
     fi
@@ -698,6 +807,12 @@ The following changes will be made:
   - Place only the legacy PangoX library and soname under $PANGOX_LIBDIR,
     plus $PANGOX_CONF; any mismatch stops before writing.
   - install_system.py dry-run, then a second confirmation before / writes.
+
+The detail profile is viewer=$WITH_DETAIL_VIEWER layer=$WITH_LAYER_SHELL kwin=$WITH_KWIN_PLACEMENT.
+The default layer-shell viewer fails closed (no detail window) if the compositor
+does not advertise zwlr_layer_shell_v1; KWin placement also needs the
+org.kde.KWin DBus interface.  Use --without-kwin-placement or
+--without-layer-shell for other compositors.
 
 Fcitx input-method selection, ~/.config/fcitx5, ~/.local/share/fcitx5,
 user dictionaries, and the vendor private store are not changed.
