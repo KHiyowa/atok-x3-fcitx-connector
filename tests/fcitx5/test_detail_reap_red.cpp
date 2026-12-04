@@ -16,7 +16,12 @@ int termAckFd=-1;
 void termExit(int)
 {
     const char ack='t';
-    if (termAckFd>=0) (void)write(termAckFd,&ack,1);
+    if (termAckFd>=0) {
+        // The handler cannot recover from a failed ack; record the result so
+        // glibc's warn_unused_result does not fail the -Werror build.
+        const auto written=write(termAckFd,&ack,1);
+        (void)written;
+    }
     _exit(0);
 }
 
