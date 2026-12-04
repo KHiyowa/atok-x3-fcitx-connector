@@ -46,8 +46,22 @@ int main() {
         auto state=eligible; state.frontend=frontend;
         check(!atok::useDetailAnchor(state), "other frontends must not acquire v1 panel");
     }
-    for (auto ui : {"kimpanel", "", "other"}) {
+    auto kimpanel=eligible;
+    kimpanel.ui="kimpanel";
+    check(atok::useDetailAnchor(kimpanel), "hidden kimpanel detail needs anchor");
+    kimpanel.panelEmpty=false;
+    check(!atok::useDetailAnchor(kimpanel), "kimpanel must not override occupied panel");
+    kimpanel=eligible; kimpanel.ui="kimpanel"; kimpanel.snapshotVisible=true;
+    check(!atok::useDetailAnchor(kimpanel), "visible kimpanel candidates forbid anchor");
+    kimpanel=eligible; kimpanel.ui="kimpanel"; kimpanel.clientSidePanel=true;
+    check(!atok::useDetailAnchor(kimpanel), "client-owned kimpanel forbids anchor");
+    for (auto ui : {"", "other"}) {
         auto state=eligible; state.ui=ui;
-        check(!atok::useDetailAnchor(state), "only known classicui ownership is supported");
+        check(!atok::useDetailAnchor(state), "unknown UI ownership is unsupported");
+    }
+    check(atok::isDetailAnchorUI("classicui"), "classicui must remain supported");
+    check(atok::isDetailAnchorUI("kimpanel"), "kimpanel must share the anchor UI gate");
+    for (auto ui : {"", "other", "ClassicUI", "kimpanel "}) {
+        check(!atok::isDetailAnchorUI(ui), "unknown UI ownership must not pass the shared gate");
     }
 }

@@ -30,7 +30,7 @@ leaseの1500ms期限、KWin ownerの同一UID検査、単一画面条件、曖�
 
 `ATOK_DETAIL_KWIN_PLACEMENT=ON` のbuildで、非表示Endの詳細を表示している間だけ、Fcitxの既存Wayland接続上に透明1×1のinput-panel v1 overlayを作る。これは画面絶対caret座標をFcitxから取得する方式ではない。**KWinがcaret基準で配置した窓のgeometry**を、既存の認証済KWin script／lease経由でviewerへ渡す。viewerの配置計算やleaseの認証・期限・曖昧時拒否は変更しない。
 
-- 対象はfrontend `wayland`、current UI `classicui`、focusとsnapshotが有効で候補が非表示、詳細が実際に表示中、同じFocusGroupの接続が一意、候補・aux・server-side preeditが空の場合だけ。client preeditは入力先で描くため除外しない。ClientSideInputPanel／custom UI／v2／XWayland／不明経路ではanchorを作らない。
+- 対象はfrontend `wayland`、current UI `classicui` または `kimpanel`、focusとsnapshotが有効で候補が非表示、詳細が実際に表示中、同じFocusGroupの接続が一意、候補・aux・server-side preeditが空の場合だけ。client preeditは入力先で描くため除外しない。ClientSideInputPanel／custom UI／v2／XWayland／不明経路ではanchorを作らない。kimpanelでも、同じ条件（候補非表示、候補一覧・aux・server-side preeditが空、client側panelでない）を満たす場合だけ対象とする。
 - 追加surfaceはARGB全ゼロ・空input regionで、focusや入力を受け取らない。候補UIが戻る前に破棄する。定期STATEで同一hidden詳細を保持するときは、anchorも毎回作り直さない。確定・取消し・focus/context変更・接続終了・詳細失敗・addon終了では破棄する。
 - Wayland displayは借用し、Fcitxが所有する接続をdisconnect／dispatch／roundtripせず、display user dataも変更しない。自分のregistry・proxy・shmだけを所有する。通常接続にAPIを公開するようKWinの制限を緩和していない。
 - `component=anchor event=state` は固定分類frontend／UI、eligible、接続一致数、mapped、panel_empty、単調時計だけを記録する。mappedはprotocol上のbuffer commitまでを表し、viewerの配置診断や目視結果とは分けて扱う。`connections=0` や `ui=other` 等を見て、同じ実機採取の繰り返しではなく未対応条件を切り分ける。
@@ -130,8 +130,8 @@ image内の `kwin_wayland` のfile capabilityはbuild時に除去する。ホス
 
 `--pane explain` は通常detailとは別の `org.atokx3.DetailPlacement.explain`
 service/object path と専用KWin script DESTを使う。通常detailの既存service名は維持する。
-解説表示中もWayland anchor policyの対象になるが、従来のfocus・classicui・空panel・
-接続一意性・snapshot非表示条件は変えない。表示／非表示／失焦後にanchorを同期する。
+解説表示中もWayland anchor policyの対象になるが、従来のfocus・対象UI（classicui／kimpanel）・
+空panel・接続一意性・snapshot非表示条件は変えない。表示／非表示／失焦後にanchorを同期する。
 
 lease schema、同一UID/KWin owner確認、鮮度期限、および複数可視input-method窓を曖昧として
 inactiveにする安全方針は変更しない。このため両pane同時表示や候補panelとの重複位置が

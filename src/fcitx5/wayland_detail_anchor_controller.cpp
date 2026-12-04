@@ -149,9 +149,9 @@ void WaylandDetailAnchor::flushUI(fcitx::Event &event) {
     const auto request = getter_ ? getter_() : DetailAnchorRequest{};
     const bool sameEmptyOwner = request.context == flush->inputContext() && request.context &&
         request.state.panelEmpty && !request.state.clientSidePanel && !request.state.customPanel &&
-        request.state.ui == "classicui";
+        isDetailAnchorUI(request.state.ui);
     if (!sameEmptyOwner) clear();
-    // flush() is observed before UIManager's classicui dispatch. Reevaluate
+    // flush() is observed before UIManager's UI dispatch. Reevaluate
     // only after that dispatch has had a chance to update the real panel. A
     // controller-requested synchronous flush is already followed by a fresh
     // getter in syncNow(), so it must not enqueue another acquisition pass.
@@ -207,8 +207,8 @@ void WaylandDetailAnchor::syncNow() {
     const bool alreadyPrepared = preparedContext_.get() == request.context &&
         preparedFocusGroup_ == request.focusGroup && preparedDisplay_ == target->display;
     if (!alreadyPrepared) {
-        // Remove any previous owner's panel before asking classicui to flush
-        // its current (possibly still-visible) input panel synchronously.
+        // Remove any previous owner's panel before asking the current UI to
+        // flush its current (possibly still-visible) input panel synchronously.
         auto *const acquiringContext = request.context;
         auto *const acquiringGroup = request.focusGroup;
         clear();
