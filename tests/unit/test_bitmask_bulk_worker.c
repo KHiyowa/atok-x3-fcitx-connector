@@ -39,6 +39,7 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"自動修復ローマ字",3},
     {"自動修復カナ",4},
     {"長音・句読点の自動置換",4},
+    {"文語モードでのかな制限",3},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
 
@@ -129,13 +130,13 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* 106-key GUI bulk: thirteen masks plus 93 unrelated keys */
+#define ALL_KEYS 106 /* 106-key GUI bulk: fourteen masks plus 92 unrelated keys */
 static const char *ALL_NAMES[ALL_KEYS+1];
 static const char *STORED[SETTINGS_COUNT]={
     "0111","10110","00000","0111","01","10","01","10","10110","01",
-    "000","0111","1010"};
+    "000","0111","1010","010"};
 
-static void test_all_thirteen_overlay(int user)
+static void test_all_fourteen_overlay(int user)
 {
     replace_fixture(user,
         "[入力・変換]\n"
@@ -151,7 +152,8 @@ static void test_all_thirteen_overlay(int user)
         "かな英字置換候補の追加=01\n"
         "自動修復ローマ字=000\n"
         "自動修復カナ=0111\n"
-        "長音・句読点の自動置換=1010\n");
+        "長音・句読点の自動置換=1010\n"
+        "文語モードでのかな制限=010\n");
     const char *expected[ALL_KEYS];
     for(unsigned i=0;i<SETTINGS_COUNT;i++)expected[i]=STORED[i];
     for(unsigned i=SETTINGS_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
@@ -214,9 +216,9 @@ int main(void)
         snprintf(key,40,"connector-unknown-%u",i);
         ALL_NAMES[i]=key;
     }
-    /* The thirteen verified masks coexist with 93 unrelated keys in GUI bulk. */
+    /* The fourteen verified masks coexist with 92 unrelated keys in GUI bulk. */
 
-    test_all_thirteen_overlay(user);
+    test_all_fourteen_overlay(user);
     test_missing_key_keeps_le(user);
     test_invalid_width_fails(user);
     test_duplicate_key_fails(user);
@@ -231,10 +233,10 @@ int main(void)
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
     assert(fchmodat(user,"atokx3.aen",0600,0)==0);
-    test_all_thirteen_overlay(user);
+    test_all_fourteen_overlay(user);
 
     close(user);close(users);close(root);
     for(unsigned i=SETTINGS_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bitmask bulk worker: thirteen-key overlay, OFF bits, missing/invalid/duplicate/role/section isolation");
+    puts("PASS bitmask bulk worker: fourteen-key overlay, OFF bits, missing/invalid/duplicate/role/section isolation");
     return 0;
 }

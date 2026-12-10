@@ -8948,3 +8948,202 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 他ページ設定の既知破壊は今回のrunでも再現しており、3キー修正による新しい回帰ではない。Save/Getの不一致は`コメント境界マーク`がSave `《》`→Get空、`推測変換候補の表示頻度`がSave `0`→Get `65535`。fresh storeの初期値からGUI Save後に変化した値は`シフトスペースキー全角入力` 00101→11111、`句読点変換文字種` 1011→1111、`学習記号指定文字` 非空→空、`文語モードでのかな制限` 000→111、`校正支援環境依存文字詳細` 101→111、`次候補表示までの変換回数` 2→65535。fresh storeへ追加された11キーは`ATOKメニュー表示`、`スペースキー／シフトスペースキー全角入力トグル`、`修復候補の使用`、`半角全角候補の自動追加`、`同音語用例の表示`、`同音語用例の遅延表示`、`推測変換詳細モード`、`校正支援謙譲語と尊敬語の混同`、`確定アンドゥバックスペース送信`、`確定文節の訂正`、`解説表示`である。これらは今回の修正対象外で、修復していない。
 - 制約として、この再検証はXvfb上の純正GUI・実Fcitx5・実LE・fresh private storeの設定Save/Get/再表示に限る。GUI操作後の通常キー入力、変換・確定・入力継続は実行しておらず（`normal_input_after_gui=false`）、native Wayland・KWin・XWayland上の入力経路も未確認である。GUI終了コードやGTK後処理の警告は成功・失敗の根拠にしていない。実行中に`/tmp`が一時的に満杯になったため、今回のrunが生成したworkrootの`stage`のみをworkerハッシュ計測後に個別削除して領域を回復した。既存の他run証跡・出力ディレクトリは削除していない。
 - 証跡はrepo外の `/tmp/opencode/defpage/rebuild-656f9cb-fix3key-20261211/`、`/tmp/opencode/defpage/run-page8-fix3key-default-20261211-1/`、`/tmp/opencode/defpage/run-page8-fix3key-retain-20261211-1/`、`/tmp/opencode/defpage/run-page8-fix3key-retain-enable-off-20261211-1/`、`/tmp/opencode/defpage/run-page8-fix3key-restart-20261211-2/`、集約`/tmp/opencode/defpage/evidence-page8-fix3key-20261211/`に保存した。集約には`RESULT.md`と`result.json`があり、各runの主なファイルは`summary.json`、`page4-widgets-initial.json`、`page4-widgets-reopen.json`、`page4-*.png`、`window-tree.txt`、`worker-frames.json`、`fcitx.log`、`private/store-before/`、`private/store-after-ok/`、`private/store-after-reopen/`、`private/settings-widgets.json.*`、`private/worker-argv.json`である。旧証跡は上書きせず、この小節を追記しただけでcommitは行っていない。
+
+## 2026-12-11 文語ページのcodec-3 readback追加（文語モードでのかな制限）
+
+- ATOKプロパティ「入力・変換」配下の文語ページ（見出し「文語モードの詳細設定を行います」、notebook index 10/20）で、fresh storeの保存値 `000` や非既定値 `010` を再表示Getが全ビットON `111` へ化けさせるキー `文語モードでのかな制限`（codec-3幅3）を、既存の安全profile overlayへ追加した。
+- 変更は最小限である。`src/ipc/dicset_profile.c` の検証済みビットマスク表へ `{"文語モードでのかな制限",3}` を追加し、`src/worker/main.c` の `bitmask_key_name` へ同キーを追加し、同時Getの出力上限 `BITMASK_KEY_LIMIT` を13から14へ増やした。既存13キーの値幅、欠損時にLE値を維持する扱い、不正幅・不正文字の拒否、重複key・別section・通常role・書込み不能adapterの拒否条件は変更していない。Save経路、store形式、他キーの処理も変更していない。
+- 親作成のRED `tests/unit/test_bitmask_profile.py::test_classical_kana_bitmask_readback` は保持した。修正前のDocker実行では7件失敗（親実測）。修正後は同ファイルが **11/11成功** である。
+- `tests/unit/test_bitmask_bulk_worker.c` はGUIと同じ106 keyのまま維持し、内訳を「14対象＋92の無関係key」へ更新した。14対象が1回のGetで共存し、`文語モードでのかな制限=010` を含む各保存値へ置換され、OFFビットも保持されることを確認する。欠損keyのLE値維持、不正幅での失敗、重複key、別section、通常role、書込み不能adapterの既存拒否も維持した。106件という件数は変えていない。
+- Docker `atok-x3-fcitx5-m32:resolute`（`--network=none`、`--user=1000:1000`、read-only rootfs、`--cap-drop=ALL`、`no-new-privileges`、repoとIIIMF sourceは読み取り専用mount、`/tmp`はtmpfs）で次を実行した。`python3 tests/unit/test_bitmask_profile.py` は **11/11成功**。`tests/unit/test_bitmask_bulk_worker.c` は通常ビルドとASan/UBSanビルドの双方で **PASS**。既存の `tests/unit/test_bitmask_worker.c` も **PASS**。`tests/unit/test_dicset_profile.c` も **成功**（exit 0）。
+- 他ページ設定の既知の破壊は未解決のままである。fresh storeは113キーから124キーへ増え、削除0件、値変更6件（うち本ページ1件）、追加11キーであった。本ページ以外の値変更5件（`シフトスペースキー全角入力`、`句読点変換文字種`、`学習記号指定文字`、`校正支援環境依存文字詳細`、`次候補表示までの変換回数`）と追加11キーは今回の対象外で、修復していない。
+- 今回のコード変更後に実GUIを再実行した確認は行っていない。修正後の隔離実GUI確認は別途親が委任する。以下は修正前ビルドで症状と原因を実測した根拠である。
+
+### 実測根拠（/tmp/opencode/defpage/evidence-page10-20261211/RESULT.md 転記）
+
+# ATOKプロパティ「入力・変換／文語」隔離実GUI確認（2026-12-11）
+
+## 結論
+
+- 対象ページは「入力・変換」ツリーの「文語」で、見出し「文語モードの詳細設定を行います」、notebook 10/20 を実測で確認した。対象チェックは3件で、ラジオは0件。
+- 初期表示は「小書きしない=ON、カタカナは対象外=OFF、ひらがなをカタカナで表示=ON」だった。しかしfresh storeの `文語モードでのかな制限` は `000` であり、この初期表示は保存値の正しい読み戻しではない。
+- 「初期値に戻す」直後は3チェックすべてOFF（`000`）になり、製品既定は明確に全OFFだった。OK後のSaveとstoreは `000` だったが、GUI再開後のGetは `111`、画面は再び「ON/OFF/ON」へ戻った。
+- 非既定状態（「小書きしない=ON、カタカナは対象外=ON、ひらがなをカタカナで表示=OFF」）を保持してOKすると、Saveとstoreは `010` で一致したが、再開後Getは `111`、画面は初期と同じ「ON/OFF/ON」へ戻り、保持した非既定状態は復元されなかった。
+- 親子依存は実測できた。「小書きしない」をOFFにすると「カタカナは対象外とする」は `sensitive=false` になり、親をONへ戻すと `sensitive=true` へ戻った。「初期値に戻す」直後も親OFFのため子はグレーアウトした。
+- 原因はworkerのcodec-3 readback overlayに対象キーが無いことである。`文語モードでのかな制限` は保存・Get・storeの対象経路に存在するが、`src/ipc/dicset_profile.c` の許可表13キーと `src/worker/main.c` のkey名判定に含まれていない。このためLEが返す全1の `111` がGUIへそのまま届く。
+- 他ページ設定の既知の破壊は再現した。fresh storeは113キーから124キーへ増え、削除0件、値変更6件（うち本ページ1件）、追加11キーだった。本ページ以外の値変更5件と追加11キーは今回の対象外で、修復していない。
+
+## 対象ページの識別
+
+- section: `入力・変換`
+- ツリー項目: `文語`
+- 見出し: ` 文語モードの詳細設定を行います`（先頭空白を含む実測値）
+- notebook: page `10` / pages `20`
+- チェック3件:
+  - `「っ」「ゃ」などを小書きしない(_G)`
+  - `カタカナは対象外とする(_T)`（親チェックONのときだけ有効）
+  - `ひらがなをカタカナで表示する(_K)`
+- ラジオ: 0件
+- 保存キー: `文語モードでのかな制限`（3文字のcodec-3 bitmask）
+
+左ツリーの選択文字列は受動observerでは取得できず `tree_selected=null` だったため、見出し、notebook index、スクリーンショットの選択行、プローブ時の座標で識別した。ページ選択のプローブは `dy=172`、`y=537` で、1回目で page 10 と見出しが一致した。
+
+## ビルド
+
+- repo: `/home/khiyowa/ATOK for Linux X3/atok-x3-fcitx-connector`
+- HEAD: `6df0dde6f6303bff99ce030b7ab532a050a44643`（`Fix input assistance settings readback`）
+- 作業ツリー: clean（`git status --porcelain` が空）
+- 変更元:
+  - `src/worker/main.c`: `115207f053a8dfc1cdbdde074a8c2dbeb42cbbce970489bd824ded2c83ef1adb`
+  - `src/ipc/dicset_profile.c`: `4544fba689f8f129e872b82fb9daf8ede12e2208bdddfa9c028f06a4a62ed7e7`
+- worker: Docker `atok-x3-fcitx5-m32:resolute`、`--network=none`、`--user=1000:1000`、read-only rootfs、`--cap-drop=ALL`、`--security-opt=no-new-privileges` で、`IIIMF_SOURCE_DIR=/external/source/trunk ATOK_WORKER_BUILD_DIR=/out/artifacts/worker sh tools/build_worker.sh` を実行した。
+- 生成物: `/tmp/opencode/defpage/rebuild-6df0dde-20261211/artifacts/worker/atok-worker`
+- SHA-256: `801924485cf3e49b103266a8da61b8dcc1c74abf45a5ab4bdcfe0d4e6ba9d3b3`、size 626576。
+- addonは検証済み `0577c4f` ビルドの `atokx3.so`（`56483d32e2425a1edb6d02d8e482bbd41c19a7f8cb32527ee2ca569e7545746e`）、bridgeは同ビルドのpropertyaux（launcher `b414474f2d5bcd44404c67b4c258acf4a0c681b5eac063f5f141fd134ead357f`）を再利用した。今回の対象はworker側のreadbackであり、addon側の経路は変更していない。
+- 各runのstageに配置された `usr/lib/x86_64-linux-gnu/atokx3/atok-worker` のSHA-256は、smoke、Run A、Run B、Run C、失敗した予備Run C1のすべてで `801924...` と一致した（stage削除前に計測）。
+- workerバイナリ内の文字列は、既知キー `句読点モード`、`スペースキー全角入力`、`自動修復ローマ字` が各2回、`文語モードでのかな制限` が0回だった。
+- 同一sourceの既存 `656f9cb` ビルドは `5e6692e5...` で、今回の `801924...` とはハッシュが異なる（sizeは同じ626576）。ビルドの再現性は未確認であり、今回の判定には今回ビルドとstage一致だけを用いた。
+
+manifest: `/tmp/opencode/defpage/rebuild-6df0dde-20261211/build-manifest.json`
+
+## 隔離条件
+
+各runとも次を `summary.json` で実測した。
+
+- Docker image: `atok-installed-gtk2:resolute`
+- `--network=none`、read-only rootfs、`--cap-drop=ALL`、`--no-new-privileges`、UID/GID 1000、pids/memory制限
+- 製品資産は隔離install-rootから読み取り専用mount
+- fresh private store（実行前はstore不在、`fresh_store_absent_before_runtime=true`）
+- Xvfb `:99` とopenbox、`dbus-run-session` 内の実Fcitx5
+- GUIはインストール済みFcitxアクション `openPropertyAux` 経由で起動（`menu_action_registered=true`、`menu_action_triggered=true`、`window_map_state=IsViewable`、`worker_gui_role=native_propertyaux`）
+- ホストのDISPLAY・ホーム・リポジトリは不使用（`host_display_used=false`、`host_home_used=false`、`runtime_source_repo_visible=false`）
+- uninstall完了後もprivate storeと無関係ファイルは保持（`private_store_preserved_on_uninstall=true`、`unrelated_files_preserved=true`）
+
+## Run A: 初期表示のまま「初期値に戻す」→OK→再開
+
+証跡: `/tmp/opencode/defpage/run-page10-default-initial-20261211-1/`
+
+- 初期表示: 親ON、子OFF（親ONのため子は有効）、三番目ON。画面は `101`。
+- 「初期値に戻す」直後: 親OFF、子OFF（`sensitive=false`）、三番目OFF。画面は `000`。変化したコントロールは親と三番目の2件で、子は親OFFにより無効化された。
+- OK後: Saveは `文語モードでのかな制限=000`（session 2、frame index 193）、fresh storeも `000`。
+- GUI再開後: Getは `111`（session 3、frame index 369）。画面は再び親ON、子OFF、三番目ONの `101` へ戻った。
+- したがって、初期表示の `101` は既定値ではなく、保存値 `000` を正しく表示できていない症状である。「初期値に戻す」は `000` を設定でき、Saveとstoreも `000` だが、再表示で `111` に化ける。
+- 見出しとnotebook indexは再開後も一致（`default_reopen_identity_match=true`）。チェック状態は不一致（`default_reopen_checks_match=false`）。
+
+## Run B: 親子依存の実証と、変更後の「初期値に戻す」→OK→再開
+
+証跡: `/tmp/opencode/defpage/run-page10-default-modified-20261211-1/`
+
+- 親子依存:
+  - 親「小書きしない」をOFF: 子「カタカナは対象外とする」は `sensitive=false`、activeはfalse。
+  - 親をONへ戻す: 子は `sensitive=true` へ復帰。
+  - `child_enabled_by_master=true`。
+- 変更後: 親ON、子ON、三番目OFF（画面 `110`）。
+- 「初期値に戻す」直後: 全OFF（`000`）、子は親OFFのため `sensitive=false`。変更前の `110` から `000` へ復元された（`page4_default_restored_nondefault=true`）。
+- OK後: Save `000`（session 2）、store `000`。
+- 再開後: Get `111`（session 3）、画面 `101`。初期化直後の `000` ではなく、初期表示と同じ誤った `101` に戻った。
+- このため「初期値に戻す」自体は機能しているが、その結果を再表示できない。`page4_default_restored_initial=false` は、比較対象の「初期表示」が既に誤読した `101` だったことによる。
+
+## Run C: 非既定状態の保持（初期化しない）→OK→再開
+
+証跡: `/tmp/opencode/defpage/run-page10-retain-mixed-20261211-2/`
+
+- 変更後: 親ON、子ON、三番目OFF（画面 `110`）。親子依存はRun Bと同じく確認。
+- OK後: Save `文語モードでのかな制限=010`（session 2、frame index 229）、fresh storeも `010`。Saveとstoreは一致（`page10_save_matches_store=true`）。
+- GUI再開後: Get `111`（session 3、frame index 405）。画面は親ON、子OFF、三番目ONの `101` へ戻り、保持した `110` は失われた（`default_reopen_checks_match=false`、`reopen_changed_controls` は子と三番目の2件）。
+- SaveとGetは不一致（`page10_save_matches_get=false`）。
+- 見出しとnotebook indexは再開後も一致した。
+
+### 画面状態と保存値の実測対応（今回のサンプル）
+
+- 画面 `101`（親ON、子OFF、三番目ON）は、再開後Get `111` に対応して表示された。
+- 画面 `110`（親ON、子ON、三番目OFF）は、Save/store `010` に対応した。
+- 画面 `000`（全OFF）は、Save/store `000` に対応した。
+- 3サンプルだけでは全ビットの意味を確定できないため、GUI側のビット対応を推測して既定値を合成してはならない。修正は保存文字列をそのまま返す方式が安全である。
+
+## 他ページ設定の破壊（記録のみ・未修復）
+
+3つの本番runすべてで同じ差分だった。fresh storeは113キーから124キーへ増え、削除0件。
+
+本ページ以外の値変更（5件）:
+
+- `シフトスペースキー全角入力`: `00101` → `11111`
+- `句読点変換文字種`: `1011` → `1111`
+- `学習記号指定文字`: 非空の記号集合 → `""`
+- `校正支援環境依存文字詳細`: `101` → `111`
+- `次候補表示までの変換回数`: `2` → `65535`
+
+本ページの値変更（Run Cのみ）:
+
+- `文語モードでのかな制限`: `000` → `010`
+
+追加された11キー:
+
+- `ATOKメニュー表示`
+- `スペースキー／シフトスペースキー全角入力トグル`
+- `修復候補の使用`
+- `半角全角候補の自動追加`
+- `同音語用例の表示`
+- `同音語用例の遅延表示`
+- `推測変換詳細モード`
+- `校正支援謙譲語と尊敬語の混同`
+- `確定アンドゥバックスペース送信`
+- `確定文節の訂正`
+- `解説表示`
+
+Save/Getの不一致（本ページ以外の既知2件）:
+
+- `コメント境界マーク`: Save `《》` → Get空
+- `推測変換候補の表示頻度`: Save `0` → Get `65535`
+
+これらは今回の対象外で、修復もしていない。Run Cのstore deltaには本ページキーも含まれるが、他ページ一覧からは除外して集計した。
+
+## 原因
+
+- GUIのGetPropertyは `入力・変換/文語モードでのかな制限` をcodec-3 bitmaskとして取得するが、このランタイムではエンジンのATOKOPENPARMイメージがseedされず、LEは未seedのbitmaskを全1 `111` として返す。
+- workerの `bitmask_get_reply` は、プロファイルstoreの実値を返すoverlayを13キーだけ持つ。`文語モードでのかな制限` は `src/ipc/dicset_profile.c` の `bitmask_items[]` にも、`src/worker/main.c` の `bitmask_key_name()` にも無い。
+- そのため、storeに `000` や `010` が正しく保存されていても、GUIが受け取るGet応答は `111` のままになる。Saveとstoreは正しく、読み戻し表示だけが壊れている。
+- 初期表示の `101` は、この `111` をGUIが表示した結果であり、製品既定の `000` ではない。「初期値に戻す」で `000` になること、fresh storeが `000` であることがその根拠である。
+
+## テスト修正案（実装は未着手）
+
+1. `src/ipc/dicset_profile.c` の `bitmask_items[]` に `{"文語モードでのかな制限",3}` を追加する。値幅は実測3文字（`000`/`010`/`111`）。
+2. `src/worker/main.c` の `bitmask_key_name()` に同名キーを追加し、`BITMASK_KEY_LIMIT` を13から14へ増やす。GUIのbulk Getは13対象キーと同居するため、上限と割当配列・解放ループを14へ揃える必要がある。
+3. `tests/unit/test_bitmask_profile.py` に、`文語モードでのかな制限` の `000`/`010`/`111` 読み戻し、欠損時のLE値維持、不正長・不正文字の拒否を追加する。
+4. `tests/unit/test_bitmask_bulk_worker.c` の対象を13から14へ増やし、106キーbulk Getの中で本キーが `010` に置換され、OFFビットが保持されることを確認する。重複key、別section、通常role、書込み不能adapterの既存拒否も維持する。
+5. GUI往復試験として、fresh storeの初期表示が全OFF（`000`）になること、非既定 `010` をOK後に再表示すると「親ON、子ON、三番目OFF」で復元されること、Getが `010` を返すことを追加する。初期表示の `101` を既定として固定しない。
+6. 既存のbitmask overlayと同様、store不在・不正値・重複・別sectionでは推測値を返さず、従来のLE値またはfail-closedを維持する。
+
+## 制約・未確認
+
+- Xvfb上の純正GUI、実Fcitx5、実LE、fresh private storeの設定Save/Get/再表示に限る。
+- GUI操作後の通常キー入力、変換・確定・入力継続は実行していない（`normal_input_after_gui=false`）。
+- native Wayland、KWin、XWayland上の入力経路は未確認。
+- workerの再起動は実施していない。Saveはsession 2、再開後Getはsession 3で、PID照合によるプロセス同一性は確認していない。
+- GUI終了コードは `null`、`gui_process_exited=false` で、GTK後処理の警告が出ている。これらは観測・後処理の記録であり、成功・失敗の根拠にしない。
+- `run-page10-smoke-20261211-1` はページ識別用の診断停止、`run-page10-retain-mixed-20261211-1` は `/tmp` 満杯によるinstall失敗で、いずれも結論に用いていない。
+- `/tmp` 満杯への対応として、今回新規作成したRun A/B、smoke、失敗Run C1のworkrootの `stage` のみを、worker/addon/IIIMFのハッシュを `stage-hashes.json` に記録した後に削除した。既存の証跡、他者のrun、install-root、private store、summary等は削除・上書きしていない。
+
+## 証跡
+
+- ビルド: `/tmp/opencode/defpage/rebuild-6df0dde-20261211/`
+- Run A: `/tmp/opencode/defpage/run-page10-default-initial-20261211-1/`
+- Run B: `/tmp/opencode/defpage/run-page10-default-modified-20261211-1/`
+- Run C: `/tmp/opencode/defpage/run-page10-retain-mixed-20261211-2/`
+- 診断停止: `/tmp/opencode/defpage/run-page10-smoke-20261211-1/`
+- 失敗した予備Run C1: `/tmp/opencode/defpage/run-page10-retain-mixed-20261211-1/`
+- 集約: `/tmp/opencode/defpage/evidence-page10-20261211/result.json`、`stage-hashes.json`
+- 各runの主なファイル: `summary.json`、`page4-widgets-initial.json`、`page4-widgets-reopen.json`、`page4-initial.png`、`page4-after-default.png`、`page4-after-reopen.png`、`page4-after-modification.png`、`window-tree.txt`、`worker-frames.json`、`fcitx.log`、`private/store-before/`、`private/store-after-ok/`、`private/store-after-reopen/`、`private/settings-widgets.json.*`
+
+### 2026-12-11 修正後workerの隔離実GUI再検証（文語1キー）
+
+- 上記の「実GUIを再実行した確認は行っていない」は、本小節の確認より前の状態を指す。以下は未commit修正を含む最新worktree（HEAD `6df0dde`）からworkerを新規ビルドして行った修正後の再検証であり、修正前ビルドの症状実測とは区別する。
+- 新workerはDocker `atok-x3-fcitx5-m32:resolute` で `IIIMF_SOURCE_DIR=/external/source/trunk ATOK_WORKER_BUILD_DIR=/out/artifacts/worker sh tools/build_worker.sh` によりビルドした。生成物 `/tmp/opencode/defpage/rebuild-wt-kana10-20261211-1/artifacts/worker/atok-worker` のSHA-256は `f490b4ea141162e766444c62153f3ed04b70d27e48a40bc3606a22071c09841b`、size 626600。Run A / A2 / B / C のすべてでstage上のworkerハッシュが同値だった。workerバイナリ内の `文語モードでのかな制限` は2回出現し、修正前HEADビルドの0回からoverlayへ組み込まれたことを確認した。
+- fresh storeの初期表示は `000` で、画面は3チェックすべてOFF（親OFFのため子は `sensitive=false`）だった。初期Get応答も `000`。初期表示の旧症状 `101` は再現しなかった。
+- 「初期値に戻す」→OK→再開は2通り確認した。初期 `000` のまま初期化するrunでは、初期化直後・OK後Save・fresh store・再開後Get・再開後GUIがすべて `000` で一致した（`page4_default_changed_controls=[]`、`default_reopen_checks_match=true`）。非既定 `110` へ変更してから初期化するrunでも `000` に復元され、Save/Get/store/GUIが一致した。
+- 非既定 `010`（親ON・子ON・三番目OFF）の保持は、OK後Save `010`、再開後Get `010`、fresh store `010`、再開後GUIも同じ「親ON・子ON・三番目OFF」で一致した（`page4_save_matches_get=true`、`page4_save_matches_store=true`、`default_reopen_changed_controls=[]`）。全ON相当の `110` を保存した参考runでも、Save/Get/store/GUIが `110` のまま一致し、全1 `111` への化けは出なかった。
+- 親子依存も実GUIで確認した。親「小書きしない」をOFFにすると子「カタカナは対象外とする」は `sensitive=false`、親をONへ戻すと `sensitive=true` へ復帰した（`child_enabled_by_master=true`）。
+- worker再起動後の確認では、Save `010` 後に実workerのPIDが `108`/`114` から `410`/`412` へ変化し、socketも `worker-real-108.sock` から `worker-real-410.sock` へ変わった（`restart_confirmed=true`）。再起動後の再表示Getは `010`（session 4）、GUIは「親ON・子ON・三番目OFF」のまま一致した。このrunの `save_ack_observed=false` はworker proxyログが世代ごとに置換されることによる観測上の制約で、Save要求自体は再起動前のworkerフレームログ（session 2、`010`、`worker-frames-before-restart.json`）で確認している。
+- 他ページ設定の既知破壊は今回も同じ内容で再現し、未修復である。fresh storeは113キーから124キーへ増え、削除0件。本ページ以外の値変更5件は `シフトスペースキー全角入力` `00101`→`11111`、`句読点変換文字種` `1011`→`1111`、`学習記号指定文字` 非空→`""`、`校正支援環境依存文字詳細` `101`→`111`、`次候補表示までの変換回数` `2`→`65535`。追加11キーと、既知のSave/Get不一致2件（`コメント境界マーク` Save `《》`→Get空、`推測変換候補の表示頻度` Save `0`→Get `65535`）も従来どおりで、今回の対象外である。
+- 制約として、本確認はXvfb上の純正GTK2 GUI、実Fcitx5、実LE、fresh private storeの設定Save/Get/再表示に限る。GUI操作後の通常キー入力、変換・確定・入力継続は実行していない（`normal_input_after_gui=false`）。native Wayland、KWin、XWayland上の実デスクトップ入力経路は未確認であり、ホストGUI・実ユーザーstore・製品設定は使用・変更していない。
+- 証跡はrepo外の `/tmp/opencode/defpage/rebuild-wt-kana10-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-default-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-default-after-mod-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-retain010-20261211-2/`、`/tmp/opencode/defpage/run-page10-wtfix-restart010-20261211-1/`、集約 `/tmp/opencode/defpage/evidence-page10-wtfix-20261211-1/` に保存した。既存証跡は上書きせず、本小節を追記しただけでcommitは行っていない。
