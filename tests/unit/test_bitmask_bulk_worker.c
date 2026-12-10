@@ -36,6 +36,9 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"半角全角記号候補の追加",2},
     {"後変換候補の追加",5},
     {"かな英字置換候補の追加",2},
+    {"自動修復ローマ字",3},
+    {"自動修復カナ",4},
+    {"長音・句読点の自動置換",4},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
 
@@ -126,11 +129,13 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* 106-key GUI bulk: ten masks plus 96 unrelated keys */
+#define ALL_KEYS 106 /* 106-key GUI bulk: thirteen masks plus 93 unrelated keys */
 static const char *ALL_NAMES[ALL_KEYS+1];
-static const char *STORED[10]={"0111","10110","00000","0111","01","10","01","10","10110","01"};
+static const char *STORED[SETTINGS_COUNT]={
+    "0111","10110","00000","0111","01","10","01","10","10110","01",
+    "000","0111","1010"};
 
-static void test_all_ten_overlay(int user)
+static void test_all_thirteen_overlay(int user)
 {
     replace_fixture(user,
         "[入力・変換]\n"
@@ -143,10 +148,13 @@ static void test_all_ten_overlay(int user)
         "半角全角数字候補の追加=01\n"
         "半角全角記号候補の追加=10\n"
         "後変換候補の追加=10110\n"
-        "かな英字置換候補の追加=01\n");
+        "かな英字置換候補の追加=01\n"
+        "自動修復ローマ字=000\n"
+        "自動修復カナ=0111\n"
+        "長音・句読点の自動置換=1010\n");
     const char *expected[ALL_KEYS];
-    for(unsigned i=0;i<10;i++)expected[i]=STORED[i];
-    for(unsigned i=10;i<ALL_KEYS;i++)expected[i]=NULL;
+    for(unsigned i=0;i<SETTINGS_COUNT;i++)expected[i]=STORED[i];
+    for(unsigned i=SETTINGS_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
     run_query(ALL_NAMES,ALL_KEYS,expected);
 }
 
@@ -200,15 +208,15 @@ int main(void)
     assert(write(file,"[入力・変換]\n",strlen("[入力・変換]\n"))==(ssize_t)strlen("[入力・変換]\n"));close(file);
 
     ALL_NAMES[0]="入力・変換";
-    for(unsigned i=0;i<10;i++)ALL_NAMES[1+i]=settings[i].name;
-    for(unsigned i=11;i<=ALL_KEYS;i++) {
+    for(unsigned i=0;i<SETTINGS_COUNT;i++)ALL_NAMES[1+i]=settings[i].name;
+    for(unsigned i=SETTINGS_COUNT+1;i<=ALL_KEYS;i++) {
         char *key=malloc(40);assert(key);
         snprintf(key,40,"connector-unknown-%u",i);
         ALL_NAMES[i]=key;
     }
-    /* The ten verified masks coexist with 96 unrelated keys in GUI bulk. */
+    /* The thirteen verified masks coexist with 93 unrelated keys in GUI bulk. */
 
-    test_all_ten_overlay(user);
+    test_all_thirteen_overlay(user);
     test_missing_key_keeps_le(user);
     test_invalid_width_fails(user);
     test_duplicate_key_fails(user);
@@ -223,10 +231,10 @@ int main(void)
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
     assert(fchmodat(user,"atokx3.aen",0600,0)==0);
-    test_all_ten_overlay(user);
+    test_all_thirteen_overlay(user);
 
     close(user);close(users);close(root);
-    for(unsigned i=11;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bitmask bulk worker: ten-key overlay, OFF bits, missing/invalid/duplicate/role/section isolation");
+    for(unsigned i=SETTINGS_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
+    puts("PASS bitmask bulk worker: thirteen-key overlay, OFF bits, missing/invalid/duplicate/role/section isolation");
     return 0;
 }

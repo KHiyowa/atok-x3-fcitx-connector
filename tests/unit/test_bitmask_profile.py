@@ -62,6 +62,20 @@ class BitmaskProfileTest(unittest.TestCase):
                 self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
                                  (-1, b'unchanged'))
 
+    def test_input_assistance_bitmask_readback(self):
+        for key, width, value in (
+                ('自動修復ローマ字', 3, '000'),
+                ('自動修復カナ', 4, '0111'),
+                ('長音・句読点の自動置換', 4, '1010')):
+            for candidate, expected in ((value, 0), ('1' * width, 0),
+                                        ('1' * (width - 1), -1),
+                                        ('1' * width + '1', -1),
+                                        ('x' * width, -1)):
+                with self.subTest(key=key, value=candidate):
+                    code, result = self.query('[入力・変換]\n' + key + '=' + candidate + '\n', key=key)
+                    self.assertEqual((code, result),
+                                     (expected, candidate.encode() if expected == 0 else b'unchanged'))
+
     def test_wrong_width_or_nonbinary_value_is_error_not_fabricated_default(self):
         for key, values in [('句読点モード', ('', '111', '11111', '1112', '-111', ' 1111', '1111 ')),
                             ('スペースキー全角入力', ('', '1111', '111111', '00x00'))]:

@@ -147,8 +147,8 @@ int dicset_profile_userdic_value(const dicset_profile *p,const char *section,
 }
 /* Read back one verified codec-3 bitmask item as the exact ASCII bit string the
  * profile store holds. Only empirically confirmed pairs are recognized; other
- * pairs are unknown, never an excuse to invent a default. The ten entries can
- * appear together in one bulk Get, so the caller must keep all of them. */
+ * pairs are unknown, never an excuse to invent a default. The thirteen entries
+ * can appear together in one bulk Get, so the caller must keep all of them. */
 static const struct { const char *key; size_t width; } bitmask_items[]={
     {"句読点モード",4},
     {"スペースキー全角入力",5},
@@ -160,6 +160,9 @@ static const struct { const char *key; size_t width; } bitmask_items[]={
     {"半角全角記号候補の追加",2},
     {"後変換候補の追加",5},
     {"かな英字置換候補の追加",2},
+    {"自動修復ローマ字",3},
+    {"自動修復カナ",4},
+    {"長音・句読点の自動置換",4},
 };
 int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
                                  const char *key,const char **out)
