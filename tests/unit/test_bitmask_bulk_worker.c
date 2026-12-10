@@ -23,6 +23,7 @@ static uint16_t *le_units[2*MAX_KEYS];
 static unsigned le_unit_count;
 static unsigned char *captured;
 static uint32_t captured_length;
+static int kigo_nonempty_actual;
 
 /* Empirically confirmed codec-3 bitmask items and their exact stored width. */
 static const struct { const char *name; unsigned width; } settings[]={
@@ -42,6 +43,7 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"文語モードでのかな制限",3},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
+#define KIGO_COUNT 3
 
 static const char *le_value(const char *key)
 {
@@ -68,8 +70,11 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
     le_unit_count=0;
     for (int i=0;i<ns-1;i++) {
         char *key=utf8_from_units(texts[i+1].text.utf_chars,texts[i+1].char_length);assert(key);
-        const char *value=le_value(key);free(key);
-        uint32_t n=0;uint16_t *u=utf8_to_units(value,&n);assert(u);
+        const char *value=le_value(key);
+        if(!strcmp(key,"半角記号指定文字")||!strcmp(key,"全角記号指定文字")||
+           !strcmp(key,"学習記号指定文字"))value=kigo_nonempty_actual?"LE-value":"";
+        free(key);
+        uint32_t n=0;uint16_t *u=*value?utf8_to_units(value,&n):NULL;assert(!*value||u);
         le_units[le_unit_count++]=u;
         fixture_texts[2*i+1]=texts[i+1];
         fixture_texts[2*i+2]=(IMText){.encoding=UTF16_CODESET,.char_length=n};
@@ -130,7 +135,7 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* 106-key GUI bulk: fourteen masks plus 92 unrelated keys */
+#define ALL_KEYS 106 /* 106-key GUI bulk: fourteen masks, three kigo keys, 89 unrelated */
 static const char *ALL_NAMES[ALL_KEYS+1];
 static const char *STORED[SETTINGS_COUNT]={
     "0111","10110","00000","0111","01","10","01","10","10110","01",
@@ -153,10 +158,16 @@ static void test_all_fourteen_overlay(int user)
         "自動修復ローマ字=000\n"
         "自動修復カナ=0111\n"
         "長音・句読点の自動置換=1010\n"
-        "文語モードでのかな制限=010\n");
+        "文語モードでのかな制限=010\n"
+        "半角記号指定文字=\"!?\"\n"
+        "全角記号指定文字=\"｡､･｢｣\"\n"
+        "学習記号指定文字=\"!\"#$%&\\~\"\n");
     const char *expected[ALL_KEYS];
     for(unsigned i=0;i<SETTINGS_COUNT;i++)expected[i]=STORED[i];
-    for(unsigned i=SETTINGS_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
+    expected[SETTINGS_COUNT]="\"!?\"";
+    expected[SETTINGS_COUNT+1]="\"｡､･｢｣\"";
+    expected[SETTINGS_COUNT+2]="\"!\"#$%&\\~\"";
+    for(unsigned i=SETTINGS_COUNT+KIGO_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
     run_query(ALL_NAMES,ALL_KEYS,expected);
 }
 
@@ -166,6 +177,7 @@ static void test_missing_key_keeps_le(int user)
     const char *expected[ALL_KEYS];
     expected[0]="0111";
     for(unsigned i=1;i<ALL_KEYS;i++)expected[i]=NULL; /* LE all-ones / untouched */
+    expected[SETTINGS_COUNT]="";expected[SETTINGS_COUNT+1]="";expected[SETTINGS_COUNT+2]="";
     run_query(ALL_NAMES,ALL_KEYS,expected);
 }
 
@@ -211,14 +223,21 @@ int main(void)
 
     ALL_NAMES[0]="入力・変換";
     for(unsigned i=0;i<SETTINGS_COUNT;i++)ALL_NAMES[1+i]=settings[i].name;
-    for(unsigned i=SETTINGS_COUNT+1;i<=ALL_KEYS;i++) {
+    ALL_NAMES[SETTINGS_COUNT+1]="半角記号指定文字";
+    ALL_NAMES[SETTINGS_COUNT+2]="全角記号指定文字";
+    ALL_NAMES[SETTINGS_COUNT+3]="学習記号指定文字";
+    for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++) {
         char *key=malloc(40);assert(key);
         snprintf(key,40,"connector-unknown-%u",i);
         ALL_NAMES[i]=key;
     }
-    /* The fourteen verified masks coexist with 92 unrelated keys in GUI bulk. */
+    /* Fourteen masks and the three narrow string keys coexist in GUI bulk. */
 
     test_all_fourteen_overlay(user);
+    const char *duplicate_kigo[ALL_KEYS+1];
+    memcpy(duplicate_kigo,ALL_NAMES,sizeof(duplicate_kigo));
+    duplicate_kigo[SETTINGS_COUNT+2]=duplicate_kigo[SETTINGS_COUNT+1];
+    run_query(duplicate_kigo,ALL_KEYS,NULL);
     test_missing_key_keeps_le(user);
     test_invalid_width_fails(user);
     test_duplicate_key_fails(user);
@@ -226,9 +245,19 @@ int main(void)
     /* Normal input roles must never inherit the profile-backed GUI adapter. */
     gui_role[0]=ROLE_NORMAL;
     const char *expected[ALL_KEYS]={0};
+    expected[SETTINGS_COUNT]="";expected[SETTINGS_COUNT+1]="";expected[SETTINGS_COUNT+2]="";
     replace_fixture(user,"[入力・変換]\n句読点モード=0111\n");
     run_query(ALL_NAMES,ALL_KEYS,expected);
     gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
+    kigo_nonempty_actual=1;
+    replace_fixture(user,"[入力・変換]\n半角記号指定文字=invalid\n");
+    const char *keep_actual[ALL_KEYS]={0};
+    keep_actual[SETTINGS_COUNT]="LE-value";keep_actual[SETTINGS_COUNT+1]="LE-value";keep_actual[SETTINGS_COUNT+2]="LE-value";
+    run_query(ALL_NAMES,ALL_KEYS,keep_actual);
+    kigo_nonempty_actual=0;
+    replace_fixture(user,"[入力・変換]\n半角記号指定文字=!? \n");
+    run_query(ALL_NAMES,ALL_KEYS,NULL);
+    test_all_fourteen_overlay(user);
     /* A response adapter must not bypass the anchored-file protections. */
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
@@ -236,7 +265,7 @@ int main(void)
     test_all_fourteen_overlay(user);
 
     close(user);close(users);close(root);
-    for(unsigned i=SETTINGS_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bitmask bulk worker: fourteen-key overlay, OFF bits, missing/invalid/duplicate/role/section isolation");
+    for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
+    puts("PASS bulk worker: fourteen masks and three kigo keys, missing/invalid/duplicate/role/section isolation");
     return 0;
 }

@@ -483,6 +483,60 @@ static int bitmask_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,ui
     dicset_profile_free(profile);
     return result;
 }
+static const char *kigo_key_name(const aux_value *key)
+{
+    if(units_name_eq(key,"半角記号指定文字"))return "半角記号指定文字";
+    if(units_name_eq(key,"全角記号指定文字"))return "全角記号指定文字";
+    if(units_name_eq(key,"学習記号指定文字"))return "学習記号指定文字";
+    return NULL;
+}
+static int kigo_empty_actual(const aux_value *value)
+{
+    return value->length==0||(value->length==2&&value->units&&
+                              value->units[0]=='"'&&value->units[1]=='"');
+}
+static int kigo_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
+                          aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
+                          aux_value *values,unsigned *emitted,uint16_t **allocated)
+{
+    *emitted=0;
+    if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||request[2]!=0x04200003u||
+       request[4]!=ns-1||!units_name_eq(&input[0],"入力・変換"))return 0;
+    int targeted=0;
+    for(uint32_t i=0;i<ns-1;++i)if(kigo_key_name(&input[i+1]))targeted=1;
+    if(!targeted)return 0;
+    if(out_ni!=7||out_ns!=2*ns-1||ints[0]!=7||ints[1]!=out_ns||
+       ints[2]!=0x04300003u||ints[3]!=request[3]||ints[4]!=1||ints[5]!=0||
+       ints[6]!=ns-1||!units_same(&values[0],&input[0]))return -1;
+    for(uint32_t i=0;i<ns-1;++i) {
+        if(!units_same(&values[2*i+1],&input[i+1]))return -1;
+        for(uint32_t j=0;j<i;++j)if(units_same(&input[i+1],&input[j+1]))return -1;
+    }
+    int need_profile=0;
+    for(uint32_t i=0;i<ns-1;++i)
+        if(kigo_key_name(&input[i+1])&&kigo_empty_actual(&values[2*i+2]))need_profile=1;
+    if(!need_profile)return 0;
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,native_gui_session(sid))<0)return -1;
+    int result=0;
+    for(uint32_t i=0;i<ns-1;++i) {
+        const char *key=kigo_key_name(&input[i+1]);
+        if(!key||!kigo_empty_actual(&values[2*i+2]))continue;
+        const char *inner=NULL;int quoted=0;
+        int found=dicset_profile_kigo_value(profile,"入力・変換",key,&inner,&quoted);
+        if(found<0){result=-1;break;}
+        if(found>0)continue;
+        size_t n=strlen(inner);
+        char *wire=malloc(n+3);
+        if(!wire){result=-1;break;}
+        wire[0]='"';memcpy(wire+1,inner,n);wire[n+1]='"';wire[n+2]=0;
+        uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);free(wire);
+        if(!units){result=-1;break;}
+        values[2*i+2].units=units;values[2*i+2].length=length;
+        allocated[(*emitted)++]=units;
+    }
+    dicset_profile_free(profile);return result;
+}
 static int edict_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uint32_t ns,
                            aux_value *input,uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
                            aux_value *values,unsigned *emitted,uint16_t **allocated)
@@ -2096,6 +2150,7 @@ static int aux_get(const wire_message *m, int saving)
     unsigned failure_fields=0; /* bounded fieldcount metadata; reset per call */
     uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[BITMASK_KEY_LIMIT]={0}; unsigned bitmask_emitted=0;
+    uint16_t **kigo_allocations=NULL; unsigned kigo_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
     uint16_t **abbrev_allocations=NULL; unsigned abbrev_emitted=0;
     dicset_profile *candidate_key_profile=NULL;
@@ -2262,6 +2317,11 @@ static int aux_get(const wire_message *m, int saving)
         if (bitmask_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&bitmask_emitted,bitmask_allocations)<0) { result=-2; failure_reason="bitmask_reply"; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
+        kigo_allocations=calloc(ns?ns:1,sizeof(*kigo_allocations));
+        if (!kigo_allocations) { result=-2; failure_reason="allocation"; goto done; }
+        if (kigo_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&kigo_emitted,kigo_allocations)<0) { result=-2; failure_reason="kigo_reply"; goto done; }
+    }
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         edict_allocations=calloc(ns?ns:1,sizeof(*edict_allocations));
         if (!edict_allocations) { result=-2; failure_reason="allocation"; goto done; }
         if (edict_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&edict_emitted,edict_allocations)<0) { result=-2; failure_reason="edict_reply"; goto done; }
@@ -2349,6 +2409,8 @@ done:
     for (size_t i=0;i<profile_emitted;++i) free(profile_allocations[i]);
     free(profile_allocations);
     for (size_t i=0;i<BITMASK_KEY_LIMIT;++i) free(bitmask_allocations[i]);
+    for (size_t i=0;i<kigo_emitted;++i) free(kigo_allocations[i]);
+    free(kigo_allocations);
     for (size_t i=0;i<edict_emitted;++i) free(edict_allocations[i]);
     free(edict_allocations);
     for (size_t i=0;i<abbrev_emitted;++i) free(abbrev_allocations[i]);

@@ -8,11 +8,13 @@
  * never dispatch that path, but the linker still needs the host symbols. */
 int host_create(uint32_t id){(void)id;return -1;}
 int host_destroy(uint32_t id){(void)id;return 0;}
+int host_ensure_detail(uint32_t sid,uint32_t ordinal){(void)sid;(void)ordinal;return -1;}
 #include <assert.h>
 
 static host_session fixture_session;
 static IMAuxDrawCallbackStruct fixture_reply;
 static int fixture_ints[7], tamper;
+static int kigo_test;
 static IMText fixture_texts[213];
 static UTFCHAR *fixture_units[213];
 static unsigned char *captured;
@@ -26,6 +28,10 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
     fixture_ints[0]=7; fixture_ints[1]=2*ns-1; fixture_ints[2]=0x04300003;
     fixture_ints[3]=ints[3]+(tamper==1); fixture_ints[4]=1; fixture_ints[5]=0; fixture_ints[6]=ns-1;
     fixture_texts[0]=texts[0]; fixture_texts[1]=texts[1]; fixture_texts[3]=texts[2]; fixture_texts[5]=texts[3];
+    if(kigo_test&&ns==4) {
+        IMText actual=fixture_texts[2];
+        fixture_texts[2]=actual;fixture_texts[4]=actual;fixture_texts[6]=actual;
+    }
     if(tamper==2) fixture_texts[1]=texts[2];
     if(tamper==3) fixture_texts[5]=texts[1];
     if(tamper==4) fixture_texts[0]=texts[2];
@@ -56,7 +62,9 @@ int wire_send(int fd,uint32_t type,uint32_t req,uint32_t sid,const void *data,ui
 
 static void text(unsigned i,const char *s)
 {
-    uint32_t n=0; fixture_units[i]=utf8_to_units(s,&n); assert(fixture_units[i]);
+    free(fixture_units[i]);fixture_units[i]=NULL;
+    uint32_t n=0;
+    if(*s){fixture_units[i]=utf8_to_units(s,&n);assert(fixture_units[i]);}
     fixture_texts[i]=(IMText){.encoding=UTF16_CODESET,.char_length=n};
     fixture_texts[i].text.utf_chars=fixture_units[i];
 }
@@ -117,6 +125,30 @@ static void wide_query(void)
     aux_wire_values_free(values,ns);free(captured);captured=NULL;
     free(data);for(unsigned i=0;i<107;i++)free(owned[i]);
 }
+static void kigo_query(const char *expected[3])
+{
+    const char *names[]={"入力・変換","半角記号指定文字","全角記号指定文字","学習記号指定文字"};
+    aux_value input[4];uint16_t *owned[4];
+    for(unsigned i=0;i<4;i++){uint32_t n=0;owned[i]=utf8_to_units(names[i],&n);assert(owned[i]);input[i]=(aux_value){n,owned[i]};}
+    uint32_t ints[]={5,4,0x04200003,31,3};unsigned char *data=NULL;size_t n=0;
+    assert(aux_wire_encode(4,ints,5,input,4,&data,&n)==0);
+    wire_message m={W_AUX_GET,1,2,(uint32_t)n,data};kigo_test=1;
+    int rc=aux_get(&m,0);
+    if(!expected) {
+        assert(rc<0&&!captured);
+        free(data);for(unsigned i=0;i<4;i++)free(owned[i]);kigo_test=0;return;
+    }
+    assert(rc==0&&captured);
+    uint32_t index,ni,ns;aux_value *values=NULL;
+    assert(aux_wire_decode(captured,captured_length,&index,&ni,&values,&ns)==0&&ns==7);
+    for(unsigned i=0;i<3;i++) {
+        char *value=utf8_from_units(values[2*i+2].units,values[2*i+2].length);assert(value);
+        assert(!strcmp(value,expected[i]));free(value);
+    }
+    aux_wire_values_free(values,ns);free(captured);captured=NULL;free(data);
+    for(unsigned i=0;i<4;i++)free(owned[i]);
+    kigo_test=0;
+}
 
 int main(void)
 {
@@ -129,10 +161,23 @@ int main(void)
     const char *account=host_account_name();assert(account);assert(mkdirat(users,account,0700)==0);
     int user=openat(users,account,O_RDONLY|O_DIRECTORY);assert(user>=0);
     int file=openat(user,"atokx3.aen",O_CREAT|O_EXCL|O_WRONLY,0600);assert(file>=0);
-    const char profile[]="[入力・変換]\n句読点モード=0111\nスペースキー全角入力=00000\n";
+    const char profile[]="[入力・変換]\n句読点モード=0111\nスペースキー全角入力=00000\n半角記号指定文字=\"!?\"\n全角記号指定文字=\"｡､･｢｣\"\n学習記号指定文字=\"!\"#$%&\\~\"\n";
     assert(write(file,profile,sizeof(profile)-1)==(ssize_t)(sizeof(profile)-1));close(file);
     text(2,"1111");text(4,"Ｒ漢");text(6,"untouched");text(8,"11111");
     query("0111");
+    text(2,"");kigo_query((const char *[]){"\"!?\"","\"｡､･｢｣\"","\"!\"#$%&\\~\""});
+    tamper=1;kigo_query(NULL); /* mismatched response token */
+    tamper=2;kigo_query(NULL); /* mismatched response key */
+    tamper=0;
+    text(2,"actual");kigo_query((const char *[]){"actual","actual","actual"});text(2,"");
+    gui_role[0]=ROLE_NORMAL;kigo_query((const char *[]){"","",""});gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
+    replace_fixture(user,"[入力・変換]\n");
+    kigo_query((const char *[]){"","",""});
+    replace_fixture(user,"[入力・変換]\n半角記号指定文字=!? \n");
+    kigo_query(NULL); /* malformed/unquoted saved target must fail closed */
+    replace_fixture(user,profile);
+    text(2,"1111");
+    text(4,"Ｒ漢");text(6,"untouched");text(8,"11111");
     wide_query();
     /* Normal input roles may not inherit the profile-backed GUI adapter. */
     gui_role[0]=ROLE_NORMAL;query("1111");gui_role[0]=ROLE_NATIVE_PROPERTYAUX;

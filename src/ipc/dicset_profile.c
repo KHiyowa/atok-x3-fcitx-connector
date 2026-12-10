@@ -8,7 +8,7 @@
 #define PROFILE_LIMIT (1024u * 1024u)
 #define PROFILE_ENTRY_LIMIT 4096u
 #define PROFILE_SECTION_LIMIT 128u
-typedef struct entry { char *section, *key, *value; struct entry *next; } entry;
+typedef struct entry { char *section, *key, *value; int quoted; struct entry *next; } entry;
 typedef struct section_name { char *name; struct section_name *next; } section_name;
 struct dicset_profile { entry *head; section_name *sections; size_t entries, section_count; };
 
@@ -60,12 +60,12 @@ static void clear(dicset_profile *p)
 { entry *e=p->head;while(e){entry *n=e->next;free(e->section);free(e->key);free(e->value);free(e);e=n;}section_name *s=p->sections;while(s){section_name*n=s->next;free(s->name);free(s);s=n;}free(p); }
 static int add_section(dicset_profile *p,const char *s,size_t n)
 { if(p->section_count>=PROFILE_SECTION_LIMIT)return -1;for(section_name*x=p->sections;x;x=x->next)if(strlen(x->name)==n&&!memcmp(x->name,s,n))return -1;section_name*x=calloc(1,sizeof(*x));if(!x)return -1;x->name=copy(s,n);if(!x->name){free(x);return -1;}x->next=p->sections;p->sections=x;++p->section_count;return 0; }
-static int add(dicset_profile *p,const char *section,size_t sn,const char *key,size_t kn,const char *value,size_t vn)
+static int add(dicset_profile *p,const char *section,size_t sn,const char *key,size_t kn,const char *value,size_t vn,int quoted)
 {
     if(p->entries>=PROFILE_ENTRY_LIMIT)return -1;
     for(entry *e=p->head;e;e=e->next) if(strlen(e->section)==sn&&!memcmp(e->section,section,sn)&&strlen(e->key)==kn&&!memcmp(e->key,key,kn))return -1;
     entry *e=calloc(1,sizeof(*e));if(!e)return -1;
-    e->section=copy(section,sn);e->key=copy(key,kn);e->value=copy(value,vn);
+    e->section=copy(section,sn);e->key=copy(key,kn);e->value=copy(value,vn);e->quoted=quoted;
     if(!e->section||!e->key||!e->value){free(e->section);free(e->key);free(e->value);free(e);return -1;}
     e->next=p->head;p->head=e;++p->entries;return 0;
 }
@@ -88,13 +88,14 @@ dicset_profile *dicset_profile_parse(const char *buf,size_t bytes)
         int known=target_key(section,sn,line,kn);
         free(key_for_validation);
         if(known&&memchr(v,'\\',vn))goto bad;
+        int quoted=0;
         if(vn&&v[0]=='"'){
             if(vn<2||v[vn-1]!='"')goto bad;
             if(known&&memchr(v+1,'"',vn-2))goto bad;
             if(known&&kn==strlen("ユーザー辞書")&&!memcmp(line,"ユーザー辞書",kn))goto bad;
-            v++;vn-=2;
+            v++;vn-=2;quoted=1;
         } else if(known&&memchr(v,'"',vn))goto bad;
-        if(add(p,section,sn,line,kn,v,vn)<0)goto bad;
+        if(add(p,section,sn,line,kn,v,vn,quoted)<0)goto bad;
     }
     free(section);return p;
 bad: free(section);clear(p);return NULL;
@@ -288,4 +289,45 @@ int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
     out->basename=basename;out->basename_length=basename_length;
     out->failure=DICSET_ABBREV_OK;
     return 0;
+}
+
+static int kigo_key(const char *key)
+{
+    return !strcmp(key,"半角記号指定文字")||
+           !strcmp(key,"全角記号指定文字")||
+           !strcmp(key,"学習記号指定文字");
+}
+static int kigo_inner_valid(const char *s,size_t n)
+{
+    if(n>48)return 0;
+    for(size_t i=0;i<n;) {
+        unsigned char c=(unsigned char)s[i];
+        if(c<0x80) {
+            if(c!=' '&&!((c>=0x21&&c<=0x2f)||(c>=0x3a&&c<=0x40)||
+                         (c>=0x5b&&c<=0x60)||(c>=0x7b&&c<=0x7e)))return 0;
+            ++i;continue;
+        }
+        static const unsigned char halfwidth[][3]={
+            {0xef,0xbd,0xa1},{0xef,0xbd,0xa4},{0xef,0xbd,0xa5},
+            {0xef,0xbd,0xa2},{0xef,0xbd,0xa3}
+        };
+        int found=0;
+        if(n-i>=3)for(size_t j=0;j<sizeof(halfwidth)/sizeof(halfwidth[0]);++j)
+            if(!memcmp(s+i,halfwidth[j],3)){i+=3;found=1;break;}
+        if(!found)return 0;
+    }
+    return 1;
+}
+int dicset_profile_kigo_value(const dicset_profile *p,const char *section,
+                              const char *key,const char **out,int *quoted)
+{
+    if(!p||!section||!key||!out||!quoted)return -1;
+    if(strcmp(section,"入力・変換")||!kigo_key(key))return 1;
+    for(const entry *e=p->head;e;e=e->next) {
+        if(strcmp(e->section,section)||strcmp(e->key,key))continue;
+        size_t n=strlen(e->value);
+        if(!e->quoted||!kigo_inner_valid(e->value,n))return -1;
+        *out=e->value;*quoted=1;return 0;
+    }
+    return 1;
 }

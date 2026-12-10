@@ -9147,3 +9147,20 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - 他ページ設定の既知破壊は今回も同じ内容で再現し、未修復である。fresh storeは113キーから124キーへ増え、削除0件。本ページ以外の値変更5件は `シフトスペースキー全角入力` `00101`→`11111`、`句読点変換文字種` `1011`→`1111`、`学習記号指定文字` 非空→`""`、`校正支援環境依存文字詳細` `101`→`111`、`次候補表示までの変換回数` `2`→`65535`。追加11キーと、既知のSave/Get不一致2件（`コメント境界マーク` Save `《》`→Get空、`推測変換候補の表示頻度` Save `0`→Get `65535`）も従来どおりで、今回の対象外である。
 - 制約として、本確認はXvfb上の純正GTK2 GUI、実Fcitx5、実LE、fresh private storeの設定Save/Get/再表示に限る。GUI操作後の通常キー入力、変換・確定・入力継続は実行していない（`normal_input_after_gui=false`）。native Wayland、KWin、XWayland上の実デスクトップ入力経路は未確認であり、ホストGUI・実ユーザーstore・製品設定は使用・変更していない。
 - 証跡はrepo外の `/tmp/opencode/defpage/rebuild-wt-kana10-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-default-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-default-after-mod-20261211-1/`、`/tmp/opencode/defpage/run-page10-wtfix-retain010-20261211-2/`、`/tmp/opencode/defpage/run-page10-wtfix-restart010-20261211-1/`、集約 `/tmp/opencode/defpage/evidence-page10-wtfix-20261211-1/` に保存した。既存証跡は上書きせず、本小節を追記しただけでcommitは行っていない。
+
+### 2026-12-11 半角・全角変換ページの記号文字列Getによる復元（未コミット）
+
+- 修正前の隔離GUI試験 `/tmp/opencode/defpage/evidence-page11-halfwidth-20261211-1/RESULT.md` では、純正GUIのGetが `[入力・変換]` の `半角記号指定文字`・`全角記号指定文字`・`学習記号指定文字` を空の状態で返し、何も操作せずにOKを押した際に `学習記号指定文字` の既定の集合が消えることが記録されている。試験では他ページのプロファイル破壊も再現されているが、今回の修正では未解決・対象外のままとしている。
+- `dicset_profile` のエントリに引用符の状態を保持し、3つのキーを `[入力・変換]` に限定した `dicset_profile_kigo_value` を追加した。引用符付きの値が必須で、内部は48 UTF-8バイト以下、ASCII記号（空白を含む）および `｡､･｢｣` のみを許可する。内部の引用符やバックスラッシュは、エスケープ処理せず文字そのものとして保持する。既存のlookupおよび `target_key` は変更していない。
+- GUI/native-GUIのPropertyAux Getのみを用い、LE応答のshape、token、section、keyの順序、および重複が完全に一致することを確認した後に、既存の安全な `read_profile` を利用する。対象の値がLE側で空、または引用符付きの空である場合に限り、profileの値を二重引用符で囲んでUTF-16に変換し置換する。LEの値が空でない場合は維持し、profileに欠損がある場合もLEの値を維持する。不正な値やshapeの不一致については、既存のoverlayと同様に、応答を安全に失敗させる。一般設定キーには適用しない。追加のメモリ割り当てはaux_getの終了時に解放する。
+- Docker `atok-x3-fcitx5-m32:resolute`（network無効、UID 1000、read-only rootfs、repoおよび外部IIIMF sourceは読み取り専用）環境において、`test_kigo_profile.py` (2/2)、既存のworker readback fixture、および106-key bulk worker fixtureを実行した。worker fixtureはplainおよびASan/UBSan/LSanの両方でパスし、欠損、不正値、重複、別section、通常のロール、および非空のLE値の維持を確認した。`test_dicset_profile` も成功。`git diff --check` と、readonly runnerによるシェル構文チェックも成功した。
+- readonly FOP全体については、対象の試験は通過したものの、後続の `test_candidate_key_readback_worker` が `rootfd>=0` のアサーションで停止したため、全体の成功とはみなさない。実GUIでの再試験、実LEによる入力効果、およびWayland/KWin/XWaylandでの入力確認は未実施である。修正前のGUI観測結果は、修正後の成功を保証するものではない。stage／commitは行っていない。
+
+### 2026-12-11 記号3キー修正後の隔離実GUI確認
+
+- `/tmp/opencode/defpage/evidence-page11-kigo3-20261211-1/RESULT.md` の隔離検証では、未コミット修正を含むワーカーを、実環境のFcitx5・32bit LE・純正GTK2 GUIで確認した。製品は読み取り専用、ネットワーク無効、storeは実行（run）ごとの新規（fresh）領域を使用し、GUIはXvfb上である。ホストのGUIや実ユーザーデータは使用していない。
+- 無操作でOKを押した後も `学習記号指定文字` は31文字のまま保持され、集合および多重集合が一致した。Save／Get／storeも一致し、再開時のstore差分はなかった。
+- 「初期値」→OK→再開のケースでは、対象の10キーすべてのSave／Get／storeが一致し、記号の子行（10行）も初期値直後および再開後のいずれにおいても10/10一致した。
+- 非既定配置では、半角 `" :;"`、全角 `"(){}[]"`、学習 `",."` がSave／Get／storeで一致した。子行10行もそれぞれの保存された集合と一致し、再開前後のstore差分は0件だった。別の非既定配置でも同様の一致を確認した。
+- 保存後に実環境のワーカーを停止して新世代を起動する試験でも、3キーにおいてGet・保存値・storeが一致し、再開時のstore差分は0件だった。ビルドの詳細と実行（run）別の識別情報は参照先の `RESULT.md` に記載されている。
+- 他のページ設定における既知の破壊的影響は今回も観測されたが、未修復かつ今回の対象外である。確認内容はXvfb上でのプロパティ設定の読み戻しに限定されており、実環境のWayland／KWin／XWaylandの入力経路や、実アプリへの文字入力・変換効果の確認は行っていない。保存済みの証跡は変更せず、本項を追記した。stage／commitなし。
