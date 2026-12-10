@@ -1,203 +1,225 @@
 # ATOK X3 Fcitx Connector
 
-Kubuntu / Fcitx5向けに、ATOK X3の32bit LEを別プロセスのworkerから利用するconnectorである。
-64bitのFcitx5 addon、32bit C worker、Qt6詳細viewer、純正GTK2設定／辞書GUIの橋渡しで構成する。
+「ATOK X3 for Linux」を現代の Linux（Kubuntu 26.04・26.10 の Fcitx5 環境）で使うための非公式 Fcitx5 コネクタです。
 
-**これは試作であり、全体の安定性や再配布可能性を保証しない。**
-利用者報告に基づく限定的な実環境確認はあるが、全機能・全設定・全入力経路の受入ではない。
-通常storeでの本番利用とfresh storeの隔離検証を区別し、コンテナ内のbuild・CTest・CLI成功を
-実GUIの成功とは扱わない。
+> **重要なお知らせ**
+>
+> - **本ソフトウェアは試作品です。** 全体の安定性、すべての機能・設定・アプリケーション環境での動作、および再配布可能性は保証されません。
+> - **製品資産は同梱していません。** ATOK X3 のプログラム本体、辞書、設定ファイル、ユーザーデータ、アップデータ、IIIMF のソース／ヘッダなどはこのリポジトリに一切含まれていません。利用者自身が用意した正規の製品資産（`ATOKX3/` および `atokx3up2/`）をリポジトリの外側に配置して利用します。
+> - **ユーザーデータの保護に注意してください。** 通常利用では製品設定やユーザー辞書を扱うため、導入や未確認の設定を試す際は事前のバックアップをおすすめします。
 
-## まず読む文書
+---
 
-| 文書 | 内容 |
-|---|---|
-| [`docs/current-spec.md`](docs/current-spec.md) | 現行機能、互換性維持範囲、安全境界、確認済み／未確認の要約 |
-| [`docs/architecture.md`](docs/architecture.md) | 現在のプロセス構成、データフロー、状態所有 |
-| [`docs/HANDOFF.md`](docs/HANDOFF.md) | 直近の引き継ぎと時系列の記録 |
-| [`docs/backlog.md`](docs/backlog.md) | 未完了の残件（DETAIL-001／DETAIL-002／PROOFREAD-001等） |
+## できること（主な機能）
 
-## 概要
+### 日本語入力・変換
 
-- Fcitx5 addonは64bit C++で、nonblocking IPC越しに32bit workerへ要求を送る。
-  入力イベントループを止めず、DONEまでの直列queue、session・世代・古い応答の検査を行う。
-- workerは32bit Cで、ATOK X3のLEを呼び出す。通常入力roleと、PropertyAux／DicUTの
-  GUI roleを分離し、readonly辞典照会、peer UID、role別権限を検査する。
-- 電子辞典処理は`worker_dictionary.c`として独立し、mainのstatic状態やtransportへ直接触れない。
-- 詳細表示は別プロセスのQt6 viewerで行う。viewerはJSONを`parse`→`prepare`→`apply`の順に
-  全体検証してから表示し、同音語用例・電子辞典・校正解説を`detail`／`explain` scopeで扱う。
-- 純正GTK2 PropertyAux／DicUTは`AuxService`経由で起動し、native settings／native DicUT roleを
-  専用argvとprivate storeに限定する。
+- ローマ字入力・かな入力（インライン未確定表示）、変換・部分確定、候補一覧の表示・ページ移動・候補クリックによる選択ができます。
+- ATOK 本体の設定「候補選択キー」が「数字」または「英字」の場合、候補一覧のラベル表示が設定に合わせて切り替わります（「英字」の場合は現在ページの候補に `A/S/D/F/G/H/J/K/L` を表示）。
+- ATOK の入力文字種（ひらがな・全角カタカナ・半角カタカナ・全角英数・半角英数）に合わせて入力状態が連動します。
 
-## 対応範囲
+### 省入力（予測）候補・校正候補
 
-現行の詳細は[`docs/current-spec.md`](docs/current-spec.md)を参照する。要点だけを示す。
+- ATOK が提示する推測変換（省入力）候補や校正支援の訂正候補を Fcitx5 の候補ウィンドウに表示し、クリック等で選択・確定できます。
 
-| 領域 | 現行の範囲 |
-|---|---|
-| 入力・キー | 通常入力をactiveにできるcontextは同時に1つ。context切替は安全なidle後の直列handoffで、2 contextの同時多重化はしない。worker／IPCは最大16 session（通常・GUI・DicUT role）を扱う。KEY/LOOKUP、候補一覧・クリック・ページ移動、部分確定、inline preedit、reset。ATOK設定の候補選択キーが「英字」の場合、現在pageの候補表示ラベルをA/S/D/F/G/H/J/K/Lにする。変換／無変換キーは各4択の独立設定で配送を制御する。固定End横取りは廃止し、ATOKのSHOW/PAGE/HIDE通知を使う。 |
-| 予測・校正 | schema 2の候補集合（1..8件、単一もcount=1）をFcitx標準候補窓へ表示し、候補クリックはATOK側の確定処理を使う。校正候補はkind=2で区別する。独自キー割当は追加しない。 |
-| 詳細表示 | 同音語用例、電子辞典本文・検索・リンク参照、校正解説、音声、タブ、KWin/LayerShell配置。 |
-| 設定・辞書GUI | インストール済みGTK2設定GUIとDicUTを隔離環境で確認。全設定項目の解放ではない。 |
-| 入力文字種 | Fcitx設定のかな配列指定（空欄時は標準jp(kana)）を利用する。ATOKの入力方法設定とは別で、キー操作による一時変更の常時追跡は対象外。 |
-| ヘルプ | 新規stageは`/usr/share/doc/atokx3`のみ。既存`/opt/atokx3/doc`は変更しない。 |
+### 情報ウィンドウ（同音語用例・電子辞典・校正解説）
 
-現行でも残る主な制約:
+- 変換中に専用の情報ウィンドウで以下の内容を確認できます。
+  - **同音語用例**の表示
+  - **電子辞典**の本文表示、辞典内リンク参照（大辞林の分類リンク等を含む最大 4 語の連鎖参照、`Home` キーによる元の語への復帰）、音声のクリック再生
+  - **校正支援**の解説表示
+- 情報ウィンドウ内で選択した文字列を明示的な操作で確定挿入できます。
+- KDE Plasma（KWin）の Wayland セッションでは、候補ウィンドウやカーソル付近への自動隣接配置に対応しています（`classicui` / `kimpanel` の両方）。
 
-- 通常storeで本番利用した実績がある。製品設定・ユーザー辞書に関わるため、隔離fresh storeでの
-  検証とは区別し、未確認の設定・入力を試す際はデータ保護に注意する。
-- 同時にactiveな複数input contextの並行入力は対象外。直列handoffはEngine合成試験で確認済みだが、実GUIでのcontext切替は未確認。
-- 複数候補の表示・クリックはEngine試験（2件）とprotocolの1..8件範囲で確認済みだが、実LE・実GUIでの複数候補受入は未確認。
-- 候補ラベルでは通常入力roleの固定GetProperty要求だけ、検証済み設定profileを読み「数字／英字」を返す。LE同期AUX読取りを通さず、不在・読取失敗・未知値は数字にする。カスタム選択キー配列は読み取らないため、既定の英字列と異なる配列では画面表示と実際のキー操作が一致しない可能性がある。予測候補にはラベルを付けない。malformed AUX_REPLY等の機能内エラーは数字へfallbackするが、共通socket/transport timeout・破損は従来fail-closedで入力を停止し得る。実GUIは未検証。
-- 汎用reset、長時間安定性、全設定項目、全キー再割当は未完了または対象外。
-- KWin/LayerShell横配置は、layer-shell非対応環境で通常windowへ自動的に切り替える保証がない。
-- 候補一覧表示前の同音語用例（DETAIL-001）、校正支援の長文解説（PROOFREAD-001）は未完了。
-- `detail_engine_audio_navigation`の過去のASan flake（DETAIL-002）はbacklogで解決済み。
-- 旧IPC schema、旧viewerのscopeなし形式は互換維持のため残しており、廃止時期は未決定。
+### ATOK 純正ツールの起動（Fcitx5 メニューから利用）
 
-### Shift+Enter／Ctrl+Enterがアプリへ届かない場合
+システムトレイ等の Fcitx5 メニューから、以下の純正ツールやヘルプを起動できます。
 
-未確定文字列がない状態でShift+Enter／Ctrl+Enterがチャットや電卓の改行として届かない場合、
-ATOKのキー割付でコマンド「文字未入力時に推測変換確定」に標準で両キーが割り当てられていることが原因になり得る。
-ATOKのキー割付設定でこのコマンドからShift+Enter／Ctrl+Enterの割当を外すと、両キーはATOKに消費されずアプリへ渡る
-（実環境で確認済み）。設定画面の具体的なメニュー名・階層は環境により異なるため、ここでは確定した名称を記載しない。
+- **ATOKプロパティ（設定）**: 純正の設定画面から設定の閲覧・保存を行えます（対応範囲については後述の制限事項を参照）。
+- **ATOK辞書ユーティリティ**: 純正の辞書ユーティリティを起動して辞書の登録・確認を行えます。
+- **ATOKヘルプ**: 製品の HTML ヘルプをブラウザで開けます。
 
-## リポジトリ構成
+### Fcitx5 側のカスタマイズ設定
 
-- `src/host/`: 実環境向けの32bit Cアダプター。LE session、候補・preedit・AUX cache。
-- `src/worker/`, `src/ipc/`: 32bit worker、IPC framing、電子辞典、設定・保存policy。
-- `src/fcitx5/`: 64bit C++ addon。Engine、AsyncClient、AuxService、DetailBridge、native worker。
-- `src/detail/`: Qt6詳細viewer。`detail_message`のparse、HTML準備、scope・音声・配置。
-- `src/propertyaux/`: GTK2 PropertyAux／DicUTのlauncher／shim。
-- `tests/unit/`, `tests/fcitx5/`, `tests/ipc/`, `tests/probe/`, `tests/package/`: 各層の試験。
-- `tools/docker/`, `tools/package/`, `tools/probe/`, `tools/gui/`: Docker回帰、stage／install、診断。
-- `docs/`: 現行仕様、architecture、専門protocol、設定実測、証跡、履歴。
-- `docs/history/`: 文書整理前のREADMEとarchitectureの全文。
+Fcitx5 設定ツールの「ATOK X3」設定画面から、以下のコネクタ独自設定を変更できます。
 
-**ATOKバイナリ、辞書、製品設定、ユーザーデータ、配布アーカイブ、同梱IIIMF
-ソース／ヘッダは収録していない。** 逆アセンブル全文とシンボル表も未収録である。
-必要な資産は利用者が別途用意し、リポジトリ外の読み取り専用領域に置く。
+- **かな配列のカスタマイズ**: ATOK が「カナ漢」モードのときに使用する XKB かな配列ファイル（絶対パス）を指定できます（空欄時は標準の `jp(kana)`）。US キーボード向けの Mac かな配列互換サンプル [`data/kana-us-mac.xkb`](data/kana-us-mac.xkb) を同梱しています。作成・設定方法の詳細は [`docs/fcitx-kana-config.md`](docs/fcitx-kana-config.md) を参照してください。
+- **変換／無変換キーの動作設定**: 「変換」「無変換」キーそれぞれについて、以下の 4 択から独立に設定できます。
+  1. **常に ATOK を優先**（既定）
+  2. **未確定なしは Fcitx／ありは ATOK**
+  3. **未確定なしは Fcitx／ありは消費**
+  4. **常に Fcitx を優先**
 
-## 導入・ビルド
+---
 
-動作要件はLinux 5.4以上である。「情報ウインドウ(同音語用例・電子辞典・校正支援)」には、
-glibc 2.39以上と`pidfd_spawn`およびpidfd関連操作が実際に利用できることも必要となる。
-これらが利用できない場合は情報ウインドウのみ無効となるが、この理由だけでATOKの導入や
-通常の文字入力を拒否・停止しない。
+## 動作環境と事前に用意するもの
 
-ホストへのパッケージ導入、Fcitx設定・環境変数・自動起動の変更は行わない。
-Docker中心の開発と隔離検証の手順は[`docs/docker-testing.md`](docs/docker-testing.md)を参照する。
+### システム要件
 
-### DockerでのCLI回帰
+- **アーキテクチャ**: amd64 元バイナリがi386のため、arm64環境ではそのままでは動きません。
+- **Fcitx5**: 5.1.19 以降
+- **情報ウィンドウの要件**: 同音語用例・電子辞典・校正支援の表示には Linux カーネル 5.4 以上、 glibc 2.39 以上と `pidfd_spawn` 系の機能が必要です。利用できない環境では情報ウィンドウのみ無効になりますが、通常の文字入力は使用できます。
+- **情報ウィンドウのカーソル位置配置**: KDE Plasma / KWin（Wayland）環境を前提としています。
 
-Linux x86_64、Docker Engineへのアクセス、host UID=1000、展開済みの外部資産が必要である。
+対象OSはKubuntu 26.04 および 26.10（amd64）で開発しています。他のディストリビューションでの確認は行っていませんが、依存関係を満たすKDE環境であればおそらく動きます。なお、情報ウィンドウを使わない場合は、KDE環境以外でも動くはずです。
 
-```sh
-export ATOK_EXTERNAL_DIR='/absolute/path/to/investigation'
-sh tools/docker/check.sh
+### 事前に用意するもの
+
+- **正規の ATOK X3 製品資産**: 展開済みの本体ディレクトリ `ATOKX3/` およびアップデートモジュール `atokx3up2/`。原則としてこのリポジトリの親ディレクトリに配置します（別の場所を使う場合は環境変数 `ATOK_ASSETS_ROOT` で指定）。資産は読み取り専用のまま扱われ、リポジトリ内にはコピーされません。
+- **Docker**: コネクタやツールのビルドに使用します（ビルド作業は UID 1000 の一般ユーザーでの実行を想定）。
+- **ネットワーク接続**: ビルド用 Docker イメージの作成時、ホストへの依存パッケージ導入時、および旧 `libpangox-1.0.so.0` の取得時に必要です。
+
+---
+
+## 使い始め方（Kubuntu 26.04・26.10 向け）
+
+手順の詳細は [`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md) にもまとめています。
+
+### Step 1: ディレクトリ配置
+
+リポジトリの親ディレクトリ直下に、`ATOKX3/` と `atokx3up2/` を並べて配置します。
+
+```text
+<作業用親ディレクトリ>/
+├── ATOKX3/
+├── atokx3up2/
+└── atok-x3-fcitx-connector/
 ```
 
-初回はネットワークを使って開発イメージを取得・buildする。実LE試験コンテナは
-network無効、read-only rootfs、製品mount読取専用、capability削除、UID 1000、fresh storeを維持する。
-ホストのDocker socketを持つ開発コンテナはsandboxではないため、信頼するコードだけを実行する。
+以降のコマンドは `atok-x3-fcitx-connector` ディレクトリ内で実行します。
 
-### Fcitx5 addonと実LEのheadless試験
+### Step 2: ビルド用 Docker イメージを準備する
 
-```sh
-export ATOK_EXTERNAL_DIR='/absolute/path/to/investigation'
-sh tools/docker/check-fcitx5.sh
-sh tools/docker/check-fcitx5-real.sh
-```
+ご利用の OS バージョンに合わせて、Docker イメージを作成します（イメージ作成時のみネットワークを使用します）。
 
-詳細は[`docs/fcitx5-prototype.md`](docs/fcitx5-prototype.md)を参照する。
-
-### ローカルbuild（既存のGCC multilib環境がある場合）
-
-依存物の自動取得はしない。IIIMF ABIヘッダは外部ソースtreeから参照する。
+#### Kubuntu 26.04 の場合
 
 ```sh
-export IIIMF_SOURCE_DIR=/absolute/external/iiimf/trunk
-make test
+docker build --build-arg BASE_IMAGE=ubuntu:26.04 \
+  -t atok-x3-test:2604 tools/docker
+docker build --build-arg BASE_IMAGE=ubuntu:26.04 \
+  -t atok-x3-fcitx5:resolute tools/docker/fcitx5
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:resolute \
+  -f tools/docker/Dockerfile.detail --target passive-development \
+  -t atok-x3-fcitx5:detail-layer-qt6 tools/docker
 ```
 
-実LE試験には、これまでの調査と同じ展開済みtreeをリポジトリ外に用意する。
+#### Kubuntu 26.10 の場合
 
 ```sh
-export ATOK_EXTERNAL_DIR=/absolute/external/investigation
-# root/opt/atokx3, root/etc/opt/atokx3, root/usr/lib/iiim/le/atokx3,
-# update/opt/atokx3/lib/server, source/trunk が必要。
-export IIIMF_SOURCE_DIR="$ATOK_EXTERNAL_DIR/source/trunk"
-make probe
-make check-probe
-make worker
-make check-ipc
+docker build --build-arg BASE_IMAGE=ubuntu:26.10 \
+  -t atok-x3-test:2610 tools/docker
+docker build --build-arg BASE_IMAGE=ubuntu:26.10 \
+  -t atok-x3-fcitx5:2610 tools/docker/fcitx5
+docker build --build-arg BASE_IMAGE=atok-x3-fcitx5:2610 \
+  -f tools/docker/Dockerfile.detail --target passive-development \
+  -t atok-x3-fcitx5:detail-layer-qt6-2610 tools/docker
 ```
 
-Dockerの既存`python:3.11-slim`イメージとホストの`/lib32`, `/usr/lib32`を使う。
-runtimeライブラリのコピー先は外部treeの`connector-runtime/`、永続試験データは
-`connector-stores/`に置く。`ATOK_RUNTIME_DIR`で別のリポジトリ外ディレクトリを指定できる。
-`make check-ipc`はhost UID=1000を要求し、private Unix socket用の一時ディレクトリを
-`/tmp/opencode/`に作成する。workerを実ホームの設定／辞書へ接続しないこと。
+> 情報ウィンドウの LayerShell / KWin 配置を使わない下位プロファイル用のイメージ構成については、[`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md) の「Docker イメージの準備」を参照してください。
 
-### stage・installer
+### Step 3: 導入内容を事前確認する（dry-run）
+
+システムへ何も書き込まずに、導入されるパッケージ・Docker イメージ・配置手順を確認します。
 
 ```sh
-sh tools/package/build-installer-bundle.sh
-python3 tools/package/install_system.py --assets-root "<external parent>" \
-    --with-gtk2 --propertyaux-bridge build/installer-propertyaux
+sh tools/package/install-kubuntu-2604.sh --plan
 ```
 
-`install_system.py`は既定でdry-runであり、`--apply`は利用者の明示承認なしに実行しない。
-ホストやVMのrootへ適用しない。詳細、依存、rollback、隔離コンテナでの実install確認は
-[`docs/vm-install-test.md`](docs/vm-install-test.md)を参照する。
+### Step 4: インストールを実行する
 
-## 試験
+内容を確認したら、インストールを実行します。既定では情報ウィンドウ・LayerShellQt・KWin 隣接配置のすべてが有効になります。
 
-現在の確認済み範囲は[`docs/current-spec.md`](docs/current-spec.md) §5にまとめる。
-2026-11-05時点の固定結果は次のとおり。
+```sh
+sudo sh tools/package/install-kubuntu-2604.sh --apply
+```
 
-- Engine段階: Debug 228/228 PASS。ASan/UBSan 227/228 PASSで、唯一の失敗は既存flake DETAIL-002。
-- viewer段階: Debug／ASan各228/228 PASS。
-- worker C32: readonly FOP全件、native store、`make test`、worker buildが成功。
-- parent worker固定ソース: readonly FOP全件、native store、`make test`（非PIE）、help 22件が成功。
-- parent worker実CLI: `make probe check-ipc check-probe`がEXIT 0。選択23例、probe 24例、AUX 14例、
-  反復20回、2 session、権限・保存の検査が成功。唯一のSKIPは外部`connector-stores`不在／
-  読取専用によるbaselineと同じ「unattested bind-store case」。
-- production addon/viewer: `BUILD_TESTING=OFF`、Debug、LayerShell・KWin placement ONでbuild成功。
+- 情報ウィンドウが不要な場合は `--without-detail-viewer` を指定できます（その他のビルドオプションは [`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md) を参照）。
+- 実行開始時と、書き込み一覧（dry-run）の表示後の **2 回**、確認プロンプトが表示されます。
+- インストーラは Fcitx5 の入力メソッド選択、`~/.config/fcitx5`、ユーザー辞書、自動起動設定、環境変数を自動で変更しません。
+- オプションや導入パッケージの詳細は [`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md) を参照してください。
 
-既知の未確認・未修正:
+### Step 5: Fcitx5 に「ATOK X3」を追加して使い始める
 
-- 利用者報告による限定的な実GUI確認はあるが、native Wayland／XWayland別、全設定・全機能、
-  長時間安定性は未確認。
-- worker補助ASanの2 fixture（`test_electronic_order`／`test_audio_chunks`）はリンク未解決で未実施。
-- working-tree auditの最新結果は947 PASS。既存5ファイルUnapprovedは解消済み。
-- `detail_engine_audio_navigation`の過去のASan flake（DETAIL-002）はbacklogで解決済み。
-- 実ホーム、全設定項目、長時間安定性、全キー再割当は未確認。
+1. KDE システム設定 → キーボード → 仮想キーボード から Fcitx 5 を選択します。
+2. Fcitx5 設定ツール（`fcitx5-config-qt`）を開き、入力メソッドの一覧に「ATOK X3」を追加します。
+3. デスクトップへ再ログインします。
+4. 必要に応じて「ATOK X3」の設定画面からかな配列や変換／無変換キーの設定を行います。
+5. システムトレイの Fcitx5 メニューから「ATOKプロパティ（設定）」「ATOK辞書ユーティリティ」「ATOKヘルプ」を利用できます。
 
-証跡は[`docs/evidence/REPORT.md`](docs/evidence/REPORT.md)へ追記し、保存済みの記録を上書きしない。
-対応関係は[`docs/evidence/README.md`](docs/evidence/README.md)を参照する。
+### アンインストール（元に戻す）
 
-## 参照先
+システムへ配置したファイルを削除したい場合は、まず削除予定一覧を確認してから適用します。
+
+```sh
+sudo python3 tools/package/install_system.py --uninstall
+sudo python3 tools/package/install_system.py --uninstall --apply
+```
+
+ユーザー辞書や Fcitx5 の個人設定は保持されます。導入時に追加した apt パッケージや `/legacy`（旧 PangoX）の削除方法については [`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md) を参照してください。
+
+---
+
+## 使うときのヒント
+
+- **`Shift+Enter` / `Ctrl+Enter` がアプリへ届かない場合**
+  未確定文字列がない状態でチャットや電卓の改行として入力できない場合、ATOK のキー割付で「文字未入力時に推測変換確定」に標準で両キーが割り当てられていることが原因になり得ます。ATOK のキー割付設定から両キーの割当を外すと、ATOK に消費されずアプリへ渡るようになります（実環境で確認済み）。
+- **ステータス領域に「ATOK: 入力を保護中 — Escapeで手動復旧」と表示された場合**
+  辞典参照等で入力状態の復元が確認できなかった際の保護状態です。安全のため自動で Escape キーは送信されないため、手動で `Escape` キーを押して復旧してください。
+
+---
+
+## 現時点でできないこと・既知の制限事項
+
+### 対応環境・インストールの制限
+
+- 本コネクタは試作品であり、長時間安定性や、native Wayland / XWayland 上のあらゆるアプリケーションでの網羅的な動作は検証・保証されていません。
+- 案内している導入手順は Kubuntu 26.04・26.10（amd64）向けです。他ディストリビューションや別バージョンでの互換性は保証しません。
+- 既にインストール済みの状態からの上書きアップグレードには対応していません。更新する場合は先にアンインストールを行ってください。
+- インストールされた状態でのディストリビューションのメジャーアップグレードには対応していません。アンインストールしてからディストリビューションをアップグレードし、再ビルドしてインストールしてください。
+
+### 入力・変換の制限
+
+- **複数入力欄の同時並行入力（マルチコンテキスト同時入力）は非対応**: 同時にアクティブにできる入力コンテキストは 1 つです。
+- **カスタム候補選択キー配列は非対応**: ATOK の候補選択キー設定の読み取りは標準の「数字」と「英字（A〜L）」のみを想定しています。独自のカスタム選択キー配列を設定している場合、画面表示と実際のキー操作が一致しない可能性があります。また、予測候補には選択ラベルが付きません。
+- キー操作による入力文字種の一時変更の常時追跡、汎用的なリセット処理、全キーの再割当は未完了または対象外です。
+- 通信異常やタイムアウトなどの致命的な障害が発生した場合、安全のため入力が停止する場合があります。
+
+### 情報ウィンドウ（同音語用例・電子辞典・校正解説）の制限
+
+- **校正支援の長文解説の取得は未完了**です（残件 `PROOFREAD-001`）。
+- **情報ウィンドウの表示・自動隣接配置は KDE KWin（Wayland）が前提**: 非フォーカス表示に `zwlr_layer_shell_v1`、候補窓・カーソル付近への隣接配置に KWin 連携を利用しています。GNOME / Mutter など layer-shell 非対応の Wayland コンポジターや、XWayland アプリでの候補窓横配置は対象外です。
+- 辞典内リンクの連鎖参照は同一の起点語から最大 4 語までです。リンク先を新たな起点にした連鎖や、閉じた過去ページの再開には対応していません。
+- 安定性保護のため表示件数・文字数・音声サイズにコネクタ独自の上限があります（例: 同音語グループは 21 件以上で表示を抑止）。
+
+### ATOK 設定（プロパティ）・純正ツールの制限
+
+- 純正設定画面からの全設定項目の保存・反映が検証されているわけではありません。一部のビットマスク系設定では、設定画面でまとめて保存（OK）した際に未対応項目が既定値で上書きされる可能性があります（実測範囲の詳細は [`docs/settings-coverage.md`](docs/settings-coverage.md) を参照）。
+- 候補ウィンドウの外観などフロントエンド専用の設定は Fcitx5 側には反映されません。候補ウィンドウのサイズは、Fcitx 5の設定→アドオンタブ→クラシックユーザインターフェイス で変更できます。
+- ATOK パレット・文字パレット・クリックパレットは実装されていません。
+- Snap でインストールされたアプリケーションにフォーカスがあるときは、「ATOKプロパティ（設定）」および「ATOK辞書ユーティリティ」が開かない場合があります（Snap のサンドボックスによる制約と思われますが、いまひとつ再現性がなく、現時点では未調査です）。
+
+---
+
+## 開発者向け情報・詳細ドキュメント
+
+内部設計、ビルド／テスト手順、プロトコル仕様、調査記録などは `docs/` 配下にまとまっています。
 
 - 現行仕様: [`docs/current-spec.md`](docs/current-spec.md)
-- 構成と状態所有: [`docs/architecture.md`](docs/architecture.md)
+- プロセス構成・状態所有: [`docs/architecture.md`](docs/architecture.md)
 - 直近の引き継ぎ: [`docs/HANDOFF.md`](docs/HANDOFF.md)
-- IPC v3: [`docs/ipc-v1.md`](docs/ipc-v1.md)
-- 詳細viewer protocol: [`docs/detail-viewer-protocol.md`](docs/detail-viewer-protocol.md)
-- 設定の実測範囲: [`docs/settings-coverage.md`](docs/settings-coverage.md)
-- 電子辞典・同音語の設計: [`docs/electronic-dictionary-popup-design.md`](docs/electronic-dictionary-popup-design.md)
-- 実機受入: [`docs/detail-window-desktop-test.md`](docs/detail-window-desktop-test.md)、
-  [`docs/window-actions-desktop-test.md`](docs/window-actions-desktop-test.md)、
-  [`docs/character-type-desktop-test.md`](docs/character-type-desktop-test.md)、
-  [`docs/key-routing-desktop-test.md`](docs/key-routing-desktop-test.md)
-- PropertyAux: [`docs/propertyaux-runtime.md`](docs/propertyaux-runtime.md)
-- DicUT: [`docs/dicut-runtime.md`](docs/dicut-runtime.md)
-- かな配列: [`docs/fcitx-kana-config.md`](docs/fcitx-kana-config.md)
-- Docker回帰: [`docs/docker-testing.md`](docs/docker-testing.md)
+- 未完了の残件: [`docs/backlog.md`](docs/backlog.md)
+- Kubuntu 26.04 / 26.10 インストール詳細: [`docs/kubuntu-2604-install.md`](docs/kubuntu-2604-install.md)
+- Fcitx かな配列設定: [`docs/fcitx-kana-config.md`](docs/fcitx-kana-config.md)
+- 設定カバレッジ実測: [`docs/settings-coverage.md`](docs/settings-coverage.md)
+- Docker での開発・回帰テスト: [`docs/docker-testing.md`](docs/docker-testing.md)
+- IPC 仕様: [`docs/ipc-v1.md`](docs/ipc-v1.md)
+- 詳細ビューア通信: [`docs/detail-viewer-protocol.md`](docs/detail-viewer-protocol.md)
 - 証跡: [`docs/evidence/REPORT.md`](docs/evidence/REPORT.md)
 - 文書整理前の履歴: [`docs/history/README.md`](docs/history/README.md)
 
+---
+
 ## ライセンス
 
-公開ライセンスはまだ指定していない。外部IIIMFソースを将来同梱する場合は、
-そのライセンスと通知義務を別途確認する。ATOK資産は今後も同梱しない。
+公開ライセンスはまだ指定していません。外部 IIIMF ソースを将来同梱する場合は、そのライセンスと通知義務を別途確認します。ATOK 資産は今後も同梱しません。
