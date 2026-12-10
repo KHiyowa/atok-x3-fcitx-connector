@@ -416,11 +416,12 @@ static int units_same(const aux_value *a,const aux_value *b)
 }
 /* All verified codec-3 bitmask items can share one bulk Get, so the emitted
  * budget and allocation table must cover every item, not just the first two. */
-#define BITMASK_KEY_LIMIT 9
+#define BITMASK_KEY_LIMIT 10
 static const char *bitmask_key_name(const aux_value *key)
 {
     if(units_name_eq(key,"句読点モード"))return "句読点モード";
     if(units_name_eq(key,"スペースキー全角入力"))return "スペースキー全角入力";
+    if(units_name_eq(key,"固定入力確定優先"))return "固定入力確定優先";
     if(units_name_eq(key,"半角全角候補の自動追加"))return "半角全角候補の自動追加";
     if(units_name_eq(key,"半角全角カタカナ候補の追加"))return "半角全角カタカナ候補の追加";
     if(units_name_eq(key,"半角全角英字候補の追加"))return "半角全角英字候補の追加";
@@ -431,7 +432,7 @@ static const char *bitmask_key_name(const aux_value *key)
     return NULL;
 }
 /* Overlay the live profile's verified codec-3 bitmask text over the LE reply
- * for the nine empirically confirmed items. The engine's per-context
+ * for the ten empirically confirmed items. The engine's per-context
  * ATOKOPENPARM image is never seeded in this runtime, so LE renders these
  * masks as all-ones regardless of the store; the store is what the engine
  * reloads at restart, so it is the correct answer for the GUI. Only an

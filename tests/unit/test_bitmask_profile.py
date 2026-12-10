@@ -51,6 +51,17 @@ class BitmaskProfileTest(unittest.TestCase):
                 self.assertEqual(self.query('[入力・変換]\nスペースキー全角入力=' + value + '\n',
                                             key='スペースキー全角入力'), (0, value.encode()))
 
+    def test_fixed_input_bitmask_readback(self):
+        key = '固定入力確定優先'
+        for value in ('00000', '11111', '11010', '00101'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (0, value.encode()))
+        for value in ('', '0000', '000000', '0000x'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (-1, b'unchanged'))
+
     def test_wrong_width_or_nonbinary_value_is_error_not_fabricated_default(self):
         for key, values in [('句読点モード', ('', '111', '11111', '1112', '-111', ' 1111', '1111 ')),
                             ('スペースキー全角入力', ('', '1111', '111111', '00x00'))]:
