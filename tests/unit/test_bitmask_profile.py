@@ -88,6 +88,17 @@ class BitmaskProfileTest(unittest.TestCase):
                                  (-1, b'unchanged'))
         self.assertEqual(self.query('[入力・変換]\n', key=key), (1, b'unchanged'))
 
+    def test_punctuation_conversion_bitmask_readback(self):
+        key = '句読点変換文字種'
+        for value in ('1011', '0101', '0000', '1111'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (0, value.encode()))
+        for value in ('', '111', '11111', '111x'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (-1, b'unchanged'))
+
     def test_wrong_width_or_nonbinary_value_is_error_not_fabricated_default(self):
         for key, values in [('句読点モード', ('', '111', '11111', '1112', '-111', ' 1111', '1111 ')),
                             ('スペースキー全角入力', ('', '1111', '111111', '00x00'))]:
@@ -140,6 +151,7 @@ class BitmaskProfileTest(unittest.TestCase):
             '半角全角記号候補の追加': '10',
             '後変換候補の追加': '10110',
             'かな英字置換候補の追加': '01',
+            '句読点変換文字種': '0101',
         }
         text = '[入力・変換]\n' + ''.join(key + '=' + value + '\n' for key, value in values.items())
         for key, value in values.items():

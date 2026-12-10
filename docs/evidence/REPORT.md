@@ -9164,3 +9164,20 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - 非既定配置では、半角 `" :;"`、全角 `"(){}[]"`、学習 `",."` がSave／Get／storeで一致した。子行10行もそれぞれの保存された集合と一致し、再開前後のstore差分は0件だった。別の非既定配置でも同様の一致を確認した。
 - 保存後に実環境のワーカーを停止して新世代を起動する試験でも、3キーにおいてGet・保存値・storeが一致し、再開時のstore差分は0件だった。ビルドの詳細と実行（run）別の識別情報は参照先の `RESULT.md` に記載されている。
 - 他のページ設定における既知の破壊的影響は今回も観測されたが、未修復かつ今回の対象外である。確認内容はXvfb上でのプロパティ設定の読み戻しに限定されており、実環境のWayland／KWin／XWaylandの入力経路や、実アプリへの文字入力・変換効果の確認は行っていない。保存済みの証跡は変更せず、本項を追記した。stage／commitなし。
+
+## 2026-12-11 PropertyAux「句読点変換文字種」readback修正
+
+- 修正前の隔離実GUI証跡 `/tmp/opencode/defpage/evidence-page12-20261211-1/RESULT.md` を要約する。HEAD `609be12abdb54b27713289ebc2275e5587f5f2b0` のworkerはcodec-3 `句読点変換文字種`（幅4）をprofile overlay対象に含めず、Save後のstore値は保持される一方、GetはLE由来の`1111`を返していた。
+- 事前実測では、初期値復元後のSave/storeは`1011`だが再開Getは`1111`。非既定`0101`もSave/storeとworker再起動後のstoreには残るが、再開Getは`1111`となりOFFビットを失う。さらに無変更のままOKを押すだけでstoreの`1011`が`1111`へ上書きされた。親設定`句読点変換`（codec 2）は一致していた。
+- 同じ3試行では対象ページ外にも既知のSave/Get不一致・書換えが観測された。値変更は`シフトスペースキー全角入力`、`学習記号指定文字`、`校正支援環境依存文字詳細`、`次候補表示までの変換回数`、追加11キー、`コメント境界マーク`と`推測変換候補の表示頻度`の不一致。本修正は対象codec-3キーのreadbackのみを扱い、これら他ページの破壊・不一致は未解決である。
+- REDとして親が追加した `test_punctuation_conversion_bitmask_readback` は保持した。幅4のprofile whitelist、worker key認識、`BITMASK_KEY_LIMIT`を14から15へ変更。106-key fixtureは15個のbitmask対象＋3個の記号指定キー＋88個の無関係キー（計91個の対象外キー）とし、`句読点変換文字種=0101`を含めて同一Getで確認する。
+- Docker `atok-x3-fcitx5-m32:resolute`、network無効・rootfs読取専用・UID 1000、リポジトリRO、`build/unit`のみ書込可能、IIIMF source ROで `sh tests/unit/test_readonly_fop.sh` を実行。bitmask worker fixture plain／ASan・UBSan、および106-key bulk fixture plain／ASan・UBSanはPASS。後続のlegacy候補キーfixtureは専用store root未設定で`rootfd>=0` assertionにより中断したため、FOP全体成功とは扱わない。`git diff --check`とprofile unittest 12/12はPASS。実GUI再検証は未実施。
+- この項は修正前実測の記録である。修正後の隔離GUI再検証は以下の追記を参照。いずれもWayland／KWin／XWaylandや句読点変換の実入力効果を証明しない。
+
+### 2026-12-11 追記: overlay修正後の隔離実GUI再検証
+
+- `/tmp/opencode/defpage/evidence-page12-overlayfix-20261211-1/RESULT.md` に記録された修正後の試験では、未コミット差分を含む現ワークツリーから独立2回ビルドしたworkerを使用。実行workerのSHA-256は `c07431008a451d3bf00119f234cfbbcaded48c7006d0833ea034061bf9defc54`。実行コード・データ主要セクションは独立ビルド間で一致した。
+- 隔離Xvfb上の実Fcitx5、実32bit LE、純正GTK2 PropertyAuxを用いて3回実行。全試行はnetwork無効、製品/runtime読み取り専用、UID/GID 1000、fresh private store。ホストGUI・HOME・実ユーザーデータは使用していない。
+- 初期値 `1011` の試行では、初期表示・初期値復元後・Save・store・再開Get・再表示がすべて `1011` で一致。非既定 `0101` の試行ではSave/storeを確認後、workerを新世代へ再起動しても値が保持され、再開Get・GUI表示も `0101` で一致。無変更OKの試行でもSave/Get/store/GUIは `1011` のままで、修正前の `1111` 上書きは再現しなかった。
+- 親設定 `句読点変換`（codec 2）もSave/Get/storeが一致。親OFF時は子4項目が無効、親ON時は有効となる依存関係を確認した。画面構成はチェック5件（親1・子4）、ラジオ／コンボ／入力欄なし。
+- 対象ページ外の設定値変更・既知のSave/Get不一致は修正前と同じく観測され、未解決・今回の対象外である（詳細は修正前証跡および前項）。修正後の試験は隔離Xvfb上の設定読み戻しであり、実Wayland／KWin／XWayland、実アプリへの句読点変換入力効果は未確認。既存証跡は変更せず、stage／commitなし。

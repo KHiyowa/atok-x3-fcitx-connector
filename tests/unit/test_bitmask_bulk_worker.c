@@ -41,6 +41,7 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"自動修復カナ",4},
     {"長音・句読点の自動置換",4},
     {"文語モードでのかな制限",3},
+    {"句読点変換文字種",4},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
 #define KIGO_COUNT 3
@@ -135,13 +136,13 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* 106-key GUI bulk: fourteen masks, three kigo keys, 89 unrelated */
+#define ALL_KEYS 106 /* 106-key GUI bulk: fifteen masks, three kigo keys, 88 unrelated */
 static const char *ALL_NAMES[ALL_KEYS+1];
 static const char *STORED[SETTINGS_COUNT]={
     "0111","10110","00000","0111","01","10","01","10","10110","01",
-    "000","0111","1010","010"};
+    "000","0111","1010","010","0101"};
 
-static void test_all_fourteen_overlay(int user)
+static void test_all_fifteen_overlay(int user)
 {
     replace_fixture(user,
         "[入力・変換]\n"
@@ -159,6 +160,7 @@ static void test_all_fourteen_overlay(int user)
         "自動修復カナ=0111\n"
         "長音・句読点の自動置換=1010\n"
         "文語モードでのかな制限=010\n"
+        "句読点変換文字種=0101\n"
         "半角記号指定文字=\"!?\"\n"
         "全角記号指定文字=\"｡､･｢｣\"\n"
         "学習記号指定文字=\"!\"#$%&\\~\"\n");
@@ -231,9 +233,9 @@ int main(void)
         snprintf(key,40,"connector-unknown-%u",i);
         ALL_NAMES[i]=key;
     }
-    /* Fourteen masks and the three narrow string keys coexist in GUI bulk. */
+    /* Fifteen masks and the three narrow string keys coexist in GUI bulk. */
 
-    test_all_fourteen_overlay(user);
+    test_all_fifteen_overlay(user);
     const char *duplicate_kigo[ALL_KEYS+1];
     memcpy(duplicate_kigo,ALL_NAMES,sizeof(duplicate_kigo));
     duplicate_kigo[SETTINGS_COUNT+2]=duplicate_kigo[SETTINGS_COUNT+1];
@@ -257,15 +259,15 @@ int main(void)
     kigo_nonempty_actual=0;
     replace_fixture(user,"[入力・変換]\n半角記号指定文字=!? \n");
     run_query(ALL_NAMES,ALL_KEYS,NULL);
-    test_all_fourteen_overlay(user);
+    test_all_fifteen_overlay(user);
     /* A response adapter must not bypass the anchored-file protections. */
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
     assert(fchmodat(user,"atokx3.aen",0600,0)==0);
-    test_all_fourteen_overlay(user);
+    test_all_fifteen_overlay(user);
 
     close(user);close(users);close(root);
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bulk worker: fourteen masks and three kigo keys, missing/invalid/duplicate/role/section isolation");
+    puts("PASS bulk worker: fifteen masks and three kigo keys, missing/invalid/duplicate/role/section isolation");
     return 0;
 }
