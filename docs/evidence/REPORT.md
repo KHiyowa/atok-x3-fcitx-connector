@@ -8853,3 +8853,11 @@ networkなし、rootfs read-only、capability全削除、no-new-privileges、UID
 - 回帰テストを `tests/test_kubuntu_2604_install_hardening.py` に追加し、既定・下位プロファイル・明示 opt-out・環境変数 override・不正値拒否・compositor 注意表示を確認した。Docker `atok-x3-test:2610`（network none、read-only rootfs、cap-drop、UID/GID一致、リポジトリ読み取り専用、fresh tmpfs）で `tests.test_kubuntu_2604_install_hardening` と `tests.test_kubuntu_2604_install` の **33/33 成功**（2.24秒）。`tools/docker/check-installer-tests.sh` も成功した。
 - 既存の 2026-12-04 の隔離調査にある「非layer（既定の `--with-detail-viewer`）」は変更前の既定を指す。今回の変更後の既定は layer-shell ビルドであり、26.10 ではホスト一致の 26.10 イメージを使う必要がある。
 - 実GUI・実LE、実インストーラー `--apply` によるホスト変更は未確認。ホスト設定は変更せず、commit も行っていない。
+
+## 2026-12-11 ASCII 印字記号の LE 配送修正と回帰試験
+
+- 調査は `/tmp/opencode/symbol-survey-report.md`（素通し20記号の実 LE 受理確認、基底キー方式の推奨）に基づく。`src/fcitx5/keymap.cpp` の `mapKey()` に `! " # $ % & ' ( ) * + < = > ? _ { | } ~` の基底キー code と keyChar を追加し、`%` は 53、`?` は 47 を用いた。実 LE が FORWARD する ASCII code 37/63 は使わない。
+- `FcitxKey_yen` は `(92,0xA5)` から `(92,0x5C)` へ変更した。0xA5 は実 LE で中黒になり、円記号にならない。既存の `Shift` 単独処理、Ctrl/Alt/Meta の修飾ビット変換、Super/Hyper の素通し、FORWARD 時の生キー返却と押下・解放の対は変更していない。
+- 回帰試験は `tests/fcitx5/test_client.cpp` に追加した。全20記号の Shift tuple、apostrophe と equal の修飾なし・あり、yen、Super/Hyper の素通し、Ctrl+Shift/Alt の修飾ビットを確認する。カスタムかな配列が基底記号を呼ぶ経路として、`dollar`・`quotedbl`・`asciitilde` を独自 symbols 断片に置いた `KanaLayout::map()` 試験も追加した。親が追加済みの `Shift+dollar == {52,'$',1}` は保持している。
+- Docker `atok-x3-fcitx5:resolute`（network none、cap-drop、リポジトリ読み取り専用 mount、UID/GID 一致、`/tmp` tmpfs）で確認した。対象 `fcitx_ipc` は **1/1 成功**（22.10秒）。Debug 全体 CTest は **394/394 成功**（660.27秒）。
+- 本試験はコンテナ内の単体・統合試験であり、実 LE での入力表示、実 GUI、native Wayland/XWayland の入力経路は未確認である。既存の試験証跡は上書きせず本節を末尾へ追記した。

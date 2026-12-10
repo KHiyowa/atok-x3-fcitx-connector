@@ -64,7 +64,31 @@ std::optional<std::array<uint32_t, 3>> mapKey(const fcitx::Key &key) {
     case FcitxKey_grave: return mapped(192,'`');
     case FcitxKey_asciicircum: return mapped(514,'^');
     case FcitxKey_colon: return mapped(513,':');
-    case FcitxKey_yen: return mapped(0x5c,0xa5);
+    // Printable ASCII symbols use the base key code of their physical key so
+    // the LE accepts them independently of the XKB layout. % and ? must not
+    // use their ASCII codes (37/63) because the LE forwards those keyCodes.
+    case FcitxKey_exclam: return mapped('1','!');
+    case FcitxKey_quotedbl: return mapped('2','"');
+    case FcitxKey_numbersign: return mapped('3','#');
+    case FcitxKey_dollar: return mapped('4','$');
+    case FcitxKey_percent: return mapped('5','%');
+    case FcitxKey_ampersand: return mapped('6','&');
+    case FcitxKey_apostrophe: return mapped(222,'\'');
+    case FcitxKey_parenleft: return mapped('8','(');
+    case FcitxKey_parenright: return mapped('9',')');
+    case FcitxKey_asterisk: return mapped(513,'*');
+    case FcitxKey_plus: return mapped(';','+');
+    case FcitxKey_less: return mapped(',','<');
+    case FcitxKey_equal: return mapped('=','=');
+    case FcitxKey_greater: return mapped('.','>');
+    case FcitxKey_question: return mapped('/','?');
+    case FcitxKey_underscore: return mapped('\\','_');
+    case FcitxKey_braceleft: return mapped('[','{');
+    case FcitxKey_bar: return mapped('\\','|');
+    case FcitxKey_braceright: return mapped(']','}');
+    case FcitxKey_asciitilde: return mapped(514,'~');
+    // The LE reads shift-JIS 0xA5 as a middle dot; 0x5C is the yen mark.
+    case FcitxKey_yen: return mapped(0x5c,0x5c);
     case FcitxKey_minus: case FcitxKey_bracketleft: case FcitxKey_bracketright:
     case FcitxKey_semicolon: case FcitxKey_comma:
     case FcitxKey_period: case FcitxKey_slash: case FcitxKey_backslash:

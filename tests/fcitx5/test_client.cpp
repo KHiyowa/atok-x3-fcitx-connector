@@ -673,6 +673,43 @@ void protocolTests() {
     check(*mapKey(fcitx::Key(FcitxKey_Left,fcitx::KeyState::Ctrl_Shift))==std::array<uint32_t,3>{0x25,0xff51,3},"Shift Ctrl arrow");
     check((*mapKey(fcitx::Key(FcitxKey_Down)))[0]==0x28,"Down translation");
     check((*mapKey(fcitx::Key(FcitxKey_A,fcitx::KeyState::Shift)))[1]=='A',"uppercase symbol");
+    check(mapKey(fcitx::Key(FcitxKey_dollar,fcitx::KeyState::Shift))==std::array<uint32_t,3>{'4','$',1},
+          "Shift dollar is delivered to ATOK as the digit key");
+    // Printable ASCII symbols reach the LE with the base key code of their
+    // physical key. % and ? must not use their ASCII key codes (37/63),
+    // which the real LE forwards instead of inserting the symbol.
+    struct SymbolCase { fcitx::KeySym sym; uint32_t code; uint32_t ch; };
+    for (auto c : std::vector<SymbolCase>{
+            {FcitxKey_exclam,49,'!'}, {FcitxKey_quotedbl,50,'"'},
+            {FcitxKey_numbersign,51,'#'}, {FcitxKey_dollar,52,'$'},
+            {FcitxKey_percent,53,'%'}, {FcitxKey_ampersand,54,'&'},
+            {FcitxKey_parenleft,56,'('}, {FcitxKey_parenright,57,')'},
+            {FcitxKey_asterisk,513,'*'}, {FcitxKey_plus,59,'+'},
+            {FcitxKey_less,44,'<'}, {FcitxKey_greater,46,'>'},
+            {FcitxKey_question,47,'?'}, {FcitxKey_underscore,92,'_'},
+            {FcitxKey_braceleft,91,'{'}, {FcitxKey_bar,92,'|'},
+            {FcitxKey_braceright,93,'}'}, {FcitxKey_asciitilde,514,'~'}}) {
+        check(mapKey(fcitx::Key(c.sym,fcitx::KeyState::Shift))==
+              std::array<uint32_t,3>{c.code,c.ch,1},"Shift symbol");
+    }
+    check(mapKey(fcitx::Key(FcitxKey_apostrophe))==
+          std::array<uint32_t,3>{222,'\'',0},"apostrophe");
+    check(mapKey(fcitx::Key(FcitxKey_apostrophe,fcitx::KeyState::Shift))==
+          std::array<uint32_t,3>{222,'\'',1},"Shift apostrophe");
+    check(mapKey(fcitx::Key(FcitxKey_equal))==
+          std::array<uint32_t,3>{61,'=',0},"equal");
+    check(mapKey(fcitx::Key(FcitxKey_equal,fcitx::KeyState::Shift))==
+          std::array<uint32_t,3>{61,'=',1},"Shift equal");
+    check(mapKey(fcitx::Key(FcitxKey_yen))==
+          std::array<uint32_t,3>{92,0x5c,0},"yen key uses backslash character");
+    check(!mapKey(fcitx::Key(FcitxKey_exclam,fcitx::KeyState::Super)),
+          "Super symbol remains forwarded");
+    check(!mapKey(fcitx::Key(FcitxKey_dollar,fcitx::KeyState::Hyper)),
+          "Hyper symbol remains forwarded");
+    check(mapKey(fcitx::Key(FcitxKey_dollar,fcitx::KeyState::Ctrl_Shift))==
+          std::array<uint32_t,3>{52,'$',3},"Ctrl Shift symbol keeps modifier bits");
+    check(mapKey(fcitx::Key(FcitxKey_dollar,fcitx::KeyState::Alt))==
+          std::array<uint32_t,3>{52,'$',8},"Alt symbol keeps modifier bits");
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Alt)))[2]==8,"Alt translation");
     check((*mapKey(fcitx::Key(FcitxKey_Right,fcitx::KeyState::Meta)))[2]==4,"Meta translation");
     check(!mapKey(fcitx::Key(FcitxKey_a,fcitx::KeyState::Super)),"Super must not be guessed as Meta");
@@ -3763,6 +3800,26 @@ void connectorConfigTest() {
         check(key && (*key)[1]==character,"extended Shift kana or tilde wire character");
     }
     check((*layout.map(fcitx::Key(FcitxKey_grave,fcitx::KeyStates{},49)))[1]=='`',"custom grave ASCII for LE width conversion");
+    // Custom kana layouts may place printable ASCII symbols on shifted levels.
+    // These must keep the base key code for the LE, not fall through unshifted.
+    const std::string symbolFragment=
+        "partial alphanumeric_keys xkb_symbols \"kana\" {\n"
+        "include \"jp(kana)\"\n"
+        "key <AE04> { [ kana_U, dollar ] };\n"
+        "key <AC11> { [ kana_KE, quotedbl ] };\n"
+        "key <AE12> { [ kana_HE, asciitilde ] };\n"
+        "};\n";
+    { std::ofstream out(custom); out << symbolFragment; }
+    check(layout.loadFile(custom,error),"custom kana symbol layout compiles");
+    auto kanaDollar=layout.map(fcitx::Key(FcitxKey_dollar,fcitx::KeyState::Shift,13));
+    check(kanaDollar && (*kanaDollar)[0]==52 && (*kanaDollar)[1]=='$' && (*kanaDollar)[2]==1,
+          "custom kana dollar uses the digit base key");
+    auto kanaQuote=layout.map(fcitx::Key(FcitxKey_quotedbl,fcitx::KeyState::Shift,48));
+    check(kanaQuote && (*kanaQuote)[1]=='"' && (*kanaQuote)[2]==1,
+          "custom kana quotedbl keeps shift and character");
+    auto kanaTilde=layout.map(fcitx::Key(FcitxKey_asciitilde,fcitx::KeyState::Shift,21));
+    check(kanaTilde && (*kanaTilde)[1]=='~' && (*kanaTilde)[2]==1,
+          "custom kana asciitilde keeps shift and character");
     { std::ofstream out(custom); out << fragment; }
     check(layout.loadFile(custom,error),"restore base symbols test");
     check(!layout.loadFile("relative.xkb",error),"reject relative path");
