@@ -22,6 +22,9 @@ int dicset_profile_userdic_value(const dicset_profile *p, const char *section,
                                  const char *actual, const char **out);
 int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
                                  const char *key, const char **out);
+int dicset_profile_prediction_frequency(const dicset_profile *p,
+                                        const char *section, const char *key,
+                                        const char **out);
 int dicset_profile_kigo_value(const dicset_profile *p, const char *section,
                               const char *key, const char **out, int *quoted);
 /* Returns saved dictionary display fields verbatim after profile grammar

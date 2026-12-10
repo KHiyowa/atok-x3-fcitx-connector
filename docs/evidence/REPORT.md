@@ -9181,3 +9181,24 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - 初期値 `1011` の試行では、初期表示・初期値復元後・Save・store・再開Get・再表示がすべて `1011` で一致。非既定 `0101` の試行ではSave/storeを確認後、workerを新世代へ再起動しても値が保持され、再開Get・GUI表示も `0101` で一致。無変更OKの試行でもSave/Get/store/GUIは `1011` のままで、修正前の `1111` 上書きは再現しなかった。
 - 親設定 `句読点変換`（codec 2）もSave/Get/storeが一致。親OFF時は子4項目が無効、親ON時は有効となる依存関係を確認した。画面構成はチェック5件（親1・子4）、ラジオ／コンボ／入力欄なし。
 - 対象ページ外の設定値変更・既知のSave/Get不一致は修正前と同じく観測され、未解決・今回の対象外である（詳細は修正前証跡および前項）。修正後の試験は隔離Xvfb上の設定読み戻しであり、実Wayland／KWin／XWayland、実アプリへの句読点変換入力効果は未確認。既存証跡は変更せず、stage／commitなし。
+
+## 2026-12-11 PropertyAux「推測変換候補の表示頻度」readback修正
+
+- 修正前の実GUI証跡 `/tmp/opencode/defpage/evidence-page13-20261211-1/RESULT.md` では、純正設定GUIの「推測変換候補の表示頻度」はSave/storeに `0`（低）・`1`（中）・`2`（高）が保存される一方、GUI Getが常に `65535` を返し、再開後に「低」と表示されていた。これは修正前の隔離Xvfb実Fcitx5・実32bit LE・純正GTK2 GUI観測であり、GUI側チェック「郵便番号の入力時に住所を表示する」のOFFがSaveに反映されないこと、他ページに既知の設定差分があることも併記されている。
+- `dicset_profile_prediction_frequency()` を追加し、完全一致する `[入力・変換]`／`推測変換候補の表示頻度` のみ `0`／`1`／`2` を許可する。欠損・別section/keyでは置換せず、不正値では不変の出力引数を保ってエラーにする。GUI/native GUIのPropertyAux Getだけで、応答整数shape、token、section/key順、要求との一致、重複を検査後、既存の安全な `read_profile` を使い、該当値だけをUTF-16へ変換してoverlayする。別キーの値は触らず、割当領域はGet終了時に解放する。
+- 106-key bulk worker fixtureへ頻度キーを追加し、既存15 bitmaskキー・3記号キーと同じ応答で `2` を読み戻すこと、欠損・不正・重複・通常入力roleの分離を検査する。別個のfrequency応答fixtureでtoken、キー順、件数不一致も拒否する。profile unittestは有効値・不正値・欠損・別section/keyを扱う。
+- m32 Docker（network無効、read-only rootfs、UID 1000、repo/IIIMF source read-only）内でprofile unittest **2/2 PASS**、bulk worker plain／ASan+UBSan・LSan各PASS。実GUIでの修正後確認は未実施で、親側で行う。郵便番号チェックのSave原因は未特定のままであり、製品GUI側の原因を推定で断定しない。他ページの設定破壊・不一致も未解決である。stage／commitなし。
+
+### 訂正追記: 「推測変換詳細モード」bitmaskのGet不一致
+
+- 追加調査により、上記修正前記録の「郵便番号の入力時に住所を表示する」OFFが保存されないという解釈は訂正する。問題として対応する実キーは `推測変換詳細モード`（幅3、中央ビット）である。純正GUIはOFFを `101` として正常にSaveし、storeにも保持するが、Getでは `111` を返す。したがって、上記の郵便番号チェックに関する記述を同チェック固有の不具合根拠として扱わない。元の観測記録は削除せず、この訂正を優先する。
+- `推測変換詳細モード` は「省入力・推測変換」画面だけでなく、省入力データ画面でも共有される設定である。Save側の値や別キーを推測して書き換えず、profile上の当該bitmaskだけをGet応答へ反映する。
+- `dicset_profile` のbitmask whitelistへ幅3のキーを追加し、workerのキー認識と割当・emitted上限を15から16へ拡張した。未コミット頻度overlayと同一106-key bulk Getで共存させ、fixtureは16 bitmask対象＋90対象外（この90件には頻度キー、記号キーを含む）として検証する。
+- `tests/unit/test_bitmask_profile.py` の親RED（8失敗）は保持した。Docker plainでbitmask profile **13/13**、frequency profile **2/2**、106-key bulk workerを実行。bulk workerはplainおよびASan/UBSan（LSan有効）ともPASSした。既存frequency overlayも同じbulk内で再確認済み。これは対象試験のみで全FOPの成功を意味しない。実GUI確認は親側へ委任し、stage／commitなし。
+
+### 追記: 修正後の隔離実GUI再検証
+
+- `/tmp/opencode/defpage/evidence-page13-fix-20261211-1/RESULT.md` に記録された試験で、頻度overlayと「推測変換詳細モード」bitmask overlayを含む未コミットworkerを隔離Xvfb上の実Fcitx5・実LE・純正GTK2 PropertyAuxで検証した。worker SHA-256は `f170553b78c3f68271ffa5bc5e78c48d4d00a87f875a0eed9335e709edacd58c`。独立2回ビルドで実行コード・データの主要セクション一致も確認されている。
+- 初期値 `頻度=0`／`詳細=111`、頻度「高」=`2` と郵便番号チェックOFF時の詳細=`101`、実worker新世代起動後のGet・再開UI、頻度「中」=`1`、無操作OKの各ケースでSave・Get・storeの一致を確認した。郵便番号チェックOFF時に `郵便番号付き候補表示` は `する` のままであり、前項の対応キー訂正と整合する。詳細モードは省入力データ画面とも共有される。
+- profileに詳細モードのキーがない初回Getでは、overlayせずLE値 `111` を維持することも確認した。隔離条件はnetwork無効、製品/runtime読取専用、runごとのfresh private store、Xvfb、ホストGUI・HOME・実ユーザーデータ不使用。実Wayland／KWin／XWaylandや実アプリへの入力は未確認である。
+- 他ページの既知3値（`シフトスペースキー全角入力` `00101→11111`、`校正支援環境依存文字詳細` `101→111`、`次候補表示までの変換回数` `2→65535`）は残存し、今回の2 overlayでは修復していない。保存済みの証跡は上書きせず追記のみ。stage／commitなし。

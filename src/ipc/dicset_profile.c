@@ -166,6 +166,7 @@ static const struct { const char *key; size_t width; } bitmask_items[]={
     {"長音・句読点の自動置換",4},
     {"文語モードでのかな制限",3},
     {"句読点変換文字種",4},
+    {"推測変換詳細モード",3},
 };
 int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
                                  const char *key,const char **out)
@@ -181,6 +182,22 @@ int dicset_profile_bitmask_value(const dicset_profile *p,const char *section,
         const char *v=e->value;size_t n=strlen(v);
         if(n!=width)return -1;
         for(size_t i=0;i<n;++i)if(v[i]!='0'&&v[i]!='1')return -1;
+        *out=v;
+        return 0;
+    }
+    return 1;
+}
+int dicset_profile_prediction_frequency(const dicset_profile *p,
+                                        const char *section,const char *key,
+                                        const char **out)
+{
+    if(!p||!section||!key||!out)return -1;
+    if(strcmp(section,"入力・変換")||
+       strcmp(key,"推測変換候補の表示頻度"))return 1;
+    for(const entry *e=p->head;e;e=e->next) {
+        if(strcmp(e->section,section)||strcmp(e->key,key))continue;
+        const char *v=e->value;
+        if(v[0]<'0'||v[0]>'2'||v[1])return -1;
         *out=v;
         return 0;
     }

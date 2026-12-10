@@ -24,6 +24,7 @@ static unsigned le_unit_count;
 static unsigned char *captured;
 static uint32_t captured_length;
 static int kigo_nonempty_actual;
+static int frequency_reply_fault;
 
 /* Empirically confirmed codec-3 bitmask items and their exact stored width. */
 static const struct { const char *name; unsigned width; } settings[]={
@@ -42,6 +43,7 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"長音・句読点の自動置換",4},
     {"文語モードでのかな制限",3},
     {"句読点変換文字種",4},
+    {"推測変換詳細モード",3},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
 #define KIGO_COUNT 3
@@ -83,6 +85,9 @@ int host_aux_get(uint32_t sid,int index,int ni,const int *ints,int ns,IMText *te
     }
     fixture_reply.count_integer_values=7; fixture_reply.integer_values=fixture_ints;
     fixture_reply.count_string_values=2*ns-1; fixture_reply.string_values=fixture_texts;
+    if(frequency_reply_fault==1)fixture_ints[3]++;
+    else if(frequency_reply_fault==2&&ns>2)fixture_texts[1]=texts[2];
+    else if(frequency_reply_fault==3)fixture_reply.count_string_values--;
     *out=&fixture_reply; return 0;
 }
 void host_aux_get_done(uint32_t sid) { assert(sid==2); }
@@ -136,13 +141,13 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* 106-key GUI bulk: fifteen masks, three kigo keys, 88 unrelated */
+#define ALL_KEYS 106 /* sixteen bitmask targets plus 90 others (including frequency) */
 static const char *ALL_NAMES[ALL_KEYS+1];
 static const char *STORED[SETTINGS_COUNT]={
     "0111","10110","00000","0111","01","10","01","10","10110","01",
-    "000","0111","1010","010","0101"};
+    "000","0111","1010","010","0101","101"};
 
-static void test_all_fifteen_overlay(int user)
+static void test_all_sixteen_overlay(int user)
 {
     replace_fixture(user,
         "[入力・変換]\n"
@@ -161,6 +166,8 @@ static void test_all_fifteen_overlay(int user)
         "長音・句読点の自動置換=1010\n"
         "文語モードでのかな制限=010\n"
         "句読点変換文字種=0101\n"
+        "推測変換詳細モード=101\n"
+        "推測変換候補の表示頻度=2\n"
         "半角記号指定文字=\"!?\"\n"
         "全角記号指定文字=\"｡､･｢｣\"\n"
         "学習記号指定文字=\"!\"#$%&\\~\"\n");
@@ -170,6 +177,7 @@ static void test_all_fifteen_overlay(int user)
     expected[SETTINGS_COUNT+1]="\"｡､･｢｣\"";
     expected[SETTINGS_COUNT+2]="\"!\"#$%&\\~\"";
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
+    expected[ALL_KEYS-1]="2";
     run_query(ALL_NAMES,ALL_KEYS,expected);
 }
 
@@ -188,6 +196,11 @@ static void test_invalid_width_fails(int user)
     replace_fixture(user,"[入力・変換]\nかな英字置換候補の追加=111\n");
     run_query(ALL_NAMES,ALL_KEYS,NULL);
 }
+static void test_invalid_frequency_fails(int user)
+{
+    replace_fixture(user,"[入力・変換]\n推測変換候補の表示頻度=3\n");
+    run_query(ALL_NAMES,ALL_KEYS,NULL);
+}
 
 static void test_duplicate_key_fails(int user)
 {
@@ -198,14 +211,28 @@ static void test_duplicate_key_fails(int user)
         "かな英字置換候補の追加","漢字入力モード"};
     run_query(names,10,NULL);
 }
+static void test_duplicate_frequency_fails(void)
+{
+    const char *names[ALL_KEYS+1];
+    memcpy(names,ALL_NAMES,sizeof(names));
+    names[ALL_KEYS-1]="推測変換候補の表示頻度";
+    run_query(names,ALL_KEYS,NULL);
+}
+static void test_frequency_reply_correlation_fails(void)
+{
+    const char *names[]={"入力・変換","推測変換候補の表示頻度","connector-unknown"};
+    for(frequency_reply_fault=1;frequency_reply_fault<=3;++frequency_reply_fault)
+        run_query(names,2,NULL);
+    frequency_reply_fault=0;
+}
 
 static void test_other_section_not_overlaid(int user)
 {
-    replace_fixture(user,"[Other]\n半角全角英字候補の追加=01\n");
+    replace_fixture(user,"[Other]\n半角全角英字候補の追加=01\n推測変換候補の表示頻度=1\n");
     const char *names[11]={"Other","句読点モード","スペースキー全角入力",
         "半角全角候補の自動追加","半角全角カタカナ候補の追加","半角全角英字候補の追加",
         "半角全角数字候補の追加","半角全角記号候補の追加","後変換候補の追加",
-        "かな英字置換候補の追加","漢字入力モード"};
+        "かな英字置換候補の追加","推測変換候補の表示頻度"};
     const char *expected[10]={0};
     run_query(names,10,expected); /* every value stays the LE value */
 }
@@ -233,22 +260,27 @@ int main(void)
         snprintf(key,40,"connector-unknown-%u",i);
         ALL_NAMES[i]=key;
     }
+    free((void *)ALL_NAMES[ALL_KEYS]);
+    ALL_NAMES[ALL_KEYS]=strdup("推測変換候補の表示頻度");assert(ALL_NAMES[ALL_KEYS]);
     /* Fifteen masks and the three narrow string keys coexist in GUI bulk. */
 
-    test_all_fifteen_overlay(user);
+    test_all_sixteen_overlay(user);
+    test_frequency_reply_correlation_fails();
     const char *duplicate_kigo[ALL_KEYS+1];
     memcpy(duplicate_kigo,ALL_NAMES,sizeof(duplicate_kigo));
     duplicate_kigo[SETTINGS_COUNT+2]=duplicate_kigo[SETTINGS_COUNT+1];
     run_query(duplicate_kigo,ALL_KEYS,NULL);
     test_missing_key_keeps_le(user);
     test_invalid_width_fails(user);
+    test_invalid_frequency_fails(user);
     test_duplicate_key_fails(user);
+    test_duplicate_frequency_fails();
     test_other_section_not_overlaid(user);
     /* Normal input roles must never inherit the profile-backed GUI adapter. */
     gui_role[0]=ROLE_NORMAL;
     const char *expected[ALL_KEYS]={0};
     expected[SETTINGS_COUNT]="";expected[SETTINGS_COUNT+1]="";expected[SETTINGS_COUNT+2]="";
-    replace_fixture(user,"[入力・変換]\n句読点モード=0111\n");
+    replace_fixture(user,"[入力・変換]\n句読点モード=0111\n推測変換候補の表示頻度=2\n");
     run_query(ALL_NAMES,ALL_KEYS,expected);
     gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
     kigo_nonempty_actual=1;
@@ -259,15 +291,15 @@ int main(void)
     kigo_nonempty_actual=0;
     replace_fixture(user,"[入力・変換]\n半角記号指定文字=!? \n");
     run_query(ALL_NAMES,ALL_KEYS,NULL);
-    test_all_fifteen_overlay(user);
+    test_all_sixteen_overlay(user);
     /* A response adapter must not bypass the anchored-file protections. */
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
     assert(fchmodat(user,"atokx3.aen",0600,0)==0);
-    test_all_fifteen_overlay(user);
+    test_all_sixteen_overlay(user);
 
     close(user);close(users);close(root);
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bulk worker: fifteen masks and three kigo keys, missing/invalid/duplicate/role/section isolation");
+    puts("PASS bulk worker: 106-key bulk includes sixteen masks, three kigo keys and prediction frequency; missing/invalid/duplicate/role/section isolation");
     return 0;
 }
