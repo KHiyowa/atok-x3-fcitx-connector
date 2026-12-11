@@ -416,7 +416,7 @@ static int units_same(const aux_value *a,const aux_value *b)
 }
 /* All verified codec-3 bitmask items can share one bulk Get, so the emitted
  * budget and allocation table must cover every item. */
-#define BITMASK_KEY_LIMIT 16
+#define BITMASK_KEY_LIMIT 17
 static const char *bitmask_key_name(const aux_value *key)
 {
     if(units_name_eq(key,"句読点モード"))return "句読点モード";
@@ -435,10 +435,11 @@ static const char *bitmask_key_name(const aux_value *key)
     if(units_name_eq(key,"文語モードでのかな制限"))return "文語モードでのかな制限";
     if(units_name_eq(key,"句読点変換文字種"))return "句読点変換文字種";
     if(units_name_eq(key,"推測変換詳細モード"))return "推測変換詳細モード";
+    if(units_name_eq(key,"校正支援助詞連続"))return "校正支援助詞連続";
     return NULL;
 }
 /* Overlay the live profile's verified codec-3 bitmask text over the LE reply
- * for the fifteen empirically confirmed items. The engine's per-context
+ * for the seventeen empirically confirmed items. The engine's per-context
  * ATOKOPENPARM image is never seeded in this runtime, so LE renders these
  * masks as all-ones regardless of the store; the store is what the engine
  * reloads at restart, so it is the correct answer for the GUI. Only an
