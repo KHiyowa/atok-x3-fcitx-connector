@@ -123,6 +123,18 @@ class BitmaskProfileTest(unittest.TestCase):
                                  (-1, b'unchanged'))
         self.assertEqual(self.query('[入力・変換]\n', key=key), (1, b'unchanged'))
 
+    def test_environment_dependent_character_detail_readback(self):
+        key = '校正支援環境依存文字詳細'
+        for value in ('101', '010', '110', '111', '000'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (0, value.encode()))
+        for value in ('', '10', '1111', '102'):
+            with self.subTest(value=value):
+                self.assertEqual(self.query('[入力・変換]\n' + key + '=' + value + '\n', key=key),
+                                 (-1, b'unchanged'))
+        self.assertEqual(self.query('[入力・変換]\n', key=key), (1, b'unchanged'))
+
     def test_wrong_width_or_nonbinary_value_is_error_not_fabricated_default(self):
         for key, values in [('句読点モード', ('', '111', '11111', '1112', '-111', ' 1111', '1111 ')),
                             ('スペースキー全角入力', ('', '1111', '111111', '00x00'))]:
