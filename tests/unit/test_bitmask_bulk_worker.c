@@ -168,6 +168,7 @@ static void test_all_sixteen_overlay(int user)
         "句読点変換文字種=0101\n"
         "推測変換詳細モード=101\n"
         "推測変換候補の表示頻度=2\n"
+        "次候補表示までの変換回数=7\n"
         "半角記号指定文字=\"!?\"\n"
         "全角記号指定文字=\"｡､･｢｣\"\n"
         "学習記号指定文字=\"!\"#$%&\\~\"\n");
@@ -177,6 +178,7 @@ static void test_all_sixteen_overlay(int user)
     expected[SETTINGS_COUNT+1]="\"｡､･｢｣\"";
     expected[SETTINGS_COUNT+2]="\"!\"#$%&\\~\"";
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT;i<ALL_KEYS;i++)expected[i]=NULL;
+    expected[ALL_KEYS-2]="7"; /* candidate-count key sits before frequency */
     expected[ALL_KEYS-1]="2";
     run_query(ALL_NAMES,ALL_KEYS,expected);
 }
@@ -262,7 +264,10 @@ int main(void)
     }
     free((void *)ALL_NAMES[ALL_KEYS]);
     ALL_NAMES[ALL_KEYS]=strdup("推測変換候補の表示頻度");assert(ALL_NAMES[ALL_KEYS]);
-    /* Fifteen masks and the three narrow string keys coexist in GUI bulk. */
+    free((void *)ALL_NAMES[ALL_KEYS-1]);
+    ALL_NAMES[ALL_KEYS-1]=strdup("次候補表示までの変換回数");assert(ALL_NAMES[ALL_KEYS-1]);
+    /* Sixteen masks, the three narrow string keys, the candidate threshold, and
+     * the prediction frequency coexist in one GUI bulk Get. */
 
     test_all_sixteen_overlay(user);
     test_frequency_reply_correlation_fails();
@@ -300,6 +305,6 @@ int main(void)
 
     close(user);close(users);close(root);
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bulk worker: 106-key bulk includes sixteen masks, three kigo keys and prediction frequency; missing/invalid/duplicate/role/section isolation");
+    puts("PASS bulk worker: 106-key bulk includes sixteen masks, three kigo keys, candidate threshold and prediction frequency; missing/invalid/duplicate/role/section isolation");
     return 0;
 }

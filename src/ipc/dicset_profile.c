@@ -203,6 +203,32 @@ int dicset_profile_prediction_frequency(const dicset_profile *p,
     }
     return 1;
 }
+/* The stored threshold is canonical ASCII decimal 0..65535; "0" is valid and
+ * means "show the next candidate immediately". A foreign section/key or a
+ * missing entry is 1 (keep the LE value), and a malformed stored value is -1
+ * without touching *out. Leading zeros, signs, whitespace, and overflow are
+ * rejected so the GUI round-trip stays exact. */
+int dicset_profile_candidate_count(const dicset_profile *p,const char *section,
+                                   const char *key,const char **out)
+{
+    if(!p||!section||!key||!out)return -1;
+    if(strcmp(section,"入力・変換")||
+       strcmp(key,"次候補表示までの変換回数"))return 1;
+    for(const entry *e=p->head;e;e=e->next) {
+        if(strcmp(e->section,section)||strcmp(e->key,key))continue;
+        const char *v=e->value;size_t n=strlen(v);
+        if(!n||n>5||(n>1&&v[0]=='0'))return -1;
+        unsigned value=0;
+        for(size_t i=0;i<n;++i) {
+            if(v[i]<'0'||v[i]>'9')return -1;
+            value=value*10u+(unsigned)(v[i]-'0');
+        }
+        if(value>65535u)return -1;
+        *out=v;
+        return 0;
+    }
+    return 1;
+}
 /* The dictionary asset field is opaque read-only display data, not a path or
  * write authorization. Validate only its serialized field grammar. */
 int dicset_profile_edict_value(const dicset_profile *p,const char *key,

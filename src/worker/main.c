@@ -528,6 +528,54 @@ static int prediction_frequency_get_reply(uint32_t sid,const uint32_t *request,
     dicset_profile_free(profile);
     return result;
 }
+/* The LE image reports 65535 ("unlimited") for the candidate threshold because
+ * the per-context ATOKOPENPARM image is not seeded in this runtime. The store
+ * is what the engine reloads, so overlay only the exact stored key; an absent
+ * entry keeps the LE value. The reply is trusted only after the shape, token,
+ * section/key order, and duplicate checks pass. */
+static int candidate_count_get_reply(uint32_t sid,const uint32_t *request,
+                                     uint32_t ni,uint32_t ns,aux_value *input,
+                                     uint32_t out_ni,uint32_t out_ns,uint32_t *ints,
+                                     aux_value *values,unsigned *emitted,
+                                     uint16_t **allocated)
+{
+    *emitted=0;
+    if(ni!=5||ns<2||request[0]!=5||request[1]!=ns||
+       request[2]!=0x04200003u||request[4]!=ns-1||
+       !units_name_eq(&input[0],"入力・変換"))return 0;
+    int targeted=0;
+    for(uint32_t i=1;i<ns;++i)
+        if(units_name_eq(&input[i],"次候補表示までの変換回数"))targeted=1;
+    if(!targeted)return 0;
+    if(out_ni!=7||out_ns!=2*ns-1||ints[0]!=7||ints[1]!=out_ns||
+       ints[2]!=0x04300003u||ints[3]!=request[3]||
+       ints[4]!=1||ints[5]!=0||ints[6]!=ns-1||
+       !units_same(&values[0],&input[0]))return -1;
+    for(uint32_t i=1;i<ns;++i) {
+        if(!units_same(&values[2*i-1],&input[i]))return -1;
+        for(uint32_t j=1;j<i;++j)
+            if(units_same(&input[j],&input[i]))return -1;
+    }
+    dicset_profile *profile=NULL;
+    if(read_profile(&profile,native_gui_session(sid))<0)return -1;
+    int result=0;
+    for(uint32_t i=1;i<ns;++i) {
+        if(!units_name_eq(&input[i],"次候補表示までの変換回数"))continue;
+        const char *value=NULL;
+        int found=dicset_profile_candidate_count(profile,"入力・変換",
+                        "次候補表示までの変換回数",&value);
+        if(found<0){result=-1;break;}
+        if(found==0) {
+            uint32_t length=0;
+            uint16_t *units=utf8_to_units(value,&length);
+            if(!units){result=-1;break;}
+            values[2*i].units=units;values[2*i].length=length;
+            allocated[(*emitted)++]=units;
+        }
+    }
+    dicset_profile_free(profile);
+    return result;
+}
 static const char *kigo_key_name(const aux_value *key)
 {
     if(units_name_eq(key,"半角記号指定文字"))return "半角記号指定文字";
@@ -2196,6 +2244,7 @@ static int aux_get(const wire_message *m, int saving)
     uint16_t **profile_allocations=NULL; unsigned profile_emitted=0;
     uint16_t *bitmask_allocations[BITMASK_KEY_LIMIT]={0}; unsigned bitmask_emitted=0;
     uint16_t *prediction_frequency_allocations[1]={0}; unsigned prediction_frequency_emitted=0;
+    uint16_t *candidate_count_allocations[1]={0}; unsigned candidate_count_emitted=0;
     uint16_t **kigo_allocations=NULL; unsigned kigo_emitted=0;
     uint16_t **edict_allocations=NULL; unsigned edict_emitted=0;
     uint16_t **abbrev_allocations=NULL; unsigned abbrev_emitted=0;
@@ -2366,6 +2415,9 @@ static int aux_get(const wire_message *m, int saving)
         if (prediction_frequency_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&prediction_frequency_emitted,prediction_frequency_allocations)<0) { result=-2; failure_reason="prediction_frequency_reply"; goto done; }
     }
     if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
+        if (candidate_count_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&candidate_count_emitted,candidate_count_allocations)<0) { result=-2; failure_reason="candidate_count_reply"; goto done; }
+    }
+    if (!saving && (gui_session(m->session) || native_gui_session(m->session)) && ni==5 && integers[2]==0x04200003) {
         kigo_allocations=calloc(ns?ns:1,sizeof(*kigo_allocations));
         if (!kigo_allocations) { result=-2; failure_reason="allocation"; goto done; }
         if (kigo_get_reply(m->session,integers,ni,ns,input,out_ni,out_ns,out_integers,output_values,&kigo_emitted,kigo_allocations)<0) { result=-2; failure_reason="kigo_reply"; goto done; }
@@ -2459,6 +2511,7 @@ done:
     free(profile_allocations);
     for (size_t i=0;i<BITMASK_KEY_LIMIT;++i) free(bitmask_allocations[i]);
     for (size_t i=0;i<prediction_frequency_emitted;++i) free(prediction_frequency_allocations[i]);
+    for (size_t i=0;i<candidate_count_emitted;++i) free(candidate_count_allocations[i]);
     for (size_t i=0;i<kigo_emitted;++i) free(kigo_allocations[i]);
     free(kigo_allocations);
     for (size_t i=0;i<edict_emitted;++i) free(edict_allocations[i]);

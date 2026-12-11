@@ -25,6 +25,12 @@ int dicset_profile_bitmask_value(const dicset_profile *p, const char *section,
 int dicset_profile_prediction_frequency(const dicset_profile *p,
                                         const char *section, const char *key,
                                         const char **out);
+/* Stored "[入力・変換] 次候補表示までの変換回数" as canonical ASCII decimal
+ * 0..65535. 0 is a valid threshold. Returns 0 with *out set only for the
+ * exact section/key; 1 when the key is absent or foreign (the LE value must be
+ * kept); -1 for malformed values or arguments, with *out left untouched. */
+int dicset_profile_candidate_count(const dicset_profile *p, const char *section,
+                                   const char *key, const char **out);
 int dicset_profile_kigo_value(const dicset_profile *p, const char *section,
                               const char *key, const char **out, int *quoted);
 /* Returns saved dictionary display fields verbatim after profile grammar
