@@ -9565,3 +9565,10 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - UX方針として、行削除・空化・自動切詰めを既定修復にしない。必要なのは行数を維持して危険basenameを有効な短い値へ置換する、バックアップ・原子的更新・修復後再検査を伴う支援と、対象slot／バックアップ／修復手順を示す固定診断である。create検査だけでなく、実GUIのcreate/Get/表示確認も復旧判定に含める。修復支援は未実装・未試験。
 - 231バイト境界は既定28バイトprefixに対する実測で、`prefix + basename + NUL <= 260`の境界に余裕がない。カスタムprefixが長い場合は231を適用できず、実行時prefixに応じた上限計算または余裕のある上限が必要。`[Other]`内の同長値は今回のsection限定scan対象外で、createを妨げず、変更もされなかった。
 - 実Wayland／KWin／XWayland、実デスクトップ、実アプリへの入力効果、実ユーザーstore、カスタムprefixは未確認。create成功は入力成功を意味しない。今回のGUI試験はXvfb上のX11 GTK2経路に限定される。
+
+## 2026-12-13 復旧CLI v1実装記録
+
+- `tools/abbrev_repair.py` はdry-runを既定にし、`--repair` だけを更新経路とした。root実行を拒否し、native private storeの所有者・mode・symlink/hardlink・サイズを検査する。slot 1〜5の危険basenameをfactory basename/labelへ置換し、ON/OFFを保持する。slot 6〜30、行欠損、parse不正、factory file不在、prefix上限超過は拒否する。
+- 修復前backupをO_EXCLで作成してfsyncし、同じdirectoryのtempをfsyncしてatomic renameする。更新前後を検査し、C parser harnessをテスト実行時に一時buildして更新後のparse/scan/slot結果を照合する。診断は固定tokenとし、元値本文を出力しない。
+- テスト修正後の指定Docker試験は14件PASS。C oracle/Python parser parity（不正UTF-8・BOM・fieldcountを含む）、dry-run、keep-flag修復、backup、restore（修復と同じ排他lockを要する）、busy lock、slot6・missing rows拒否、不正行のmalformed_rows拒否を確認した。oracleはASan/UBSanでの不正入力往復でもリーク・異常終了なし。テストassertionおよび既存srcは変更していない。
+- **未完了**: 実LE create、PropertyAux/純正GUIおよび実Wayland経路の受入は未実施であり、復旧成功とは扱わない。

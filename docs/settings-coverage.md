@@ -632,3 +632,9 @@ docker run --rm --init --network=none --cap-drop=ALL \
 - **確認範囲**: read-onlyの合成storeシミュレーションは成功し、危険値の拒否とstore非変更を確認した。これはシミュレーション上の判定・制御確認であり、実LEが危険storeから復帰することや、実GUIで修復操作が完了することを示さない。実LE／GUI復帰は未完了。
 - **未実装案とリスク**: R1（読取専用の拒否理由・手動復旧案内）はデータ変更リスクが低い一方、手作業の誤編集と復旧まで入力できない時間が残る。R2（明示同意・バックアップ付き修復支援）は対象誤認、同時更新、原子性・書込み失敗時の復元が課題。R5（自動切詰め／削除）は辞典名や表示名を黙って変更し、データを損なうおそれがあるため不採用。いずれも実装していない。R2/R5の検討には安全な更新・復元設計と隔離環境での実LE／GUI往復確認が必要。
 - read-onlyシミュレーションの成功を実LE／GUIの復帰成功と混同しない。実ユーザーストア、実GUI復帰、カスタムprefix環境は未確認。詳細は `docs/evidence/REPORT.md` の2026-12-13追記を参照。
+
+### 2026-12-13 復旧CLI v1（未GUI受入）
+
+- `tools/abbrev_repair.py` と `tests/unit/test_abbrev_repair.py` を追加。既定はdry-run、書込みは明示的な `--repair` のみ。native private storeに限定し、root実行、危険slot 6〜30、欠損行、parse不正、factory辞典不在、prefix長超過を拒否する。
+- slot 1〜5の危険basenameのみをfactory basename/labelへ置換し、ON/OFF、行順、対象外の行とsectionを保持する。削除・空化・自動切詰めは行わない。backup、lock、一時ファイル、fsync、atomic rename、更新後検査を含む。
+- テスト修正後、指定Docker試験14件がPASS。C oracle/Python parser parity、危険slot復旧、dry-run非変更、busy lock、欠損行・slot6・不正行拒否、明示restore（restoreも修復と同じ排他lock必須）を確認。実LE/GUI受入は未完了であり、実storeへの適用はまだ案内しない。
