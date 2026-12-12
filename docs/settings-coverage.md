@@ -638,3 +638,10 @@ docker run --rm --init --network=none --cap-drop=ALL \
 - `tools/abbrev_repair.py` と `tests/unit/test_abbrev_repair.py` を追加。既定はdry-run、書込みは明示的な `--repair` のみ。native private storeに限定し、root実行、危険slot 6〜30、欠損行、parse不正、factory辞典不在、prefix長超過を拒否する。
 - slot 1〜5の危険basenameのみをfactory basename/labelへ置換し、ON/OFF、行順、対象外の行とsectionを保持する。削除・空化・自動切詰めは行わない。backup、lock、一時ファイル、fsync、atomic rename、更新後検査を含む。
 - テスト修正後、指定Docker試験14件がPASS。C oracle/Python parser parity、危険slot復旧、dry-run非変更、busy lock、欠損行・slot6・不正行拒否、明示restore（restoreも修復と同じ排他lock必須）を確認。実LE/GUI受入は未完了であり、実storeへの適用はまだ案内しない。
+
+#### 追記: 実LE／純正GUI受入と復旧範囲
+
+- 実LE／純正GUI受入を完了した。`danger3` seedにdry-run後repairを行い、slot 1〜3をfactory名へ`keep-flag`置換した。create→AUX_GET 5行→GUI 5行表示→無変更OK→Save→worker再起動→再表示まで一致し、exit 245は再現しなかった。CLI実行前にworkerを停止し、lock保持者がいないことが前提である。
+- 詳細・試験条件・制約は `docs/evidence/REPORT.md` の「2026-12-13 復旧CLIの実LE／純正GUI受入結果」を参照。実ユーザーstoreと実Waylandは引き続き未確認であり、利用者向け適用案内は次段階とする。
+- **prefixの要因の具体化**: 28バイトprefixは既定設定のsystemdicパスに由来する。可変要因はLE起動時に解決されるシステム辞書ディレクトリ設定（`atokx3server.cf` の `SystemdicDir`、または `ATOKCONFDIR` 経由で参照される別のcf）である。インストールルートを変更しただけでは28バイトprefixは変わらない。`SystemdicDir`が長い環境ではbasename 231バイトの余裕がなくなり、境界はより短くなる。
+- **訂正追記（追加・削除モーダル）**: 過去に記録した「Tab focus＋Spaceで純正GUI child SIGSEGV(-11)」は、テスト用GTK observerがicon列NULLの行で`G_OBJECT_TYPE(NULL)`を参照するNULLオブジェクト処理に起因すると特定された。observerを無効化するかNULL guardを設けた条件では、「省入力データの追加・削除」モーダルは正常に開き、左treeにfactory 5行、右treeに追加候補が表示された（証跡 `/tmp/opencode/observer-crash-comparison-20261213-01`、`gtk-widgets.modal.json`）。追加→OK→Save→再表示の完全な往復受入は未実施。既存system行の削除がUIで無効であるとのHANDOFF記述は変更しない。

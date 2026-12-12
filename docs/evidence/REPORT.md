@@ -9566,6 +9566,17 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - 231バイト境界は既定28バイトprefixに対する実測で、`prefix + basename + NUL <= 260`の境界に余裕がない。カスタムprefixが長い場合は231を適用できず、実行時prefixに応じた上限計算または余裕のある上限が必要。`[Other]`内の同長値は今回のsection限定scan対象外で、createを妨げず、変更もされなかった。
 - 実Wayland／KWin／XWayland、実デスクトップ、実アプリへの入力効果、実ユーザーstore、カスタムprefixは未確認。create成功は入力成功を意味しない。今回のGUI試験はXvfb上のX11 GTK2経路に限定される。
 
+## 2026-12-13 復旧CLIの実LE／純正GUI受入結果
+
+- 証跡は `/tmp/opencode/abbrev-repair-acceptance-20261212T201047Z/`（`FINDINGS.md`、`FINAL_RESULTS.json`、`evidence-20261213.tar.gz`、`run_repair_acceptance.py`）。repo HEAD `967cd3a` のCLI/oracle読み取り専用copyを使用した。copyのSHA-256は `8ab51cb3…67d3`。oracleはDocker `atok-x3-fcitx5-m32:resolute` 内でビルドし、`ATOK_ABBREV_ORACLE` で指定した。
+- 条件は実LE・実Fcitx5・純正32bit GTK2 PropertyAux、Xvfb上のX11、network none、製品読み取り専用、runごとのfresh private store、UID 1000。実ユーザーstore・実HOMEは使用していない。
+- `danger3` seed（232バイト×3、231バイト×1、安全行、`[Other]`内の232バイトの値）に対し、dry-runはrc 0でslot 1〜3を計画し、各 `old_bytes=232`、factory basename `atokkh.dar`／`atoken.dar`／`atokeb.dar`、`new_bytes=10` と表示した。repairもrc 0、`action=applied`、対象slot 1〜3。backupのSHA-256はseedと一致する `a7d78998…3675f1c6`、修復後storeは `5e060707…55fcaca6`。
+- 修復はworker停止後、`.connector-lock`解放後に実施した。workerは起動中にこのlockを保持するため、CLIとの同時実行はできない。実ユーザー環境での案内にはworker停止手順が必要である。
+- 修復後はcreateで`E_STATE`にならず、AUX_GETは5行を返した。slot 1〜3はfactory basenameとlabelを用い、seedのON／OFF／ONを`keep-flag`として保持した。純正GUIは5行を表示し、slot 4の231バイトの名前も行として維持した（辞書がない旨の注記あり）。無変更OK→Save→worker再起動→再表示の各段で一致し、`get_matches_repaired_store`、`save_matches_get`、`store_after_matches_save`、reopen一致はいずれもtrue。exit 245はなく、worker最終exit statusは0。
+- 行単位SHA-256ではslot 4の231バイトの行と`[Other]`の232バイトの行がseedから修復後、Save後、再起動後まで一致した。Save後にファイル全体のSHA-256が変化したのはLEによるstore再生成による。対照のdanger3は前回runと同一seed SHAを参照し、`CREATE→E_STATE→DONE`となりGUIは起動しなかった。
+- `BadDrawable`は`xdotool windowclose`時のXエラーのみで、前回の成功run `repair_trunc`と同じ。起動直後のGUIのクラッシュは再現しなかった。今回のGUIはpassive observer付きであり、observerなしの純正起動は再実行していない。
+- 結論: 復旧CLIによる復帰は、隔離実LE／純正GUIで成立した。ただしXvfb上のX11 GTK2に限られ、実Wayland／KWin／XWayland、実アプリへの入力効果、実キー入力・変換結果、カスタムprefixは未確認である。create／Get／Save成功を入力成功とは扱わない。実ユーザー環境への適用案内は、worker停止、backup、復旧手順の提示を前提に次段階とする。
+
 ## 2026-12-13 復旧CLI v1実装記録
 
 - `tools/abbrev_repair.py` はdry-runを既定にし、`--repair` だけを更新経路とした。root実行を拒否し、native private storeの所有者・mode・symlink/hardlink・サイズを検査する。slot 1〜5の危険basenameをfactory basename/labelへ置換し、ON/OFFを保持する。slot 6〜30、行欠損、parse不正、factory file不在、prefix上限超過は拒否する。
