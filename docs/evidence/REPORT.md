@@ -9502,3 +9502,66 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - ビルドは公式スクリプト `tools/build_worker.sh` を HEAD `05b7d91` のclean作業ツリーから Docker `atok-x3-fcitx5-m32:resolute` で行った（`--network=none --user=1000:1000 --read-only --cap-drop=ALL --security-opt=no-new-privileges --tmpfs=/tmp`、ソースとIIIMFは読み取り専用、`/out` のみ書込み可）。worker `artifacts/worker/atok-worker` のSHA-256は `133e2a2a9c48695ffb43dabec565f0af58cbe5c477f77506c1a230717762683f`（641,720バイト）。addon `atokx3.so` は `56483d32e2425a1edb6d02d8e482bbd41c19a7f8cb32527ee2ca569e7545746e`、PropertyAux launcher は `b414474f2d5bcd44404c67b4c258acf4a0c681b5eac063f5f141fd134ead357f` を検証済み成果物から再利用した。HEADと `dfb9dd0` の差分は `docs/evidence/REPORT.md` のみで、`src/worker/main.c`・`src/ipc/dicset_profile.c`・`src/ipc/dicset_profile.h` のSHA-256は一致し、workerバイナリの差はbuild-idとdebug_line_strの32バイトに限られて `.text`・`.rodata`・`.data`・`.data.rel.ro`・`.bss` はすべて一致した。
 - 隔離条件は、Xvfb `:99`（1280x900x24、`-nolisten tcp`）上の純正32bit GTK2 PropertyAux、実Fcitx5、実32bit LE、runごとのfresh private storeで、`isolated_install_completed=true`、`network_none=true`、`product_readonly=true`、`host_display_used=false`、`worker_native_gui_arg=true`、`worker_gui_role=native_propertyaux`、`unrelated_files_preserved=true`、`private_store_preserved_on_uninstall=true`、`worker_exit_status=0` を実測した。ホストGUI、ホストHOME、実ユーザーstore、製品設定は使用・変更していない。`normal_input_after_gui=false`。
 - 制約: 本検証はXvfb上のX11 GTK2 PropertyAux経路であり、実Wayland／KWin／XWayland、実デスクトップ、実アプリへの入力・変換効果、実際の半角全角変換結果は未確認で、実デスクトップ入力確認とは扱わない。ページ外の既知不一致（`コメント境界マーク`）と、`_V` OFF・子行の全組合せ・行13の個別全角は未検証のまま残る。既存証跡は上書きせず本項のみ追記し、コード・文書の編集、stage、commitは行っていない。
+
+## 2026-12-12 省入力データ表示名のGet保持と「初期値に戻す」の対象外確認
+
+- `/tmp/opencode/defpage/evidence-page15-recheck-20261212-1/RESULT.md` に基づく追記。対象は「入力・変換／省入力・推測変換／省入力データ」ページ（notebook 15/20）で、作業開始時HEADは `838a57878a072c5bf64bf162672d99d6542c9bec`（作業ツリーclean）。既存証跡は上書きしていない。
+- `RESULT.md` に記録された実測は、隔離Xvfb上の純正32bit GTK2 PropertyAux、実Fcitx5、実32bit LE、`--network=none`、製品／runtime読み取り専用、runごとのfresh private store、UID／GID 1000、ホストGUI／ホストHOME不使用の条件で行った。全採用runで `real_gui=true`、`real_le=true`、`real_fcitx_engine=true`、`network_none=true`、`product_readonly=true`、`fresh_private_store=true`、`host_display_used=false`、`host_home_used=false`、`worker_gui_role=native_propertyaux` を確認している。
+- **表示名メタデータの実測**: 現行workerは保存された4番目の表示名をGetで返さず `ON,1,atokkh.dar,` のようなcanonical形式だけを返していた。そのためGUIの無変更OK後にstoreの表示名5件が空になった（`noop-orig` run、損失5件）。テスト専用workerで保存済み表示名をGetへ戻すと、`システムデータ１`〜`５` の表示名がGet・Save・store・再起動後Get・再開UIで5件とも保持され、損失は0件だった（`candidateA-noop`／`candidateA-restart` run）。空枠 `システムデータ６` のGetは従来どおり空文字で、表示名を捏造していない。worker再起動は `107/113→307/310` で確認した。
+- **「初期値に戻す」の実測**: 一覧5行を変更した後に `初期値に戻す` を押しても、5行のON/OFF・名前・表示名は戻らなかった（`page15_rows_reverted_by_default=false`、`page15_default_restored_initial=false`、2回押下も同じ）。押下中にAUX_GET／AUX_SAVEは発行されず、`推測変換詳細モード` だけが `111→011` になった。静的解析では `CAbbrevDataSet::OnButtonDefault` が `SetDefault(this,1,0x2000)` を呼び、`0x2000` 経路は profitem `0x708` だけを既定値 `6` に戻す。一覧行は `0x835..0x852` の別itemであり、この既定値処理の対象外である。したがって、**`初期値に戻す` が一覧5行を戻さないのは製品GUIの仕様**であり、connectorのGet不具合ではない。connector側でfresh既定5行をhardcodeしてSave値からリセットを推測する修正は、ユーザーの追加・並べ替え・表示名を破壊するため行わない。この制約は今後も「初期値は共有キーの既定値だけを戻し、一覧は戻さない」と正確に説明する。
+- **並べ替えと3フィールド保存**: 実GUIの `↑上へ`／`↓下へ` は成立し、OK後のSave・store・再開Get・再開UIが一致した。移動した行だけが `ON,1,basename`（3フィールド、末尾commaなし）で保存される場合があり、これは製品GUIの `g_PathInfo[3]` がNULLになる経路である。connectorのworkerは3フィールドを空表示名として受理し、次のGetを `ON,1,basename,` に正規化する。connector側で4フィールドへ書き換えたり、表示名を捏造したりしない。
+- **追加・削除ダイアログ**: `追加・削除(_A)...` は実モーダルを開き、追加・削除・キャンセルが動作した。ダイアログ内の操作だけではstore SHA-256が全段不変で、本体プロセスも生存した。今回のHEAD・隔離環境ではSIGSEGVは観測していない。ただしOKによる追加・削除の保存とファイル指定追加は未検証である。
+- **実装**: 上記の候補Aを、`src/ipc/dicset_profile.c` の `dicset_profile_abbrev_value` の最小拡張（検証済み `label`／`label_length` の公開）と `abbrev_get_reply` の `ON|OFF,1,basename,label` 生成として実装した。対象は `[省入力データ]` の正規 `システムデータ１..３０` のみで、`ユーザーデータ`、他section、通常role／DICUT role、Save経路、storeの書換えは変更しない。3フィールド／末尾commaのみの値は従来のcanonical末尾commaを維持する。
+- **安全条件**: 表示名の上限は **255 UTF-8バイト** とし、256バイト以上は `detail=label_length` でGet全体をfail-closedにする。純正PropertyAuxの既存静的解析で確認された固定バッファ（追加・削除のname `0x104`、`GetAbbrevDataTitle` の `0x181`）より小さい保守的上限で、factory表示名（約24〜51バイト）には十分な余裕がある。余分な5フィールド以上、表示名内カンマ、制御文字、UTF-8不正、basename空、flag不正、type不正も従来どおりfail-closedである。owner／UID／mode／symlink／role／token／個数／順序／重複／readonlyの既存保護は維持している。
+- **検証**: Docker `atok-x3-fcitx5-m32:resolute` のm32で、`tests/unit/test_dicset_profile.c` と `tests/unit/test_abbrev_readback_worker.c` をplainおよびASan／UBSanでビルド・実行し、すべてPASSした。255バイト境界の受理、256バイトの拒否、3フィールド／末尾comma、並べ替え後のキー順、4フィールド表示名のGet保持、空枠・明示空・欠落の区別、非GUI roleの非overlay、相関不正（token・個数・順序・重複）、不正profile、保存bytes不変を確認した。ASan／UBSan実行時もリーク・未定義動作の報告はない。`tools/build_worker.sh` による実workerビルドもexit 0で、`atok-worker` はELF 32-bit i386、SHA-256 `10cd6eb05819868d1f7ba86e0d6f67f01e6549bf475e56d8aadc5cc0850b5116`（641,904バイト）だった。
+- **制約**: 上記実測はXvfb上のX11 GTK2 PropertyAuxと合成storeに限定され、実Wayland／KWin／XWayland、実デスクトップ、実ユーザーデータでの確認ではない。**今回の実装後の実GUI往復（Get→表示→OK→Save→store→worker再起動→再開UI）は親が別途確認する。** 本項のコード・文書は未commitで、stage／commit／実環境導入は行っていない。
+- 証跡: `/tmp/opencode/defpage/evidence-page15-recheck-20261212-1/`（`RESULT.md`、`analysis.json`、`build-manifest.json`、`patches/candidateA-test-worker.patch`、`summaries/`、`stores/`、`screens/`、`disasm/`、`scripts/`、`SHA256SUMS`）。本実装のDocker検証は `/tmp/opencode/abbrev-label-fix-20261212/out/` に成果物を保存した。
+
+## 2026-12-13 省入力データ表示名上限の静的安全性追補
+
+- 追加調査 `/tmp/opencode/defpage/evidence-page15-recheck-20261212-1/LABEL-255-BUFFER-JUDGEMENT.md` に基づく。前項の「0x104／0x181固定バッファより小さい」という説明は不正確だったため訂正する。0x104はbasename側の作業領域であり、labelの受信・並べ替え側は0x181（385バイト、NUL込み）、一覧表示領域は412バイトである。255バイトlabel単体はこれらに収まる。前項の履歴説明は削除せず、本追補で訂正を明記する。
+- Save時には純正PropertyAuxのcodec7が4フィールドを512バイトの中間領域へ結合する。固定文字列およびNULを含めると、非空labelを返す場合の必要条件は `basename_length + label_length <= 505` UTF-8バイトである。したがってlabel 255単体でもbasenameが251バイト以上ならこの条件を超える。connectorはこの非空labelとの合計が505バイトを超えるGetを `detail=combined_length` で全体fail-closedとする。比較は `label_length > MAX - basename_length` 形式で加算overflowを避ける。label個別上限255は維持する。一方、3フィールド／空labelは従来のbasename互換性を保ち、合計制限を追加しない。
+- 追加したprofile／workerテストは非空labelの合計505受理・506拒否、日本語のUTF-8バイト境界、長basenameでlabelが空の3フィールド互換を確認する。Docker `atok-x3-fcitx5-m32:resolute` のm32 plainおよびASan／UBSanでprofile・worker fixture双方がPASSし、GUI診断allowlist関連Python単体試験21件もPASSした。これらは合成入力の単体試験であり、PropertyAux・LEの実GUI往復、長値の実Save挙動や実store内の該当値の有無は未確認である。未確認挙動を安全と断定しない。
+- 今回の訂正・実装・試験も未commit。静的根拠の対象PropertyAuxはELF32 i386、SHA-256 `a549526356fea898a6e3b8c3ee8fe6dde6e2ef2c1956c33e3a9ec1013c90912e`。元の追補ファイルに未確認事項と逆アセンブル参照先を記録している。
+- 前項記載のworker build SHA-256は合計長制約を追加する前のビルドであり、この追補後のworker成果物を示すものではない。
+
+## 2026-12-13 省入力 basename のLEパス上限・create/Save防御
+
+- 原因根拠は `/tmp/opencode/defpage/findings-abbrev-path-overflow-20261213-1/FINDINGS.md`、実装指針は `/tmp/opencode/defpage/design-abbrev-basename-guard-20261213-1/DESIGN.md`。隔離実LE実測で `Safe_MakePath` がsystemdic prefix 28バイト＋basenameを260バイト領域へ無検査連結し、basename 231は正常、232はCREATE中に異常終了した。Get overlayだけではLEのcreate時profile読込より後なので防止できない。
+- basename上限を **200 UTF-8バイト一律**とした。4フィールド値はlabelの有無にかかわらず、3フィールド値も同じ。Get parserは `detail=basename_length` で部分値なしに拒否し、native GUI Saveの正規 `0x04200004`／省入力データ／システムデータslotも `host_aux_get()` より前にE_REQUESTで止める。上限診断は固定文字列と上限値のみで、値本文を出さない。fresh kana Saveは `kana_save_allowed()` が同sectionを許可しないことをfixtureで確認した。
+- Create前はnative private storeまたはlegacy storeを選び、owner・mode・regular file・nlink・nofollow・read race・1MiB上限を検査して読み取る。fresh-store専用tmpfs attestationは要求しない。parse成功時の正規slot検査とsection限定のraw scanの両方を実行し、危険値を肯定検出した場合のみE_STATEで拒否する。不存在は安全、不正profileやowner/mode等が不明な場合は固定警告のうえ許可する。storeへの書込み・修復・clampはしない。全create種別と普通の入力createに加えて、idle session rebuild／quarantine復旧にもpreflightを追加した。
+- **検証**: Docker m32 plainとASan／UBSanで `test_dicset_profile`、`test_abbrev_readback_worker`、`test_native_gui_scope` を実行。200受理／201拒否、label空250拒否、basename250＋label255（combined505）拒否、実用名と255-byte label受理、parse不能な他sectionの不正UTF-8があっても対象sectionの危険値をraw scanが検出、危険なしのparse不能storeとmode不明storeを拒否しないこと、通常/native GUI/native DICUT createの危険値拒否と正常store通過、Save拒否時のhost呼出しなし／store bytes不変、200-byte Saveのhost通過を確認した。native GUI scopeはDockerの `/work` bind（tmpfsではないfilesystemであることを `fstatfs` で検査）にprivate storeを作り、preflightがtmpfs依存しないことも確認した。関連Python診断テスト21件、`git diff --check`、repository auditもPASS。
+- `tests/unit/test_readonly_fop.sh` 全体はabbreviation/native GUIを含む先行worker testsを通過した後、既存 `test_candidate_key_readback_worker.c:97` の `rootfd>=0` assertionで停止した。ad-hoc runner環境のlegacy store root前提が満たされず、後続群は未実行である。保存ログは `/tmp/opencode/abbrev-label-fix-20261212/out/test_readonly_fop-basename-guard.log`。これは今回のbasename検査での失敗ではない。
+- 未確認: connector管理外でgenuine GUIが危険値を保存する可能性、実GUI Save payloadのshape、custom systemdic prefix、実ユーザーストアでの表示名長値の互換、危険既存storeに対する実GUI UX。隔離実測の231/232境界は既定prefixに対するもので、200は余裕を取った保守上限である。危険storeが見つかった場合はconnectorが入力createを止めるだけで、自動修復しない。修復は利用者がバックアップ後に行う必要がある。
+- 公式 `tools/build_worker.sh` もDocker m32でexit 0。最終成果物 `/tmp/opencode/abbrev-label-fix-20261212/out/worker-basename-guard/atok-worker` はELF32 i386、SHA-256 `1e36f7d86091f862615259fe0eff55da5fad5107cf84dc8b0d8f445a09ab1de6`。
+- `LABEL-255-BUFFER-JUDGEMENT.md` に基づく直前追補の「空labelの長basenameは既存互換維持」「combined505受理」は、本項の原因確定後に撤回された方針履歴である。200一律上限ではcombined505値もbasename長で拒否される。全変更は未commit／未stageであり、実GUI導入はしていない。
+
+## 2026-12-13 R1設計採用: basename上限を実測境界231へ更新
+
+- 直前項の200バイト上限を、実測LE境界に合わせて**231 UTF-8バイト**へ変更した。既定systemdic prefix 28バイト＋basename＋NULがLE固定260バイト領域に収まる条件は `28+B+1<=260`。実隔離測定は231正常・232異常終了で一致する。prefixが28バイトより長いカスタム環境では上限が下がるため、231を普遍的な製品保証とはしない。
+- parser/Get、native GUI Saveの転送前判定、parse成功時判定とraw scanのcreate前判定がすべて `DICSET_ABBREV_BASENAME_MAX=231` を共有する。3-field／空labelも例外ではない。保存bytesは書き換えない。
+- label上限255と512-byte Save intermediateに由来するcombined505条件は維持。最大basename231＋最大label255は486バイトで505以内となり、両境界を同時に受理する。basename232はlabelの有無にかかわらず拒否、空label250も拒否する。以前の200上限境界テストは231/232へ更新した。combined505相当（basename250＋label255）はcombined条件内でも、basename上限により拒否される。
+- **検証**: Docker `atok-x3-fcitx5-m32:resolute` m32 plain／ASan／UBSanでprofile、abbreviation worker、native GUI scope試験がPASS。境界231/232、日本語UTF-8 basename境界、basename231＋label255、空label250、combined505相当のbasename拒否、raw scan、Save 231通過・232未転送、実用名、非tmpfs native store、parse不明／mode不明の許可を確認した。関連Python試験21件、worker build、`git diff --check`、repository auditもPASS。
+- `test_readonly_fop.sh` はR1更新後もabbreviation／native GUIを含む先行群を通過し、既存 `test_candidate_key_readback_worker.c:97` の `rootfd>=0` assertionで停止。legacy store root前提がこのad-hoc runnerで満たされず、後続群は未実行。ログ `/tmp/opencode/abbrev-label-fix-20261212/out/test_readonly_fop-basename-r1.log`。worker SHA-256は `b51c8976ac32c7d8c75994c81b42cc0995d985b99460299fbf124bd64e27fd98`（ELF32 i386）。
+- 既存の危険storeをconnectorが自動修復・clampする処理は実装しない。入力不可時の利用者向け復旧手順などのUX案内は**次段階の未実装事項**である。実ユーザーストア、実GUI Save往復、28バイトを超えるカスタムprefixは未確認。commit／stage／製品導入はしていない。
+
+## 2026-12-13 危険basename検出後のUX・復旧案（現状整理）
+
+- **現状**: 既定systemdic prefix 28バイトを前提にbasename 231バイトを境界内、232バイトを危険値として肯定検出し、createをE_STATEで止める。上限超過の自動修復・切詰め・削除は未実装で、store bytesは変更しない。custom prefixが28バイトを超える場合の実効境界はより短い。
+- **確認済み範囲**: read-onlyの合成storeシミュレーションでは、境界の判定、危険値の拒否、検査対象storeを変更しないこと、正常値へ戻した後の次回create許可を確認した。これは状態・制御フローのシミュレーションであり、実LEが危険storeから復帰することや、実PropertyAux/GUIで修復操作が完了することの確認ではない。実LE／GUI復帰は未完了で、実ユーザーデータも使っていない。
+- **検討案**:
+  - **R1 — 読取専用の案内**: 拒否理由、該当slot、バックアップ後に利用者が短縮／削除する手順を提示し、connectorは書き換えない。データ破壊リスクは最小だが、手動作業の誤編集と修復まで入力できない時間が残る。
+  - **R2 — 明示同意付きの修復支援**: 利用者が対象slotと変更内容を確認し、事前バックアップ後に限定的な修復を行う。対象誤認、外部更新との競合、書込み失敗時の復旧、権限・原子性の検証が必要で、実装・検証負担が増える。
+  - **R5 — 自動修復**: create前にconnectorが危険値を切詰める／削除する案。辞典名・順序・表示名を黙って変え、ユーザーデータを破壊し得るうえ、競合・部分書込み時の危険もあるため、現時点では採用せず未実装とする。
+- どの案も決定・実装済みではない。特にR2/R5は安全な原子更新、バックアップ保持、同時更新、復元経路の設計と、隔離環境での実LE／GUI往復確認が先に必要。read-only simulationの成功を実LE／GUI復帰成功と表現しない。commit／stageなし。
+
+### 2026-12-13 実LE・純正GUIでの危険basename復帰確認
+
+- `/tmp/opencode/basename232-repair-realle-20261212T185330Z-1341169/FINDINGS-real-le-gui.md` に基づく。試験はネットワーク無効、製品/runtime読み取り専用、runごとのfresh private store、UID/GID 1000の隔離環境で、実LE・実Fcitx5・純正32bit GTK2 PropertyAuxをXvfb上のX11経路で起動した。実ユーザーstore、実HOME、ホストGUI、製品設定は使用・変更していない。
+- 既定prefix 28バイト、basename 232バイトの危険値を3行含むstoreは、入力createが`E_STATE`で拒否され、GUI起動経路も使えなかった。workerは終了status 0で、値を含むstore bytesは試験前後で不変だった。
+- 危険3行を削除した場合、および明示空値にした場合はLE create自体は成功したが、純正GUIは起動直後にSIGSEGV相当のexit 245となった。削除・空化は復旧手段として不採用。`OFF,1,,`もcreate後のGUI Getがtype104 `E_REQUEST`で失敗し、ページを表示できなかった。
+- 危険値のフィールドを`OFF,1,,`へ置換する方法もGetに失敗した。危険basenameを231バイトへ短縮した場合だけはcreate、AUX Get、GUI 5行表示、無変更OK、Save、worker再起動、再表示まで一致した。ただし短縮名の辞書が存在しない場合はGUIに「存在しません」と表示された。
+- GUIの「追加・削除」では既存system/current行が一覧に出ず、表示された既存行も削除ボタンが無効だった。したがって純正GUIから危険行を削除できるとは確認できず、ON/OFF切替もbasenameを変えないためcreate拒否を解除しない。
+- UX方針として、行削除・空化・自動切詰めを既定修復にしない。必要なのは行数を維持して危険basenameを有効な短い値へ置換する、バックアップ・原子的更新・修復後再検査を伴う支援と、対象slot／バックアップ／修復手順を示す固定診断である。create検査だけでなく、実GUIのcreate/Get/表示確認も復旧判定に含める。修復支援は未実装・未試験。
+- 231バイト境界は既定28バイトprefixに対する実測で、`prefix + basename + NUL <= 260`の境界に余裕がない。カスタムprefixが長い場合は231を適用できず、実行時prefixに応じた上限計算または余裕のある上限が必要。`[Other]`内の同長値は今回のsection限定scan対象外で、createを妨げず、変更もされなかった。
+- 実Wayland／KWin／XWayland、実デスクトップ、実アプリへの入力効果、実ユーザーstore、カスタムprefixは未確認。create成功は入力成功を意味しない。今回のGUI試験はXvfb上のX11 GTK2経路に限定される。

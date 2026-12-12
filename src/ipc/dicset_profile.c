@@ -277,6 +277,68 @@ int dicset_profile_abbrev_key(const char *key)
     unsigned number=first*10+second;
     return first>=1&&first<=3&&number>=10&&number<=30;
 }
+int dicset_profile_abbrev_basename_length(const char *value,size_t *out)
+{
+    if(!value||!out)return -1;
+    const char *c1=strchr(value,',');
+    if(!c1)return 1;
+    const char *c2=strchr(c1+1,',');
+    if(!c2)return 1;
+    size_t flag_length=(size_t)(c1-value);
+    if(!((flag_length==2&&!memcmp(value,"ON",2))||
+         (flag_length==3&&!memcmp(value,"OFF",3)))||
+       c2-c1!=2||c1[1]!='1')return 1;
+    const char *base=c2+1,*end=strchr(base,',');
+    *out=(size_t)((end?end:value+strlen(value))-base);
+    return 0;
+}
+static int abbrev_key_bytes(const char *key,size_t length)
+{
+    char name[64];
+    if(!length||length>=sizeof(name))return 0;
+    memcpy(name,key,length);name[length]=0;
+    return dicset_profile_abbrev_key(name);
+}
+int dicset_profile_scan_abbrev(const char *buf,size_t bytes,size_t limit)
+{
+    if(!buf)return 0;
+    static const char section_name[]="省入力データ";
+    int in_section=0;
+    for(size_t pos=0;pos<bytes;) {
+        size_t end=pos;
+        while(end<bytes&&buf[end]!='\n')++end;
+        size_t n=end-pos;
+        if(n&&buf[pos+n-1]=='\r')--n;
+        const char *line=buf+pos;
+        pos=end<bytes?end+1:end;
+        if(!n||line[0]=='#'||line[0]==';')continue;
+        if(line[0]=='[') {
+            in_section=n==sizeof(section_name)+1&&line[n-1]==']'&&
+                !memcmp(line+1,section_name,sizeof(section_name)-1);
+            continue;
+        }
+        if(!in_section)continue;
+        const char *eq=memchr(line,'=',n);
+        if(!eq||!abbrev_key_bytes(line,(size_t)(eq-line)))continue;
+        const char *v=eq+1;size_t vn=n-(size_t)(v-line);
+        if(vn>=2&&v[0]=='"'&&v[vn-1]=='"'){++v;vn-=2;}
+        const char *c1=memchr(v,',',vn);
+        if(!c1)continue;
+        size_t left=vn-(size_t)(c1+1-v);
+        const char *c2=memchr(c1+1,',',left);
+        if(!c2)continue;
+        size_t flag_length=(size_t)(c1-v);
+        if(!((flag_length==2&&!memcmp(v,"ON",2))||
+             (flag_length==3&&!memcmp(v,"OFF",3)))||
+           c2-c1!=2||c1[1]!='1')continue;
+        const char *base=c2+1;
+        size_t remain=vn-(size_t)(base-v);
+        const char *c3=memchr(base,',',remain);
+        size_t basename_length=c3?(size_t)(c3-base):remain;
+        if(basename_length>limit)return 1;
+    }
+    return 0;
+}
 static int bounded_field_text(const char *s,size_t n)
 {
     for(size_t i=0;i<n;++i) {
@@ -286,8 +348,9 @@ static int bounded_field_text(const char *s,size_t n)
     return 1;
 }
 /* Read compatibility for stored values with or without a trailing display
- * label; the Save path remains unchanged, and the canonical wire Get only
- * sends ON|OFF,1,<basename>,. Expose only the two wire fields. */
+ * label; the Save path remains unchanged. A saved label is exposed only when
+ * it passes the bounded display-name checks; a three-field or empty-label
+ * value stays canonical ON|OFF,1,<basename>,. */
 int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
                                 const char *key,struct dicset_abbrev_fields *out)
 {
@@ -303,6 +366,7 @@ int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
     if(!match)return 1;
     const char *v=match->value;
     out->flag=v;out->flag_length=0;out->basename=v;out->basename_length=0;
+    out->label=v;out->label_length=0;
     if(*v){
         unsigned field_count=1;
         for(const char *s=v;*s;++s)
@@ -328,9 +392,22 @@ int dicset_profile_abbrev_value(const dicset_profile *p,const char *section,
     size_t basename_length=(size_t)(end-basename);
     if(!basename_length){out->failure=DICSET_ABBREV_BASENAME_EMPTY;return -1;}
     if(!bounded_field_text(basename,basename_length)){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+    if(basename_length>DICSET_ABBREV_BASENAME_MAX){out->failure=DICSET_ABBREV_BASENAME_LENGTH;return -1;}
+    size_t label_length=0;
     if(c3){
         const char *label=c3+1;
-        if(!bounded_field_text(label,strlen(label))){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+        label_length=strlen(label);
+        if(label_length>DICSET_ABBREV_LABEL_MAX){out->failure=DICSET_ABBREV_LABEL_LENGTH;return -1;}
+        if(!valid_utf8((const unsigned char *)label,label_length)){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+        if(!bounded_field_text(label,label_length)){out->failure=DICSET_ABBREV_CONTROL;return -1;}
+        out->label=label;out->label_length=label_length;
+    }
+    /* The genuine Save path joins the four fields in a 512-byte intermediate
+     * buffer, so basename + label must stay at or below 505 UTF-8 bytes.
+     * Compare by subtraction after the first bound so the sum cannot wrap. */
+    if(label_length) {
+        if(basename_length>DICSET_ABBREV_SAVE_TEXT_MAX){out->failure=DICSET_ABBREV_COMBINED_LENGTH;return -1;}
+        if(label_length>DICSET_ABBREV_SAVE_TEXT_MAX-basename_length){out->failure=DICSET_ABBREV_COMBINED_LENGTH;return -1;}
     }
     out->flag=v;out->flag_length=flag_length;
     out->basename=basename;out->basename_length=basename_length;

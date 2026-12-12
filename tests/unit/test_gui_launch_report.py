@@ -15,6 +15,7 @@ class GuiLaunchReport(unittest.TestCase):
     def test_abbrev_value_detail_is_allowlisted_and_optional(self):
         prefix = 'ATOK detail component=aux_failure event=failed reason=abbrev_value'
         for detail in ['fieldcount', 'flag', 'type', 'basename_empty', 'control',
+                       'label_length', 'combined_length', 'basename_length',
                        'materialize', 'internal']:
             expected = prefix + ' detail=' + detail
             self.assertEqual(REPORT.sanitize_journal(

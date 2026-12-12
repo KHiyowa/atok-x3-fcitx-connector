@@ -360,6 +360,106 @@ static int read_profile(dicset_profile **out,int native)
     int rc=read_profile_file(root,out);
     close(root); return rc;
 }
+/* Read the selected store for the create-time safety gate without imposing
+ * fresh-store attestation's tmpfs requirement. Missing data is a known-safe
+ * first-run state (1); unsafe/unreadable metadata is unknown (-1). */
+static int read_store_bytes(int native,char **out,size_t *out_size)
+{
+    if(!out||!out_size)return -1;
+    *out=NULL;*out_size=0;
+    int root=native?host_native_store_dup():open_store_root();
+    if(root<0)return -1;
+    struct stat st;
+    if(fstat(root,&st)<0||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&0022)) {
+        close(root);return -1;
+    }
+    int users=openat(root,"users",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    int saved=errno;close(root);
+    if(users<0)return saved==ENOENT?1:-1;
+    if(fstat(users,&st)<0||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077)) {
+        close(users);return -1;
+    }
+    const char *account=host_account_name();
+    if(!account){close(users);return -1;}
+    int probe=openat(users,account,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    saved=errno;close(users);
+    if(probe<0)return saved==ENOENT?1:-1;
+    if(fstat(probe,&st)<0||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077)) {
+        close(probe);return -1;
+    }
+    int fd=openat(probe,"atokx3.aen",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    saved=errno;
+    if(fd<0){close(probe);return saved==ENOENT?1:-1;}
+    if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||st.st_nlink!=1||
+       (st.st_mode&077)||st.st_size<0||st.st_size>1048576) {
+        close(fd);close(probe);return -1;
+    }
+    size_t size=(size_t)st.st_size;
+    char *buf=malloc(size?size:1);
+    if(!buf){close(fd);close(probe);return -1;}
+    size_t used=0;
+    while(used<size) {
+        ssize_t n=read(fd,buf+used,size-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0){free(buf);close(fd);close(probe);return -1;}
+        used+=(size_t)n;
+    }
+    struct stat after,pathst;
+    if(fstat(fd,&after)<0||after.st_dev!=st.st_dev||after.st_ino!=st.st_ino||
+       after.st_size!=st.st_size||after.st_mtim.tv_sec!=st.st_mtim.tv_sec||
+       after.st_mtim.tv_nsec!=st.st_mtim.tv_nsec||after.st_ctim.tv_sec!=st.st_ctim.tv_sec||
+       after.st_ctim.tv_nsec!=st.st_ctim.tv_nsec||
+       fstatat(probe,"atokx3.aen",&pathst,AT_SYMLINK_NOFOLLOW)<0||
+       pathst.st_dev!=st.st_dev||pathst.st_ino!=st.st_ino||pathst.st_size!=st.st_size||
+       pathst.st_mtim.tv_sec!=st.st_mtim.tv_sec||pathst.st_mtim.tv_nsec!=st.st_mtim.tv_nsec||
+       pathst.st_ctim.tv_sec!=st.st_ctim.tv_sec||pathst.st_ctim.tv_nsec!=st.st_ctim.tv_nsec) {
+        free(buf);close(fd);close(probe);return -1;
+    }
+    close(fd);close(probe);*out=buf;*out_size=size;return 0;
+}
+/* 1 means affirmative unsafe detection; malformed or unavailable storage is
+ * not treated as dangerous. Never rewrite or quarantine the store here. */
+static int store_abbrev_unsafe(int native)
+{
+    char *bytes=NULL;size_t size=0;
+    int rc=read_store_bytes(native,&bytes,&size);
+    if(rc==1)return 0;
+    if(rc<0) {
+        fprintf(stderr,"ATOK detail component=store event=abbrev_scan action=allow_unknown\n");
+        fflush(stderr);return 0;
+    }
+    int unsafe=0;
+    dicset_profile *profile=dicset_profile_parse(bytes,size);
+    if(profile) {
+        static const char *digits[]={"０","１","２","３","４","５","６","７","８","９"};
+        for(unsigned slot=1;slot<=30&&!unsafe;++slot) {
+            char key[64];
+            if(slot<10)snprintf(key,sizeof(key),"システムデータ%s",digits[slot]);
+            else snprintf(key,sizeof(key),"システムデータ%s%s",digits[slot/10],digits[slot%10]);
+            struct dicset_abbrev_fields fields={0};
+            int found=dicset_profile_abbrev_value(profile,"省入力データ",key,&fields);
+            if(found==0&&fields.basename_length>DICSET_ABBREV_BASENAME_MAX)unsafe=1;
+            if(found<0&&fields.failure==DICSET_ABBREV_BASENAME_LENGTH)unsafe=1;
+        }
+        dicset_profile_free(profile);
+    } else {
+        fprintf(stderr,"ATOK detail component=store event=abbrev_scan action=allow_unparsed\n");
+        fflush(stderr);
+    }
+    if(!unsafe)unsafe=dicset_profile_scan_abbrev(bytes,size,DICSET_ABBREV_BASENAME_MAX);
+    free(bytes);
+    if(unsafe) {
+        fprintf(stderr,"ATOK detail component=store event=abbrev_unsafe action=reject limit=%u\n",
+                (unsigned)DICSET_ABBREV_BASENAME_MAX);
+        fflush(stderr);
+    }
+    return unsafe;
+}
+static int checked_host_create(uint32_t id)
+{
+    if(store_abbrev_unsafe(host_native_mode()))return -2;
+    return host_create(id)<0?-1:0;
+}
 static char *utf8_from_units(const uint16_t *s,size_t n)
 {
     if (n>32768) return NULL;
@@ -703,6 +803,9 @@ static const char *abbrev_failure_detail(enum dicset_abbrev_failure failure)
     case DICSET_ABBREV_TYPE: return "type";
     case DICSET_ABBREV_BASENAME_EMPTY: return "basename_empty";
     case DICSET_ABBREV_CONTROL: return "control";
+    case DICSET_ABBREV_LABEL_LENGTH: return "label_length";
+    case DICSET_ABBREV_COMBINED_LENGTH: return "combined_length";
+    case DICSET_ABBREV_BASENAME_LENGTH: return "basename_length";
     case DICSET_ABBREV_OK:
     case DICSET_ABBREV_ARGUMENT:
     default: return "internal";
@@ -759,12 +862,23 @@ static int abbrev_get_reply(uint32_t sid,const uint32_t *request,uint32_t ni,uin
                 /* An explicit empty store value replaces even a stale LE value. */
                 values[2*i].units=NULL;values[2*i].length=0;
             } else if(saved.flag_length&&saved.basename_length) {
+                /* Defense in depth for the 512-byte Save intermediate buffer.
+                 * The value parser already rejects basename+label > 505, but
+                 * never form the wire size from an unchecked wrapping sum. */
+                if(saved.basename_length>DICSET_ABBREV_BASENAME_MAX) {
+                    overlay_failure_detail="basename_length";free(key);dicset_profile_free(profile);return -1;
+                }
+                if(saved.label_length&&
+                   (saved.basename_length>DICSET_ABBREV_SAVE_TEXT_MAX||
+                    saved.label_length>DICSET_ABBREV_SAVE_TEXT_MAX-saved.basename_length)) {
+                    overlay_failure_detail="combined_length";free(key);dicset_profile_free(profile);return -1;
+                }
                 const char *flag=saved.flag_length==3?"OFF":"ON";
-                size_t wire_size=strlen(flag)+saved.basename_length+5;
+                size_t wire_size=strlen(flag)+saved.basename_length+saved.label_length+5;
                 char *wire=malloc(wire_size);
                 if(!wire){free(key);dicset_profile_free(profile);overlay_failure_reason="allocation";return -1;}
                 if(*emitted>=ns-1){overlay_failure_detail="materialize";free(wire);free(key);dicset_profile_free(profile);return -1;}
-                int n=snprintf(wire,wire_size,"%s,1,%.*s,",flag,(int)saved.basename_length,saved.basename);
+                int n=snprintf(wire,wire_size,"%s,1,%.*s,%.*s",flag,(int)saved.basename_length,saved.basename,(int)saved.label_length,saved.label);
                 if(n<0||(size_t)n>=wire_size){overlay_failure_detail="materialize";free(wire);free(key);dicset_profile_free(profile);return -1;}
                 uint32_t length=0;uint16_t *units=utf8_to_units(wire,&length);
                 free(wire);
@@ -2180,12 +2294,15 @@ static int rebuild_ordinary_sessions(uint32_t owner)
         uint32_t id=item->id;
         int was_focused=item->ui.focused || refresh_focus_pending(item->id);
         if (was_focused) refresh_focus_set(id);
+        if(store_abbrev_unsafe(host_native_mode())) {
+            refresh_poison_set(id);failed=1;continue;
+        }
         if (host_destroy(id)!=0) {
             refresh_poison_set(id);
             failed=1;
             continue;
         }
-        if (host_create(id)!=0) {
+        if (checked_host_create(id)!=0) {
             refresh_poison_set(id);
             failed=1;
             continue;
@@ -2234,6 +2351,29 @@ static void aux_failure(const char *reason,const char *detail,unsigned fields)
     else
         fprintf(stderr,"ATOK detail component=aux_failure event=failed reason=%s\n",reason);
     fflush(stderr);
+}
+static int abbrev_save_payload_unsafe(uint32_t index,const uint32_t *integers,
+                                     uint32_t ni,const aux_value *texts,uint32_t ns)
+{
+    if(index!=4||ni<3||integers[2]!=0x04200004u||!texts||ns<3||!(ns&1))return 0;
+    char *section=utf8_from_units(texts[0].units,texts[0].length);
+    if(!section)return 0;
+    int target=!strcmp(section,"省入力データ");free(section);
+    if(!target)return 0;
+    uint32_t pairs=(ns-1)/2;
+    for(uint32_t i=0;i<pairs;++i) {
+        char *key=utf8_from_units(texts[1+2*i].units,texts[1+2*i].length);
+        if(!key)continue;
+        int canonical=dicset_profile_abbrev_key(key);free(key);
+        if(!canonical)continue;
+        char *value=utf8_from_units(texts[2+2*i].units,texts[2+2*i].length);
+        if(!value)continue;
+        size_t length=0;
+        int parsed=dicset_profile_abbrev_basename_length(value,&length);
+        free(value);
+        if(parsed==0&&length>DICSET_ABBREV_BASENAME_MAX)return 1;
+    }
+    return 0;
 }
 static int aux_get(const wire_message *m, int saving)
 {
@@ -2310,6 +2450,11 @@ static int aux_get(const wire_message *m, int saving)
     if (aux_wire_decode(m->data,m->length,&index,&ni,&input,&ns)<0) goto done;
     if (saving==2) {
         if (!native_save_payload_allowed(index,integers,ni,input,ns)) goto done;
+        if(abbrev_save_payload_unsafe(index,integers,ni,input,ns)) {
+            fprintf(stderr,"ATOK detail component=store event=abbrev_unsafe action=save limit=%u\n",
+                    (unsigned)DICSET_ABBREV_BASENAME_MAX);
+            fflush(stderr);goto done;
+        }
     } else if (saving && integers[2]==0x04200004) {
         const char *opt=getenv("ATOK_PROPERTYAUX_ALLOW_KANA_SAVE");
         int enabled=allow_kana_save && opt && strcmp(opt,"1")==0;
@@ -2733,8 +2878,12 @@ static int dispatch(const wire_message *m)
             int used=0;
             for (int i=0;i<HOST_SESSIONS;++i) if (host_slot(i)) ++used;
             if (used==HOST_SESSIONS) err=E_LIMIT;
-            else if (host_create(m->session)<0) err=E_ENGINE;
             else {
+                int created=checked_host_create(m->session);
+                if(created==-2)err=E_STATE;
+                else if(created<0)err=E_ENGINE;
+            }
+            if(!err) {
                 /* A successfully created context may retire only this id's
                  * poison; an unrelated fresh session cannot unprotect it. */
                 refresh_poison_clear(m->session);
@@ -2817,9 +2966,17 @@ static int dispatch(const wire_message *m)
                     host_span_link_invalidate(s);
                     int was_focused=s->ui.focused || refresh_focus_pending(m->session);
                     if (was_focused) refresh_focus_set(m->session);
-                    int destroyed=host_destroy(m->session)==0;
-                    int created=destroyed ? host_create(m->session)==0 : 0;
-                    if (destroyed && !created) err=E_ENGINE;
+                    int unsafe=store_abbrev_unsafe(host_native_mode());
+                    int destroyed=!unsafe&&host_destroy(m->session)==0;
+                    int created=0;
+                    if(unsafe)err=E_STATE;
+                    else if(destroyed) {
+                        int create_rc=checked_host_create(m->session);
+                        if(create_rc==-2)err=E_STATE;
+                        else if(create_rc<0)err=E_ENGINE;
+                        else created=1;
+                    }
+                    if (destroyed && !created && !err) err=E_ENGINE;
                     if(destroyed&&created) {
                         host_session *fresh=host_find(m->session);
                         if(fresh) {

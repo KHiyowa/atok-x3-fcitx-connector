@@ -144,18 +144,89 @@ static void expect_refused(wire_message *m)
     assert(sent_count==2 && sent_types[0]==W_ERROR && sent_types[1]==W_DONE);
     assert(sent_codes[0]==E_STATE && sent_codes[1]==E_STATE);
 }
+static void write_profile_at(int user,const char *value)
+{
+    int fd=openat(user,"atokx3.aen",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+    assert(fd>=0);
+    char data[1024];
+    int n=snprintf(data,sizeof(data),"[省入力データ]\nシステムデータ１=ON,1,%s,\n",value);
+    assert(n>0&&(size_t)n<sizeof(data));
+    assert(write(fd,data,(size_t)n)==n);assert(close(fd)==0);
+}
+static void write_raw_profile_at(int user,const char *data,size_t size)
+{
+    int fd=openat(user,"atokx3.aen",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+    assert(fd>=0);assert(write(fd,data,size)==(ssize_t)size);assert(close(fd)==0);
+}
 
 int main(void)
 {
     native_session.id=1;
     gui_role[0]=ROLE_NATIVE_PROPERTYAUX;
-    char native[]="/tmp/atok-native-gui-XXXXXX";
+    char native[PATH_MAX];
+    const char *test_parent=getenv("ATOK_TEST_STORE_PARENT");
+    if(!test_parent)test_parent="/tmp";
+    int native_n=snprintf(native,sizeof(native),"%s/atok-native-gui-XXXXXX",test_parent);
+    assert(native_n>0&&(size_t)native_n<sizeof(native));
     assert(mkdtemp(native));
     assert(host_native_store(native)==0);
+    if(getenv("ATOK_TEST_STORE_PARENT")) {
+        int checkfd=host_native_store_dup();assert(checkfd>=0);
+        struct statfs fs;assert(!fstatfs(checkfd,&fs));
+        assert((unsigned long)fs.f_type!=(unsigned long)TMPFS_MAGIC);
+        close(checkfd);
+    }
     native_gui_enabled=1;
     allow_native_save=0; allow_dicut_initial_view=1; fresh_store_attested=1;
     host_file_function("_fop_basicfopset");
     peer=1; request_id=1; ipc_diag=0;
+
+    /* Create-time guard is role-independent and affirmative-only. It must
+     * inspect an ordinary native store without fresh-store/tmpfs attestation. */
+    int store=host_native_store_dup();assert(store>=0);
+    assert(!mkdirat(store,"users",0700));
+    int users=openat(store,"users",O_RDONLY|O_DIRECTORY|O_NOFOLLOW);assert(users>=0);
+    const char *account=host_account_name();assert(account);
+    assert(!mkdirat(users,account,0700));
+    int user=openat(users,account,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);assert(user>=0);
+    char unsafe_base[234];memset(unsafe_base,'x',232);unsafe_base[232]=0;
+    write_profile_at(user,unsafe_base);
+    unsigned calls_before=fixture_create_calls;
+    wire_message guarded_create={W_CREATE_NATIVE_GUI,8,44,0,NULL};
+    expect_refused(&guarded_create);
+    assert(fixture_create_calls==calls_before);
+    guarded_create.type=W_CREATE;
+    expect_refused(&guarded_create);
+    assert(fixture_create_calls==calls_before);
+    native_dicut_enabled=1;
+    guarded_create.type=W_CREATE_NATIVE_DICUT;
+    expect_refused(&guarded_create);
+    assert(fixture_create_calls==calls_before);
+    char safe_base[233];memset(safe_base,'x',231);safe_base[231]=0;
+    write_profile_at(user,safe_base);
+    guarded_create.type=W_CREATE_NATIVE_GUI;
+    sent_count=0;assert(dispatch(&guarded_create)==0);
+    assert(fixture_create_calls==calls_before+1&&sent_types[sent_count-1]==W_DONE&&sent_codes[sent_count-1]==0);
+    guarded_create.type=W_CREATE;
+    sent_count=0;assert(dispatch(&guarded_create)==0);
+    assert(fixture_create_calls==calls_before+2&&sent_types[sent_count-1]==W_DONE&&sent_codes[sent_count-1]==0);
+    guarded_create.type=W_CREATE_NATIVE_DICUT;
+    sent_count=0;assert(dispatch(&guarded_create)==0);
+    assert(fixture_create_calls==calls_before+3&&sent_types[sent_count-1]==W_DONE&&sent_codes[sent_count-1]==0);
+    const char unparseable_safe[]="[Other]\nvalue=\xff\n[省入力データ]\nシステムデータ１=ON,1,safe.dar,\n";
+    write_raw_profile_at(user,unparseable_safe,sizeof(unparseable_safe)-1);
+    guarded_create.type=W_CREATE_NATIVE_GUI;
+    sent_count=0;assert(dispatch(&guarded_create)==0);
+    assert(fixture_create_calls==calls_before+4&&sent_types[sent_count-1]==W_DONE&&sent_codes[sent_count-1]==0);
+    assert(!fchmodat(user,"atokx3.aen",0644,0));
+    sent_count=0;assert(dispatch(&guarded_create)==0);
+    assert(fixture_create_calls==calls_before+5&&sent_types[sent_count-1]==W_DONE&&sent_codes[sent_count-1]==0);
+    assert(!fchmodat(user,"atokx3.aen",0600,0));
+    native_dicut_enabled=0;
+    assert(!unlinkat(user,"atokx3.aen",0));
+    assert(!unlinkat(users,account,AT_REMOVEDIR));
+    assert(!unlinkat(store,"users",AT_REMOVEDIR));
+    close(user);close(users);close(store);
 
     /* The new installed-native dictionary type must be named in diagnostics,
      * not reported as an unknown wire type. */
@@ -415,5 +486,20 @@ int main(void)
     assert(refresh_poison_overflow && refresh_poisoned(999));
     refresh_poison_clear(100);
     assert(refresh_poisoned(999));
+    int cleanup_root=host_native_store_dup();assert(cleanup_root>=0);
+    int cleanup_users=openat(cleanup_root,"users",O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
+    if(cleanup_users>=0) {
+        int cleanup_user=openat(cleanup_users,host_account_name(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
+        if(cleanup_user>=0) {
+            (void)unlinkat(cleanup_user,"atokx3.aen",0);
+            close(cleanup_user);
+            (void)unlinkat(cleanup_users,host_account_name(),AT_REMOVEDIR);
+        }
+        close(cleanup_users);
+        (void)unlinkat(cleanup_root,"users",AT_REMOVEDIR);
+    }
+    (void)unlinkat(cleanup_root,".connector-lock",0);
+    close(cleanup_root);
+    assert(!rmdir(native));
     return 0;
 }

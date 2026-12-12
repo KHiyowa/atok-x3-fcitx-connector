@@ -155,6 +155,9 @@ workerがAUX取得に失敗して `E_ENGINE` を返すとき、`ATOK detail comp
 - `detail=type`: 2番目の固定値が1でない
 - `detail=basename_empty`: 辞典名fieldが空
 - `detail=control`: 辞典名または表示名に制御文字が含まれる
+- `detail=label_length`: 省入力データの表示名が255 UTF-8バイトを超える
+- `detail=combined_length`: 非空の省入力データ表示名と辞典名の合計が505 UTF-8バイトを超える
+- `detail=basename_length`: 省入力データの辞典名が231 UTF-8バイトを超える
 - `detail=materialize`: 保存値の検査は通ったが、返却値の生成に失敗（`reason=allocation` の場合はメモリー割り当て失敗を優先し、`detail` は付きません）
 - `detail=internal`: 想定外の分類値など、上記に該当しない拒否
 

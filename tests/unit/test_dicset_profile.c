@@ -34,6 +34,32 @@ static void abbrev_profile_value(const char *saved_value,int expected)
     dicset_profile_free(profile);
 }
 
+static void abbrev_profile_label(const char *saved_value,const char *expected_label)
+{
+    char data[2048];
+    int n=snprintf(data,sizeof(data),"[省入力データ]\nシステムデータ１=%s\n",saved_value);
+    assert(n>0&&(size_t)n<sizeof(data));
+    dicset_profile *profile=dicset_profile_parse(data,(size_t)n);assert(profile);
+    struct dicset_abbrev_fields fields={0};
+    assert(dicset_profile_abbrev_value(profile,"省入力データ","システムデータ１",&fields)==0);
+    assert(fields.failure==DICSET_ABBREV_OK);
+    assert(fields.label_length==strlen(expected_label));
+    assert(!fields.label_length||!memcmp(fields.label,expected_label,fields.label_length));
+    dicset_profile_free(profile);
+}
+
+static void abbrev_profile_reject(const char *saved_value,enum dicset_abbrev_failure failure)
+{
+    char data[2048];
+    int n=snprintf(data,sizeof(data),"[省入力データ]\nシステムデータ１=%s\n",saved_value);
+    assert(n>0&&(size_t)n<sizeof(data));
+    dicset_profile *profile=dicset_profile_parse(data,(size_t)n);assert(profile);
+    struct dicset_abbrev_fields fields={0};
+    assert(dicset_profile_abbrev_value(profile,"省入力データ","システムデータ１",&fields)==-1);
+    assert(fields.failure==failure);
+    dicset_profile_free(profile);
+}
+
 static void abbrev_profile_tests(void)
 {
     /* Diagnostic metadata must describe rejection without changing the old
@@ -86,7 +112,115 @@ static void abbrev_profile_tests(void)
         assert(!dicset_profile_abbrev_key(aliases[i]));
 
     abbrev_profile_value("ON,1,/資料 名.dar,",0); /* opaque basename; empty label */
+    char base231[234];memset(base231,'b',231);base231[231]=0;
+    char value231[512];snprintf(value231,sizeof(value231),"ON,1,%s,",base231);
+    abbrev_profile_label(value231,"");
+    size_t base_length=0;
+    assert(dicset_profile_abbrev_basename_length(value231,&base_length)==0&&base_length==231);
+    base231[231]='b';base231[232]=0;
+    snprintf(value231,sizeof(value231),"ON,1,%s,",base231);
+    assert(dicset_profile_abbrev_basename_length(value231,&base_length)==0&&base_length==232);
+    abbrev_profile_reject(value231,DICSET_ABBREV_BASENAME_LENGTH);
+    char jp_base[235];
+    for(unsigned i=0;i<77;++i)memcpy(jp_base+3*i,"\xe3\x81\x82",3);
+    jp_base[231]=0;
+    snprintf(value231,sizeof(value231),"ON,1,%s,",jp_base);
+    abbrev_profile_label(value231,""); /* 77 three-byte characters = 231 bytes */
+    for(unsigned i=0;i<77;++i)memcpy(jp_base+3*i,"\xe3\x81\x82",3);
+    jp_base[231]='x';jp_base[232]=0; /* exactly 232 UTF-8 bytes */
+    snprintf(value231,sizeof(value231),"ON,1,%s,",jp_base);
+    abbrev_profile_reject(value231,DICSET_ABBREV_BASENAME_LENGTH);
+    {
+        char unsafe_value[260] = "ON,1,";
+        memset(unsafe_value + 5, 'x', 232);
+        unsafe_value[237] = '\0';
+        abbrev_profile_value(unsafe_value, -1); /* LE path buffer overflows at 232 bytes */
+    }
     abbrev_profile_value("ON,1,/資料 名.dar",0); /* saved label omitted */
+    abbrev_profile_label("ON,1,atokkh.dar,慣用表現データ","慣用表現データ");
+    abbrev_profile_label("ON,1,atokkh.dar",""); /* three fields: no label */
+    abbrev_profile_label("ON,1,atokkh.dar,",""); /* trailing comma: empty label */
+    /* The display-name bound is bytes. 255 UTF-8 bytes is accepted, 256 is a
+     * fixed fail-closed rejection rather than a partial or truncated label. */
+    char long_label[257];
+    memset(long_label,'a',255);long_label[255]=0;
+    char long_value[1024];
+    int n=snprintf(long_value,sizeof(long_value),"ON,1,long.dar,%s",long_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_label(long_value,long_label);
+    memset(base231,'b',231);base231[231]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,%s,%s",base231,long_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_label(long_value,long_label); /* 231 + 255 = 486 <= 505 */
+    memset(long_label,'a',256);long_label[256]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,long.dar,%s",long_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    char long_data[1024];
+    n=snprintf(long_data,sizeof(long_data),"[省入力データ]\nシステムデータ１=%s\n",long_value);
+    assert(n>0&&(size_t)n<sizeof(long_data));
+    dicset_profile *long_profile=dicset_profile_parse(long_data,(size_t)n);assert(long_profile);
+    struct dicset_abbrev_fields long_fields={0};
+    assert(dicset_profile_abbrev_value(long_profile,"省入力データ","システムデータ１",&long_fields)==-1);
+    assert(long_fields.failure==DICSET_ABBREV_LABEL_LENGTH&&long_fields.field_count==4);
+    dicset_profile_free(long_profile);
+    /* The path-safety bound applies even when the combined Save text would
+     * otherwise fit the 505-byte intermediate allowance. */
+    char combined[600];
+    memset(combined,'b',250);combined[250]=0;
+    memset(long_label,'l',255);long_label[255]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,%s,%s",combined,long_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_reject(long_value,DICSET_ABBREV_BASENAME_LENGTH); /* combined 505 */
+    combined[250]='b';combined[251]=0; /* 251 + 255 == 506 */
+    n=snprintf(long_value,sizeof(long_value),"ON,1,%s,%s",combined,long_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_reject(long_value,DICSET_ABBREV_BASENAME_LENGTH);
+    /* Empty labels do not bypass the 231-byte path-safety limit. */
+    memset(combined,'b',250);combined[250]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,%s,",combined);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_reject(long_value,DICSET_ABBREV_BASENAME_LENGTH);
+    /* The old combined-505 boundary remains below its separate ceiling, but
+     * the stronger LE path bound rejects this 250-byte basename. */
+    assert(dicset_profile_scan_abbrev("[省入力データ]\nシステムデータ１=ON,1,",
+        strlen("[省入力データ]\nシステムデータ１=ON,1,"),231)==0);
+    char raw_store[1024];
+    n=snprintf(raw_store,sizeof(raw_store),"[other]\nx=ON,1,%s\n[省入力データ]\nシステムデータ１=ON,1,%s,\n",combined,combined);
+    assert(n>0&&(size_t)n<sizeof(raw_store));
+    assert(dicset_profile_scan_abbrev(raw_store,(size_t)n,231)==1);
+    assert(dicset_profile_scan_abbrev("[省入力データ]\nシステムデータ１=ON,1,実用名.dar,\n",
+        strlen("[省入力データ]\nシステムデータ１=ON,1,実用名.dar,\n"),231)==0);
+    const char malformed_prefix[]="[Other]\nvalue=\xff\n[省入力データ]\nシステムデータ１=ON,1,";
+    const char malformed_suffix[]=",\n";
+    char malformed_with_danger[512];size_t malformed_size=sizeof(malformed_prefix)-1;
+    memcpy(malformed_with_danger,malformed_prefix,malformed_size);
+    memset(malformed_with_danger+malformed_size,'x',232);malformed_size+=232;
+    memcpy(malformed_with_danger+malformed_size,malformed_suffix,sizeof(malformed_suffix)-1);
+    malformed_size+=sizeof(malformed_suffix)-1;
+    assert(dicset_profile_scan_abbrev(malformed_with_danger,malformed_size,231)==1);
+    const char malformed_without_danger[]="[Other]\nvalue=\xff\n[省入力データ]\n"
+        "システムデータ１=ON,1,short.dar,\n";
+    assert(dicset_profile_scan_abbrev(malformed_without_danger,sizeof(malformed_without_danger)-1,231)==0);
+    assert(dicset_profile_scan_abbrev("[Other]\nシステムデータ１=ON,1,long,\n",
+        strlen("[Other]\nシステムデータ１=ON,1,long,\n"),0)==0);
+    /* The bound counts UTF-8 bytes, not characters: 85 three-byte characters
+     * fit exactly, 86 characters exceed the same bound. */
+    char jp_label[259];
+    for(unsigned i=0;i<85;++i)memcpy(jp_label+3*i,"\xe3\x81\x82",3);
+    jp_label[255]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,long.dar,%s",jp_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    abbrev_profile_label(long_value,jp_label);
+    for(unsigned i=0;i<86;++i)memcpy(jp_label+3*i,"\xe3\x81\x82",3);
+    jp_label[258]=0;
+    n=snprintf(long_value,sizeof(long_value),"ON,1,long.dar,%s",jp_label);
+    assert(n>0&&(size_t)n<sizeof(long_value));
+    n=snprintf(long_data,sizeof(long_data),"[省入力データ]\nシステムデータ１=%s\n",long_value);
+    assert(n>0&&(size_t)n<sizeof(long_data));
+    long_profile=dicset_profile_parse(long_data,(size_t)n);assert(long_profile);
+    assert(dicset_profile_abbrev_value(long_profile,"省入力データ","システムデータ１",&long_fields)==-1);
+    assert(long_fields.failure==DICSET_ABBREV_LABEL_LENGTH&&long_fields.field_count==4);
+    dicset_profile_free(long_profile);
     const char short_off[]="[省入力データ]\nシステムデータ１=OFF,1,Second Fixture.DAR\n";
     dicset_profile *short_profile=dicset_profile_parse(short_off,sizeof(short_off)-1);assert(short_profile);
     struct dicset_abbrev_fields short_fields={0};
@@ -94,12 +228,16 @@ static void abbrev_profile_tests(void)
     assert(short_fields.failure==DICSET_ABBREV_OK&&short_fields.field_count==3);
     assert(short_fields.flag_length==3&&!memcmp(short_fields.flag,"OFF",3));
     assert(short_fields.basename_length==strlen("Second Fixture.DAR"));
+    assert(short_fields.label_length==0);
     dicset_profile_free(short_profile);
     abbrev_profile_value("",0); /* explicit empty */
     const char *bad[]={"ON,1,name,label,extra","BROKEN,1,name,label","ON,2,name,label",
         "ON,1","ON,1,,label","ON,1,name,tab\tlabel",
         "ON,1,name,control\001label"};
     for(size_t i=0;i<sizeof(bad)/sizeof(bad[0]);++i)abbrev_profile_value(bad[i],-1);
+    /* Invalid UTF-8 is rejected by the profile grammar before any label is
+     * exposed; an over-long label is rejected by the value parser above. */
+    REJECT("[省入力データ]\nシステムデータ１=ON,1,base.dar,\xff\n");
 
     dicset_profile *profile=dicset_profile_parse("[省入力データ]\nシステムデータ２=OFF,1,keep.dar,label\n",
         strlen("[省入力データ]\nシステムデータ２=OFF,1,keep.dar,label\n"));assert(profile);

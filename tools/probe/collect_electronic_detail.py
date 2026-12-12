@@ -429,7 +429,7 @@ AUX_FAILURE_REASONS = frozenset({
 # rejected saved-value stage; no value, path, key, slot, token or errno.
 AUX_FAILURE_DETAILS = frozenset({
     "fieldcount", "flag", "type", "basename_empty", "control",
-    "materialize", "internal",
+    "label_length", "combined_length", "basename_length", "materialize", "internal",
 })
 _AUX_FAILURE_FIELDS = (
     ("event", _enum_value(frozenset({"failed"}))),
