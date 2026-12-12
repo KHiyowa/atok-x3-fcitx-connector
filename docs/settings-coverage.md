@@ -578,3 +578,11 @@ docker run --rm --init --network=none --cap-drop=ALL \
 
 - 2026-11-28の第2修正で、以前「実測済み2 maskのみ」と記したworker Get overlayを、実測された候補系7項目を含む計9項目へ拡張した。本文の過去記述は当時の状態を示す履歴であり、現在の実装範囲としては本追記を優先する。追加項目名・bit幅・試験範囲は`docs/evidence/REPORT.md`末尾を参照。
 - m32 Docker readonly FOP、9項目同時bulk worker fixture、profile helper、隔離実LEの個別Save→Finish→再起動後Get、および9項目のbulk Get→Save→Finish→再起動後Getを確認した。欠損候補はprofile helper上で不在のまま扱い、LE既定値を合成しない。実GUI／Fcitx／Wayland、候補表示・選択の実効果は未確認。
+
+## 2026-12-12 追記: シフトスペースキー全角入力のcodec-3 bitmask readback追加
+
+- §5.11などの「codec 3のスコープは厳密に2 mask」「`シフトスペースキー全角入力` や他の ~20 codec-3 は対象外」という記述は**当時の状態を示す履歴**である。2026-11-28の9項目追記以降さらに項目が増えており、現在の実装範囲としては本追記を優先する。`入力・変換/シフトスペースキー全角入力`（width 5）をworker GET overlayとprofile whitelistへ追加し、実測済みの対象は**計19項目**になった。同時Getの出力上限 `BITMASK_KEY_LIMIT` は18から19へ拡張した。本文の他codec-3が引き続き対象外である点は変わらない。
+- 本キーは「入力補助」ページの OptionMenu「Shift+スペース」に対応し、保存値は5桁binary（例 `00101`）。修正前はstoreが正しくてもLEが全bit ONの `11111` を返し、再開UIが「常に半角」を「スペースの逆」と誤表示していた。Save経路・store形式・他キーの処理は変更していない。
+- `スペースキー／シフトスペースキー全角入力トグル` はcodec 2 enum（`しない`／`する`）であり、bitmask whitelistへは含めない。OptionMenuの選択は `スペースキー全角入力` を変更せず、スペース側を変えるのはページ内ラジオ3個だけである。
+- 検証はDocker m32の単体・worker fixture（plain／ASan／UBSan／LSan）とprofile helperで行った。106-key一括Getで19対象が共存し `00101` を保持すること、欠損時のLE値維持、不正幅・非2進の拒否、重複キー・別section・通常role・書込み不能adapterの拒否が維持されることを確認した。REDはHEAD sourceに対する8失敗。詳細は`docs/evidence/REPORT.md`末尾を参照。
+- 未解決: 修正後の実GUI往復は親が別途確認する。Shift+スペースの実際の変換結果は未確認。`コメント境界マーク` の Save `《》`／Get空は未修復のままである（本キー追加の対象runで残るSave/Get不一致はこの1件）。なお `推測変換候補の表示頻度` の `0`→`65535`（commit `65dd1cb` で修正済み）と `次候補表示までの変換回数` の `2`→`65535`（commit `8cf3947` で修正済み）は修正前の履歴であり、今回の未解決には含めない。ただしこの整理は対象runに限定したもので、connector全体の未解決事項を網羅しない。全体では `候補表示拡大倍率` の `100`→`200`、省入力データの初期値、表示名メタデータ等も別途未解決である。

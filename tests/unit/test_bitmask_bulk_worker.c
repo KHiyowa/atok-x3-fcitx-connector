@@ -46,6 +46,7 @@ static const struct { const char *name; unsigned width; } settings[]={
     {"推測変換詳細モード",3},
     {"校正支援助詞連続",4},
     {"校正支援環境依存文字詳細",3},
+    {"シフトスペースキー全角入力",5},
 };
 #define SETTINGS_COUNT (sizeof(settings)/sizeof(settings[0]))
 #define KIGO_COUNT 3
@@ -143,13 +144,13 @@ static int run_query(const char **names,unsigned nkeys,const char **expected)
     return rc;
 }
 
-#define ALL_KEYS 106 /* eighteen bitmask targets plus 88 others (including frequency) */
+#define ALL_KEYS 106 /* nineteen bitmask targets plus 87 others (including frequency) */
 static const char *ALL_NAMES[ALL_KEYS+1];
 static const char *STORED[SETTINGS_COUNT]={
     "0111","10110","00000","0111","01","10","01","10","10110","01",
-    "000","0111","1010","010","0101","101","1010","010"};
+    "000","0111","1010","010","0101","101","1010","010","00101"};
 
-static void test_all_eighteen_overlay(int user)
+static void test_all_nineteen_overlay(int user)
 {
     replace_fixture(user,
         "[入力・変換]\n"
@@ -171,6 +172,7 @@ static void test_all_eighteen_overlay(int user)
         "推測変換詳細モード=101\n"
         "校正支援助詞連続=1010\n"
         "校正支援環境依存文字詳細=010\n"
+        "シフトスペースキー全角入力=00101\n"
         "推測変換候補の表示頻度=2\n"
         "次候補表示までの変換回数=7\n"
         "半角記号指定文字=\"!?\"\n"
@@ -270,10 +272,10 @@ int main(void)
     ALL_NAMES[ALL_KEYS]=strdup("推測変換候補の表示頻度");assert(ALL_NAMES[ALL_KEYS]);
     free((void *)ALL_NAMES[ALL_KEYS-1]);
     ALL_NAMES[ALL_KEYS-1]=strdup("次候補表示までの変換回数");assert(ALL_NAMES[ALL_KEYS-1]);
-    /* Eighteen masks, the three narrow string keys, the candidate threshold,
+    /* Nineteen masks, the three narrow string keys, the candidate threshold,
      * and the prediction frequency coexist in one GUI bulk Get. */
 
-    test_all_eighteen_overlay(user);
+    test_all_nineteen_overlay(user);
     test_frequency_reply_correlation_fails();
     const char *duplicate_kigo[ALL_KEYS+1];
     memcpy(duplicate_kigo,ALL_NAMES,sizeof(duplicate_kigo));
@@ -300,15 +302,15 @@ int main(void)
     kigo_nonempty_actual=0;
     replace_fixture(user,"[入力・変換]\n半角記号指定文字=!? \n");
     run_query(ALL_NAMES,ALL_KEYS,NULL);
-    test_all_eighteen_overlay(user);
+    test_all_nineteen_overlay(user);
     /* A response adapter must not bypass the anchored-file protections. */
     assert(fchmodat(user,"atokx3.aen",0644,0)==0);
     run_query(ALL_NAMES,ALL_KEYS,NULL);
     assert(fchmodat(user,"atokx3.aen",0600,0)==0);
-    test_all_eighteen_overlay(user);
+    test_all_nineteen_overlay(user);
 
     close(user);close(users);close(root);
     for(unsigned i=SETTINGS_COUNT+KIGO_COUNT+1;i<=ALL_KEYS;i++)free((void *)ALL_NAMES[i]);
-    puts("PASS bulk worker: 106-key bulk includes eighteen masks, three kigo keys, candidate threshold and prediction frequency; missing/invalid/duplicate/role/section isolation");
+    puts("PASS bulk worker: 106-key bulk includes nineteen masks, three kigo keys, candidate threshold and prediction frequency; missing/invalid/duplicate/role/section isolation");
     return 0;
 }
