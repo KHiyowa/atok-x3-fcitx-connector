@@ -645,3 +645,9 @@ docker run --rm --init --network=none --cap-drop=ALL \
 - 詳細・試験条件・制約は `docs/evidence/REPORT.md` の「2026-12-13 復旧CLIの実LE／純正GUI受入結果」を参照。実ユーザーstoreと実Waylandは引き続き未確認であり、利用者向け適用案内は次段階とする。
 - **prefixの要因の具体化**: 28バイトprefixは既定設定のsystemdicパスに由来する。可変要因はLE起動時に解決されるシステム辞書ディレクトリ設定（`atokx3server.cf` の `SystemdicDir`、または `ATOKCONFDIR` 経由で参照される別のcf）である。インストールルートを変更しただけでは28バイトprefixは変わらない。`SystemdicDir`が長い環境ではbasename 231バイトの余裕がなくなり、境界はより短くなる。
 - **訂正追記（追加・削除モーダル）**: 過去に記録した「Tab focus＋Spaceで純正GUI child SIGSEGV(-11)」は、テスト用GTK observerがicon列NULLの行で`G_OBJECT_TYPE(NULL)`を参照するNULLオブジェクト処理に起因すると特定された。observerを無効化するかNULL guardを設けた条件では、「省入力データの追加・削除」モーダルは正常に開き、左treeにfactory 5行、右treeに追加候補が表示された（証跡 `/tmp/opencode/observer-crash-comparison-20261213-01`、`gtk-widgets.modal.json`）。追加→OK→Save→再表示の完全な往復受入は未実施。既存system行の削除がUIで無効であるとのHANDOFF記述は変更しない。
+
+### 2026-12-13 追補: 復旧CLI v1レビュー指摘①〜④
+
+- `tools/abbrev_repair.py` に4件の修正を追加した。①`--dry-run`と`--restore`の併用を、store操作・lock作成前に引数エラーで拒否。②置換は正規キー完全一致とし、LFのみを行区切りとして、空白付きキー・先頭ゼロ・Unicode改行（NEL/LS/PS）・CRLFなどの対象外バイトを保持する。書込み前に対象外行のバイト不変を検証する。③指定systemdic prefix長から実効上限を算出し、全スロットの修復後basenameが上限を超える行が残る場合は、dry-run／repairとも`not_needed`・complete計画・書込み前に`path_too_long`で拒否する。231の固定上限は維持し、LEの実設定は自動取得しない。④`--slot`指定外に危険行が残る場合は`incomplete`で拒否し、指定なしは全危険slot、修復可能な全危険slotの指定時は成功する。
+- Docker隔離（`atok-x3-test:2604`、UID 1000、network none、repo読取専用）で `tests/unit/test_abbrev_repair.py` の全19件がPASS。詳細は `docs/evidence/REPORT.md` 末尾を参照。
+- 今回の修正後の実LE／GUI受入は未再実施。既存の「実LE／純正GUI受入」は修正前commit `967cd3a` の結果であり、①〜④適用後の安全性・UXを実機で確認したものではない。実LEの`SystemdicDir`と明示prefixの一致確認、カスタムprefix、実ユーザーstoreは未確認。変更は未commit。

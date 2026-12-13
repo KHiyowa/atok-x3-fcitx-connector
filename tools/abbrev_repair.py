@@ -86,7 +86,10 @@ def _value(raw):
         if not m:
             continue
         slot = int(m.group(1).translate(str.maketrans(DIGITS, '0123456789')))
-        if not 1 <= slot <= 30:
+        # Canonical key only. Spellings such as a leading zero address the same
+        # slot numerically but are not the key the store writes; leave them out
+        # so detection and replacement agree with the C oracle.
+        if not 1 <= slot <= 30 or key != _key(slot):
             continue
         quoted = len(v) >= 2 and v[0] == '"' and (v[-1] == '"')
         if v.startswith('"') or v.endswith('"'):
@@ -231,25 +234,40 @@ def _read_store(path):
 
 def _rewrite(data, danger, slots):
     text = data.decode('utf-8')
+    # Only LF separates lines. CR, Unicode NEL/LS/PS and other characters stay
+    # inside their line so every byte outside the canonical row is preserved.
+    lines = text.split('\n')
     section = None
     output = []
-    for line in text.splitlines(keepends=True):
-        body = line.rstrip('\r\n')
+    changed = set()
+    for index, line in enumerate(lines):
+        body = line[:-1] if line.endswith('\r') else line
         if body.startswith('[') and body.endswith(']'):
             section = body[1:-1]
-        if section == '省入力データ' and '=' in body:
-            k, v = body.split('=', 1)
-            m = re.fullmatch('システムデータ([０-９]{1,2})', k.strip())
-            if m:
-                n = int(m.group(1).translate(str.maketrans(DIGITS, '0123456789')))
-                if n in danger:
-                    fs = slots[n]
-                    old, fields, _, _ = fs
-                    flag = fields[0]
+        elif section == '省入力データ' and '=' in body:
+            k, _ = body.split('=', 1)
+            for n in danger:
+                # Exact canonical key only; whitespace, leading zeros and
+                # other non-canonical spellings must stay untouched.
+                if k == _key(n):
+                    flag = slots[n][1][0]
                     eol = line[len(body):]
                     line = k + '=' + flag + ',1,' + FACTORY[n][1] + ',' + FACTORY[n][2] + eol
+                    changed.add(index)
+                    break
         output.append(line)
-    return ''.join(output).encode()
+    new = '\n'.join(output).encode()
+    old_lines = data.split(b'\n')
+    new_lines = new.split(b'\n')
+    if len(old_lines) != len(new_lines):
+        raise RepairError('verify_failed', 6)
+    for i, (old, after) in enumerate(zip(old_lines, new_lines)):
+        if i in changed:
+            if old.split(b'=', 1)[0] != after.split(b'=', 1)[0]:
+                raise RepairError('verify_failed', 6)
+        elif old != after:
+            raise RepairError('verify_failed', 6)
+    return new
 
 def _verify(data):
     py = audit_bytes(data, (231,))
@@ -329,6 +347,9 @@ def main(argv=None):
     p.add_argument('--restore')
     p.add_argument('--json', action='store_true')
     a = p.parse_args(argv)
+    if a.dry_run and a.restore:
+        _token('abort', reason='invalid_argument')
+        return 2
     if os.geteuid() == 0:
         _token('abort', reason='root_not_allowed')
         return 2
@@ -389,12 +410,33 @@ def main(argv=None):
                     return 0
                 finally:
                     os.close(backupfd)
+            if a.slot:
+                selected = set(a.slot)
+                if any((n not in selected for n in danger)):
+                    raise RepairError('incomplete', 4)
+                repair_slots = [n for n in danger if n in selected]
+            else:
+                repair_slots = list(danger)
+            prefix_text = os.path.abspath(a.systemdic_prefix).rstrip('/') + '/'
+            prefix = os.fsencode(prefix_text)
+            values = _value(data)
+            # The LE dictionary path buffer is 260 bytes including NUL, so the
+            # safe basename limit depends on the configured systemdic prefix.
+            # Keep the fixed 231-byte parser limit as an upper bound. Evaluate
+            # every row, including safe-looking rows that v1 does not repair,
+            # before diagnostics or writing; an over-limit row is never a
+            # successful dry-run or not_needed result.
+            limit = min(231, max(0, 259 - len(prefix)))
+            for n, (_, fields, _, _) in values.items():
+                if len(fields) < 3:
+                    continue
+                name = FACTORY[n][1] if n in repair_slots else fields[2]
+                if len(name.encode()) > limit:
+                    raise RepairError('path_too_long', 4)
             if not danger:
                 _token('not_needed')
                 return 0
-            prefix_text = os.path.abspath(a.systemdic_prefix).rstrip('/') + '/'
-            prefix = os.fsencode(prefix_text)
-            for n in danger:
+            for n in repair_slots:
                 name = FACTORY[n][1]
                 bundle = os.path.join(prefix_text, name)
                 try:
@@ -406,9 +448,8 @@ def main(argv=None):
                 for m, x in slots.items():
                     if m != n and x.get('basename_len') and (m in slots) and (x.get('failure') == 'OK'):
                         pass
-            values = _value(data)
             targets = []
-            for n in danger:
+            for n in repair_slots:
                 v, fields, fail, count = values[n]
                 if any((m != n and z[1][2] == FACTORY[n][1] for m, z in values.items() if len(z[1]) >= 3)):
                     raise RepairError('duplicate', 4)
@@ -422,10 +463,9 @@ def main(argv=None):
                 return 0
             if not a.yes and (not sys.stdin.isatty() or input('修復する場合は REPAIR と入力してください: ') != 'REPAIR'):
                 raise RepairError('user_declined', 7)
-            limit = min(231, max(0, 259 - len(prefix)))
-            if any((len(os.fsencode(FACTORY[n][1])) > limit for n in danger)):
+            if any((len(os.fsencode(FACTORY[n][1])) > limit for n in repair_slots)):
                 raise RepairError('missing_bundle', 4)
-            new = _rewrite(data, danger, values)
+            new = _rewrite(data, repair_slots, values)
             _verify(new)
             now = os.stat(path, follow_symlinks=False)
             cur = (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns)
@@ -433,7 +473,7 @@ def main(argv=None):
                 raise RepairError('concurrent_change', 3)
             backup = _write_atomic(path, st, data, new, a.backup_dir)
             print('バックアップ: ' + backup)
-            _token('applied', slots=','.join(map(str, danger)), backup='created')
+            _token('applied', slots=','.join(map(str, repair_slots)), backup='created')
             return 0
         finally:
             os.close(fd)

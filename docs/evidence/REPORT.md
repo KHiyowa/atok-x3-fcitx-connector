@@ -9583,3 +9583,13 @@ Save/Getの不一致（本ページ以外の既知2件）:
 - 修復前backupをO_EXCLで作成してfsyncし、同じdirectoryのtempをfsyncしてatomic renameする。更新前後を検査し、C parser harnessをテスト実行時に一時buildして更新後のparse/scan/slot結果を照合する。診断は固定tokenとし、元値本文を出力しない。
 - テスト修正後の指定Docker試験は14件PASS。C oracle/Python parser parity（不正UTF-8・BOM・fieldcountを含む）、dry-run、keep-flag修復、backup、restore（修復と同じ排他lockを要する）、busy lock、slot6・missing rows拒否、不正行のmalformed_rows拒否を確認した。oracleはASan/UBSanでの不正入力往復でもリーク・異常終了なし。テストassertionおよび既存srcは変更していない。
 - **未完了**: 実LE create、PropertyAux/純正GUIおよび実Wayland経路の受入は未実施であり、復旧成功とは扱わない。
+
+## 2026-12-13 復旧CLIレビュー指摘①〜④の修正
+
+- 対象は `tools/abbrev_repair.py`。通常のrestore／repair経路は維持したまま、次の4点を修正した。親は `tests/unit/test_abbrev_repair.py` に回帰テストを追加しfixtureを調整しており、テスト側の差分は親によるものである。srcは変更していない。変更は未commit。
+- ① `--dry-run` と `--restore` の併用を引数エラー（rc 2）とし、storeのlstat・lock作成・読取り・書込みより前に拒否する。
+- ② 置換対象を正規キー完全一致の `システムデータ１..３０` に限定し、LFのみを行区切りとして扱う。空白付きキー、先頭ゼロ、Unicode改行（NEL/LS/PS）、CRLF、その他の対象外バイトは保持し、書込み前に旧新の非対象行がバイト不変であることを検証する。
+- ③ systemdic prefixのバイト長から実効上限 `min(231, 259-len(prefix))` を算出し、修復後basenameが上限を超える行が残る場合は、dry-runとrepairの両方で計画出力・`not_needed`・書込みより前に `path_too_long`（rc 4）で拒否する。231の固定上限は維持する。LEの実設定は自動取得せず、明示指定した `--systemdic-prefix` が実環境のsystemdic pathと一致していることが前提である。
+- ④ `--slot` を修復対象に反映する。指定外に危険行が残る場合は計画・書込み前に `incomplete`（rc 4）で拒否し、指定なしは全危険slotを対象とする。修復可能な全危険slotを指定した場合は従来どおり成功する。
+- **検証**: Docker `atok-x3-test:2604`、UID 1000、network none、repo読取専用で `python3 -m unittest -v tests.unit.test_abbrev_repair` を実行し、19件すべてPASS。dry-run/restore併用拒否、非正規行のバイト保持、長prefixでのdry-run／repair拒否、`--slot`指定外拒否と全危険slot指定成功、既存repair／restore／parser parityを含む。
+- **未再実施**: 今回の修正後の実LE／純正GUI受入は行っていない。上記「2026-12-13 復旧CLIの実LE／純正GUI受入結果」は修正前commit `967cd3a` 時点の証跡であり、①〜④適用後の挙動を保証しない。実LE設定のprefix自動取得、カスタムprefix環境、実ユーザーstoreは未確認のままである。

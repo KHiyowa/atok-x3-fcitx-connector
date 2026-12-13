@@ -100,6 +100,10 @@ class OracleMixin:
 
 
 class StoreFixture:
+    def __del__(self):
+        if hasattr(self, "prefix_temp"):
+            self.prefix_temp.cleanup()
+
     def __init__(self, parent, data):
         self.account = pwd.getpwuid(os.geteuid()).pw_name
         self.root = Path(parent) / "store"
@@ -111,8 +115,8 @@ class StoreFixture:
         self.file = account / "atokx3.aen"
         self.file.write_bytes(data)
         os.chmod(self.file, 0o600)
-        self.prefix = Path(parent) / "systemdic"
-        self.prefix.mkdir()
+        self.prefix_temp = tempfile.TemporaryDirectory(prefix="ar-", dir="/tmp")
+        self.prefix = Path(self.prefix_temp.name)
         for _, basename, _ in FACTORY.values():
             (self.prefix / basename).write_bytes(b"dar")
         self.sha = hashlib.sha256(data).hexdigest()
@@ -183,12 +187,53 @@ class AbbrevRepairCliTest(unittest.TestCase, OracleMixin):
         self.assertEqual([], [s for s in obj["slots"] if s["found"] != 0
                               or s["basename_len"] > 231])
 
+    def test_repair_preserves_noncanonical_key(self):
+        unrelated = (" " + key(1) + "=unrelated\r\n").encode()
+        data = danger_store().replace(b"[Other]", unrelated + b"[Other]")
+        store = StoreFixture(self.tmp.name, data)
+        cp = store.run("--repair", "--yes")
+        self.assertEqual(0, cp.returncode, cp.stderr)
+        self.assertIn(unrelated, store.file.read_bytes())
+
     def test_already_clean_no_write(self):
         store = StoreFixture(self.tmp.name, factory_store())
         cp = store.run("--repair", "--yes")
         self.assertEqual(0, cp.returncode, cp.stderr)
         self.assertEqual(store.sha, hashlib.sha256(store.file.read_bytes()).hexdigest())
         self.assertEqual([], store.backups())
+
+    def test_long_prefix_rejects_unsafe_unrepaired_slot(self):
+        store = StoreFixture(self.tmp.name, danger_store())
+        long_prefix = Path(self.tmp.name) / "long-systemdic-prefix"
+        long_prefix.mkdir()
+        for _, basename, _ in FACTORY.values():
+            (long_prefix / basename).write_bytes(b"dar")
+        self.assertGreater(len(os.fsencode(str(long_prefix) + "/")), 28)
+        cp = store.run("--systemdic-prefix", str(long_prefix), "--repair", "--yes")
+        self.assertNotEqual(0, cp.returncode)
+        self.assertEqual(store.sha, hashlib.sha256(store.file.read_bytes()).hexdigest())
+        self.assertEqual([], store.backups())
+
+    def test_selected_slot_does_not_repair_other_slots(self):
+        store = StoreFixture(self.tmp.name, danger_store())
+        cp = store.run("--repair", "--yes", "--slot", "1")
+        self.assertNotEqual(0, cp.returncode)
+        self.assertEqual(store.sha, hashlib.sha256(store.file.read_bytes()).hexdigest())
+        self.assertEqual([], store.backups())
+
+    def test_long_prefix_without_232_byte_names_is_not_safe(self):
+        values = {slot: "%s,1,%s,%s" % FACTORY[slot] for slot in (1, 2, 3)}
+        store = StoreFixture(self.tmp.name, danger_store(overrides=values))
+        long_prefix = Path(self.tmp.name) / "long-systemdic-prefix"
+        long_prefix.mkdir()
+        for _, basename, _ in FACTORY.values():
+            (long_prefix / basename).write_bytes(b"dar")
+        for args in ((), ("--repair", "--yes")):
+            with self.subTest(args=args):
+                cp = store.run("--systemdic-prefix", str(long_prefix), *args)
+                self.assertNotEqual(0, cp.returncode)
+                self.assertEqual(store.sha, hashlib.sha256(store.file.read_bytes()).hexdigest())
+                self.assertEqual([], store.backups())
 
     def test_slot6_danger_refused(self):
         data = danger_store(overrides={6: "ON,1," + DANGER + ",危険６"})
@@ -235,6 +280,18 @@ class AbbrevRepairCliTest(unittest.TestCase, OracleMixin):
         self.assertEqual(0, cp.returncode, cp.stderr)
         self.assertEqual(store.sha, hashlib.sha256(store.file.read_bytes()).hexdigest())
         self.assertEqual(2, len(store.backups()))
+
+    def test_dry_run_restore_does_not_write(self):
+        store = StoreFixture(self.tmp.name, danger_store())
+        cp = store.run("--repair", "--yes")
+        self.assertEqual(0, cp.returncode, cp.stderr)
+        backup = store.file.parent / store.backups()[0]
+        before = store.file.read_bytes()
+        backups = store.backups()
+        cp = store.run("--dry-run", "--restore", str(backup), "--yes")
+        self.assertNotEqual(0, cp.returncode)
+        self.assertEqual(before, store.file.read_bytes())
+        self.assertEqual(backups, store.backups())
 
     def test_restore_busy(self):
         store = StoreFixture(self.tmp.name, danger_store())
