@@ -84,6 +84,31 @@ class RepositoryAudit(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Binary/archive data', result.stderr)
 
+    def test_root_license_is_approved_in_both_modes(self):
+        for working_tree in (False, True):
+            with self.subTest(working_tree=working_tree):
+                result = self.audit('LICENSE', b'MIT License\n', working_tree)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_license_exception_is_root_only(self):
+        for name in ('docs/LICENSE', 'tools/LICENSE', 'LICENSE.bak', 'LICENSE.txt'):
+            with self.subTest(name=name):
+                result = self.audit(name, b'MIT License\n', True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unapproved file type', result.stderr)
+
+    def test_license_exception_does_not_bypass_content_checks(self):
+        cases = ((b'\x7fELF\0fixture', 'Binary/archive data'),
+                 (b'PK\x03\x04fixture', 'Binary/archive data'),
+                 (b'\xff', 'Not UTF8 text'),
+                 (b'-----BEGIN OPENSSH PRIVATE KEY-----\n', 'Private key'))
+        for content, error in cases:
+            for working_tree in (False, True):
+                with self.subTest(error=error, working_tree=working_tree):
+                    result = self.audit('LICENSE', content, working_tree)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
